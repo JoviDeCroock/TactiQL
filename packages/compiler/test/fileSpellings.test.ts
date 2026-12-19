@@ -42,27 +42,17 @@ const helper = (field: string) =>
   `import { startQuery } from '../src/graphql';\nexport function Helper() {\n  return startQuery().todos({ limit: 2 }).map((todo) => todo.${field});\n}\n`;
 const main = (spelling: string) => `import { List } from './List';\nimport { Helper } from '../extra/${spelling}';\nexport const both = [List, Helper];\n`;
 
-/** Each operation's document, by name. */
-const documents = (compiler: Compiler) => Object.fromEntries(compiler.check().operations.map((operation) => [operation.name, operation.document]));
-
-/** The fields a compiled module selects on `todos`, in order (its document is a string literal, with its line breaks escaped). */
+/** The fields `todos` selects in a document or a compiled module (whose document is a string literal, its line breaks escaped). */
 const fieldsIn = (code: string | undefined) => code?.replace(/\\n/g, '\n').match(/todos\(limit: \d\) \{([^}]*)\}/)?.[1]!.trim().split(/\s+/);
+
+/** What each operation of the project selects on `todos`, by name. */
+const selected = (compiler: Compiler) => Object.fromEntries(compiler.check().operations.map((operation) => [operation.name, fieldsIn(operation.document)]));
 
 /** Whether the file system under `root` finds a name in any case. */
 const ignoresCase = (root: string) => existsSync(join(root, 'SCHEMA.GRAPHQL'));
 
+// Both backends: whether a request is refused, and what an incremental compile reads, are the checker's answers.
 describe.each<BackendName>(['typescript', 'tsrs'])('one file in two spellings, on %s', (backend) => {
-  /** The documents of a compiler started on the disk as it is now, with `overlay`. */
-  const cold = async (root: string, overlay?: Record<string, string>) => {
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
-    try {
-      if (overlay) compiler.update({ overlay });
-      return documents(compiler);
-    } finally {
-      compiler.close();
-    }
-  };
-
   it('takes an overlay in another case than the program knows the file by as that file, also after one in its own case', async (context) => {
     const root = project({ 'src/List.ts': list('text') });
     if (!ignoresCase(root)) return context.skip();
@@ -72,16 +62,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one file in two spellings, o
     try {
       compiler.check();
       compiler.update({ overlay: { [known]: list('done') } });
-      expect(documents(compiler)).toEqual(await cold(root, { [known]: list('done') }));
+      expect(selected(compiler)).toEqual({ ListQuery: ['__typename', 'done', 'id'] });
       compiler.update({ overlay: { [other]: list('tags') } });
       // The edit is the program's file: what it makes fall is taken as for any edit of it.
       expect(compiler.lastEdit()?.changed).toEqual([known]);
       expect(compiler.lastEdit()?.everything).toBeUndefined();
-      expect(documents(compiler)).toEqual(await cold(root, { [known]: list('tags') }));
+      expect(compiler.lastEdit()?.falls).toContain(known);
+      expect(selected(compiler)).toEqual({ ListQuery: ['__typename', 'id', 'tags'] });
       compiler.update({});
       // A watcher that reports the file in the import's spelling: the overlay is what is on disk again.
       compiler.update({ changed: [other] });
-      expect(documents(compiler)).toEqual(await cold(root));
+      expect(selected(compiler)).toEqual({ ListQuery: ['__typename', 'id', 'text'] });
     } finally {
       compiler.close();
     }
@@ -102,10 +93,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one file in two spellings, o
       session.changed([{ file: join(root, 'src', 'main.ts'), event: 'update' }]);
       expect(compiler.sourceFiles()).toContain(join(root, 'extra', 'Helper.ts'));
       expect(fieldsIn(session.transform(join(root, 'extra', 'Helper.ts'), helper('tags'))?.code)).toEqual(['__typename', 'id', 'tags']);
-      // Saved, and reported in the spelling the watcher started with.
+      // Saved, and reported in the spelling the watcher started with: what is on disk.
       writeFileSync(join(root, 'extra', 'Helper.ts'), helper('done'));
       session.changed([{ file: join(root, 'extra', 'helper.ts'), event: 'update' }]);
-      expect(documents(compiler)).toEqual(await cold(root));
+      expect(Object.values(selected(compiler)).sort()).toEqual([['__typename', 'done', 'id'], ['__typename', 'id', 'text']]);
       compiler.update({});
     } finally {
       session.close();
@@ -125,12 +116,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one file in two spellings, o
       compiler.update({ overlay: { [join(real, 'src', 'List.ts')]: list('done') } });
       expect(compiler.lastEdit()?.changed).toEqual([known]);
       expect(compiler.lastEdit()?.everything).toBeUndefined();
-      expect(documents(compiler)).toEqual(await cold(linked, { [known]: list('done') }));
+      expect(compiler.lastEdit()?.falls).toContain(known);
+      expect(selected(compiler)).toEqual({ ListQuery: ['__typename', 'done', 'id'] });
       compiler.update({ overlay: { [known]: list('tags') } });
-      expect(documents(compiler)).toEqual(await cold(linked, { [known]: list('tags') }));
+      expect(selected(compiler)).toEqual({ ListQuery: ['__typename', 'id', 'tags'] });
       writeFileSync(join(real, 'src', 'List.ts'), list('id'));
       compiler.update({ changed: [join(real, 'src', 'List.ts')] });
-      expect(documents(compiler)).toEqual(await cold(linked));
+      expect(selected(compiler)).toEqual({ ListQuery: ['__typename', 'id'] });
     } finally {
       compiler.close();
     }
@@ -151,16 +143,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one file in two spellings, o
       // The checker decides case for itself, from the system it runs on: on macOS it folds case on a volume that tells
       // case apart too, and has one of the two files. Where it has both, each keeps its own text.
       if (!compiler.sourceFiles().includes(lower)) return;
-      const overlay = { [upper]: list('done'), [lower]: list('tags', 'Lower') };
-      compiler.update({ overlay });
-      const after = documents(compiler);
-      expect(Object.keys(after)).toHaveLength(2);
-      expect(after).toEqual(await cold(root, overlay));
+      compiler.update({ overlay: { [upper]: list('done'), [lower]: list('tags', 'Lower') } });
+      expect(Object.values(selected(compiler)).sort()).toEqual([['__typename', 'done', 'id'], ['__typename', 'id', 'tags']]);
     } finally {
       compiler.close();
     }
   }, compileLimit(4));
 
+  // The two stages an update can fail at: typescript refuses an empty path in snapshot.update, tsrs takes it and has no
+  // project after; a directory is taken by both, and bind finds no generated schema module.
   it.each([
     ['an empty path', () => ''],
     ['a directory, which the checker takes and then has no generated schema module', (root: string) => join(root, 'src')],
@@ -170,12 +161,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one file in two spellings, o
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     try {
       compiler.update({ overlay: { [known]: list('done') } });
-      const before = documents(compiler);
+      expect(selected(compiler)).toEqual({ ListQuery: ['__typename', 'done', 'id'] });
       expect(() => compiler.update({ overlay: { [key(root)]: 'export {};\n' } })).toThrow();
       compiler.update({});
-      expect(documents(compiler)).toEqual(before);
+      expect(selected(compiler)).toEqual({ ListQuery: ['__typename', 'done', 'id'] });
       compiler.update({ overlay: { [known]: list('tags') } });
-      expect(documents(compiler)).toEqual(await cold(root, { [known]: list('tags') }));
+      expect(selected(compiler)).toEqual({ ListQuery: ['__typename', 'id', 'tags'] });
     } finally {
       compiler.close();
     }

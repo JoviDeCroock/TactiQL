@@ -5,7 +5,7 @@
  * declaration output of the edited file says so. Each case first shows the edit changes what the module compiles to,
  * then that its frames fall; a control edit that leaves the declarations as they are makes them stay.
  */
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -197,39 +197,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the edit record never stops 
       return { deleted: [join(root, 'src', 'Other.ts')], created: [join(root, 'src', 'New.ts')] };
     });
     expect(effect?.everything).toBe("a file created or deleted: the program's files change");
-  }, compileLimit(4));
-
-  it("records a file named by its real path, which the program knows by the root's (a symlinked directory), as the program's file", async () => {
-    // The program knows a file by the path its root was given, here through a symlink to the project.
-    const root = project({ 'List.ts': list('text') });
-    const linked = `${root}-linked`;
-    symlinkSync(root, linked, 'dir');
-    roots.push(linked);
-    const known = join(linked, 'src', 'List.ts');
-    const compiler = await Compiler.create(resolveConfig({ root: linked, schema: 'schema.graphql', backend }));
-    try {
-      compiler.check();
-      expect(compiler.sourceFiles()).toContain(known);
-      compiler.update({ overlay: { [join(root, 'src', 'List.ts')]: list('tags') } });
-      expect(compiler.lastEdit()?.changed).toEqual([known]);
-      expect(compiler.lastEdit()?.everything).toBeUndefined();
-      expect(compiler.lastEdit()?.falls).toContain(known);
-    } finally {
-      compiler.close();
-    }
-  }, compileLimit(6));
-
-  it('records a file named in another case than the program knows it by as the program\'s file where the file system ignores case, else as no file of the program', async () => {
-    const { effect, root } = await updated({ 'List.ts': list('text') }, (root) => ({ overlay: { [join(root, 'src', 'list.ts')]: list('done') } }));
-    const known = join(root, 'src', 'List.ts');
-    if (existsSync(join(root, 'src', 'list.ts'))) {
-      expect(effect?.changed).toEqual([known]);
-      expect(effect?.everything).toBeUndefined();
-      expect(effect?.falls).toContain(known);
-    } else {
-      // Two files: one the program has, and one only in the overlay.
-      expect(effect?.everything).toBe(`${join(root, 'src', 'list.ts')} is no file of the program`);
-    }
   }, compileLimit(4));
 
   it('records an update with nothing in it, and makes nothing fall', async () => {
