@@ -5,6 +5,7 @@
  * each file (published.ts).
  */
 import { basename, relative } from 'node:path';
+import { baseSnapshot, headOf } from '../diff.ts';
 import { runnable, runner } from '../runner.ts';
 import { Checker } from './checker.ts';
 import { FileChangeType, type CodeAction, type LspDiagnostic, type Range, type WorkspaceEdit } from './protocol.ts';
@@ -71,6 +72,8 @@ export interface ProjectHost {
   watch(files: readonly string[]): void;
   /** An open document of a path, of any project or none (an operations snapshot). */
   openDocument(path: string): { version: number; text: string } | undefined;
+  /** Asks the editor for the lenses again (`workspace/codeLens/refresh`), when it takes that. */
+  refreshLenses(): void;
   closed(project: Project): void;
 }
 
@@ -94,6 +97,8 @@ export class Project {
   private watched: Set<string>;
   private generated = new Set<string>();
   private snapshot: string | undefined;
+  /** The operations snapshot at the base `tactiql diff` compares with, read once per commit checked out (see `cost`). */
+  private base: { head: string; text: string } | undefined;
   /** How the project runs tactiql (`runner`): its package manager, from package.json and the lockfiles. */
   private form: string;
   private closeTimer: NodeJS.Timeout | undefined;
@@ -462,9 +467,28 @@ export class Project {
     });
   }
 
-  /** The lenses of an open module (`lensesIn`), each one's first stage. */
+  /**
+   * The lenses of an open module (`lensesIn`), each followed on its line by the costs of its operations against the
+   * operations snapshot at the base, as `tactiql diff` reads it: the first stage, the second once the worker has made
+   * its whole check. No costs without a snapshot or outside a git repository.
+   */
   lenses(document: Document, signal?: AbortSignal): Promise<WireLens[] | null | typeof CANCELLED> {
-    return this.ask(document, 'lenses', {}, signal);
+    const cost = this.snapshot ? this.cost(this.snapshot) : undefined;
+    return this.ask(document, 'lenses', cost ? { cost } : {}, signal);
+  }
+
+  private cost(snapshot: string): { base: string } | undefined {
+    const head = headOf(this.root);
+    if (!head) return undefined;
+    if (this.base?.head !== head) {
+      try {
+        // A base without a snapshot: every request is new (editCost's `''`).
+        this.base = { head, text: baseSnapshot(this.root, snapshot).text ?? '' };
+      } catch {
+        return undefined;
+      }
+    }
+    return { base: this.base.text };
   }
 
   /** The URI a file is published under (its open document's, else its own). */
@@ -521,8 +545,11 @@ export class Project {
     // A module of the project changed on disk: any file may report something else, which the whole check says.
     if (result.projectChanged) this.schedule.wantFull();
     const uris = current ? this.published.publish(result) : [];
+    const whole = this.wholeChecked();
     if (current && result.stage === 'full') this.wholeGeneration = result.generation;
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: !current, cancelled: result.cancelled === true, uris, ms: Math.round(result.ms) });
+    // The whole check is made: the lenses' costs are the second stage now.
+    if (!whole && this.wholeChecked()) this.host.refreshLenses();
     this.pump();
   }
 

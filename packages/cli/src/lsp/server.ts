@@ -12,9 +12,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Connection, ErrorCodes, type Id, type Message } from './jsonrpc.ts';
 import { CANCELLED, Project, type Document, type ProjectHost } from './project.ts';
 import {
+  COST_COMMAND,
   FIX_COMMAND,
   MessageType,
   TextDocumentSyncKind,
+  type CostArguments,
   type FixArguments,
   type CodeActionParams,
   type Hover,
@@ -91,6 +93,8 @@ class Server {
   private documentChanges = false;
   /** Whether the editor applies an edit the server sends (`workspace/applyEdit`), which a fix command needs. */
   private applyEdit = false;
+  /** Whether the editor asks for the lenses again when told to (`workspace/codeLens/refresh`). */
+  private lensRefresh = false;
   private watchFiles = false;
   /** Whether the editor watches a pattern relative to a directory it names (outside the workspace folders). */
   private relativePatterns = false;
@@ -180,6 +184,7 @@ class Server {
     };
     this.documentChanges = params.capabilities?.workspace?.workspaceEdit?.documentChanges === true;
     this.applyEdit = params.capabilities?.workspace?.applyEdit === true;
+    this.lensRefresh = params.capabilities?.workspace?.codeLens?.refreshSupport === true;
     this.watchFiles = params.capabilities?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
     this.relativePatterns = params.capabilities?.workspace?.didChangeWatchedFiles?.relativePatternSupport === true;
     const folders = params.workspaceFolders?.map((folder) => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
@@ -194,7 +199,7 @@ class Server {
         codeLensProvider: { resolveProvider: true },
         definitionProvider: true,
         inlayHintProvider: true,
-        executeCommandProvider: { commands: [FIX_COMMAND] },
+        executeCommandProvider: { commands: [FIX_COMMAND, COST_COMMAND] },
       },
       serverInfo: { name: 'tactiql', version: this.version },
     };
@@ -328,6 +333,9 @@ class Server {
         return pathToFileURL(path).href;
       },
       watch: (files) => this.watch(files),
+      refreshLenses: () => {
+        if (this.lensRefresh && !this.finished) this.connection.request('workspace/codeLens/refresh', null);
+      },
       openDocument: (path) => {
         let found: Document | undefined;
         for (const document of this.documents.values()) if (document.path === path) found = document;
@@ -414,13 +422,16 @@ class Server {
 
   /**
    * The lenses of an open module (`lensesIn`): an operation's title at once; a fragment's and a
-   * mutation's, whose second stage says more, when the editor resolves them (`resolveLens`).
+   * mutation's, whose second stage says more, when the editor resolves them (`resolveLens`). After
+   * each, on its line, what an edit of the module costs its operations (`Project.lenses`), each
+   * with the command that shows all of that cost's lines.
    */
   private async codeLenses(params: CodeLensParams, signal: AbortSignal): Promise<CodeLens[] | null | typeof CANCELLED> {
     const document = this.module(params.textDocument.uri);
     const found = document && (await document.project.lenses(document, signal));
     if (!found || found === CANCELLED) return found ?? null;
     return found.map((lens): CodeLens => {
+      if (lens.kind === 'cost' || lens.kind === 'more') return { range: lens.range, command: { title: lens.title, command: COST_COMMAND, arguments: [{ lines: lens.lines ?? [] }] } };
       if (!lens.resolvable) return { range: lens.range, command: { title: lens.title, command: '' } };
       return { range: lens.range, data: { kind: 'lens', uri: document.uri, version: document.version, name: lens.name, title: lens.title } };
     });
@@ -443,8 +454,14 @@ class Server {
     return found === CANCELLED ? found : found ? found.map((hint) => ({ position: hint.position, label: hint.label, tooltip: hint.tooltip, paddingLeft: true })) : null;
   }
 
-  /** Runs a fix command: its edit, made against the files' text now, is sent to the editor, or it says why not. */
+  /** Runs a command: a cost lens's shows all of its lines; a fix's edit, made against the files' text now, is sent to the editor, or it says why not. */
   private executeCommand(params: { command: string; arguments?: unknown[] }): null {
+    if (params.command === COST_COMMAND) {
+      const [cost] = (params.arguments ?? []) as CostArguments[];
+      if (!cost || !Array.isArray(cost.lines)) throw new Error(`${COST_COMMAND} takes the lines to show.`);
+      this.connection.notify('window/showMessage', { type: MessageType.Info, message: cost.lines.join('\n') });
+      return null;
+    }
     const [fix] = (params.arguments ?? []) as FixArguments[];
     if (params.command !== FIX_COMMAND || !fix || typeof fix.uri !== 'string' || typeof fix.id !== 'number') {
       throw new Error(`Unknown command ${params.command}.`);

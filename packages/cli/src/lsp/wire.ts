@@ -87,14 +87,20 @@ export interface Place {
   range: Range;
 }
 
-/** A lens of a module (`lensesIn`), its title as the compiler gives it. */
+/**
+ * A lens of a module: one of `lensesIn` (`lens`, its title as the compiler gives it), or after it on its line, what an
+ * edit of the module costs an operation there (`editCost`): one of its first two change lines (`cost`), how many more
+ * (`more`), or what the first stage does not count yet (`note`). A cost's `lines` are all its entry says, unshortened.
+ */
 export interface WireLens {
-  /** The lens's operation or fragment. */
+  kind: 'lens' | 'cost' | 'more' | 'note';
+  /** The lens's operation or fragment; a cost's operation. */
   name: string;
   title: string;
   range: Range;
   /** A lens whose second stage says more (a fragment's operations, a mutation's `after`): the editor resolves it. */
   resolvable: boolean;
+  lines?: string[];
 }
 
 /** An inlay hint after a list read (`listHintsIn`), its label and tooltip as the compiler gives them. */
@@ -110,8 +116,11 @@ export interface Questions {
   hover: { ask: { position: Position }; answer: { markdown: string; range: Range } };
   /** `readsAt`: every read of the field there, the generated members of its fields first with `declaration` (`generatedMember`). */
   references: { ask: { position: Position; declaration: boolean }; answer: Place[] };
-  /** `lensesIn`: each lens's first stage. */
-  lenses: { ask: object; answer: WireLens[] };
+  /**
+   * `lensesIn`, the first stage; with `cost`, after each lens the costs of its operations against the base's snapshot
+   * text (`editCost`): the first stage, or the second while the compiler holds its whole check.
+   */
+  lenses: { ask: { cost?: { base: string } }; answer: WireLens[] };
   /** `resolveLens`: one lens's second stage. */
   lens: { ask: { name: string }; answer: WireLens };
   /** `schemaAt`: the line of the schema file that defines the field there; none for a schema read from an introspection result. */
