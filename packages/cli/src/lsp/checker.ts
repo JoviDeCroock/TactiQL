@@ -60,6 +60,11 @@ export class Checker {
     return this.worker !== undefined;
   }
 
+  /** Whether the worker stops (for a restart or a shutdown): it is given no job. */
+  get stopping(): boolean {
+    return this.closing !== undefined;
+  }
+
   start(): void {
     this.state = 'starting';
     this.checkerPid = undefined;
@@ -210,6 +215,11 @@ export class Checker {
 /**
  * Ends a checker process this server started (a worker of it did), by the pid the worker
  * reported: only while that pid is still a child of this process, never by name.
+ *
+ * The parent is asked of `ps`. Where there is none (Windows) it is not known, and nothing is
+ * ended: a restart or shutdown that finds a check running waits for that check to end, up to the
+ * stop's limit (10 s), and a worker terminated at the limit leaves its checker running. The server
+ * is not tested there yet.
  */
 function endChecker(pid: number | undefined): void {
   if (!pid) return;
