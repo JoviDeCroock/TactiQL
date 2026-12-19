@@ -95,6 +95,8 @@ class Server {
   private applyEdit = false;
   /** Whether the editor asks for the lenses again when told to (`workspace/codeLens/refresh`). */
   private lensRefresh = false;
+  /** Whether the editor asks for the inlay hints again when told to (`workspace/inlayHint/refresh`). */
+  private hintRefresh = false;
   private watchFiles = false;
   /** Whether the editor watches a pattern relative to a directory it names (outside the workspace folders). */
   private relativePatterns = false;
@@ -185,6 +187,7 @@ class Server {
     this.documentChanges = params.capabilities?.workspace?.workspaceEdit?.documentChanges === true;
     this.applyEdit = params.capabilities?.workspace?.applyEdit === true;
     this.lensRefresh = params.capabilities?.workspace?.codeLens?.refreshSupport === true;
+    this.hintRefresh = params.capabilities?.workspace?.inlayHint?.refreshSupport === true;
     this.watchFiles = params.capabilities?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
     this.relativePatterns = params.capabilities?.workspace?.didChangeWatchedFiles?.relativePatternSupport === true;
     const folders = params.workspaceFolders?.map((folder) => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
@@ -333,8 +336,10 @@ class Server {
         return pathToFileURL(path).href;
       },
       watch: (files) => this.watch(files),
-      refreshLenses: () => {
-        if (this.lensRefresh && !this.finished) this.connection.request('workspace/codeLens/refresh', null);
+      refreshWhole: () => {
+        if (this.finished) return;
+        if (this.lensRefresh) this.connection.request('workspace/codeLens/refresh', null);
+        if (this.hintRefresh) this.connection.request('workspace/inlayHint/refresh', null);
       },
       openDocument: (path) => {
         let found: Document | undefined;

@@ -72,8 +72,8 @@ export interface ProjectHost {
   watch(files: readonly string[]): void;
   /** An open document of a path, of any project or none (an operations snapshot). */
   openDocument(path: string): { version: number; text: string } | undefined;
-  /** Asks the editor for the lenses again (`workspace/codeLens/refresh`), when it takes that. */
-  refreshLenses(): void;
+  /** Asks the editor for the lenses and inlay hints again (`workspace/codeLens/refresh`, `workspace/inlayHint/refresh`), each where it takes that. */
+  refreshWhole(): void;
   closed(project: Project): void;
 }
 
@@ -548,8 +548,9 @@ export class Project {
     const whole = this.wholeChecked();
     if (current && result.stage === 'full') this.wholeGeneration = result.generation;
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: !current, cancelled: result.cancelled === true, uris, ms: Math.round(result.ms) });
-    // The whole check is made: a fragment's and a mutation's lens resolve to their second stage now (`runQuestion`).
-    if (!whole && this.wholeChecked()) this.host.refreshLenses();
+    // The whole check is made: a fragment's and a mutation's lens resolve to their second stage now, the costs are the
+    // second stage, and the hints that waited for it are known (`runQuestion`).
+    if (!whole && this.wholeChecked()) this.host.refreshWhole();
     this.pump();
   }
 

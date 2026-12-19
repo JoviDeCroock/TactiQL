@@ -80,6 +80,7 @@ export interface InitializeParams {
       workspaceEdit?: { documentChanges?: boolean };
       applyEdit?: boolean;
       codeLens?: { refreshSupport?: boolean };
+      inlayHint?: { refreshSupport?: boolean };
     };
   };
   rootUri?: string | null;

@@ -189,7 +189,9 @@ export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
       return answer(lines.length ? lines.map((place) => ({ file: place.file, range: at.range(place.file, place.start, place.end) })) : undefined);
     }
     case 'hints':
-      return answer(listHintsIn(c, ask.file, offset(ask.range.start), offset(ask.range.end)).map((hint) => ({ position: index.position(hint.at + shift), label: hint.label, tooltip: hint.tooltip })));
+      // What is known without a check or a link (hints are asked on every scroll); a read whose hint waits for the whole
+      // check shows none until it is made (the project's refresh).
+      return answer(listHintsIn(c, ask.file, offset(ask.range.start), offset(ask.range.end), { operations: 'known' }).filter((hint) => !hint.pending).map((hint) => ({ position: index.position(hint.at + shift), label: hint.label, tooltip: hint.tooltip })));
   }
 }
 
