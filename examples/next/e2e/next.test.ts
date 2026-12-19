@@ -2989,21 +2989,51 @@ const LOADING = `<script>(function () {
 })();</script>`;
 
 /**
- * Loads a page in happy-dom as a browser does when the server streams it: what the server sent
- * until `shell(html)` holds is the document, which hydrates first (happy-dom parses a document
- * only once it is whole, and fires DOMContentLoaded then: LOADING holds it back); `rest` appends
- * what the server sends after, as it ends, running its scripts (React's that complete a
- * boundary, Next's that feed the payload), then the document is loaded.
+ * The root row (`0:`) of the RSC payload Next streams with a page, React hydrates the shell from
+ * it: first in a script (`self.__next_f.push([1,"0:…`) or after other rows in it (`…\\n0:{…`).
  */
-async function streamedLoad(browser: Browser, url: string, { shell, hydrated, timeout }: { shell: (html: string) => boolean; hydrated: (page: BrowserPage) => boolean; timeout: number }): Promise<{ page: BrowserPage; rest: Promise<void> }> {
+const ROOT_ROW = /self\.__next_f\.push\(\[1,"0:|\\n0:\{/g;
+
+/** Where the payload's root row starts in `html` from `from` on; -1 when it is not in it. */
+function rootRowAt(html: string, from = 0): number {
+  ROOT_ROW.lastIndex = from;
+  return ROOT_ROW.exec(html)?.index ?? -1;
+}
+
+/**
+ * Where the first part of a streamed document ends: once the shell's HTML (`shell`, its pending
+ * element's `id="…"`) and the payload's root row are both in, at the end of the last script
+ * closed after them. Next writes a boundary's HTML and its payload rows apart, so the shell can
+ * come a chunk before the row it hydrates from (or after it, when the pending element is in a
+ * boundary React streams later: a part the HTML pass asks); and a cut inside a tag leaves that
+ * script unrun. Undefined until then.
+ */
+function firstPartEnd(html: string, shell: string): number | undefined {
+  const at = html.indexOf(shell);
+  const row = rootRowAt(html);
+  const end = html.lastIndexOf('</script>');
+  return at >= 0 && row >= 0 && end > Math.max(at, row) ? end + '</script>'.length : undefined;
+}
+
+/**
+ * Loads a page in happy-dom as a browser does when the server streams it: what the server sent
+ * until the shell `shell` names and the payload's root row is the document (see
+ * `firstPartEnd`), which hydrates first (happy-dom parses a document only once it is whole, and
+ * fires DOMContentLoaded then: LOADING holds it back); `rest` appends what the server sends
+ * after, as it ends, running its scripts (React's that complete a boundary, Next's that feed the
+ * payload), then the document is loaded.
+ */
+async function streamedLoad(browser: Browser, url: string, { shell, hydrated, timeout }: { shell: string; hydrated: (page: BrowserPage) => boolean; timeout: number }): Promise<{ page: BrowserPage; rest: Promise<void> }> {
   const response = streaming(url);
-  await until(() => shell(response.text()), timeout, () => `${url}: no shell ${timeout}ms on; the HTML so far ends with: ${response.text().slice(-500)}`);
-  const first = response.text();
+  await until(() => firstPartEnd(response.text(), shell) !== undefined, timeout, () =>
+    `${url}: no shell ${timeout}ms on (${shell} ${response.text().includes(shell) ? 'in' : 'not in'} the HTML, the payload's root row ${rootRowAt(response.text()) >= 0 ? `at ${rootRowAt(response.text())}` : 'not in it'}); the HTML so far ends with: ${response.text().slice(-500)}`);
+  const first = response.text().slice(0, firstPartEnd(response.text(), shell));
   if (!first.includes('<head>')) throw new Error(`${url}: no <head> in ${first.slice(0, 300)}`);
   documents.set(url, first.replace('<head>', `<head>${LOADING}`));
   const page = browser.newPage();
   await page.goto(url);
-  await until(() => hydrated(page), 20_000, () => `${url}: not hydrated. ${page.virtualConsolePrinter.readAsString()}`);
+  await until(() => hydrated(page), 20_000, () =>
+    `${url}: not hydrated. The first part ${rootRowAt(first) >= 0 ? 'held' : 'did not hold'} the payload's root row, and ended with: ${first.slice(-200)}. Console: ${page.virtualConsolePrinter.readAsString()}`);
   const rest = response.done.then((html) => {
     appendStreamed(page, html.slice(first.length));
     (page.mainFrame.window as unknown as { __e2eLoaded(): void }).__e2eLoaded();
@@ -3020,7 +3050,7 @@ async function streamedLoadWorks(server: Server, browser: Browser): Promise<void
   await holdParts(server);
   let loaded: Awaited<ReturnType<typeof streamedLoad>> | undefined;
   try {
-    loaded = await streamedLoad(browser, url, { shell: (html) => html.includes('id="slow-loading"'), hydrated: (page) => isHydrated($(page, '#shell')), timeout: await quietOf(`${server.url}/e2e/later/start`) });
+    loaded = await streamedLoad(browser, url, { shell: 'id="slow-loading"', hydrated: (page) => isHydrated($(page, '#shell')), timeout: await quietOf(`${server.url}/e2e/later/start`) });
     expect($(loaded.page, '#slow-comments')).toBeNull();
   } finally {
     await releaseParts(server);
@@ -3047,7 +3077,7 @@ async function slowPartHydrates(server: Server, browser: Browser, pages: readonl
     await holdParts(server);
     let loaded: Awaited<ReturnType<typeof streamedLoad>> | undefined;
     try {
-      loaded = await streamedLoad(browser, url, { shell: (html) => html.includes(`id="${later.pending}"`), hydrated: (page) => isHydrated($(page, `#${later.title}`)), timeout });
+      loaded = await streamedLoad(browser, url, { shell: `id="${later.pending}"`, hydrated: (page) => isHydrated($(page, `#${later.title}`)), timeout });
       expect($(loaded.page, `#${later.comments}`), later.path).toBeNull();
     } finally {
       await releaseParts(server);
@@ -3329,7 +3359,7 @@ async function windowOfLater(server: Server, browser: Browser): Promise<void> {
       let loaded: Awaited<ReturnType<typeof streamedLoad>> | undefined;
       let during: unknown;
       try {
-        loaded = await streamedLoad(browser, url, { shell: (html) => html.includes('id="window-pending"'), hydrated: (page) => isHydrated($(page, '#window-title')), timeout });
+        loaded = await streamedLoad(browser, url, { shell: 'id="window-pending"', hydrated: (page) => isHydrated($(page, '#window-title')), timeout });
         const page = loaded.page;
         if (act === 'toggle') {
           click(page, '#toggle');
@@ -3379,7 +3409,7 @@ async function throwsAfterFirstPart(server: Server, browser: Browser): Promise<v
   let loaded: Awaited<ReturnType<typeof streamedLoad>> | undefined;
   let shell = '';
   try {
-    loaded = await streamedLoad(browser, url, { shell: (html) => html.includes('id="throws-pending"'), hydrated: (page) => isHydrated($(page, '#throws-title')), timeout });
+    loaded = await streamedLoad(browser, url, { shell: 'id="throws-pending"', hydrated: (page) => isHydrated($(page, '#throws-title')), timeout });
     shell = shows(loaded.page, ids);
   } finally {
     await releaseParts(server);

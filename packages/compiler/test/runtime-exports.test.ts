@@ -50,6 +50,7 @@ const EXPORTS: Readonly<Record<string, string>> = {
   refetch: 'result: finds the query behind it (againTarget, a WeakMap of results), reads no member',
   errorsOf: 'result: finds the query behind it (againTarget, a WeakMap of results), reads no member',
   isStale: 'result: finds the query behind it (againTarget, a WeakMap of results), reads no member',
+  isRefreshing: 'result: finds the query behind it (againTarget, a WeakMap of results), reads no member',
   again: 'result: the compiler emits the call, with the keys to read of `source`, which it reads where it emits it',
   verifyArguments: "result: the compiler emits the call; reads the guard's WeakMaps of the receiver, no member",
   verifyHeld: "result: the compiler emits the call; reads the guard's WeakMaps of what is held, no member",

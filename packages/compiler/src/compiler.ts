@@ -8,6 +8,7 @@ import { getNamedType, getNullableType, isCompositeType, isListType, isObjectTyp
 import { printArguments, printValue, type KeyFragment } from './print.ts';
 import MagicString, { SourceMap as SourceMapOf, type SourceMap } from 'magic-string';
 import { hasByteOrderMark, readSourceText, sourceText } from './source-text.ts';
+import { programNamesOf, sameFile, type ProgramNames } from './file-identity.ts';
 import {
   MAX_CALLBACK_HOPS,
   ModuleAnalysis,
@@ -338,7 +339,7 @@ export interface ModuleDependencies {
  * keeps the rest by, and what tests hold it to.
  */
 export interface EditEffect {
-  /** The files the update named as changed or overlaid. */
+  /** The files the update named as changed or overlaid, by the names the program knows them by (see `Compiler.update`). */
   readonly changed: readonly string[];
   /**
    * Those whose declarations changed (`getDeclarationEmit`, compared before and after), that now have a syntax error
@@ -782,6 +783,8 @@ export class Compiler implements AnalysisHost {
   private snapshot: Sync.Snapshot;
   private program!: Sync.Program;
   private filesInSnapshot: readonly string[] | undefined;
+  /** The program's files, and by the letters of their names in lower case: for `knownName`. */
+  private programNames: ProgramNames | undefined;
   /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
   private snapshotData = new Map<string, unknown>();
   /**
@@ -1073,6 +1076,7 @@ export class Compiler implements AnalysisHost {
     // What a walk up from a fragment found (scope.ts) is of the program before.
     forgetWalks(this);
     this.filesInSnapshot = undefined;
+    this.programNames = undefined;
     this.snapshotData.clear();
     this.questions.texts.clear();
     this.questions.entered.clear();
@@ -2381,37 +2385,55 @@ export class Compiler implements AnalysisHost {
    * Brings the compiler up to date with file changes. Invalidates all analyses. A text given (an
    * overlay, a file read again) is taken without its byte order mark, as the checker reads a file
    * (see source-text.ts): offsets are in the text without it, whichever way it came.
+   *
+   * A file named otherwise than the program knows it by (another case, a symlinked directory: see file-identity.ts) is
+   * taken under the program's name, so the overlay holds one key per file. An update that throws leaves the compiler
+   * on the snapshot and overlay it had before: the next update does not meet what made it throw.
    */
   update(options: UpdateOptions = {}): void {
+    const overlayBefore = new Map(this.overlay);
+    const shadowedBefore = new Set(this.shadowed);
     // Without writes, the generated files in memory stay what codegen writes, whatever happens on disk.
-    const onDisk = (files: readonly string[] | undefined) => (files ?? []).filter((file) => !this.generatedInMemory.has(file));
-    const created = onDisk(options.created);
-    const deleted = onDisk(options.deleted);
-    let changed = onDisk(options.changed);
-    for (const [file, text] of Object.entries(options.overlay ?? {})) {
-      this.overlay.set(file, sourceText(text));
-      this.shadowed.delete(file);
-    }
+    const generated = (file: string) => !this.generatedInMemory.has(file);
+    // Each file under the name the program knows it by (`knownName`); a file created is not in the program yet.
+    const named = (files: readonly string[] | undefined) => (files ?? []).map((file) => this.knownName(file)).filter(generated);
+    const created = (options.created ?? []).filter(generated);
+    const deleted = named(options.deleted);
+    let changed = named(options.changed);
+    const overlaid = Object.entries(options.overlay ?? {}).map(([file, text]) => {
+      const name = this.setOverlay(file, sourceText(text));
+      this.shadowed.delete(name);
+      return name;
+    });
     // Snapshots keep earlier overlays, so a file that changed on disk has to be
     // overlaid again with what is there now: in this update only, when it is no longer overlaid.
     const once = new Map<string, string>();
-    for (const file of onDisk(options.restored)) {
-      if (!this.overlay.delete(file)) continue;
+    for (const file of named(options.restored)) {
+      if (this.overlayKeyOf(file) === undefined) continue;
+      this.setOverlay(file, undefined);
       this.shadowed.add(file);
       if (existsSync(file)) once.set(file, readSourceText(file));
       else if (!deleted.includes(file)) deleted.push(file);
     }
-    for (const file of deleted) if (this.overlay.delete(file)) this.shadowed.add(file);
+    for (const file of deleted) {
+      if (this.overlayKeyOf(file) === undefined) continue;
+      this.setOverlay(file, undefined);
+      this.shadowed.add(file);
+    }
     for (const file of created) if (this.shadowed.has(file) && existsSync(file)) once.set(file, readSourceText(file));
     const gone: string[] = [];
     for (const file of changed) {
-      if (!this.overlay.has(file) && !this.shadowed.has(file)) continue;
+      const overlayed = this.overlayKeyOf(file) !== undefined;
+      if (!overlayed && !this.shadowed.has(file)) continue;
       if (existsSync(file)) {
-        if (this.overlay.has(file)) this.overlay.set(file, readSourceText(file));
+        if (overlayed) this.setOverlay(file, readSourceText(file));
         else once.set(file, readSourceText(file));
       } else {
         // The snapshot would keep the last text it was given: the file is deleted.
-        if (this.overlay.delete(file)) this.shadowed.add(file);
+        if (overlayed) {
+          this.setOverlay(file, undefined);
+          this.shadowed.add(file);
+        }
         gone.push(file);
       }
     }
@@ -2419,7 +2441,7 @@ export class Compiler implements AnalysisHost {
       changed = changed.filter((file) => !gone.includes(file));
       deleted.push(...gone);
     }
-    const edited = [...changed, ...Object.keys(options.overlay ?? {}), ...once.keys()];
+    const edited = [...changed, ...overlaid, ...once.keys()];
     const pending = within(EDIT_READS, () => this.editBefore(edited, { ...options, created, deleted }));
     const local = edited.length > 0 && !created.length && !deleted.length && edited.every((file) => this.isProjectSource(file));
     const changes = local ? edited : [];
@@ -2428,17 +2450,35 @@ export class Compiler implements AnalysisHost {
     const previousFiles = this.queryFields.initialized ? this.programFiles() : undefined;
     const previous = this.snapshot;
     const layer = [...this.overlay, ...once];
-    this.snapshot = previous.update({
-      fileNotifications:
-        changed.length || created.length || deleted.length
-          ? { changed: [...changed], created: [...created], deleted: [...deleted] }
-          : undefined,
-      fileSystem: layer.length ? this.backend.fs.createFileSystemLayer(layer) : undefined,
-      ensurePrograms: true,
-    });
+    try {
+      this.snapshot = previous.update({
+        fileNotifications:
+          changed.length || created.length || deleted.length
+            ? { changed: [...changed], created: [...created], deleted: [...deleted] }
+            : undefined,
+        fileSystem: layer.length ? this.backend.fs.createFileSystemLayer(layer) : undefined,
+        ensurePrograms: true,
+      });
+      if (!local) this.callers.resetResolutions();
+      this.bind();
+    } catch (error) {
+      // The checker refused the update (two spellings of one file, a path it cannot take) or took it and has no
+      // project after it: back to the snapshot, overlay and shadowed files before, which the next update builds on.
+      this.overlay = overlayBefore;
+      this.shadowed.clear();
+      for (const file of shadowedBefore) this.shadowed.add(file);
+      this.edit = undefined;
+      if (this.snapshot !== previous) {
+        const failed = this.snapshot;
+        this.snapshot = previous;
+        if (!(error instanceof CheckerEnded)) {
+          failed.dispose();
+          this.bind();
+        }
+      }
+      throw error;
+    }
     previous.dispose();
-    if (!local) this.callers.resetResolutions();
-    this.bind();
     if (previousFiles) {
       const next = this.programFiles();
       if (previousFiles.length !== next.length || previousFiles.some((file, i) => file !== next[i])) {
@@ -2454,6 +2494,39 @@ export class Compiler implements AnalysisHost {
       this.callerNames.clear();
       this.watchesImporters.clear();
     }
+  }
+
+  /**
+   * The name to take a file by that `path` names, as an update gives it: the name the program knows the file by when
+   * `path` spells one of its files otherwise (see file-identity.ts), else `path`. Candidates share the name's letters;
+   * the file system decides whether one is the file.
+   */
+  private knownName(path: string): string {
+    const known = this.programNames ??= programNamesOf(this.programFiles());
+    if (known.files.has(path)) return path;
+    const candidates = known.byLetters.get(basename(path).toLowerCase());
+    return candidates?.find((file) => sameFile(file, path)) ?? path;
+  }
+
+  /** The overlay's key for the file `name` names, under whichever spelling it was overlaid. */
+  private overlayKeyOf(name: string): string | undefined {
+    if (this.overlay.has(name)) return name;
+    const letters = basename(name).toLowerCase();
+    for (const key of this.overlay.keys()) if (basename(key).toLowerCase() === letters && sameFile(key, name)) return key;
+    return undefined;
+  }
+
+  /**
+   * Overlays a file (or drops its overlay, for undefined) under `knownName`, dropping an overlay of the file under
+   * another spelling (one set while the program knew the file by another name): two spellings of one file in one
+   * request are a request the checker refuses. Returns the name taken.
+   */
+  private setOverlay(path: string, text: string | undefined): string {
+    const name = this.knownName(path);
+    const key = this.overlayKeyOf(name);
+    if (key !== undefined) this.overlay.delete(key);
+    if (text !== undefined) this.overlay.set(name, text);
+    return name;
   }
 
   private edit: EditEffect | undefined;

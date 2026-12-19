@@ -21,6 +21,7 @@ export interface Bindings {
   refetch: (target: unknown, options?: { requestPolicy?: 'network-only' | 'cache-and-network' }) => Promise<void>;
   errorsOf: unknown;
   isStale: unknown;
+  isRefreshing: unknown;
 }
 
 /** What a test renders with: React or Preact. */

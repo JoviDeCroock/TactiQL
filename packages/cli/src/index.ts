@@ -98,6 +98,7 @@ import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicAlone, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
 import { runnable, runner, runtimeInstall } from './runner.ts';
+import { impactCommand } from './impact.ts';
 import { snapshotCheck } from './snapshot-check.ts';
 import { transform } from './transform.ts';
 import { checkWatch } from './watch.ts';
@@ -266,8 +267,31 @@ const COMMANDS: Record<string, Command> = {
       'clients of the API. Where schema data goes that the compiler cannot follow (a library typed any, TACTIQL1352;\n' +
       'JSON.stringify of it whole, TACTIQL1351; a read it lost), any field of those types may be read: those places\n' +
       'are listed under "Not known", and --unused exits 1 while there are any (its list is then incomplete).\n' +
-      '--json gives fetched, unused, deprecated, notKnown and incomplete. One check of the project.',
+      '--json gives fetched, unused, deprecated, notKnown and incomplete. One check of the project. Before a change:\n' +
+      'tactiql impact <next schema> says what it does to the app, read by read.',
     example: 'tactiql usage Todo --unused',
+  },
+  impact: {
+    usage: 'tactiql impact <next-schema...> [--project <config>]... [--fail-on breaking|meaning|deprecated] | tactiql impact <next-schema...> --manifest <file>... --schema <current>',
+    summary: 'What a proposed schema change does to the app, read by read: what breaks, what gets something else, what is safe',
+    details:
+      'The next schema is read as the config reads its schema: SDL files, or an introspection result (.json). Each change\n' +
+      'from the current schema is said with what depends on it: the reads (as "tactiql why Type.field" prints them),\n' +
+      'the requests that fail against the next schema and not the current one (GraphQL\'s own validation, said in its\n' +
+      'words), the code that names a field without a request (a mutation\'s patch, an insert value), the key fields the\n' +
+      'cache finds objects by, and the directives the config\'s operationDirectives sends. Breaking: a request fails,\n' +
+      'or code reads or writes a field that is gone. May break: only places the compiler cannot follow the data\n' +
+      '(TACTIQL1001, 1351, 1352) may read it: never said to be safe. Changes what it gets: a field that may now be null,\n' +
+      'another type, a default, an enum value; where TypeScript reports the code that does not handle it once the\n' +
+      'schema module is generated, it says so. Deprecated and read. Safe: removed fields no request fetches, additions.\n' +
+      '--project <config>, repeated: one report for several apps on one schema (each line says its project).\n' +
+      '--manifest <file>, repeated, with --schema <current>: the documents of released builds instead of the source, in\n' +
+      'a repository with no config and no TypeScript; beside --project, the requests deployed builds still send that\n' +
+      'the source no longer does. --json: { against, projects, counts, changes: [{ kind, coordinate, change, severity,\n' +
+      'typescript?, reads, requests, mentions, sends, notKnown }], safe, current, incomplete }. Exit code 0; 1 when a\n' +
+      'change is at the --fail-on level or worse (default breaking: breaking and may break); 2 for a schema it cannot\n' +
+      'read or a usage problem. One check of each project.',
+    example: 'tactiql impact ../api/next.graphql',
   },
   transform: {
     usage: 'tactiql transform [files...] (--out-dir <dir> | --stdout) [--verify]',
@@ -705,6 +729,8 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
         base: { type: 'string' },
         markdown: { type: 'boolean' },
         'fail-on': { type: 'string' },
+        manifest: { type: 'string', multiple: true },
+        project: { type: 'string', multiple: true },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -1035,6 +1061,8 @@ async function run(
     poll?: string | undefined;
     unused?: boolean | undefined;
     deprecated?: boolean | undefined;
+    manifest?: string[] | undefined;
+    project?: string[] | undefined;
   },
 ): Promise<number> {
   if (options.opportunities && (command !== 'print' || options.fixture !== undefined)) {
@@ -1223,6 +1251,9 @@ async function run(
     case 'at':
       return withCompiler(context, options.config, (compiler) =>
         atCommand(context, compiler, args[0], { reads: options.reads, resolve: options.resolve }, (files) => modules(context, compiler, files)));
+    case 'impact':
+      return impactCommand(context, args, { manifests: options.manifest ?? [], schema: options.schema, projects: options.project ?? [], failOn: options.failOn },
+        (config, use) => withCompiler(context, config ?? options.config, use));
     case 'usage':
       return withCompiler(context, options.config, (compiler) => usageCommand(context, compiler, args, { unused: options.unused ?? false, deprecated: options.deprecated ?? false }));
     case 'persist':

@@ -1,0 +1,62 @@
+type Query {
+  todos(limit: Int = 10, status: Status): [Todo!]!
+  todo(id: ID!): Todo
+  search(text: String!): [SearchResult!]!
+  viewer: User!
+  openCount: Int!
+  books: [Book!]!
+  gadget: Gadget!
+}
+
+interface Node {
+  id: ID!
+}
+
+type Todo implements Node {
+  id: ID!
+  text: String!
+  status: Status!
+  author: User!
+  note: String
+  tags: [String!]!
+  archived: Boolean!
+  legacy: String
+}
+
+type User implements Node {
+  id: ID!
+  name: String!
+  email: String!
+  bio: String
+}
+
+type Book {
+  isbn: ID!
+  title: String!
+  blurb: String!
+}
+
+type Gadget {
+  id: ID!
+  label: String!
+  secret: String!
+}
+
+union SearchResult = Todo | User
+
+enum Status {
+  OPEN
+  DONE
+}
+
+input TodoInput {
+  text: String!
+  status: Status
+}
+
+type Mutation {
+  addTodo(input: TodoInput!): Todo!
+  setStatus(id: ID!, status: Status!): Todo!
+  markDone(ids: [ID!]!): Boolean!
+  rename(id: ID!, text: String!): Todo!
+}

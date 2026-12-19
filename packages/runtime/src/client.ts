@@ -666,6 +666,8 @@ export interface Target {
   refetch(requestPolicy: 'network-only' | 'cache-and-network'): Promise<void>;
   errors(): readonly QueryErrorEntry[];
   stale(): boolean;
+  /** Whether the network is being asked again for the data it shows, not by a poll (`isRefreshing`). */
+  refreshing?(): boolean;
 }
 
 const targets = new WeakMap<object, Target>();

@@ -3,7 +3,7 @@
 import { defineQuery as $defineQuery, definePages as $definePages } from "@tactiql/runtime";
 import { connect as $connect } from "@tactiql/runtime/signals";
 import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions, LivePreviousFeed as $LivePreviousFeed, ReadonlySignal as $ReadonlySignal } from "@tactiql/runtime/signals";
-import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation } from "@tactiql/runtime/preact";
+import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, isRefreshing as $isRefreshing, startMutation as $startMutation } from "@tactiql/runtime/preact";
 import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef } from "@tactiql/runtime/preact";
 
 /** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */
@@ -177,6 +177,13 @@ export const errorsOf: (target: unknown) => readonly $QueryErrorEntry[] = $error
 
 /** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */
 export const isStale: (target: unknown) => boolean = $isStale as never;
+
+/**
+ * Whether the network is being asked again for the arguments a query (or feed) shows, from the request
+ * going out until its answer is in: after a mutation, `refetch()`, `cache-and-network`. Not for a poll,
+ * a first load, `loadMore()`, nor while `isStale` shows data of earlier arguments.
+ */
+export const isRefreshing: (target: unknown) => boolean = $isRefreshing as never;
 
 /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */
 export interface $Api {
