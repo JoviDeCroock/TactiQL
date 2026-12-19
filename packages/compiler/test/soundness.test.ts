@@ -4182,7 +4182,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(fields('lodashForms.ts', 'lodashForms')).toEqual({
       SortBy: ['text'], OrderBy: ['done'], UniqBy: ['text'], MapKey: ['text'], GetPath: ['author', 'name'], PickStringified: ['done'],
       SumBy: ['done'], MaxBy: ['text'], FilterShape: ['done'], FindPair: ['text'], KeyByKeys: ['text'], Predicates: ['done', 'text'],
-      ByKey: ['done', 'text'], Paths: ['author', 'done', 'name', 'tags', 'text'], Wrapped: ['text'], Chained: ['done'], GroupedEntries: ['done', 'text'],
+      ByKey: ['done', 'text'], Paths: ['author', 'done', 'name', 'text'], Wrapped: ['text'], Chained: ['done'], GroupedEntries: ['done', 'text'],
       PickChecked: ['done'],
     });
     expect(errors('lodashEsForms.tsx')).toEqual([]);

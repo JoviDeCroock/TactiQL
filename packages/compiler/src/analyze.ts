@@ -5525,14 +5525,14 @@ export class ModuleAnalysis extends Operations {
       const spans = new Set<string>();
       const related = [
         ...others.filter((other) => !starts.has(other.start) && !!starts.add(other.start)).map((other) => this.host.locate(this.file, other.start, other.end,
-          `also here, the same ${holder.kind === 'class' ? 'class component' : holder.kind === 'callback' ? `function handed to "${holder.name}"` : holder.kind}: "${this.sourceFile.text.slice(other.start, other.end)}"`)),
+          `also here, the same ${holder.kind === 'class' ? 'class component' : holder.kind === 'callback' ? `function handed to "${holder.name}"` : this.dataHandedToHook(holder) ? `result of ${holder.hook}` : holder.kind}: "${this.sourceFile.text.slice(other.start, other.end)}"`)),
         ...members.flatMap((member) => member.related ?? [])
           .filter((location) => location.file !== this.file || !starts.has(location.start)),
       ].filter((location) => location.file !== this.file || !spans.has(`${location.start}:${location.end}`) && !!spans.add(`${location.start}:${location.end}`));
       const count = related.filter((location) => location.message.startsWith('also ')).length;
       let message = this.keptMessage(holder, types[0] ?? 'schema');
       if (count) message += ` It is ${holder.kind === 'store' ? 'used' : holder.kind === 'class' || holder.kind === 'callback' ? 'read' : 'read or set'} in ${count} other place${count > 1 ? 's' : ''} (listed as related), which this fixes too.`;
-      const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
+      const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' || this.dataHandedToHook(holder) ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
       const folded = this.diagnostic('error', codes.untraceable, start, at.end, message, { recipe, related: related.length ? related : undefined });
       replaced.set(members[0]!, folded);
       for (const member of members.slice(1)) replaced.set(member, undefined);
@@ -5561,6 +5561,12 @@ export class ModuleAnalysis extends Operations {
         (refused ? `and ${refused}. ` : 'so where they are read the compiler cannot tell which query\'s data they hold, or whether that query has changed since. ') +
         `Pages appended to state one after another are what ${START_PAGES}() is for: it reads each page from its query and keeps them all current.`;
     }
+    const handed = this.dataHandedToHook(holder);
+    if (handed) {
+      return `"${holder.name}" holds ${data} that ${hook} gives back from what it was handed ("${this.shortText(handed)}"), and the compiler cannot see into ${hook}, ` +
+        `so where "${holder.name}" is read it cannot tell which query's data that is. Hand ${hook} plain rows made from the query's data, ` +
+        `const rows = ${many}.map((${one}) => ({ id: ${one}.id, ... })), and read the fields of those rows instead.`;
+    }
     const followed = `State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "${holder.name}" is fetched like a read of that data. `;
     if (holder.list) {
       return `"${holder.name}" keeps a list of ${type} across renders (${hook}), ` +
@@ -5579,6 +5585,32 @@ export class ModuleAnalysis extends Operations {
       'or whether that query has changed since. ' +
       `Keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
       `${many}.find((${one}) => ${one}.id === ${id}).`;
+  }
+
+  /**
+   * The schema data a hook is handed as a member of an object of options (TanStack's `useReactTable({ data: todos })`,
+   * downshift's `useSelect({ items })`), where what it gives back holds it: the data itself, a schema object or a list of
+   * them. Not data handed as the argument itself (`useState(todo)`, `useRef(todo)`), which the hook keeps across renders,
+   * nor a value that holds it (jotai's `useAtomValue(todoAtom)` gives back what the atom keeps). Decided by the call as
+   * written and the types, not by the hook's name.
+   */
+  private dataHandedToHook(holder: KeptHolder): Ast.Node | undefined {
+    const k = this.kind;
+    if (holder.kind !== 'state' || !holder.call) return undefined;
+    const data = (node: Ast.Node): boolean => {
+      const type = this.withoutNullish(this.typeAt(node));
+      return this.facts.direct(type).length > 0 || (this.facts.isList(type) && this.listItemTypes(type).some((item) => this.facts.direct(this.withoutNullish(item)).length > 0));
+    };
+    for (const argument of holder.call.arguments) {
+      const plain = this.skipOuter(argument);
+      if (plain.kind !== k.ObjectLiteralExpression) continue;
+      for (const property of (plain as Ast.ObjectLiteralExpression).properties) {
+        const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+        if (value && data(this.skipOuter(value))) return this.skipOuter(value);
+      }
+    }
+    return undefined;
   }
 
   private libraryCallbackMessage(holder: KeptHolder, type: string): string {
@@ -18358,6 +18390,13 @@ export class ModuleAnalysis extends Operations {
         }
         return;
       }
+      // A string inside an object whose type lists paths of the rows' fields among other strings (AG Grid's `field:
+      // ColDefField<TData>`, `'text' | 'author.name' | `tags.${number}``): one of them, not known here.
+      if (where.length && members.some((member) => member.flags & TypeFlags.StringLike) && !members.every((member) => member.isStringLiteralType()) &&
+        members.some((member) => member.isStringLiteralType() && typenames.some((typename) => this.schema.field(typename, (member as Sync.StringLiteralType).value.split('.')[0]!)))) {
+        unknown.push({ value, where });
+        return;
+      }
       for (const member of members) {
         if (this.facts.isList(member)) {
           for (const item of this.listItemTypes(member)) typed(item, this.genericElement(declaredTypes), false, path, value, where, depth + 1);
@@ -18657,7 +18696,12 @@ export class ModuleAnalysis extends Operations {
           `${rowsText}.map((${item}) => ({ ${this.fieldsToShow(typenames).map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
         { recipe: rendered.length ? 'label-where-rendered' : 'plain-rows-that-name-the-fields' });
     };
-    for (const each of listOther) if (!each.single) sayKeys(each);
+    // (A value not seen here that also holds a function the library calls or a string at a key position (AG Grid's `columnDefs`
+    // kept in state, typed `ColDef<TData>[]`): said below with those, whose fix, the value written where the compiler sees it,
+    // covers its lists of strings too; the strings at a key position (`field`) are named first.)
+    const heldElsewhere = (value: Ast.Node): boolean => [...opaque, ...unknown].some((other) => keyOf(other.value) === keyOf(value));
+    const listsIn = (value: Ast.Node): string[] => listOther.filter((each) => !each.single && keyOf(each.value) === keyOf(value)).map((each) => each.name);
+    for (const each of listOther) if (!each.single && !heldElsewhere(each.value)) sayKeys(each);
     // Functions first: a value that also holds strings not known here is said once, with both (see `keys`).
     for (const { value } of opaque) {
       if (this.reportedKeys.has(keyOf(value))) continue;
@@ -18686,7 +18730,9 @@ export class ModuleAnalysis extends Operations {
     for (const { value, where } of unknown) {
       if (this.reportedKeys.has(keyOf(value))) continue;
       this.reportedKeys.add(keyOf(value));
-      const named = where.length ? `"${this.shortText(value)}" holds one (${where.join('.')}) as a string` : `"${this.shortText(value)}" names one by a string`;
+      const held = [...new Set([...unknown.filter((each) => keyOf(each.value) === keyOf(value) && each.where.length).map((each) => each.where.join('.')), ...listsIn(value)])];
+      const named = held.length > 1 ? `"${this.shortText(value)}" holds field names as strings (${held.slice(0, 3).join(', ')}${held.length > 3 ? ', ...' : ''})`
+        : where.length ? `"${this.shortText(value)}" holds one (${where.join('.')}) as a string` : `"${this.shortText(value)}" names one by a string`;
       this.report('error', codes.computedKey, value,
         `Cannot tell which field "${callee}" reads on "${rowsText}": ${named} ` +
           'not known until the program runs, and only the fields the code names are fetched. Pass the field name written out ' +
@@ -18697,7 +18743,11 @@ export class ModuleAnalysis extends Operations {
     // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
     // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
-    for (const [name, at] of unfielded) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
+    // Keys a call leaves out of what it returns (lodash's `omit(todo, ['comments'])`, see `leftOutArguments`): the fields
+    // they name are not read, so neither selected nor said.
+    const leftOut = call && node.kind === k.CallExpression ? this.leftOutArguments(node as Ast.CallExpression, declaration) : [];
+    const outside = (at: Ast.Node) => !leftOut.some((argument) => argument.pos <= at.pos && at.end <= argument.end);
+    for (const [name, at] of unfielded) if (outside(at)) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
     // A package that reads its items by the keys a map beside them names reads by a default name the keys it leaves out (or
     // all of them, with no map: chart.js's `x`, `y` and `r`). Where the item type has a field by such a name that the map
     // does not name, the package may read it there, out of sight: said at the map. With no field by those names, nothing of
@@ -18793,9 +18843,60 @@ export class ModuleAnalysis extends Operations {
       return true;
     }
     for (const [name, at] of names) {
+      if (!outside(at)) continue;
       this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name), certainKeys.has(name) ? item : undefined);
     }
     return true;
+  }
+
+  /**
+   * The arguments of a call of a library function that name keys its result leaves out: those at a parameter typed by a
+   * type parameter that the declared result takes only as the keys `Omit` or `Exclude` remove (lodash's
+   * `omit<T, K extends PropertyName[]>(object: T, ...paths: K): Pick<T, Exclude<keyof T, K[number]>>`, or `Omit<T, K>`). The
+   * function copies what it is given without them, so it reads none of the fields they name. Read from the declaration's
+   * syntax, the overload the checker resolved.
+   */
+  private leftOutArguments(call: Ast.CallExpression, declaration: Ast.Node): Ast.Node[] {
+    const k = this.kind;
+    const signature = declaration as Ast.SignatureDeclaration;
+    const result = signature.type;
+    if (!result || !signature.typeParameters?.length || !signature.parameters) return [];
+    const typeNames = new Set(signature.typeParameters.map((parameter) => parameter.name.text));
+    // The type parameters a type node names.
+    const named = (node: Ast.Node, into: Set<string>): Set<string> => {
+      if (node.kind === k.TypeReference) {
+        const name = (node as Ast.TypeReferenceNode).typeName;
+        if (name.kind === k.Identifier && typeNames.has((name as Ast.Identifier).text)) into.add((name as Ast.Identifier).text);
+      }
+      node.forEachChild((child) => { named(child, into); });
+      return into;
+    };
+    // Where each type parameter is taken in the result: as the keys `Omit`/`Exclude` remove, or anywhere else.
+    const removed = new Set<string>();
+    const kept = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.TypeReference) {
+        const reference = node as Ast.TypeReferenceNode;
+        const name = reference.typeName.kind === k.Identifier ? (reference.typeName as Ast.Identifier).text : '';
+        const args = reference.typeArguments ?? [];
+        if ((name === 'Omit' || name === 'Exclude') && args.length === 2) {
+          visit(args[0]!);
+          named(args[1]!, removed);
+          return;
+        }
+        if (typeNames.has(name)) kept.add(name);
+      }
+      node.forEachChild((child) => { visit(child); });
+    };
+    visit(result);
+    const leftOut = new Set([...removed].filter((name) => !kept.has(name)));
+    if (!leftOut.size) return [];
+    const out: Ast.Node[] = [];
+    signature.parameters.forEach((parameter, index) => {
+      if (!parameter.type || ![...named(parameter.type, new Set())].some((name) => leftOut.has(name))) return;
+      out.push(...(parameter.dotDotDotToken ? call.arguments.slice(index) : call.arguments.slice(index, index + 1)));
+    });
+    return out;
   }
 
   /**
