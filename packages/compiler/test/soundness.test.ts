@@ -4120,11 +4120,25 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect.stringMatching(/^20:21 TACTIQL1007\[type-with-fields\] Cannot see what reads the User data passed as "todo": "Row" does not get a fragment for it: it takes the data inside a type of the project's own, .*"todo\.author" is the whole User there/),
       '29:26 TACTIQL1016[pick-what-is-read] "rest" is passed as "todo", typed Omit<Todo, \'id\'>, which includes "note": note takes arguments, so the query cannot fetch it as a plain field. ' +
         'Type "todo" by the fields "ShowRest" reads, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'id\' | \'note\'>.',
-      // (Of a union's member, the advice there was before.)
-      expect.stringMatching(/^35:46 TACTIQL1007\[type-with-fields\] Cannot see what reads the Todo data passed as "result": "keepResult" is declared without a body the compiler can see\. Pass it to a component or function defined in this project, or type the parameter/),
+      // (Of a union's member: no Pick of one of its types, see unionMembers.tsx.)
+      expect.stringMatching(/^35:46 TACTIQL1007\[type-each-type\] Cannot see what reads the SearchResult data passed as "result": "keepResult" is declared without a body the compiler can see\. SearchResult can be any of Todo, User/),
       '43:26 TACTIQL1016[pick-what-is-read] "rest" is passed where Omit<Todo, \'author\' | \'comments\' | \'id\'> is expected, which includes "note": note takes arguments, so the query cannot fetch it as a plain field. ' +
         'Type it by the fields read of it, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'author\' | \'comments\' | \'id\' | \'note\'>.',
     ]);
+  });
+  it('says of union or interface data handed to code out of sight which types it can be, and follows the two ways out it gives', () => {
+    // Was: "the Todo data" (the union's first type) and "the Comment data" (the interface's), each with a Pick of that one
+    // type as the fix, which the data is not.
+    expect(compile('unionMembers.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      '9:38 TACTIQL1007[type-each-type] Cannot see what reads the SearchResult data passed as "result": "keep" is declared without a body the compiler can see. ' +
+        'SearchResult can be any of Todo, User: pass it to a component or function defined in this project, or type the parameter with the fields it reads ' +
+        "of each, like Pick<Todo, 'id' | 'text'> | Pick<User, 'id' | 'name'>, or narrow it by __typename where it is passed and type the parameter with the " +
+        'fields it reads of that type.',
+      expect.stringMatching(/^15:44 TACTIQL1007\[type-each-type\] Cannot see what reads the Node data passed as "node": .*Node can be any of Comment, Todo, User: .*like Pick<Comment, 'id' \| 'body'> \| Pick<Todo, 'id' \| 'text'> \| Pick<User, 'id' \| 'name'>,/),
+    ]);
+    const documents = reportedDocuments('unionMembers.tsx');
+    expect(flat(documents.unionMembers_PickedQuery!)).toMatch(/search\(text: "b"\) \{ __typename \.\.\. on Todo \{ __typename text \} \.\.\. on User \{ __typename name \} \}/);
+    expect(flat(documents.unionMembers_NarrowedQuery!)).toMatch(/search\(text: "c"\) \{ __typename \.\.\. on Todo \{ __typename text \} \}/);
   });
   it('follows a key function in a list in an options object, says a deep copy of the values once, and offers only fixes that apply', () => {
     // Was: TACTIQL1001 at the key function's parameter; TACTIQL1016 and TACTIQL1017 beside the TACTIQL1352 for the defaults.
