@@ -144,6 +144,22 @@ describe('the shared compiler of a build', { timeout: compileLimit(4) }, () => {
     await until(() => servers.every((pid) => !alive(pid)), 'both compiler processes ended');
   });
 
+  it('a worker asked to compile after its build was killed (Turbopack leaves its workers running) starts no compiler process and makes no directory', async () => {
+    const temporary = privateDir();
+    vi.stubEnv('TMPDIR', temporary);
+    // withTactiql's directory, which went with the build.
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', join(temporary, 'tactiql-gone'));
+    const owner = newOwner();
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(owner.pid));
+    const compile = await worker();
+    owner.kill('SIGKILL');
+    await until(() => !alive(owner.pid!), 'the build ended');
+    const result = await compile(join(root, 'src', 'plain.ts'));
+    expect(result.error?.message).toBe(`tactiql: the build this worker compiled for has ended (process ${owner.pid}); nothing is compiled for it.`);
+    expect(readdirSync(temporary)).toEqual([]);
+    expect(calls()).toEqual([]);
+  });
+
   it('a socket that a killed compiler process left behind is replaced', async () => {
     const dir = privateDir();
     const owner = newOwner();
