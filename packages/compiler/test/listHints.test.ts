@@ -57,7 +57,9 @@ export function Wide() {
 `,
 };
 
-describe.each<BackendName>(['typescript', 'tsrs'])('list hints on %s', (backend) => {
+// One backend: a hint prints the bound the operations snapshot notes on a read's list; the analysis that finds the
+// read is compared on both backends by compiler.test.ts and reads.test.ts.
+describe.each<BackendName>(['typescript'])('list hints on %s', (backend) => {
   let root: string;
   let compiler: Compiler;
   const file = (name: string) => join(root, 'src', name);

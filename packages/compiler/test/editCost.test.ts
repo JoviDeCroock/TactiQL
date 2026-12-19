@@ -68,7 +68,9 @@ const replace = (file: string, from: string, to: string): Record<string, string>
   return { [file]: APP[file]!.replace(from, to) };
 };
 
-describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs, on %s', (backend) => {
+// One backend: the lines are tactiql diff's, printed from the module's reads and the whole check's operations; the
+// analysis that finds those reads is compared on both backends by compiler.test.ts and reads.test.ts.
+describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend) => {
   let root: string;
   let compiler: Compiler;
   let base: string;
