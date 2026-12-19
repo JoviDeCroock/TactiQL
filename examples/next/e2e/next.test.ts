@@ -3977,6 +3977,43 @@ describe('the shared compiler of a Turbopack build', () => {
     }
   });
 
+  it.each(['0', '1'])('next dev (TACTIQL_NEXT_SHARED_COMPILER=%s): the generated schema module deleted, then written back with the same bytes: once the loader ran without it, the routes answer as before', { timeout: compileLimit(30) }, async (shared) => {
+    const generated = 'src/graphql.ts';
+    const bytes = readFileSync(join(root, generated));
+    const distDir = `.next-e2e-shared-generated-${shared}`;
+    const trace = join(JOURNAL, `shared-generated-trace-${shared}.jsonl`);
+    rmSync(trace, { force: true });
+    rmSync(join(root, distDir), { recursive: true, force: true });
+    const server = await serve('dev', 'turbopack', distDir, { env: { TACTIQL_NEXT_SHARED_COMPILER: shared, TACTIQL_NEXT_LOADER_TRACE: trace } });
+    const ROUTES = ['/', '/todos/t1'];
+    const answers = async () => Promise.all(ROUTES.map(async (path) => {
+      const response = await fetch(server.url + path);
+      const text = await response.text();
+      return `${path} ${response.status}${response.status === 200 ? '' : `: ${/tactiql: [^<\n]*/.exec(text)?.[0] ?? text.slice(0, 200)}`}`;
+    }));
+    const ok = ROUTES.map((path) => `${path} 200`);
+    journal(generated);
+    try {
+      expect(await answers()).toEqual(ok);
+      const calls = traced(trace).filter(isCall).length;
+      rmSync(join(root, generated));
+      // The loader ran while it was gone: a worker that compiled then saw it go.
+      await untilProgress(async () => {
+        await answers();
+        return traced(trace).filter(isCall).length > calls;
+      }, server.output, COMPILING);
+      writeFileSync(join(root, generated), bytes);
+      let last: string[] = [];
+      await untilProgress(async () => JSON.stringify((last = await answers())) === JSON.stringify(ok), server.output, COMPILING).catch((error: Error) => {
+        throw new Error(`the routes answered ${JSON.stringify(last)}; ${error.message}`);
+      });
+    } finally {
+      unjournal(generated);
+      await server.stop();
+      rmSync(join(root, distDir), { recursive: true, force: true });
+    }
+  });
+
   it("a module's TACTIQL error: next build says it byte for byte as a worker's own session says it", { timeout: compileLimit(40) }, async () => {
     const unchecked = addUnchecked();
     const said: string[] = [];
