@@ -24,9 +24,17 @@ const dir = join(root, 'src', 'tactiql-screens');
 interface Screen { name: string; module: string; code: string; operations: string[] }
 const screens: Screen[] = [];
 let results: { name: string; html?: string; error?: string }[] = [];
+/** The setup's steps so far, with the seconds each started at: said when it did not finish. */
+const steps: string[] = [];
+const started = Date.now();
+const step = (name: string) => steps.push(`${name} ${((Date.now() - started) / 1000).toFixed(1)} s`);
 
 beforeAll(async () => {
-  const compiler = await Compiler.create(await loadConfig(root));
+  step('config');
+  const config = await loadConfig(root);
+  step('compiler');
+  const compiler = await Compiler.create(config);
+  step('fixtures');
   try {
     for (const file of compiler.sourceFiles()) {
       const path = relative(root, file);
@@ -41,6 +49,7 @@ beforeAll(async () => {
   } finally {
     compiler.close();
   }
+  step('build');
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const path = (file: string) => JSON.stringify(relative(dir, file).replace(/\.tsx?$/, ''));
@@ -82,11 +91,16 @@ beforeAll(async () => {
   } finally {
     process.env.NODE_ENV = previous;
   }
+  step('render');
   const script = `const { render } = await import(${JSON.stringify(pathToFileURL(join(dir, 'out', 'entry.js')).href)}); console.log(JSON.stringify(await render())); process.exit(0);`;
   results = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, env: { ...process.env, NODE_ENV: 'development' }, encoding: 'utf8' }));
+  step('done');
 }, compileLimit(3));
 
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => {
+  if (!steps.at(-1)?.startsWith('done')) console.error(`screen-fixtures: the setup did not finish; its steps began at ${steps.join(', ')}`);
+  rmSync(dir, { recursive: true, force: true });
+});
 
 it('renders every screen of the example on the mockClient fixture printed for it, as printed', () => {
   expect(screens.map((screen) => screen.name).sort()).toEqual(expect.arrayContaining(['AllTodos', 'App', 'Header', 'LatestTodo']));
