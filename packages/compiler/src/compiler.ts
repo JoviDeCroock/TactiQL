@@ -756,9 +756,14 @@ export class Compiler implements AnalysisHost {
   private onDiskLinks: ProgramLinks | undefined;
   /**
    * Each module's own diagnostics (`ownDiagnostics`) in this snapshot, by its file and how documents are stripped: computed
-   * once, under the module's output frame, which records what they read.
+   * once, under the module's output frame; a hit enters that frame, as computing them did.
    */
-  private ownInSnapshot = new Map<string, readonly Diagnostic[]>();
+  private ownInSnapshot = new ReadingCache<string, readonly Diagnostic[]>();
+  /**
+   * What `check` answered in this snapshot, by the files it was given (none: the whole project): asked again, a lookup
+   * that owes what the answer owed (each module's output and links).
+   */
+  private checksInSnapshot = new ReadingCache<string, CheckResult>();
   /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
   private snapshotData = new Map<string, unknown>();
   /**
@@ -1019,6 +1024,7 @@ export class Compiler implements AnalysisHost {
     this.onDiskLinks = undefined;
     this.snapshotData.clear();
     this.ownInSnapshot.clear();
+    this.checksInSnapshot.clear();
     this.questions.texts.clear();
     this.questions.entered.clear();
     this.sourcesInSnapshot = undefined;
@@ -5344,19 +5350,14 @@ export class Compiler implements AnalysisHost {
    */
   private ownDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]> | undefined, stripDocuments: boolean | 'production'): Diagnostic[] {
     // Once per snapshot: a whole check gives `parsed`, a module's own check asks for the same parse errors itself.
-    const key = `${analysis.file}\0${stripDocuments}`;
-    const known = this.ownInSnapshot.get(key);
-    if (known) return [...known];
-    const computed = within(this.outputFrame(analysis.file), () => {
+    return [...this.ownInSnapshot.get(`${analysis.file}\0${stripDocuments}`, () => within(this.outputFrame(analysis.file), () => {
       // `analysis.diagnostics` is what the analysis computed: owed as its frame owes it.
       entered(analysis.file);
       return [
         ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
         ...this.casingDiagnostics(analysis), ...this.linkDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
       ];
-    });
-    this.ownInSnapshot.set(key, computed);
-    return [...computed];
+    }))];
   }
 
   private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
@@ -5530,11 +5531,8 @@ export class Compiler implements AnalysisHost {
 
   check(files?: readonly string[]): CheckResult {
     // The same question of the same snapshot is a lookup: what it answered, by the files it was given (none: the whole
-    // project), in arrays of its own for a caller that changes them.
-    const asked = `check:${files ? JSON.stringify(files) : ''}`;
-    let answered = this.snapshotData.get(asked) as CheckResult | undefined;
-    if (!answered) this.snapshotData.set(asked, answered = this.checkAnew(files));
-    return copyCheck(answered);
+    // project), in arrays of its own for a caller that changes them. A check that throws keeps nothing.
+    return copyCheck(this.checksInSnapshot.get(files ? JSON.stringify(files) : '', () => this.checkAnew(files)));
   }
 
   private checkAnew(files: readonly string[] | undefined): CheckResult {

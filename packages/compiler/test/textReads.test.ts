@@ -49,8 +49,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   manifests: "which files TactiQL's own packages publish: package.json files, read again with each snapshot; a change of one is a change of the options (`manifestFiles`)",
   manifestsInSnapshot: "the package.json files nearest the program's files: the file system, by file name",
   filesInSnapshot: "the program's file names",
-  ownInSnapshot: "each module's own diagnostics, computed under its output frame (`ownDiagnostics`), which records what they read; a hit is asked by `check`, under no frame, or by the module's own compile, under that frame",
-  snapshotData: "plain data built from analyses and links (fieldReads' index, the modules by path why takes declarations to, what `check` answered), no nodes; each analysis and link records its reads in its own frame",
+  snapshotData: "plain data built from analyses and links (fieldReads' index, the modules by path why takes declarations to), no nodes; each analysis and link records its reads in its own frame",
   sourcesInSnapshot: "the program's source file names, by path",
 };
 
