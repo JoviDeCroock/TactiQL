@@ -581,3 +581,42 @@ export interface WritesOfType {
   readonly loose?: readonly Ast.Node[];
   readonly unknown?: Ast.Node;
 }
+
+/** What a callee names (see `ModuleAnalysis.calleeTarget`). */
+export interface CalleeTarget {
+  /** The node its symbol is looked up at: the identifier, the property name or the key. */
+  name: Ast.Node;
+  text: string;
+  receiver?: Ast.Node | undefined;
+  symbol?: Sync.Symbol | undefined;
+}
+
+/** A path a form takes, written out (`register('author.name')`): its steps, and where it is written. */
+export interface FormKey {
+  path: string[];
+  at: Ast.Node;
+}
+
+/** How a form a package makes of schema data is used in this module (see `formUses`). */
+export interface FormUses {
+  /**
+   * The data given to it: where it is made (`defaultValues: todo`) and to its methods (`reset(todo)`), each at the path of
+   * the form a method gives it beside (`setValue('author', todo.author)`).
+   */
+  data: { node: Ast.Node; prefix: string[] }[];
+  /** The paths written out where it takes one. */
+  keys: FormKey[];
+  /** Values given where it takes a path, known only when the program runs. */
+  runtime: Ast.Node[];
+  /** The first place it, or its values, go where the compiler does not follow them, as a message says it. */
+  leaves: { at: Ast.Node; where: string } | undefined;
+  /** Data a function of its options gives it (`defaultValues: async () => todo`). */
+  returned: Ast.Node[];
+}
+
+export interface SinkContext {
+  node: CallLike;
+  /** The function the call runs, when the compiler can see it. */
+  fn: FnNode | undefined;
+  entry: Entry | undefined;
+}

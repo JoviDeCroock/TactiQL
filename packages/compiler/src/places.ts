@@ -50,17 +50,17 @@ export abstract class Places extends QueriesAsSignals {
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
   /** Completed summaries live with the module. Recursion can cross into any module of this compiler (`ModuleAnalysis`'s constructor sets it). */
   protected abstract readonly writeCycles: FieldWriteCycles;
-  /** The name of the operation variable an ambient value of a fragment becomes, added to the fragment's ambient values once per value and type. */
+  /** The name of the operation variable an ambient value of a fragment becomes, added to the fragment's ambient values once per value and type (in `ArgumentSites`). */
   protected abstract ambientArgument(root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, type: string, hint: string, expr?: string, guard?: boolean): string;
-  /** An ambient value as an operation computes it where it starts, and where it is read (see `AmbientValue`). */
+  /** An ambient value as an operation computes it where it starts, and where it is read (see `AmbientValue`) (in `ArgumentSites`). */
   protected abstract ambientSource(_root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, hint: string, expr?: string): Omit<AmbientValue, 'name' | 'type'>;
-  /** TACTIQL1004 at a write, in the function reading a fragment's data, that runs while it renders and before an ambient value of it is read (`CFG.size = 64; user.avatar({ size: CFG.size })`). */
+  /** TACTIQL1004 at a write, in the function reading a fragment's data, that runs while it renders and before an ambient value of it is read (`CFG.size = 64; user.avatar({ size: CFG.size })`) (in `ArgumentSites`). */
   protected abstract ambientWritten(expression: Ast.Node, root: FragmentIR): boolean;
   /** What the built-in classifiers (builtins.ts) ask of this analysis, made once (in `WriteRuleAnalysis`). */
   protected abstract get builtins(): CopyHooks & LeafHooks;
   /** Whether an expression can be evaluated where the query starts: free of side effects, using only bindings that exist by then, and unchanged before the read (see `writtenAfter`) (in `Hoisting`). */
   protected abstract canHoist(expression: Ast.Node, operation: OperationIR, rule?: WriteRule): boolean;
-  /** The value of an expression made of literals, constants, `+ - / %` and templates. */
+  /** The value of an expression made of literals, constants, `+ - / %` and templates (in `ArgumentSites`). */
   protected abstract fold(expression: Ast.Node, depth: number): string | number | undefined;
   /** One guard as tested where the query starts, remembering the name its variable gets (in `Hoisting`). */
   protected abstract guardPart(expression: Ast.Node, text: string, positive: boolean, nullish: boolean | undefined): string;
@@ -96,9 +96,9 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract throwingCallIn(statements: readonly Ast.Node[]): Ast.Node | undefined;
   /** Whether evaluating an expression can throw other than by reading a property of null or undefined (see `codeMayThrow`) (in `Hoisting`). */
   protected abstract throwsOtherwise(expression: Ast.Node): boolean;
-  /** The first part of a value passed on that no query can compute where it starts, when the value has others; undefined when it is all of it or the compiler cannot tell. */
+  /** The first part of a value passed on that no query can compute where it starts, when the value has others; undefined when it is all of it or the compiler cannot tell (in `ArgumentSites`). */
   protected abstract unknownPart(expression: Ast.Node, fn: FnNode | undefined): string | undefined;
-  /** The name of the variable an argument value becomes: that of the expression when it is a plain name or member (`continent`, `props.continent`, a signal's `.value`), else the path of input fields it is written at (`filter_continent_eq`). */
+  /** The name of the variable an argument value becomes: that of the expression when it is a plain name or member (`continent`, `props.continent`, a signal's `.value`), else the path of input fields it is written at (`filter_continent_eq`) (in `ArgumentSites`). */
   protected abstract variableHint(expression: Ast.Node, path: readonly string[]): string;
   /** A write that changes, between the start of the query and the read, what a hoisted expression reads (in `WriteRuleAnalysis`). */
   protected abstract writtenAfter(expression: Ast.Node, meta: OperationMeta, rule: WriteRule): StaleWrite | undefined;
