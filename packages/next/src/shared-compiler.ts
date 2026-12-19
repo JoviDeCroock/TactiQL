@@ -8,8 +8,9 @@
  *   owner and mode; it ends with its owner.
  * - The socket: in a directory only this user can write. `withTactiql()` makes one (mkdtemp, mode
  *   0700) and puts it in `TACTIQL_NEXT_COMPILER_DIR`, which the workers inherit; without it,
- *   `tactiql-<uid>` in the temporary directory. Either is used only when it is a directory, not a
- *   link, owned by this user, and closed to the group and others.
+ *   `tactiql-<uid>` in the temporary directory. Where the socket's path would be longer than a
+ *   socket takes (a long temporary directory), `tactiql-<uid>` in /tmp. Each is used only when it
+ *   is a directory, not a link, owned by this user, and closed to the group and others.
  * - A worker that finds no compiler starts one (detached: Turbopack may end the worker); the
  *   first to listen on the socket serves, a second exits. When none starts, the worker compiles
  *   in its own session, as before, and the build says so once.
@@ -31,6 +32,8 @@ export const DIR_VARIABLE = 'TACTIQL_NEXT_COMPILER_DIR';
 export const SHARED_VARIABLE = 'TACTIQL_NEXT_SHARED_COMPILER';
 /** The owner's process id, for a test that stands in for Turbopack's process. */
 export const OWNER_VARIABLE = 'TACTIQL_NEXT_COMPILER_OWNER';
+/** What stands for /tmp, for a test. */
+export const SHORT_VARIABLE = 'TACTIQL_NEXT_COMPILER_SHORT_DIR';
 /** How the compiler process is told what to serve (see `compile-server.ts`). */
 export const SERVER_VARIABLE = 'TACTIQL_COMPILE_SERVER';
 
@@ -91,6 +94,22 @@ export function compilerDir(): { dir: string; source: 'env' | 'user' } | { refus
   }
   const problem = privateProblem(dir);
   return problem ? { refused: `${dir} ${problem}` } : { dir, source: fromEnv ? 'env' : 'user' };
+}
+
+/**
+ * This user's directory in /tmp, for a socket whose path is too long in the build's directory:
+ * `/tmp/tactiql-<uid>/<12 hex>.sock` takes 34 bytes. Made for this user only; refused, with why,
+ * when it is not that.
+ */
+function shortDir(): { dir: string } | { refused: string } {
+  const dir = join(process.env[SHORT_VARIABLE] || '/tmp', `tactiql-${process.getuid?.() ?? 'user'}`);
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return { refused: `${dir} cannot be made (${(error as Error).message})` };
+  }
+  const problem = privateProblem(dir);
+  return problem ? { refused: `${dir} ${problem}` } : { dir };
 }
 
 /** The process that runs Turbopack: the parent of a worker process, or this process for a worker thread. */
@@ -319,14 +338,27 @@ export async function compileShared(request: CompileRequest): Promise<{ reply: C
       if ('refused' in place) {
         if (own(place.refused)) warn = ownSessionWarning(place.refused);
       } else {
-        const socket = socketPathOf(place.dir, request, owner);
+        let dir = place.dir;
+        let socket = socketPathOf(dir, request, owner);
+        let tooLong: string | undefined;
         if (Buffer.byteLength(socket) > SOCKET_PATH_MAX) {
-          const reason = `the socket's path ${socket} is longer than ${SOCKET_PATH_MAX} bytes`;
-          if (own(reason)) warn = ownSessionWarning(reason);
+          const long = `the socket's path ${socket} is ${Buffer.byteLength(socket)} bytes, more than the ${SOCKET_PATH_MAX} a socket takes`;
+          const short = shortDir();
+          if ('refused' in short) {
+            tooLong = `${long}, and ${short.refused}`;
+          } else {
+            dir = short.dir;
+            socket = socketPathOf(dir, request, owner);
+            if (Buffer.byteLength(socket) > SOCKET_PATH_MAX) tooLong = `${long}, and in ${dir} it is ${Buffer.byteLength(socket)}`;
+          }
+        }
+        if (tooLong) {
+          if (own(tooLong)) warn = ownSessionWarning(tooLong);
         } else {
           let connection: Connection;
           try {
-            connection = await connectionFor({ socket, dir: place.dir, removeDir: place.source === 'env', owner, log: socket.replace(/\.sock$/, '.log') });
+            // Only withTactiql's directory goes with the compiler process; this user's stay.
+            connection = await connectionFor({ socket, dir, removeDir: dir === place.dir && place.source === 'env', owner, log: socket.replace(/\.sock$/, '.log') });
           } catch (error) {
             const reason = (error as Error).message;
             if (own(reason)) warn = ownSessionWarning(reason);
