@@ -62,7 +62,7 @@ export abstract class Operations extends Hoisting {
   protected abstract compatible(targets: readonly Target[], typenames: readonly string[]): readonly Target[];
   /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal (in `ArgumentSites`). */
   protected abstract constantValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
-  /** Where the feed an expression holds comes from: the `startPages()` calls it is what was returned by, or the parameter of the function it is in that it is handed in as. */
+  /** Where the feed an expression holds comes from: the `startPages()` calls it is what was returned by, or the parameter of the function it is in that it is handed in as (in `Callbacks`). */
   abstract feedOriginOf(node: Ast.Node): FeedOrigin;
   /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order (in `ContextData`). */
   protected abstract fieldArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): Argument[] | undefined;

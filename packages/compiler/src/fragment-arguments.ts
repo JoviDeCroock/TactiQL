@@ -21,15 +21,15 @@ export abstract class FragmentArguments extends AmbientValues {
   private propertyWrites: Map<string, { access: Ast.PropertyAccessExpression; value: Ast.Node | undefined }[]> | undefined;
 
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
-  /** The functions an expression handed over as a callback may be, the parameters of the function around it that it passes on, and the first part the compiler cannot tell. */
+  /** The functions an expression handed over as a callback may be, the parameters of the function around it that it passes on, and the first part the compiler cannot tell (in `Callbacks`). */
   protected abstract callbacksIn(expression: Ast.Node, out?: Passed & { unknown?: Ast.Node }, depth?: number): Passed & { unknown?: Ast.Node };
-  /** Whether a callee is a member declared by a class of the project (`base.render`, `this.draw`). */
+  /** Whether a callee is a member declared by a class of the project (`base.render`, `this.draw`) (in `Callbacks`). */
   protected abstract classMethodCall(callee: Ast.Node): boolean;
   /** The function a declaration runs: a function (an overload's implementation), what a variable or `export default` holds, the function `useAction` was given for its `run`. */
   protected abstract functionFromDeclaration(node: Ast.Node | undefined, depth?: number): FnNode | undefined;
-  /** Which functions a callee may run: the one decision every call, callback, JSX tag and summary of what a function runs goes through. */
+  /** Which functions a callee may run: the one decision every call, callback, JSX tag and summary of what a function runs goes through (in `Callbacks`). */
   protected abstract functionsRun(callee: Ast.Node): Passed & { unknown?: Ast.Node };
-  /** The functions a call of a member of a class, interface or object type of the project may run (`base.render(todo)`, `this.draw(todo)`). */
+  /** The functions a call of a member of a class, interface or object type of the project may run (`base.render(todo)`, `this.draw(todo)`) (in `Callbacks`). */
   protected abstract memberImplementations(callee: Ast.Node): Passed | undefined;
   /** Whether `fn` changes what `reference` (`x`, `props.x`) holds, by the rule for an argument (see `argumentWrite`), anywhere in it (in `WriteRuleAnalysis`). */
   protected abstract reassignedIn(fn: FnNode, reference: Ast.Node): boolean;

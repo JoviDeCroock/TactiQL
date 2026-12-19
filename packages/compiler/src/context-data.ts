@@ -33,7 +33,7 @@ export abstract class ContextData extends TypedPositions {
   private hookNames: ReadonlySet<string> | undefined;
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** The functions an expression holds at a path below it (`[ELEMENT, 'cell']` of a list of columns): those `callbacksIn` finds in each value `propertyValues` follows there, an element for an index of a list (`const [first] = columns`), and the values of the pairs `Object.entries(object)` makes (`[key, value]`). */
+  /** The functions an expression holds at a path below it (`[ELEMENT, 'cell']` of a list of columns): those `callbacksIn` finds in each value `propertyValues` follows there, an element for an index of a list (`const [first] = columns`), and the values of the pairs `Object.entries(object)` makes (`[key, value]`) (in `Callbacks`). */
   protected abstract functionsAlong(start: Ast.Node, path: readonly string[]): Passed;
   /** `new Map()` or `new Set()` of the standard library, given nothing or an empty list (in `Resolution`). */
   protected abstract isEmptyCollection(node: Ast.Node): boolean;

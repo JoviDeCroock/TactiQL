@@ -40,7 +40,7 @@ export abstract class TypedPositions extends FragmentOwners {
   protected abstract importNote(type: string, file: string): string;
   /** Whether an expected type (a type parameter's constraint) names no fields: `any`, `unknown`, `never`, `object` or a primitive (in `PackageForms`). */
   protected abstract isLoose(expected: Sync.Type): boolean;
-  /** Whether an expression that is not schema data may be an object holding some. */
+  /** Whether an expression that is not schema data may be an object holding some (in `Callbacks`). */
   protected abstract mayHoldSchema(expression: Ast.Node): boolean;
   /** `expression` is handed to a place typed `expected` that the compiler cannot see into. What that place can read must be selected: nothing when it is typed loosely (`unknown`, a type parameter, `{}`), the properties of a structural type, and it is an error when the type is schema data, since its reads are out of sight. `unseen` undefined means the place is in sight: parts typed as schema data stay traced where they are read, so they need nothing here (in `PackageForms`). */
   protected abstract sink(expression: Ast.Node, expected: Sync.Type, unseen: string | undefined): void;

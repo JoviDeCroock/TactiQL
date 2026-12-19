@@ -27,13 +27,13 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract outOfSight(handles: Sync.Symbol['declarations']): boolean;
   /** The project function a call or JSX element runs: what a `const` wrapper wraps, the declaration of its signature, or what its callee names; undefined for a library's. */
   protected abstract calleeFunction(node: CallLike): FnNode | undefined;
-  /** `X | null | undefined` as `X` when one type remains; unlike `getNonNullableType`, never `T & {}`. */
+  /** `X | null | undefined` as `X` when one type remains; unlike `getNonNullableType`, never `T & {}` (in `Callbacks`). */
   protected abstract withoutNullish(type: Sync.Type): Sync.Type;
-  /** The functions a callee may be: as `callbacksIn` finds them, and through `bindingSource` for a name bound by a pattern or a loop. */
+  /** The functions a callee may be: as `callbacksIn` finds them, and through `bindingSource` for a name bound by a pattern or a loop (in `Callbacks`). */
   protected abstract functionsCalled(callee: Ast.Node): Passed;
   /** Whether a node is an assignment (`=`, `+=`, `??=`, ...) (in `BindingWrites`). */
   protected abstract isAssignment(node: Ast.Node): node is Ast.BinaryExpression;
-  /** The parameter of the function around an expression that it is, as a path (`props.onSelect`, `onSelect` destructured from props, a `const` holding one); syntax only. */
+  /** The parameter of the function around an expression that it is, as a path (`props.onSelect`, `onSelect` destructured from props, a `const` holding one); syntax only (in `Callbacks`). */
   protected abstract paramPathOf(expression: Ast.Node, depth?: number): ParamPath | undefined;
   /** What property `name` of an object may hold, as far as the object is written out in this module. */
   protected abstract propertyValues(expression: Ast.Node, name: string, depth?: number, binding?: Ast.Node): PropertyValues;
@@ -41,7 +41,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract resolve(node: Ast.Node): Value;
   /** The expressions a function with a body returns, when every way out of it is a `return` of one. */
   protected abstract returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration): Ast.Node[] | undefined;
-  /** For what a call returns (`resolveCall`): every function a callee that does not name its function may be, with `unknown` where the compiler cannot follow it; undefined for a callee that names its function. */
+  /** For what a call returns (`resolveCall`): every function a callee that does not name its function may be, with `unknown` where the compiler cannot follow it; undefined for a callee that names its function (in `Callbacks`). */
   protected abstract valueCallees(call: Ast.CallExpression): { fns: readonly FnNode[]; unknown?: Ast.Node } | undefined;
   /** How the binding a declaration name introduces is written after it is declared (in `BindingWrites`). */
   protected abstract writesOf(name: Ast.Node): readonly Write[];
@@ -51,9 +51,9 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract generatedEntry(call: Ast.CallExpression): string | undefined;
   /** Whether `name` (the `value` of `count.value`, the `peek` of `count.peek()`) is a member of a `@preact/signals` signal, recognised by the symbol it resolves to (in `ReturnSummaries`). */
   protected abstract isSignalMember(name: Ast.Node): boolean;
-  /** The parameter of `fn` (and the names below it) an expression reads: as `paramPathOf`, and also for a constructor, whose parameters `paramPathOf` does not know (`constructor(callback) { callback(); }`). */
+  /** The parameter of `fn` (and the names below it) an expression reads: as `paramPathOf`, and also for a constructor, whose parameters `paramPathOf` does not know (`constructor(callback) { callback(); }`) (in `Callbacks`). */
   protected abstract ownParamPath(expression: Ast.Node, fn: FnNode): { index: number; path: readonly string[] } | undefined;
-  /** Whether a function value may be one of the project's: its type has a signature declared in the project, or says nothing. */
+  /** Whether a function value may be one of the project's: its type has a signature declared in the project, or says nothing (in `Callbacks`). */
   protected abstract mayBeProjectFunction(expression: Ast.Node): boolean;
   /** The name a plain name or member reads (`continent`, `props.continent`, `shown.value`) (in `ArgumentSites`). */
   protected abstract nameOfValue(expression: Ast.Node): string | undefined;

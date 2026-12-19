@@ -47,15 +47,15 @@ export abstract class PackageForms extends ReturnSummaries {
   private anyPending: Ast.Node[] = [];
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** TACTIQL1016 where the type the data is passed as is some of a schema type's fields (`Omit<Todo, 'id'>`) and includes one that takes arguments: names the field and the type, and both ways out, a Pick of what is read or the field left out. */
+  /** TACTIQL1016 where the type the data is passed as is some of a schema type's fields (`Omit<Todo, 'id'>`) and includes one that takes arguments: names the field and the type, and both ways out, a Pick of what is read or the field left out (in `Callbacks`). */
   protected abstract argumentsInTypeMessage(site: Ast.Node, type: Sync.Type, name: string, typename: string, place: { as?: string; reader?: string }): string;
-  /** Whether a declaration is of a test's assertion package (`ASSERTION_PACKAGES`), by its package or `declare module`. */
+  /** Whether a declaration is of a test's assertion package (`ASSERTION_PACKAGES`), by its package or `declare module` (in `Callbacks`). */
   protected abstract assertionPackage(declared: Ast.Node): boolean;
-  /** For `checkWholeReads`: whether a library call's declaration derives its result from every key of the argument at `index`, by its shape (`keys`, `values`, `toPairs`, `entries`, `mapValues`): the argument fills a type parameter `T` that no other parameter names, and only functions are handed beside it (a key, a path or a list of keys binds which are read: `pick(todo, ['text'])`, `get(todo, 'a.b')`); a function handed beside it is called with each key or value (`forOwn`, `findKey`), or the declared result is built from `T` (`Array<keyof T>`, `ValueOfUnion<T>[]`, a type mapped over `keyof T`) but is not `T` or a list of it; and the result the call gets holds none of the argument's own types (`clone(todo)`, `merge(todo, extra)`, `groupBy`'s record of rows are copies, followed where they are read; a function returned is called later). */
+  /** For `checkWholeReads`: whether a library call's declaration derives its result from every key of the argument at `index`, by its shape (`keys`, `values`, `toPairs`, `entries`, `mapValues`): the argument fills a type parameter `T` that no other parameter names, and only functions are handed beside it (a key, a path or a list of keys binds which are read: `pick(todo, ['text'])`, `get(todo, 'a.b')`); a function handed beside it is called with each key or value (`forOwn`, `findKey`), or the declared result is built from `T` (`Array<keyof T>`, `ValueOfUnion<T>[]`, a type mapped over `keyof T`) but is not `T` or a list of it; and the result the call gets holds none of the argument's own types (`clone(todo)`, `merge(todo, extra)`, `groupBy`'s record of rows are copies, followed where they are read; a function returned is called later) (in `Callbacks`). */
   protected abstract enumeratesArgument(call: Ast.CallExpression, index: number): boolean;
   /** A function of the project handed where a library call calls it with schema data (`todos.map(byText)`, `todos.toSorted(compare)`, `Array.from(todos, label)`) is followed as if called there with that data, `todos.map((todo) => byText(todo))`: a parameter of a schema type gets a fragment (its slot, spread by the caller), one typed by what it reads (`{ text: string }`, `Pick<Todo, 'text'>`, `<T extends { text: string }>`) selects that, one typed unknown what it is cast to inside (else it is data handed whole: TACTIQL1096 when nothing reads it), and one typed any, or with any below it (`readonly any[]` handed a list), is TACTIQL1160. `only` keeps the parameters a callee of the project calls with the data alongside. */
   protected abstract followHanded(node: CallLike, input: Input, fn: FnNode, entry: Entry | undefined, targets: readonly Target[], expression: Ast.Node, only?: (index: number) => boolean): void;
-  /** The module an identifier of this module is imported from, as the import names it. */
+  /** The module an identifier of this module is imported from, as the import names it (in `Callbacks`). */
   protected abstract importedFrom(name: string): string | undefined;
   /** The literal a `const` of another module of the project holds, when it is a list or an object written out there (`export const columns: Column<Todo>[] = [{ cell: ... }]`) that neither that module nor this one adds to: a registry of functions, followed like one written in this module. */
   protected abstract importedRegistry(declaration: Ast.Node): Ast.Node | undefined;
@@ -65,7 +65,7 @@ export abstract class PackageForms extends ReturnSummaries {
   protected abstract rowTargets(value: Value): readonly Target[];
   /** The component a tag names, and whether it is a package's: a function without a body, or (with no function the checker names) a class or bodiless function declared in a package, as AG Grid's `AgGridReact` is. */
   protected abstract tagComponent(element: Ast.JsxOpeningLikeElement): { fn: FnNode | undefined; packaged: boolean };
-  /** The recipe of TACTIQL1007 for a reason `unseen` gives. */
+  /** The recipe of TACTIQL1007 for a reason `unseen` gives (in `Callbacks`). */
   protected abstract unseenRecipe(reason: string): RecipeId<'TACTIQL1007'>;
 
   // ---------------------------------------------------------------------------

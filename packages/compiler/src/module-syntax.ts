@@ -20,7 +20,7 @@ export abstract class ModuleSyntax extends Selections {
   protected abstract keysOf(expression: Ast.Node, at: Ast.Node, report?: boolean): string[] | undefined;
   /** The names a binding pattern binds, in order: `{ a, b: { c = 1 }, ...rest }` binds a, c and rest. */
   protected abstract namesBound(name: Ast.Node): Ast.Identifier[];
-  /** The values returned expressions may be: both branches of a conditional, both sides of `??` and `||`, the right of `&&`. */
+  /** The values returned expressions may be: both branches of a conditional, both sides of `??` and `||`, the right of `&&` (in `Callbacks`). */
   protected abstract returnedLeaves(returned: readonly Ast.Node[]): Ast.Node[];
   /** A call of a state hook whose code is out of sight (`useState`, `useReducer`), or of a store (`useStore(selector)`): what it keeps. A hook of the project is followed instead. / /** The name of a store's hook called (`useStore` of `const useStore = create(...)`), else undefined (in `Resolution`). */
   protected abstract storeHookName(callee: Ast.Node): string | undefined;

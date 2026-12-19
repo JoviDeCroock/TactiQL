@@ -29,11 +29,11 @@ export abstract class FragmentOwners extends Provenance {
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** The name of a function given to `useAction(fn)`: the action is called through `run`, so its parameters get fragments as a named function's do, from what the calls of `run` pass. It goes by the function it is written in and by `run`'s name (`<Component>_<run>`, `<Component>_action` when the tuple is kept whole), with an ordinal when another action of this module goes by the same, so the locals of different functions never collide. Only syntax goes into it. */
   protected abstract actionName(fn: FnNode): string | undefined;
-  /** A type parameter's base constraint; any other type as it is. */
+  /** A type parameter's base constraint; any other type as it is (in `Callbacks`). */
   protected abstract constraintOf(type: Sync.Type): Sync.Type;
-  /** The type a callee declares for what an input is passed as, before type arguments are inferred. */
+  /** The type a callee declares for what an input is passed as, before type arguments are inferred (in `Callbacks`). */
   protected abstract expectedAt(context: SinkContext, index: number, name: string | undefined, expression: Ast.Node): Sync.Type | undefined;
-  /** `expectedAt` for a path into the argument: property names, and `ELEMENT` for the items of a list. */
+  /** `expectedAt` for a path into the argument: property names, and `ELEMENT` for the items of a list (in `Callbacks`). */
   protected abstract expectedAtPath(context: SinkContext, index: number, path: readonly string[], expression: Ast.Node): Sync.Type | undefined;
   /** Whether code is inside a function with type parameters (`function uniq<T>(...)`), as the syntax says: no checker request (in `Resolution`). */
   protected abstract inGeneric(node: Ast.Node): boolean;
