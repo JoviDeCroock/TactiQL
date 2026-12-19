@@ -74,7 +74,7 @@ export abstract class Operations extends Hoisting {
   protected abstract ownerName(node: Ast.Node): string | undefined;
   /** Collects what `run` works through and creates operations in source order, so that their names do not depend on which module asks for something first. */
   protected abstract prepare(): NonNullable<ModuleAnalysis['collected']>;
-  /** Selects field `fieldName` (with the arguments of its call or of `known`) in each target that may be one of `typenames`, and gives the targets below it. */
+  /** Selects field `fieldName` (with the arguments of its call or of `known`) in each target that may be one of `typenames`, and gives the targets below it (in `Selections`). */
   protected abstract selectField(targets: readonly Target[], typenames: readonly string[], fieldName: string, access: Ast.Node, known?: { readonly args: readonly Argument[]; readonly key: string }, structural?: Sync.Symbol): readonly Target[];
   /** The references to a binding in its module, but its declaration. */
   protected abstract usesOf(name: Ast.Identifier): Ast.Node[];

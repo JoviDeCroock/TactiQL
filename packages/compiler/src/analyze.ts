@@ -29,7 +29,9 @@
  * 10. `operations.ts`, `Operations`: the calls that make an operation (`api.query()`,
  *    `defineQuery()` and its uses, feeds, keyed and nested queries, executors) and the
  *    promise an operation gives.
- * 11. This file, `ModuleAnalysis`: everything else.
+ * 11. `selections.ts`, `Selections`: selecting a field in the targets a read reaches
+ *    (`selectField`), and the rewrite of a field call into a read of its response key.
+ * 12. This file, `ModuleAnalysis`: everything else.
  *
  * Modules moved out of this file without a class: `module-names.ts` (the names a module's
  * operations and fragments start with), `node-keys.ts` (identities of nodes across the
@@ -117,7 +119,7 @@ import {
 import { graphqlName, moduleNameOf } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
 import { nearestNames } from './nearest-names.ts';
-import { Operations } from './operations.ts';
+import { Selections } from './selections.ts';
 import type {
   AmbientRead, AmbientValueRead, AnalysisHost, ArgumentSide, BoundSite, CallLike,
   Callback, Capture, CheckedRead, ComputedMember,
@@ -127,9 +129,9 @@ import type {
 } from './analysis-types.ts';
 import {
   checkedPaths, constant, consumerName, consumerNameOn, dedupeTargets, dependsOnVariable,
-  isOptionalArgument, lateTargets, lookupText, lazyValue, memo, mergeFeedOrigins, outermost,
-  passedKey, pathText, readableWithout, responsePath, shortHash, simplifyGuards,
-  variablePaths, within,
+  lateTargets, lookupText, lazyValue, memo, mergeFeedOrigins, outermost,
+  passedKey, pathText, readableWithout, responsePath, simplifyGuards,
+  within,
 } from './analyze-functions.ts';
 import { framed, type Lazy } from './text-reads.ts';
 import {
@@ -169,7 +171,7 @@ export type {
 const declarationKeys = (symbol: Sync.Symbol): string[] =>
   symbol.declarations.map((declaration) => `${declaration.path}:${declaration.index}`);
 
-export class ModuleAnalysis extends Operations {
+export class ModuleAnalysis extends Selections {
   /** The handle of each `const` declared with `startQuery(definition, ...)` a helper is called on (see `definitionHelper`). */
   private readonly definitionHandles = new Map<string, string>();
   /** Helper arguments already compiled against a handle. */
@@ -216,13 +218,6 @@ export class ModuleAnalysis extends Operations {
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   /** Data handed whole to code that reads what it likes of it; `keyed` when that code reads it by any key (`Record<string, unknown>`). */
   private serialized: { expression: Ast.Node; targets: readonly Target[]; keyed?: boolean }[] = [];
-  private aliasEdits = new Map<string, Edit>();
-  private checkedReads = new Map<string, CheckedRead>();
-  /**
-   * Reads of fields whose arguments were rejected (TACTIQL1002, TACTIQL1003): the field is
-   * not selected, and what is read from it would only repeat that error as TACTIQL1001.
-   */
-  private rejectedFields = new Set<string>();
   /** Names the transform introduces, made unique in this module (see `binding`). */
   private bindings = new Map<string, string>();
   /** The source with its Unicode escapes decoded, for `binding`; computed once, when first needed. */
@@ -3948,193 +3943,6 @@ export class ModuleAnalysis extends Operations {
       if (sides.some((object) => !this.facts.propertySymbol(object.type, name))) held.set(name, true);
     }
     return held;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Selections
-  // ---------------------------------------------------------------------------
-
-  protected selectField(
-    targets: readonly Target[],
-    typenames: readonly string[],
-    fieldName: string,
-    access: Ast.Node,
-    known?: { readonly args: readonly Argument[]; readonly key: string },
-    structural?: Sync.Symbol,
-  ): readonly Target[] {
-    const out: Target[] = [];
-    // `known` arguments come from another function's selection (see `Returned`).
-    const call = known ? undefined : this.callOf(access);
-    // Read through a nested feed's page (page one with the parent, later pages in its pages
-    // operation): compiled code reads one response key, the pages operation's, in every root.
-    const feed = targets.find((target) => target.root.kind === 'operation' && this.operationMeta.get(target.root)?.pages?.nested)?.root;
-    let feedKey: string | undefined;
-    if (feed) targets = [...targets].sort((a, b) => Number(b.root === feed) - Number(a.root === feed));
-    for (const target of targets) {
-      const cond = target.late ? null : this.conditionOf(access, target.root);
-      if (!target.late && target.set === target.root.set && target.root.kind === 'operation') this.checkRootGuard(access, target.root, fieldName);
-      if (fieldName === '__typename') {
-        const existing = target.set.fields.get(fieldName);
-        if (existing) existing.cond = mergeCondition(existing.cond, cond);
-        else target.set.fields.set(fieldName, { key: fieldName, name: fieldName, args: [], set: undefined, cond });
-        this.recordRead(access, { root: target.root, set: target.set, key: fieldName, field: fieldName }, structural);
-        continue;
-      }
-
-      // Select on the narrowest types the checker allows at this point: the whole
-      // abstract type when nothing was ruled out, inline fragments otherwise.
-      const possible = this.schema.possibleTypes(target.set.type);
-      const narrowed = typenames.filter((name) => possible.includes(name));
-      if (!narrowed.length) continue;
-      const sets: SelectionSet[] = [];
-      if (narrowed.length === possible.length && this.schema.field(target.set.type, fieldName)) {
-        sets.push(target.set);
-      } else {
-        for (const name of narrowed) {
-          if (!this.schema.field(name, fieldName)) continue;
-          if (name === target.set.type) {
-            sets.push(target.set);
-            continue;
-          }
-          let inline = target.set.inline.get(name);
-          if (!inline) target.set.inline.set(name, (inline = createSelectionSet(name)));
-          sets.push(inline);
-        }
-      }
-
-      for (const set of sets) {
-        const definition = this.schema.field(set.type, fieldName)!;
-        let args: readonly Argument[] = known?.args ?? [];
-        if (definition.args.length && !known && !call && !readableWithout(definition)) {
-          const optional = definition.args.every(isOptionalArgument);
-          const required = definition.args.filter((arg) => !isOptionalArgument(arg)).map((arg) => `${arg.name}: <${String(arg.type)}>`);
-          this.report('error', codes.argsNotCalled, access,
-            optional
-              ? `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }). Its arguments are optional, but it can be null, ` +
-                `so reading it without a call would lose that: ${fieldName}() reads it with none.`
-              : `"${fieldName}" takes arguments, so it has to be called with the ones it requires: ${this.text(access)}({ ${required.join(', ')} }).`,
-            { ...this.callFix(definition, access), recipe: optional ? 'call-with-none' : 'pass-arguments' });
-          this.rejectedFields.add(keyOf(access));
-          continue;
-        }
-        if (definition.args.length && !known && call) {
-          const printed = this.fieldArguments(definition, call, target.root);
-          if (printed === undefined) {
-            this.rejectedFields.add(keyOf(access));
-            continue;
-          }
-          args = printed;
-        }
-        let key = known?.key ?? (args.length ? `${fieldName}_${shortHash(printArguments(args))}` : fieldName);
-        let note: string | undefined;
-        if (feed && target.root === feed) feedKey ??= key;
-        else if (feed && feedKey !== undefined && feedKey !== key) {
-          // The page parameter at its default here, a variable there: the parent's page one.
-          if (definition.args.length) note = `first page of ${feed.name}`;
-          key = feedKey;
-        }
-        if (definition.args.length && call) {
-          this.rewriteFieldCall(access, call, key);
-          this.recordCheck(access, call, key, args, target.root, set);
-        }
-
-        let field = set.fields.get(key);
-        if (field && (field.name !== fieldName || printArguments(field.args) !== printArguments(args))) {
-          // The key is a short hash of the arguments, so that every module computes the
-          // same one on its own; two argument lists can still hash alike.
-          this.report('error', codes.responseKeyCollision, access,
-            `${fieldName}${printArguments(args)} and ${field.name}${printArguments(field.args)} get the same response key "${key}" ` +
-            `in this selection, so one would overwrite the other. Read one of them from its own query (a component with its own ${START_QUERY}()).`);
-          continue;
-        }
-        if (field) field.cond = mergeCondition(field.cond, cond);
-        else set.fields.set(key, (field = { key, name: fieldName, args, set: undefined, cond }));
-        if (note) field.note ??= note;
-        if (note && feed && feed.kind === 'operation') field.firstPageOf ??= feed;
-        this.recordRead(access, { root: target.root, set, key, field: fieldName }, structural);
-
-        const childType = this.schema.compositeFieldType(definition);
-        if (childType) {
-          field.set ??= createSelectionSet(childType);
-          out.push(target.late ? { set: field.set, root: target.root, late: true } : { set: field.set, root: target.root });
-        }
-      }
-    }
-    return dedupeTargets(out);
-  }
-
-  /** Calling a field whose arguments are all optional is a certain fix: `todo.comments()`. */
-  private callFix(field: GraphQLField<unknown, unknown>, access: Ast.Node): Pick<Diagnostic, 'fix'> | undefined {
-    if (field.args.some(isRequiredInput)) return undefined;
-    return {
-      fix: {
-        description: `Call ${field.name}() without arguments`,
-        edits: [{ file: this.file, start: access.end, end: access.end, text: '()' }],
-      },
-    };
-  }
-
-  /** Remembers a read whose arguments hoist values, for the development check (see `rewrites`). */
-  private recordCheck(access: Ast.Node, call: Ast.CallExpression, key: string, args: readonly Argument[], root: RootIR, set: SelectionSet): void {
-    // Literal arguments are checked too: nothing to compare, but a fixture of `mock()` the
-    // read is made on is handed the arguments (see `verifyArguments` of the runtime).
-    const paths = variablePaths(args);
-    const id = keyOf(access);
-    let known = this.checkedReads.get(id);
-    // Equal keys mean equal printed arguments, so the same variables at the same paths.
-    if (!known) this.checkedReads.set(id, (known = { access, call, key, roots: new Map(), rootFiles: new Set(), paths, rootPaths: new Map() }));
-    else if (known.key !== key) return;
-    known.rootFiles.add(root.file);
-    if (!known.rootPaths.has(root.name)) known.rootPaths.set(root.name, paths);
-    let places = known.roots.get(root.name);
-    if (!places) known.roots.set(root.name, (places = new Set()));
-    if (root.kind !== 'fragment') return;
-    const place = responsePath(root.set, set);
-    // A set that is not found has no place to tell spreads apart by: the runtime skips the check there.
-    places.add(place === undefined ? '?' : place.join('.'));
-  }
-
-  /** Compiled code reads the response key instead of calling the field. */
-  private rewriteFieldCall(access: Ast.Node, call: Ast.CallExpression, key: string): void {
-    const id = keyOf(access);
-    // Two separate edits, the member name and the argument list, so everything
-    // between them survives: `?.`, and parentheses around the callee.
-    let edit: Edit;
-    if (access.kind === this.kind.PropertyAccessExpression) {
-      const name = (access as Ast.PropertyAccessExpression).name;
-      edit = { start: name.getStart(this.sourceFile), end: name.end, text: key };
-    } else if (access.kind === this.kind.ElementAccessExpression) {
-      // The `[` token ends where the key's leading trivia starts, comments included, so
-      // its position comes from the tree rather than from searching the text.
-      const argument = (access as Ast.ElementAccessExpression).argumentExpression;
-      const bracket = argument.pos - 1;
-      const close = access.end - 1;
-      if (this.sourceFile.text[bracket] !== '[' || this.sourceFile.text[close] !== ']') return;
-      if (this.isPure(argument)) {
-        edit = { start: bracket, end: access.end, text: `[${JSON.stringify(key)}]` };
-      } else {
-        // The key has effects (`q[(n++, 'todo')]`): it still runs, then the response key is read.
-        edit = { start: bracket, end: bracket + 1, text: '[(' };
-        const after: Edit = { start: close, end: access.end, text: `, ${JSON.stringify(key)})]` };
-        const known = this.aliasEdits.get(`${id}:close`);
-        if (known && known.text !== after.text) {
-          this.report('error', codes.untraceable, access,
-            'This call feeds more than one query with different arguments. Read it from a single query.', { recipe: 'pass-as-parameter' });
-          return;
-        }
-        this.aliasEdits.set(`${id}:close`, after);
-      }
-    } else {
-      return;
-    }
-    const existing = this.aliasEdits.get(id);
-    if (existing && existing.text !== edit.text) {
-      this.report('error', codes.untraceable, access,
-        'This call feeds more than one query with different arguments. Read it from a single query.', { recipe: 'pass-as-parameter' });
-      return;
-    }
-    this.aliasEdits.set(id, edit);
-    this.aliasEdits.set(`${id}:call`, { start: call.expression.end, end: call.end, text: '' });
   }
 
   // ---------------------------------------------------------------------------
@@ -25476,7 +25284,7 @@ export class ModuleAnalysis extends Operations {
     return undefined;
   }
 
-  private recordRead(read: Ast.Node, land: ReadProvenance['lands'][number], structural?: Sync.Symbol): void {
+  protected recordRead(read: Ast.Node, land: ReadProvenance['lands'][number], structural?: Sync.Symbol): void {
     const entry = this.provenanceOf(read);
     if (structural) {
       land.structural = true;
