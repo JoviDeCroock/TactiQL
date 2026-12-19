@@ -481,6 +481,25 @@ export function manifestOf(operations: Iterable<LinkedOperation>): Record<string
   return manifest;
 }
 
+export interface CheckOptions {
+  /**
+   * Asked before each module the check analyses (also inside another module's analysis or a link)
+   * and each operation it links: when it says yes, the check stops with `CheckCancelled` and
+   * reports nothing. Stopped between two modules of its own list, it keeps every analysis and link
+   * it finished; stopped inside an analysis or a link, it drops everything derived from the
+   * checker, as after an analysis that failed (`bind`), so nothing half done is used again.
+   */
+  cancelled?: () => boolean;
+}
+
+/** A check stopped because its `cancelled` said so (see `CheckOptions`): the compiler stays usable. */
+export class CheckCancelled extends Error {
+  override readonly name = 'CheckCancelled';
+  constructor() {
+    super('tactiql: the check was cancelled.');
+  }
+}
+
 export interface CheckResult {
   diagnostics: Diagnostic[];
   operations: LinkedOperation[];
@@ -876,6 +895,10 @@ export class Compiler implements AnalysisHost {
   private miscased = new Map<string, string[]>();
   /** The module whose operation is being linked: what the linker uses is recorded for it. */
   private linking: string | undefined;
+  /** Links under way (`link`), for a check cancelled inside one (`checkpoint`). */
+  private linkDepth = 0;
+  /** What a check that runs asks before each module it analyses (`CheckOptions.cancelled`). */
+  private cancelled: (() => boolean) | undefined;
   /** Files whose text the checker handed out with no analysis or link running, and how often (see text-reads.ts). */
   private readonly unattributed: Map<string, number>;
   /** Per snapshot: the tsconfig and the files that make it what it is (see `tsconfigFiles`). */
@@ -3097,11 +3120,14 @@ export class Compiler implements AnalysisHost {
   analyze(file: string): ModuleAnalysis | undefined {
     const analysis = this.analysisOf(file);
     if (!analysis) return undefined;
+    if (this.cancelled) this.checkpoint();
     this.analyzing++;
     this.running.push(analysis);
     try {
       return analysis.run();
     } catch (error) {
+      // Cancelled: what was under way is dropped already (`checkpoint`).
+      if (error instanceof CheckCancelled) throw error;
       // The checker's process ended: nothing is asked again, so nothing is dropped; the innermost module is where it was.
       if (error instanceof CheckerEnded) throw during({ task: 'analysing', file, ...this.placeOf(analysis) }, () => { throw error; });
       if (this.analyzing > 1) throw error;
@@ -4479,7 +4505,12 @@ export class Compiler implements AnalysisHost {
   link(operation: OperationIR): LinkedOperation {
     // Under the frame of its module's links: what linking reads of other files is recorded in `linkUses`.
     const file = this.analysisOf(operation.file)?.file ?? operation.file;
-    return within(frameOf(this.usesOf(file), `link:${file}`, file), () => this.linkOnce(operation));
+    this.linkDepth++;
+    try {
+      return within(frameOf(this.usesOf(file), `link:${file}`, file), () => this.linkOnce(operation));
+    } finally {
+      this.linkDepth--;
+    }
   }
 
   private linkOnce(operation: OperationIR): LinkedOperation {
@@ -5484,7 +5515,33 @@ export class Compiler implements AnalysisHost {
     })));
   }
 
-  check(files?: readonly string[]): CheckResult {
+  check(files?: readonly string[], options: CheckOptions = {}): CheckResult {
+    return this.cancellable(options.cancelled, () => this.checkFiles(files));
+  }
+
+  /** Runs `run` with `cancelled` asked (see `CheckOptions`), as well as what an enclosing call asks. */
+  private cancellable<T>(cancelled: (() => boolean) | undefined, run: () => T): T {
+    if (!cancelled) return run();
+    const outer = this.cancelled;
+    this.cancelled = outer ? () => outer() || cancelled() : cancelled;
+    try {
+      return run();
+    } finally {
+      this.cancelled = outer;
+    }
+  }
+
+  /**
+   * Stops a check that is cancelled (`CheckOptions`). Inside an analysis or a link what is under way is
+   * half done: everything derived from the checker is dropped first, as after an analysis that failed.
+   */
+  private checkpoint(): void {
+    if (!this.cancelled?.()) return;
+    if (this.analyzing > 0 || this.linkDepth > 0) this.bind();
+    throw new CheckCancelled();
+  }
+
+  private checkFiles(files: readonly string[] | undefined): CheckResult {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];
     const stubs: LinkedOperation[] = [];
@@ -5511,6 +5568,7 @@ export class Compiler implements AnalysisHost {
     }
     const visited = new Set<string>();
     for (let index = 0; index < queue.length; index++) {
+      this.checkpoint();
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
@@ -5522,6 +5580,7 @@ export class Compiler implements AnalysisHost {
       }
       for (const operation of analysis.operations) {
         name(`operation:${operation.name}`, operation, analysis);
+        this.checkpoint();
         const linked = during({ task: 'linking', operation: operation.name, file: operation.file }, () => this.link(operation));
         diagnostics.push(...linked.diagnostics);
         // A feed read again by each parent's path is never sent: its routes' pages operations are (`unsent`).
@@ -5572,6 +5631,7 @@ export class Compiler implements AnalysisHost {
       const ir = this.noted.get(operation);
       if (!ir) continue;
       let notes = this.notesOf.get(operation);
+      if (!notes) this.checkpoint();
       if (!notes) this.notesOf.set(operation, notes = [...guardNotes(this, ir, operation), ...keyedNotes(this, ir, operation)]);
       out.push(...notes);
     }
@@ -5584,7 +5644,11 @@ export class Compiler implements AnalysisHost {
    * (`defineQuery`) list rendered here as rows that each read their object again is TACTIQL1349 here,
    * where the definition's own module may not be checked.
    */
-  checkedNotes(checked: CheckResult, files?: readonly string[]): Diagnostic[] {
+  checkedNotes(checked: CheckResult, files?: readonly string[], options: CheckOptions = {}): Diagnostic[] {
+    return this.cancellable(options.cancelled, () => this.notesOfChecked(checked, files));
+  }
+
+  private notesOfChecked(checked: CheckResult, files: readonly string[] | undefined): Diagnostic[] {
     const own = this.notes(checked.operations);
     if (!files) return own;
     const named = new Set(files.map((file) => this.analyze(file)?.file ?? file));

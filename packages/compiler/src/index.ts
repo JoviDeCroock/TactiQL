@@ -1,7 +1,7 @@
 // The calls for an editor (hover, find reads, lenses, go to the schema, what an edit costs, list hints): `EDITOR_API`
 // in editor-api.ts names each, the positions it takes, and which stage of it can cost a whole check.
 export { EDITOR_API, type EditorCall } from './editor-api.ts';
-export { Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
+export { CheckCancelled, Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
 export { doingOf, during } from './doing.ts';
 export { liveWatchdogs } from './checker-watchdog.ts';
 export type { Doing } from './doing.ts';
@@ -9,7 +9,7 @@ export { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcache
 export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
-export type { CheckResult, CompilerOptions, LinkedOperation, LinkedRoute, ModuleDependencies, TransformOptions, TransformResult, UnsentOperation, UpdateOptions } from './compiler.ts';
+export type { CheckOptions, CheckResult, CompilerOptions, LinkedOperation, LinkedRoute, ModuleDependencies, TransformOptions, TransformResult, UnsentOperation, UpdateOptions } from './compiler.ts';
 export { configFileOf, defineConfig, findConfigFile, loadConfig, reloadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix, SNAPSHOT_FILE } from './config.ts';
 export type { TactiqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { loadNextOptions, nextOptionsOf, nextRoutes } from './next.ts';
