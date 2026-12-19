@@ -108,10 +108,9 @@ happy-dom's browser. It counts what the server and the browser asked the endpoin
   then the toggle and "More" ask for what they need;
 - the comments stream after the rest of the page, their script ahead of their HTML; a crawler
   gets everything in one flush;
-- after signing out, and with two visitors at once, a page holds nothing of another visitor;
+- after signing out, a page holds nothing of the last visitor;
 - a todo's text with `</script>` and U+2028 reaches the page as it is and runs nothing;
 - what not to do ([`test/mistakes.tsx`](test/mistakes.tsx)): an api made once for every request.
-  Under the boundaries, the second visitor's render throws there. Each throw is reported, the
+  The second visitor's render throws under the boundaries. Each throw is reported, the
   HTML holds nothing of the first visitor, and the browser renders those parts with its own
-  requests, as the second visitor. Given to `<Hydrate>`, above every boundary, the second
-  request is a 500.
+  requests, as the second visitor.

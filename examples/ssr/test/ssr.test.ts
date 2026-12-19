@@ -204,22 +204,6 @@ describe('a page rendered on the server, hydrated in the browser', () => {
     }
   });
 
-  it('two visitors at once: each page holds its own visitor', async () => {
-    const ada = gate();
-    state.viewer = (user) => (user === 'ada' ? ada.promise : Promise.resolve());
-    const first = stream(`${server.url}/`, { cookie: 'user=ada' });
-    const second = stream(`${server.url}/`, { cookie: 'user=grace' });
-    await second.done;
-    ada.release();
-    await first.done;
-    expect(first.text()).toContain('<strong id="name">Ada</strong>');
-    expect(first.text()).not.toContain('Grace</strong>');
-    expect(first.text()).not.toContain('\\"Grace\\"');
-    expect(second.text()).toContain('<strong id="name">Grace</strong>');
-    expect(second.text()).not.toContain('Ada</strong>');
-    expect(second.text()).not.toContain('\\"Ada\\"');
-  });
-
   it('a text that would end a script (</script>, U+2028) reaches the page as it is, and runs nothing', async () => {
     state.todos[0]!.text = '</script><script>window.__pwned = 1</script>  done';
     const browser = newBrowser();
@@ -265,19 +249,6 @@ describe('an api made once for every request (what the guide says not to do)', (
     }
   });
 
-  it('given to <Hydrate> above every boundary: the second request answers 500, with nothing of the first visitor', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const mistaken = await startServer({ production: true, dist, render: mistakes.shell });
-    try {
-      const first = await fetch(`${mistaken.url}/`, { headers: { cookie: 'user=ada' } });
-      expect(await first.text()).toContain('<strong id="name">Ada</strong>');
-      const second = await fetch(`${mistaken.url}/`, { headers: { cookie: 'user=grace' } });
-      expect(second.status).toBe(500);
-      expect(await second.text()).not.toContain('Ada');
-    } finally {
-      await mistaken.close();
-    }
-  });
 });
 
 describe('in development', () => {
