@@ -30,11 +30,11 @@ export abstract class Provenance extends ArgumentSites {
   readonly structural: StructuralSelection[] = [];
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** For a function literal handed to a call, where its parameters get their schema data. A callee declared outside the project cannot make up schema data, so it can only pass what it was given: the receiver (`todos` in `todos.map(cb)`) and, for parameters it must be inferring, the other inputs. A project function can get data from anywhere, unless its declared signature makes the callback's parameter a type parameter (`<T>(items: T[], render: (item: T) => ...)`): then the data must come from what is passed alongside the callback. Undefined when the function is not such a callback or gets no schema data. */
+  /** For a function literal handed to a call, where its parameters get their schema data. A callee declared outside the project cannot make up schema data, so it can only pass what it was given: the receiver (`todos` in `todos.map(cb)`) and, for parameters it must be inferring, the other inputs. A project function can get data from anywhere, unless its declared signature makes the callback's parameter a type parameter (`<T>(items: T[], render: (item: T) => ...)`): then the data must come from what is passed alongside the callback. Undefined when the function is not such a callback or gets no schema data (in `FragmentOwners`). */
   protected abstract callbackOf(fn: FnNode): Callback | undefined;
-  /** The text of what a call or a tagged template calls. */
+  /** The text of what a call or a tagged template calls (in `FragmentOwners`). */
   protected abstract calleeText(node: CallLike): string;
-  /** The fragments a function owns, one per parameter slot that receives schema data. */
+  /** The fragments a function owns, one per parameter slot that receives schema data (in `FragmentOwners`). */
   abstract entryOf(fn: FnNode): Entry | undefined;
   /** The state of a `useState` set and read in one component (`const [selected, setSelected] = useState<Todo | null>(null)`, then `setSelected(todo)`): one more name for the data it is given, like `cond ? a : b`. Every value it gets is seen (`boundValues`): the initial one, what a lazy initializer returns, each call of the setter and what each updater returns (`previous`, the state as it was, adds nothing). Each is null or undefined, an empty list, or data the compiler traces; the setter is only called, never handed on. A read through it is selected whatever its conditions (late): the state may hold an object of an earlier render's result, fetched under that render's conditions. Undefined for anything else, which stays the diagnostic of state that keeps data across renders. */
   protected abstract heldState(element: Ast.BindingElement): Value | undefined;

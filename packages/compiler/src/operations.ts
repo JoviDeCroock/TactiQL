@@ -70,7 +70,7 @@ export abstract class Operations extends Hoisting {
   protected abstract firstCall(expression: Ast.Node): Ast.Node | undefined;
   /** Arithmetic and string concatenation over literals and constants (`PAGE + 1`, `` `%${PREFIX}%` ``), printed as the literal it always evaluates to (in `ArgumentSites`). */
   protected abstract foldedValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
-  /** The named function a node is in, or the module. */
+  /** The named function a node is in, or the module (in `FragmentOwners`). */
   protected abstract ownerName(node: Ast.Node): string | undefined;
   /** Collects what `run` works through and creates operations in source order, so that their names do not depend on which module asks for something first. */
   protected abstract prepare(): NonNullable<ModuleAnalysis['collected']>;
