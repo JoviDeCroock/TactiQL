@@ -147,12 +147,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       expect(fromProject).toEqual(root === app ? [DECLARES_GLOBALS] : []);
     }, compileLimit(MEASURES.scopeWalksSoundness.cpu)); // the app's are fewer
 
+    it('looks for each fragment in the modules that can name its function', async () => {
+      expect(functionsMissed(whole, await textAndWalks())).toEqual([]);
+    });
+
     // One backend: what is tested is how the compiler answers from a check it holds, over analyses the tests above
     // compare on both.
     if (root === app && backend === 'typescript') {
       it('says the same scope, finds the same operations and the same reads of every field once the compiler holds a whole check', async () => {
-        // The check answers which operations include a fragment without a walk; the scope is the walk's all the same.
-        const compiler = await fresh();
+        // The check answers which operations include a fragment without a walk; the scope is the walk's all the same. The
+        // compiler is the one the searches and walks above used, last: an editor's that walked, then checked the project.
+        const compiler = await textAndWalks();
         compiler.check();
         const { differ, fromProject } = includesByWalking(whole, project.operations, compiler, root);
         expect(differ).toEqual([]);
@@ -164,12 +169,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
         const expected = reads(whole);
         expect(expected.join('\n').length).toBeGreaterThan(100_000);
         expect(reads(compiler)).toEqual(expected);
-      }, compileLimit(15)); // 15 s alone: 11.4 s of this process's CPU (8.6 of them the check), about 3 s of the checker's
+      }, compileLimit(16)); // 16 s alone, after the walks above: the check, then every field's reads of both compilers
     }
-
-    it('looks for each fragment in the modules that can name its function', async () => {
-      expect(functionsMissed(whole, await textAndWalks())).toEqual([]);
-    });
 
     // print --fields over the whole project, asked as the CLI asks it: of a compiler that answers from the modules each
     // question is about. (The app's, with every kind of reason, is fields.test.ts's.)
