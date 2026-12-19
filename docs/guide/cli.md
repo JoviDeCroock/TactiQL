@@ -377,11 +377,13 @@ In a git repository with an operations snapshot, the lenses of a module you edit
 edit costs, against the snapshot at the base branch as `tactiql diff` compares (read again when you
 check out another commit): after an operation's lens, its first two changes and how many more.
 Choosing one shows all of that operation's lines, as a message from the server (VS Code shows a
-notification; Neovim, where `vim.lsp.codelens.run()` chooses one, its message area). What other
-modules decide (what a mutation asks again, what it selects for other queries) is not counted, and a
-lens on the line says so: `tactiql diff` counts it. Costs show only on a line that has a lens
-already, so the text does not move while you type: an operation the module does not start shows
-nowhere (`tactiql diff` lists it).
+notification; Neovim, where `vim.lsp.codelens.run()` chooses one, its message area). Until the
+project is checked whole, on save, what other modules decide (what a mutation asks again, what it
+selects for other queries) is not counted, and a lens on the line says so; after the save they count
+it, with the lenses asked again as above. Costs show only on a line that has a lens already, so the
+text does not move while you type: an operation that includes a fragment of the module shows on that
+fragment's lens once the project is checked whole, and one with no lens to sit on shows nowhere
+(`tactiql diff` lists it).
 
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server loads the
