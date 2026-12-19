@@ -248,8 +248,13 @@ export default withTactiql({ /* your Next.js config */ });
 webpack (`--webpack`). Next.js builds server components and client components as two
 graphs; a definition a server component fetches holds what client components read of its
 data, so both must get the same documents. With webpack, every compiler Next.js makes
-shares one tactiql compiler. Turbopack runs `@tactiql/next/loader` in worker processes, each
-with a compiler of the whole project. Both write the persisted manifest, with the
+shares one tactiql compiler. Turbopack runs `@tactiql/next/loader` in worker processes, one
+per core, and they all ask one tactiql compiler process of the build, which ends with it. Where
+that process cannot start (on Windows, or when the temporary directory is open to other
+users), each worker compiles with a compiler of its own and the build says why once
+(`tactiql: the shared compiler of this build did not start (...)`): the build uses more
+memory, and its output is the same. `TACTIQL_NEXT_SHARED_COMPILER=0` makes every worker
+compile on its own. Both write the persisted manifest, with the
 operations of both graphs: `next build` to `persisted.manifest` and to
 `<distDir>/tactiql/persisted-operations.json`, `next dev` to the second only (its path is
 `process.env.TACTIQL_MANIFEST`, see [Persisted operations](#persisted-operations)).

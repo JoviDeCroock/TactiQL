@@ -8,8 +8,9 @@
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
@@ -1997,7 +1998,7 @@ async function toggleBack(server: Server, before: ServerState): Promise<void> {
  */
 function freshCacheOf(distDir: string): void {
   const hash = createHash('sha256');
-  for (const file of [join(root, 'next.config.ts'), ...['index.js', 'loader.js'].map((name) => join(root, '..', '..', 'packages', 'next', 'dist', name))]) hash.update(readFileSync(file));
+  for (const file of [join(root, 'next.config.ts'), ...['index.js', 'loader.js', 'session-host.js'].map((name) => join(root, '..', '..', 'packages', 'next', 'dist', name))]) hash.update(readFileSync(file));
   const stamp = hash.digest('hex');
   // In the cache directory: next dev empties the rest of <distDir>/dev as it starts.
   const cache = join(root, distDir, 'dev', 'cache');
@@ -3768,6 +3769,103 @@ describe('notes on the fixtures', () => {
 /** A module every route imports (through the definitions it holds). */
 const QUERIES = 'src/queries.ts';
 
+/** A temporary directory of a test's own, short enough for a socket in a directory in it: given to Next.js as TMPDIR. */
+function temporaryDir(): string {
+  return mkdtempSync(join(tmpdir(), 'tq-e2e-'));
+}
+
+/** What of TactiQL a build left in a temporary directory: withTactiql's directory (tactiql-next-*), this user's (tactiql-<uid>). */
+function leftoversIn(temporary: string): string[] {
+  return readdirSync(temporary).filter((name) => name.startsWith('tactiql-'));
+}
+
+/** What `next build` says of the modules that failed to compile, without what differs from run to run (times). */
+function compileErrorsOf(output: string): string {
+  const lines = output.split('\n');
+  const start = lines.findIndex((line) => /Failed to compile|Build error occurred|build failed/i.test(line));
+  return lines.slice(Math.max(start, 0)).filter((line) => !/\b\d+(\.\d+)?\s?m?s\b/.test(line)).join('\n').trim();
+}
+
+describe('the shared compiler of a Turbopack build', () => {
+  it('a build whose process is killed (SIGKILL) leaves no compiler process, type checker, socket or directory behind', { timeout: compileLimit(15) }, async () => {
+    const distDir = '.next-e2e-shared-killed';
+    const trace = join(JOURNAL, 'shared-killed-trace.jsonl');
+    rmSync(trace, { force: true });
+    const temporary = temporaryDir();
+    const child = spawn(process.execPath, [nextBin, 'build'], { cwd: root, env: env(distDir, { env: { TACTIQL_NEXT_LOADER_TRACE: trace, TMPDIR: temporary } }), stdio: 'ignore' });
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    let tree: number[] = [];
+    try {
+      await until(() => child.exitCode !== null || traced(trace).some(isCall), 120_000, () => 'the build compiled no module');
+      expect(child.exitCode, 'the build still runs').toBeNull();
+      const [first] = traced(trace).filter(isCall);
+      tree = treeOf(child.pid!);
+      child.kill('SIGKILL');
+      await exited;
+      await until(() => !alive(first!.pid) && !(first!.checker !== undefined && alive(first!.checker)), 15_000, () => 'the compiler process or its checker outlived the killed build');
+      expect(first!.pid, 'a compiler process, not the build').not.toBe(child.pid);
+      expect(leftoversIn(temporary)).toEqual([]);
+    } finally {
+      // The build's loader workers, which a killed build leaves to end on their own.
+      for (const pid of tree.filter(alive)) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {}
+      }
+      restoreTsconfig();
+      rmSync(temporary, { recursive: true, force: true });
+      rmSync(join(root, distDir), { recursive: true, force: true });
+    }
+  });
+
+  it('next dev restarted by a change of next.config.ts: the old compiler process ends with the old server and the new server starts its own; none is left once next dev stops', { timeout: compileLimit(30) }, async () => {
+    const trace = join(JOURNAL, 'shared-dev-trace.jsonl');
+    rmSync(trace, { force: true });
+    const temporary = temporaryDir();
+    const calls = () => traced(trace).filter(isCall);
+    const server = await serve('dev', 'turbopack', '.next-e2e-shared-dev', { env: { TACTIQL_NEXT_LOADER_TRACE: trace, TMPDIR: temporary } });
+    let config: { restore(): void } | undefined;
+    try {
+      expect((await fetch(`${server.url}/`)).status).toBe(200);
+      const before = calls().at(-1)!;
+      config = edit('next.config.ts', 'agentRules: false,', "agentRules: false, // the shared compiler's test: next dev restarts");
+      await untilProgress(async () => {
+        await fetch(`${server.url}/`).catch(() => {});
+        return calls().some((call) => call.pid !== before.pid);
+      }, server.output, COMPILING);
+      await until(() => !alive(before.pid) && !(before.checker !== undefined && alive(before.checker)), 15_000, () => "the old server's compiler process or its checker outlived it");
+      const after = calls().at(-1)!;
+      expect(after.checker).not.toBe(before.checker);
+      await server.stop();
+      await until(() => !alive(after.pid) && !(after.checker !== undefined && alive(after.checker)), 15_000, () => 'the compiler process or its checker outlived next dev');
+      expect(leftoversIn(temporary)).toEqual([]);
+    } finally {
+      config?.restore();
+      await server.stop();
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  });
+
+  it("a module's TACTIQL error: next build says it byte for byte as a worker's own session says it", { timeout: compileLimit(40) }, async () => {
+    const unchecked = addUnchecked();
+    const said: string[] = [];
+    try {
+      for (const shared of ['0', '1']) {
+        const output = await build('turbopack', `.next-e2e-shared-errors-${shared}`, { TACTIQL_NEXT_SHARED_COMPILER: shared }).then(
+          (output) => { throw new Error(`the build succeeded:\n${output}`); },
+          (error: Error) => error.message,
+        );
+        said.push(compileErrorsOf(output));
+      }
+      expect(said[0]).toContain('TACTIQL1352');
+      expect(said[1]).toBe(said[0]);
+    } finally {
+      unchecked.remove();
+      for (const shared of ['0', '1']) rmSync(join(root, `.next-e2e-shared-errors-${shared}`), { recursive: true, force: true });
+    }
+  });
+});
+
 describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)', (bundler) => {
   const distDir = `.next-e2e-${bundler}`;
   let server: Server;
@@ -3776,13 +3874,27 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   it('builds, with the operations of server and client components in the manifest', async () => {
     const trace = join(JOURNAL, `build-trace-${bundler}.jsonl`);
     rmSync(trace, { force: true });
-    await build(bundler, distDir, { TACTIQL_NEXT_LOADER_TRACE: trace });
-    if (bundler === 'turbopack') {
-      // Turbopack runs the loader in a worker process per core: they all ask one compiler, so the
-      // build runs one type checker (counted by the ids the loader's trace gives, never by name).
-      const calls = traced(trace).filter(isCall);
-      expect(calls.length).toBeGreaterThan(0);
-      expect([...new Set(calls.map((call) => call.checker))], 'the checkers of the build').toHaveLength(1);
+    const temporary = temporaryDir();
+    try {
+      await build(bundler, distDir, { TACTIQL_NEXT_LOADER_TRACE: trace, TMPDIR: temporary });
+      if (bundler === 'turbopack') {
+        // Turbopack runs the loader in a worker process per core: they all ask one compiler
+        // process, so the build runs one type checker (counted by the ids the loader's trace
+        // gives, never by name).
+        const calls = traced(trace).filter(isCall);
+        expect(calls.length).toBeGreaterThan(0);
+        const checkers = [...new Set(calls.map((call) => call.checker))];
+        expect(checkers, 'the checkers of the build').toHaveLength(1);
+        const compilers = [...new Set(calls.map((call) => call.pid))];
+        expect(compilers, 'the compiler processes of the build').toHaveLength(1);
+        // Gone with the build: the compiler process, its checker, its socket and withTactiql's
+        // directory; and no worker made this user's directory (tactiql-<uid>): every one of them
+        // found withTactiql's, which Turbopack's workers inherit.
+        await until(() => ![...compilers, ...(checkers as number[])].some(alive), 15_000, () => 'the compiler process or its checker outlived the build');
+        expect(leftoversIn(temporary)).toEqual([]);
+      }
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
     }
     const written = readFileSync(join(root, 'persisted-operations.json'), 'utf8');
     // The same file as tactiql persist writes, byte for byte, and the build's own copy (process.env.TACTIQL_MANIFEST).
