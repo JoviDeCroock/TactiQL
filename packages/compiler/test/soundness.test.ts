@@ -4129,6 +4129,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         'Type it by the fields read of it, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'author\' | \'comments\' | \'id\' | \'note\'>.',
     ]);
   });
+  it("follows what is read of a prop typed with some of a schema type's fields where the component that gets it hands it on", async () => {
+    // Found by the oracle's generated programs. Was, with the prop's object field given a fragment: each compiled with
+    // `author { __typename }` and nothing said, so `author.name` was not fetched (Spread: TACTIQL1007 saying "ShowSpread" gets
+    // no fragment, though it does); before that, TACTIQL1001 and TACTIQL1007. WholeSpreadAliased (the whole Todo, props spread
+    // on to a const naming a wrapped component) selected nothing of what it reads, and said nothing.
+    expect(errors('pickedPropsPassedOn.tsx')).toEqual([]);
+    const rendered = ['Aliased', 'Labelled', 'Called', 'SpreadAliased', 'Spread', 'WholeSpreadAliased'];
+    expect(exported('pickedPropsPassedOn.tsx')).toEqual(rendered);
+    // The oracle: each renders with what its query fetched, and a read the query does not fetch throws.
+    for (const fn of rendered) expect([fn, (await runProgram('pickedPropsPassedOn.tsx', 'pickedPropsPassedOn.tsx', fn)).value]).toEqual([fn, 'todo 1user 1']);
+  });
   it('says of union or interface data handed to code out of sight which types it can be, and follows the two ways out it gives', () => {
     // Was: "the Todo data" (the union's first type) and "the Comment data" (the interface's), each with a Pick of that one
     // type as the fix, which the data is not.
