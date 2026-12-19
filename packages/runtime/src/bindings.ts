@@ -55,7 +55,7 @@ import {
 } from './client.ts';
 import { isRestored, sharedRender, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, isPartError, isRestoredPart, peeking, readingNow, refreshing as refreshingKey, restComing, tagOf, tagRequests, watchRefreshing, whenRead, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, isPartError, isRestoredPart, peeking, readingNow, refreshing as refreshingKey, restComing, restoredBySsr, tagOf, tagRequests, watchRefreshing, whenRead, type RequestCause } from './reasons.ts';
 import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
@@ -718,6 +718,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
      * answered by the cache too, is the read.
      */
     hooked = false,
+    /**
+     * A feed's first page: data restored from the server's HTML answers it (`restoredBySsr`), its
+     * refresh on its way. A query's call site gets that result from urql's hook; a feed has none.
+     */
+    restored = false,
   ): OperationResult => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
     const cached = readCached(client, query, variables, hooked ? peeking(context) : context);
@@ -754,7 +759,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         ? because({ reason: 'stale', cause: { name: 'parts' } }, () => firstPart(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only', later))
         : parts
           ? firstPart(client.query(query, variables, context), policy, later)
-          : { promise: completeResult(client.query(query, variables, context), policy), stop: undefined };
+          : { promise: completeResult(client.query(query, variables, context), policy, undefined, restored ? (result) => restoredBySsr(client, result) : undefined), stop: undefined };
       started.stop = asked.stop;
       // The query's answer: not a cache's partial result (see `cachePartial`).
       started.promise = asked.promise
@@ -976,6 +981,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const pages = createPages({
     useClient: (entry) => {
       const client = hooks.useClient(entry);
+      // Before the first page's read: what tells restored data (`restoredBySsr`) and a refresh (`isRefreshing`) apart.
+      tagRequests(client);
       feedBoundary = hooks.useBoundary?.();
       return client;
     },
@@ -984,7 +991,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     useLayoutEffect,
     awaitResult: (client, query, variables, key, context, parts) => {
       try {
-        return awaitResult(client, query, variables, key, context, false, parts);
+        return awaitResult(client, query, variables, key, context, false, parts, undefined, false, true);
       } catch (waiting) {
         // A feed's first page, as a query's (see `orDirectivesChange`).
         throw waiting instanceof Promise ? orDirectivesChange(client, waiting, feedBoundary) : waiting;

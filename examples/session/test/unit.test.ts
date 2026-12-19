@@ -18,6 +18,6 @@ it('passes, run by Vitest with the tactiql plugin', () => {
     env: { ...process.env, NODE_ENV: 'test', VITEST: undefined, VITEST_POOL_ID: undefined, VITEST_WORKER_ID: undefined },
   });
   const output = `${result.stdout}\n${result.stderr}`;
-  expect(output, output).toMatch(/Tests\s+6 passed \(6\)/);
+  expect(output, output).toMatch(/Tests\s+7 passed \(7\)/);
   expect(result.status).toBe(0);
 });

@@ -8,29 +8,29 @@ public-API examples: this is where mutations are.
 
 ## Read these first
 
-1. [`src/TodoList.tsx`](src/TodoList.tsx#L9-L97): the main screen. One query
+1. [`src/TodoList.tsx`](src/TodoList.tsx#L9-L99): the main screen. One query
    (`query.todos({ limit })`, `query.viewer` and `query.openCount`), and its mutations: an
    [insert](src/TodoList.tsx#L28-L31) shown at once with every field the list's rows read (no
-   comments yet, `[]`, and the viewer as author), a [delete](src/TodoList.tsx#L52) that hides
-   the row while it runs (`remove: todo`), and ["Mark all done"](src/TodoList.tsx#L65-L84):
+   comments yet, `[]`, and the viewer as author), a [delete](src/TodoList.tsx#L54) that hides
+   the row while it runs (`remove: todo`), and ["Mark all done"](src/TodoList.tsx#L67-L86):
    `markDone(ids)` returns a Boolean, so what it changes is one typed `patch`: every open todo,
    `open.map((todo) => ({ __typename: 'Todo' as const, id: todo.id, status: 'DONE' }))`, and the
    open count no todo carries, `{ __typename: 'Query', openCount: query.openCount - open.length }`,
    shown while it runs and asked again from the server once it succeeds.
    It also provides the viewer to the rows through [a context](src/TodoList.tsx#L38) and preloads
-   a todo's details [on hover](src/TodoList.tsx#L48).
+   a todo's details [on hover](src/TodoList.tsx#L50).
 2. [`src/TodoItem.tsx`](src/TodoItem.tsx#L11-L31): the row, a fragment component rendered by
    three lists (the list, the feed, the subscription's latest todo). Its toggle is a
    [value between two literals](src/TodoItem.tsx#L23): each arm is checked alone, the one the
    call has shows. It reads the viewer from the context, so the viewer's `id` is in the query of
    the component that provides it.
 3. [`src/feeds.ts`](src/feeds.ts#L8-L11): a feed by cursor defined at module level
-   (`definePages`), read in three places as one operation. [`AllTodos`](src/AllTodos.tsx#L16-L62)
-   shows it and [polls](src/AllTodos.tsx#L20) every 30 seconds, asking for each loaded page
-   again, with [`feed.error`](src/AllTodos.tsx#L43-L47) and "Retry", and "Refresh all" to ask
+   (`definePages`), read in three places as one operation. [`AllTodos`](src/AllTodos.tsx#L19-L67)
+   shows it and [polls](src/AllTodos.tsx#L23) every 30 seconds, asking for each loaded page
+   again, with [`feed.error`](src/AllTodos.tsx#L46-L57) and "Retry", and "Refresh all" to ask
    now. A todo added there is the feed's first row at once
-   ([`insert: { into: feed }`](src/AllTodos.tsx#L28)), and one removed there leaves it at once
-   ([`remove: { from: feed }`](src/AllTodos.tsx#L39)). The App
+   ([`insert: { into: feed }`](src/AllTodos.tsx#L31)), and one removed there leaves it at once
+   ([`remove: { from: feed }`](src/AllTodos.tsx#L42)). The App
    [preloads its first page](src/App.tsx#L58) when "Show all todos" is hovered or focused, so the
    click shows it at once; and [`report.ts`](src/report.ts#L9-L13) reads every page with
    `api.pages()` on the server ([`entry-server.tsx`](src/entry-server.tsx)).

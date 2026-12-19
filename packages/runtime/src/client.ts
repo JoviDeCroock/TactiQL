@@ -326,12 +326,18 @@ export function networkAnswer(source: ResultSource): Promise<OperationResult> {
  * without one (another reader tore the request down). urql's `toPromise()` would take a
  * cache's partial result for it. Given the policy it asked with, a `cache-only` read of the
  * same request that missed meanwhile is not its answer (see `missedElsewhere`); nor is one
- * `accept` declines (an answer to a request sent before a write, see ledger.ts).
+ * `accept` declines (an answer to a request sent before a write, see ledger.ts). `alsoAnswers`
+ * takes a result that is no final answer too (a feed's first page: restored data, `restoredBySsr`).
  */
-export function completeResult(source: ResultSource, asked?: RequestPolicy, accept: (result: OperationResult) => boolean = () => true): Promise<OperationResult | undefined> {
+export function completeResult(
+  source: ResultSource,
+  asked?: RequestPolicy,
+  accept: (result: OperationResult) => boolean = () => true,
+  alsoAnswers?: (result: OperationResult) => boolean,
+): Promise<OperationResult | undefined> {
   const own = operationOf(source);
   const answers = (result: OperationResult) =>
-    finalAnswer(result) && !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) && accept(result);
+    (finalAnswer(result) || !!alsoAnswers?.(result)) && !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) && accept(result);
   return wonkaPromise(pipe(source as unknown as Source<OperationResult>, filter(answers), map(answerOf), take(1)));
 }
 

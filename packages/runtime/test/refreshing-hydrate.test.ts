@@ -2,7 +2,8 @@
  * `isRefreshing` and server rendering: false in a server render and while the client hydrates
  * the server's HTML (the first client render matches it), and true for the one refresh of the
  * restored data (urql's `ssrExchange` with `staleWhileRevalidate`, `stale: restored` in the
- * request log) until its answer is in. React and Preact components, and a React feed.
+ * request log) until its answer is in. React and Preact components and feeds, and a React feed
+ * whose page is asked again while it hydrates.
  */
 import { Window } from 'happy-dom';
 import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
@@ -83,6 +84,7 @@ function hydrate(framework: Framework, text: string, tree: unknown) {
   return { container, errors };
 }
 
+// React and Preact throughout this file: hydration, and how a server render is told apart, are each binding's own.
 describe.each(['react', 'preact'] as const)('isRefreshing over restored data (%s)', (framework) => {
   const bindings = () => (framework === 'react' ? import('../src/react.ts') : import('../src/preact.ts'));
   const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
@@ -106,6 +108,41 @@ describe.each(['react', 'preact'] as const)('isRefreshing over restored data (%s
     held.release();
     await until(() => expect(container.textContent).toBe(shownText));
     expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(/^query session_todosQuery \(stale: restored\)/)]);
+    expect(errors).toEqual([]);
+  });
+});
+
+/**
+ * A feed whose first page the server rendered: urql's `ssrExchange` restores it with
+ * `staleWhileRevalidate` and asks the network for it again once. The hydrating render shows the
+ * restored page (no fallback over data the client has), and the feed is refreshing from the next
+ * render until that one request answers.
+ */
+describe.each(['react', 'preact'] as const)('a feed over restored data (%s)', (framework) => {
+  it('shows the restored page as it hydrates, asks for it again once, and is refreshing until the answer', async () => {
+    // A page size of its own: urql asks a restored key again once per module (see `nextLimit`).
+    const limit = nextLimit++;
+    const { server, client, log, held } = await restored((made) => made.query(toDocument(feedQuery), { offset: 0, limit }).toPromise());
+    const shown = server.todos.slice(0, limit).map((todo) => todo.text).join(',');
+    const { startPages, isRefreshing, Provider } = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
+    const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
+    const Suspense = framework === 'react' ? react.Suspense : preactCompat.Suspense;
+    const renders: string[] = [];
+    function List() {
+      const feed = (startPages as unknown as (...args: unknown[]) => { pages: { text: string }[][] })(feedQuery, (offset = 0) => [{ offset, limit }, offset],
+        (query: unknown) => (query as { todoList: { text: string }[] }).todoList, (page: unknown[], offset = 0) => (page.length === limit ? (offset as number) + limit : null));
+      const text = `list: ${feed.pages.flat().map((row) => row.text).join(',')}${isRefreshing(feed) ? ' [refreshing]' : ''};`;
+      renders.push(text);
+      return jsx('p', null, text);
+    }
+    const { container, errors } = hydrate(framework, `list: ${shown};`, jsx(Provider, { value: client }, jsx(Suspense, { fallback: 'Loading' }, jsx(List, null))));
+    // The refresh is held: a render that suspended until it answers renders nothing meanwhile.
+    await until(() => expect(renders[0]).toBe(`list: ${shown};`));
+    await until(() => expect(container.textContent).toBe(`list: ${shown} [refreshing];`));
+    expect(container.textContent).not.toContain('Loading');
+    held.release();
+    await until(() => expect(container.textContent).toBe(`list: ${shown};`));
+    expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(/^page RestoredFeedQuery \(stale: restored\)/)]);
     expect(errors).toEqual([]);
   });
 });
