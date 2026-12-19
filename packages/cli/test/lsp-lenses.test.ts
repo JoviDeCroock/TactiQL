@@ -100,7 +100,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('code lenses in tactiql lsp o
     }
   });
 
-  it.runIf(on('marks'))('places the lenses of a text that starts with a byte order mark, open as a buffer or as the file', { timeout: compileLimit(16) }, async () => {
+  it.runIf(on('marks'))('places the lenses of a text that starts with a byte order mark, open as a buffer or as the file, and sends no refresh to an editor that does not take it', { timeout: compileLimit(16) }, async () => {
     const root = project('marks');
     const list = join(root, 'src', 'TodoList.tsx');
     const marked = MARK + MOVED;
@@ -118,6 +118,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('code lenses in tactiql lsp o
         expect(found).toEqual((await fresh(root, list, marked, version)).shown);
         expect(found!.map((lens) => textAt(marked, lens.range))).toContain('startQuery()');
       }
+      // An editor that does not take workspace/codeLens/refresh is not sent one after the whole check.
+      const mark = client.mark;
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(list) } });
+      await client.checked('full', mark);
+      expect(client.received.slice(mark).some((message) => message.method === 'workspace/codeLens/refresh')).toBe(false);
     } finally {
       expect(await client.stop()).toBe(0);
     }
