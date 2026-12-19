@@ -742,11 +742,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Said: a copy in an object of a component that gets no fragment for it, as the data itself there; one handed to a
     // package function whose type lets it read anything (React's cloneElement, its props `Partial<any>` from the element: the
     // stub's took them as a function declared without a body, TACTIQL1007; before that "User data", with TACTIQL1016); the
-    // rest of an object typed with the fields it keeps; and a copy that also holds other schema data under a field of the
+    // rest of an object typed with the fields it keeps, an Omit that includes a field with arguments (one TACTIQL1016 naming
+    // it: was TACTIQL1007 naming User data beside it); and a copy that also holds other schema data under a field of the
     // data copied.
     expect(errors('copyProps.tsx')).toEqual([
-      '67:14 TACTIQL1001', '71:32 TACTIQL1007', '94:57 TACTIQL1352', '121:33 TACTIQL1007', '121:33 TACTIQL1016', '142:28 TACTIQL1007', '188:21 TACTIQL1007',
+      '67:14 TACTIQL1001', '71:32 TACTIQL1007', '94:57 TACTIQL1352', '121:33 TACTIQL1016', '142:28 TACTIQL1007', '188:21 TACTIQL1007',
     ]);
+    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 121)!.message).toBe(
+      '"rest" is passed as "todo", typed Omit<Todo, \'id\'>, which includes "note": note takes arguments, so the query cannot fetch it as a plain ' +
+        'field. Type "todo" by the fields "ShowRest" reads, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'id\' | \'note\'>.',
+    );
     expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 188)!.message).toBe(
       '"<ShowProps>" takes its props whole, so what it reads of them is selected on the data spread into them, "todo!", and they also hold ' +
         '"author={other!.author}", which may hold other schema data that would not be selected. Pass the data as a prop of its own, <ShowProps ' +
