@@ -1,8 +1,8 @@
 /**
  * Real libraries: the fixtures in `fixtures/libraries/src/libraries/` compile against the packages' own declarations
  * and React's (`@tanstack/react-table` is TanStack Table 9, `tanstack-table-v8` is 8, both pinned in this package's
- * devDependencies), not stand-ins. A stand-in's types can hide what the real ones carry: against the soundness
- * project's React stub, Table 8's `flexRender` takes `any`, and Table 9's rows are interfaces of each feature
+ * devDependencies), not stand-ins. A stand-in's types can hide what the real ones carry: against the React stub the
+ * soundness project had, Table 8's `flexRender` took `any`, and Table 9's rows are interfaces of each feature
  * intersected, which the stub had no way to show. Each exported function of a fixture starts its own query.
  */
 import { execFileSync } from 'node:child_process';
@@ -88,6 +88,78 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     expect(errors('helperColumnsV9.tsx')).toEqual(['48:49 TACTIQL1019']);
   });
 
+  it("ties no type parameter of a helper's method to the rows, even one named as the helper's own", async () => {
+    // A package's helper whose method takes columns of the caller's rows under its own `TRow`, shadowing the helper's:
+    // a key there names a field of those rows, not of the data the helper was made for (was: `text` selected on Todo,
+    // nothing said).
+    const at = mkdtempSync(join(tmpdir(), 'tactiql-shadow-'));
+    try {
+      mkdirSync(join(at, 'src'));
+      mkdirSync(join(at, 'node_modules', 'shadow-helper'), { recursive: true });
+      copyFileSync(runtimeStub, join(at, 'src', 'runtime.d.ts'));
+      for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(at, name));
+      writeFileSync(join(at, 'node_modules', 'shadow-helper', 'package.json'), JSON.stringify({ name: 'shadow-helper', types: 'index.d.ts' }));
+      writeFileSync(join(at, 'node_modules', 'shadow-helper', 'index.d.ts'), 'type Column<TRow> = { key: keyof TRow & string };\n' +
+        'export interface Helper<TRow> {\n  columns<TRow>(columns: ReadonlyArray<Column<TRow>>): ReadonlyArray<Column<TRow>>;\n}\n' +
+        'export declare function createHelper<TRow>(): Helper<TRow>;\n' +
+        'export declare function useGrid<TRow>(options: { rows: readonly TRow[]; columns: ReadonlyArray<unknown> }): number;\n');
+      writeFileSync(join(at, 'src', 'Page.ts'), "import { createHelper, useGrid } from 'shadow-helper';\nimport { startQuery, type Todo } from './graphql';\n" +
+        "const helper = createHelper<Todo>();\nconst columns = helper.columns<{ text: string }>([{ key: 'text' }]);\n" +
+        'export function page() {\n  return useGrid({ rows: startQuery().todos({ limit: 2 }), columns });\n}\n');
+      const shadowed = await Compiler.create(resolveConfig({ root: at, schema: 'schema.graphql', backend, keyFields: false }));
+      try {
+        const result = shadowed.transform(join(at, 'src', 'Page.ts'))!;
+        expect(result.operations[0]!.document).not.toMatch(/\btext\b/);
+        expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['6:26 TACTIQL1352']);
+      } finally {
+        shadowed.close();
+      }
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  }, compileLimit(2));
+
+  it("says the data handed to a form hook whose result is asked for a value by a name typed string (formik's getFieldProps)", async () => {
+    // formik's `useFormik({ initialValues: todo })` gives back `getFieldProps(name: string)`, whose `value` is the value of
+    // that name (was: nothing said, `text` missing at run time). Asked as the call gives it, held, or destructured; not a
+    // member that takes a name and gives no value of it back (`setFieldValue`, `getFieldHelpers`), nor `values`, followed.
+    const at = mkdtempSync(join(tmpdir(), 'tactiql-form-kit-'));
+    try {
+      mkdirSync(join(at, 'src'));
+      mkdirSync(join(at, 'node_modules', 'form-kit'), { recursive: true });
+      copyFileSync(runtimeStub, join(at, 'src', 'runtime.d.ts'));
+      for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(at, name));
+      writeFileSync(join(at, 'node_modules', 'form-kit', 'package.json'), JSON.stringify({ name: 'form-kit', types: 'index.d.ts' }));
+      writeFileSync(join(at, 'node_modules', 'form-kit', 'index.d.ts'), 'export interface FieldInputProps<Value> { value: Value; name: string }\n' +
+        'export interface FieldMetaProps<Value> { value: Value; touched: boolean }\n' +
+        'export interface FieldHelperProps<Value> { setValue(value: Value): void }\n' +
+        'export declare function useForm<Values>(config: { initialValues: Values; onSubmit(values: Values): void }): {\n' +
+        '  values: Values;\n  getFieldProps: (name: string) => FieldInputProps<any>;\n  getFieldMeta: <Value>(name: string) => FieldMetaProps<Value>;\n' +
+        '  getFieldHelpers: (name: string) => FieldHelperProps<any>;\n  setFieldValue: (field: string, value: any) => Promise<void>;\n};\n');
+      writeFileSync(join(at, 'src', 'Page.ts'), "import { useForm } from 'form-kit';\nimport { startQuery } from './graphql';\n" +
+        'export function held() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n' +
+        "  const form = useForm({ initialValues: todo, onSubmit() {} });\n  return form.getFieldProps('text').value;\n}\n" +
+        'export function chained() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n' +
+        "  return useForm({ initialValues: todo, onSubmit() {} }).getFieldMeta<boolean>('done').value;\n}\n" +
+        'export function destructured(name: string) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n' +
+        '  const { getFieldProps } = useForm({ initialValues: todo, onSubmit() {} });\n  return getFieldProps(name).value;\n}\n' +
+        'export function quiet() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n' +
+        "  const form = useForm({ initialValues: todo, onSubmit() {} });\n  void form.setFieldValue('done', true);\n" +
+        "  form.getFieldHelpers('done').setValue(false);\n  return form.values.text;\n}\n");
+      const forms = await Compiler.create(resolveConfig({ root: at, schema: 'schema.graphql', backend, keyFields: false }));
+      try {
+        const result = forms.transform(join(at, 'src', 'Page.ts'))!;
+        expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.related?.map((each) => `${each.line}:${each.column}`).join(' ')}`))
+          .toEqual(['5:41 TACTIQL1352 6:10', '10:35 TACTIQL1352 10:10', '14:54 TACTIQL1352 15:10']);
+        expect(result.operations.find((operation) => operation.name.includes('quiet'))!.document).toMatch(/\btext\b/);
+      } finally {
+        forms.close();
+      }
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  }, compileLimit(2));
+
   it('follows the data handed to a Table 8 table in each form its `TData[]` makes an app write', () => {
     // Was: only the first table of a module's columns selected what they read (`[...todos]` here); the others nothing.
     expect(fields('dataV8.tsx')).toEqual({
@@ -97,7 +169,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   });
 
   it('follows a component whose props are typed by React\'s types, not by an annotation on its parameter', () => {
-    // The commonest ways to type a component: none was pinned, and the soundness project's React stub has no `FC`.
+    // The commonest ways to type a component: none was pinned, and the soundness project's React stub had no `FC`.
     expect(fields('componentTypes.tsx')).toEqual({
       FcDestructured: ['text'], FcWhole: ['text'], FunctionComponent: ['text'], ComponentTypeConst: ['text'], WithChildren: ['text'],
       AsFc: ['text'], SatisfiesFc: ['text'], ForwardRef: ['text'], ForwardRefWhole: ['text'], ForwardRefRender: ['text'],

@@ -2,8 +2,8 @@ import { startQuery } from '../graphql';
 
 type Text = { text: string };
 
-declare function Row(props: { item: Text }): JSX.Element;
-declare function Box(props: { children: Text }): JSX.Element;
+declare function Row(props: { item: Text }): React.JSX.Element;
+declare function Box(props: { children: Text }): React.JSX.Element;
 declare class Holder {
   constructor(item: Text);
 }

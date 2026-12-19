@@ -10,7 +10,7 @@
  */
 import { relative, sep } from 'node:path';
 import type { Compiler, LinkedOperation } from './compiler.ts';
-import { diffSnapshots, operationLines, type Change, type OperationDiff } from './snapshot-diff.ts';
+import { diffSnapshots, operationLines, type Change, type OperationDiff, type SnapshotDiff } from './snapshot-diff.ts';
 import { namesakesIn, parseSnapshot, sectionsOf, snapshotOf, type Snapshot, type SnapshotOperation } from './snapshot.ts';
 import { within } from './text-reads.ts';
 
@@ -89,9 +89,7 @@ function ownCost(compiler: Compiler, file: string, base: string): EditCost[] | u
 function wholeCost(compiler: Compiler, file: string, base: string): EditCost[] | undefined {
   const analysis = compiler.analyze(file);
   if (!analysis) return undefined;
-  const all = compiler.check().operations;
-  const before = parseSnapshot(base);
-  const diff = diffSnapshots(before, snapshotOf(compiler, all), namesakesIn(compiler));
+  const { all, before, diff } = wholeDiff(compiler, base);
   const { mine, concerns } = concerning(compiler, all, before, [file]);
   const names = new Set(mine.map((operation) => operation.name));
   const ir = new Map(analysis.operations.map((operation) => [operation.name, operation]));
@@ -105,6 +103,26 @@ function wholeCost(compiler: Compiler, file: string, base: string): EditCost[] |
     out.push(entry(operation.name, operation.kind, operation, undefined, linked?.file));
   }
   return out;
+}
+
+/** The most bases a snapshot keeps a diff against (`wholeDiff`): an editor asks against one, the merge base. */
+const BASES = 4;
+
+/**
+ * The whole check's operations, and `tactiql diff` of them against a base: once per snapshot and base. A whole check
+ * held for the snapshot is taken as it is (another would read every module's diagnostics again); without one, this is
+ * that check, every module analysed and every operation linked, which the snapshot then holds.
+ */
+function wholeDiff(compiler: Compiler, base: string): { all: readonly LinkedOperation[]; before: Snapshot; diff: SnapshotDiff } {
+  const diffs = compiler.perSnapshot('editCostDiffs', () => new Map<string, { all: readonly LinkedOperation[]; before: Snapshot; diff: SnapshotDiff }>());
+  const known = diffs.get(base);
+  if (known) return known;
+  const all = (compiler.checkedWhole() ?? compiler.check()).operations;
+  const before = parseSnapshot(base);
+  const made = { all, before, diff: diffSnapshots(before, snapshotOf(compiler, all), namesakesIn(compiler)) };
+  if (diffs.size >= BASES) diffs.delete(diffs.keys().next().value!);
+  diffs.set(base, made);
+  return made;
 }
 
 /**

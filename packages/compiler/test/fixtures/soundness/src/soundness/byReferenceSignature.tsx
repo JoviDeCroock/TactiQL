@@ -22,7 +22,7 @@ type FlatFn = (t: { text: string }) => string[];
 const flat: FlatFn = (t) => [t.text];
 type EachFn = (t: { text: string }) => void;
 const each: EachFn = (t) => { console.info(t.text); };
-type RowFn = (t: { text: string }) => JSX.Element;
+type RowFn = (t: { text: string }) => React.JSX.Element;
 const row: RowFn = (t) => <li>{t.text}</li>;
 const helpers = { key, cmp };
 

@@ -1,6 +1,7 @@
 # Server rendering
 
-React server components, `<Hydrate>`, server actions and signed-in apps.
+React server components, `<Hydrate>`, server actions and signed-in apps; server rendering without
+server components.
 
 ## Server components
 
@@ -576,6 +577,177 @@ export function Shop({ id, country }: { id: string; country: CountryCode }) {
   Cache Components, the component that reads it goes inside a `<Suspense>`, and the static
   shell holds its fallback). A cached function (`'use cache'`, `unstable_cache()`) cannot read
   cookies: give it the values as an argument, which keys its entries by them.
+
+## Without server components
+
+A React app that renders on the server itself, with `renderToPipeableStream` or
+`renderToReadableStream` and no server components: Vite with a server of its own, TanStack
+Start, React Router's framework mode. `hydrationStream()` from `@tactiql/runtime/react` sends
+what each `<Hydrate>` and the components under it fetched while the server rendered. It sends a
+script ahead of each flush of HTML, so the browser hydrates with no request. When React renders
+the whole document (`<html>`), the scripts of its first flush go in its `<head>`.
+[`examples/ssr`](../../examples/ssr) is such an app, with its tests.
+
+- `html.wrap(tree)`: the tree to render, `<Hydrate>` in it.
+- `html.into(writable)`: for `renderToPipeableStream`, `pipe(html.into(res))`.
+- `html.transform`: for `renderToReadableStream`, `stream.pipeThrough(html.transform)`.
+- `hydrationStream({ nonce })`: the nonce of a Content Security Policy, on each script.
+
+```tsx example ssr
+// src/entry-server.tsx
+import { Writable } from 'node:stream';
+import { hydrationStream, type HydrationStream } from '@tactiql/runtime/react';
+import type { ReactNode } from 'react';
+import { renderToPipeableStream } from 'react-dom/server';
+import type { PageRequest } from '../server/index.ts';
+import { Page } from './App';
+import { connect } from './graphql';
+
+/**
+ * The page for one request. Its api is made here, for this visitor alone (their cookie):
+ * `hydrationStream()` refuses a client another request rendered with, whose cache would answer
+ * this visitor with what the last one fetched. `stream: true`: a `<Later>` part streams after the
+ * rest of the page.
+ */
+export function render(request: PageRequest): Promise<void> {
+  const api = connect({ url: `${request.origin}/graphql`, fetchOptions: { headers: { cookie: request.cookie ?? '' } }, stream: true });
+  const html = hydrationStream();
+  return respond(html.wrap(<Page api={api} />), html, request);
+}
+
+/** Streams `tree` into the template: the scripts `<Hydrate>` sends go ahead of each flush of HTML. */
+export function respond(tree: ReactNode, html: HydrationStream, { template, userAgent, res }: PageRequest): Promise<void> {
+  const [head, tail] = template.split('<!--app-->') as [string, string];
+  // A crawler indexes what it gets: the whole page in one flush, every part in it.
+  const crawler = /bot|crawler|spider/i.test(userAgent ?? '');
+  return new Promise((resolve) => {
+    const body = new Writable({
+      write(chunk, _encoding, done) {
+        res.write(chunk, done);
+      },
+      final(done) {
+        res.end(tail);
+        done();
+        resolve();
+      },
+    });
+    const ready = () => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.write(head);
+      pipe(html.into(body));
+    };
+    const { pipe, abort } = renderToPipeableStream(tree, {
+      onShellReady: crawler ? undefined : ready,
+      onAllReady: crawler ? ready : undefined,
+      // Thrown above every boundary: an error page, with nothing of the render in it.
+      onShellError() {
+        res.writeHead(500, { 'content-type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><title>Error</title><p>Something went wrong.</p>');
+        resolve();
+      },
+      // Thrown in a boundary: the browser renders that part itself.
+      onError(error) {
+        console.error(error);
+      },
+    });
+    // The visitor left: React stops, and the server's requests with it.
+    res.on('close', () => {
+      abort();
+      resolve();
+    });
+  });
+}
+```
+
+The page is the same tree on both sides. In the browser, `<Hydrate>` gets the tab's api,
+made once:
+
+```tsx fragment
+// src/App.tsx
+export function Page({ api }: { api: Api }) {
+  return (
+    <Hydrate api={api} url="/graphql">
+      <App />
+    </Hydrate>
+  );
+}
+
+// src/entry-client.tsx
+hydrateRoot(document.getElementById('root')!, <Page api={connect({ url: '/graphql' })} />);
+```
+
+- **An api per request.** Make the server's api in the request's render, with the visitor's
+  cookie or token in its `fetchOptions`. An api made once, at module level or kept between
+  requests, also one per session, has a cache that holds the last request's results.
+  Under `hydrationStream()` a client that served one request's render throws in any
+  other's, in development and in production. Its message names the fix: an api made per
+  request. A client kept per session saves nothing the page keeps: the browser gets what the
+  server fetched through `<Hydrate>`. The rule holds for a urql `Client` given to a
+  `Provider` too. Thrown under a boundary, the error goes to `onError`, the boundary's HTML
+  is its `pending`, and the browser renders that part with its own api and requests. Thrown
+  above every boundary, it goes to `onShellError`: answer an error page there, with nothing
+  of the render in it.
+- **`shared: true`: the data is the same for every visitor.** Such an api may serve every
+  request, as one client for a whole static build does. Its `<Hydrate>` sends nothing, and
+  the browser asks for what it shows.
+- **The browser's api matches the server's.** `<Hydrate url>` is the endpoint's address as
+  the browser has it (the server's api may reach it at another). The browser's api is made
+  with that url and with the server's `requestPolicy` and `preferGetMethod`, if it gives
+  them. Its `fetchOptions` are its own: the browser sends its cookies itself.
+- **`stream: true` on the server's api** lets a `<Later>` part stream after the rest of the
+  page, its script ahead of its HTML ([`<Later>` on the server](later.md#a-slow-part-of-a-page)).
+  Without it, each query is sent once it is complete.
+- **A crawler**: render with `onAllReady` in place of `onShellReady`. The page comes in one
+  flush, every part in it, and the scripts are in its `<head>`.
+- **Not `renderToString`.** It does not wait for a query: a boundary's HTML is its `pending`,
+  and the browser asks. On a server, a component that runs a query outside
+  `hydrationStream()` says so in development, once per process: `tactiql: … ran on a server
+  outside hydrationStream()`.
+
+Preact renders with `ssrExchange` ([Server components](#server-components)):
+`hydrationStream()` is React's.
+
+**TanStack Start**: a server entry of the app's own, `src/server.tsx`, renders with
+`renderRouterToStream`. It makes an api per request in the router's `getRouter()` and gives it
+to a `<Hydrate>` in the root route:
+
+```tsx fragment
+// src/server.tsx
+import { hydrationStream } from '@tactiql/runtime/react';
+import { createSsrStreamResponse, renderRouterToStream } from '@tanstack/react-router/ssr/server';
+import { createServerEntry, createStartHandler, defineHandlerCallback, StartServer } from '@tanstack/react-start/server';
+
+const fetch = createStartHandler(
+  defineHandlerCallback(async ({ request, router, responseHeaders }) => {
+    const html = hydrationStream();
+    const { response } = await renderRouterToStream({ request, router, responseHeaders, children: html.wrap(<StartServer router={router} />) });
+    return createSsrStreamResponse(router, new Response(response.body!.pipeThrough(html.transform), response));
+  }),
+);
+
+export default createServerEntry({ fetch });
+```
+
+**React Router** (framework mode): in `app/entry.server.tsx`, make the api for the request,
+render `html.wrap(…)` and pipe into `html.into(body)`. A context gives the api to the root
+route's `<Hydrate>`, from `entry.server.tsx` and from `entry.client.tsx`:
+
+```tsx fragment
+// app/entry.server.tsx, in handleRequest
+const api = connect({ url: endpoint, fetchOptions: { headers: { cookie: request.headers.get('cookie') ?? '' } }, stream: true });
+const html = hydrationStream();
+const { pipe, abort } = renderToPipeableStream(
+  html.wrap(<ApiContext value={api}><ServerRouter context={routerContext} url={request.url} /></ApiContext>),
+  {
+    [readyOption]() {
+      const body = new PassThrough();
+      // ...
+      pipe(html.into(body));
+    },
+    // ...
+  },
+);
+```
 
 ---
 

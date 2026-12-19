@@ -1,4 +1,4 @@
-import { cloneElement, createContext, useContext } from 'react';
+import { cloneElement, createContext, type ReactNode, useContext } from 'react';
 import { DataGrid, type GridColDef } from 'mui-like';
 import { startQuery, type Todo } from '../graphql';
 
@@ -93,7 +93,7 @@ export function Cloned() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
   return cloneElement(<ShowText todo={todo} />, { todo: { ...todo, text: todo.text } });
 }
-function Render({ value, render }: { value: Todo; render: (todo: Todo) => unknown }) {
+function Render({ value, render }: { value: Todo; render: (todo: Todo) => ReactNode }) {
   return <div>{render(value)}</div>;
 }
 export function RenderProp() {

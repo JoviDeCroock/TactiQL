@@ -366,24 +366,23 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 
 ## Commands
 
-With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `diagnostics`, `durationMs`, and what is listed below) and nothing on stderr unless it failed (exit code 2).
+With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `diagnostics`, `durationMs`, and its own fields) and nothing on stderr unless it failed (exit code 2).
+`tactiql agents commands` lists each command's fields and what `why`'s kinds mean.
 
 ```
-check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in), topics, notes (strings, not in diagnostics: no snapshot kept, an old guide in AGENTS.md or CLAUDE.md); --fix: fixed; --watch: a line per change, + changed
-print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression, ambient? }],
-                             rootFields, typenames, fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
-                           fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen
-why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path, conditions }],
-                           untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path, when? }]
-diff [files] [--base <r>]  base: { ref, commit, mergeBase }, files?, operations: [{ name, kind, at, status, id?, changes: [{ kind, field?, ... }] }], counts; --markdown, --fail-on <kinds>
-at <file>:<line>[:<col>]   reads: [{ line, column, text, fields, landsIn?, operations?, error?, schema: [{ file, line, column, description?, deprecated? }], fieldReads }], nearest?; a file: lenses: [{ name, kind, line, column, title }]
-explain [code] | agents [topic] (--topics, --all) | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }]) | codegen | persist | init | impact <next schema> (what a schema change breaks: changes: [{ coordinate, change, severity, reads, requests }]; exit 1 at --fail-on)
+check [files...]           what the files fetch, their errors, the topics they use; --fix: apply every fix; --watch
+print [files|names...]     each operation and fragment as sent, and what makes it; --fixture <Name>: a fixture of its reads
+why <file>:<line>[:<col>]  each read: where it lands, the operations that fetch it and when; why Type.field: every read
+diff [files] [--base <r>]  what the requests gain or lose against the snapshot or a base; --markdown, --fail-on <kinds>
+at <file>:<line>[:<col>]   what an editor's hover says at a read, the schema's field, its reads; a file: its lenses
+impact <next schema>       what a schema change breaks, read by read; exit 1 at --fail-on
+explain [code]             a code's explanation, and a recipe for each cause
+agents [topic]             this guide, or one topic (--topics, --all)
+transform [files...]       the compiled modules (--out-dir <dir> | --stdout)
+codegen | persist | init   the generated module; the persisted operations; a config to start from
 ```
 
-`why` kinds: `read`, `untraced` (an error; `untraced` is the lost hop), `structural` (`selectedAt`: the call sites
-that select it), `none` (`nearest` read), `argument` (the variable it becomes, or the literal). `conditions`: when the
-operation fetches the read, any of its lists of `{ variable, include, expr, sources: [{ file, text, range }] }`; [] is always. A diagnostic:
-`{ code, severity, title, message, help, recipe?, topic?, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
+A diagnostic: `{ code, severity, title, message, help, recipe?, topic?, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
 
 ## Rules by code (`tactiql explain <code>`: the explanation, and a recipe for each cause)
 

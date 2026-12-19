@@ -131,15 +131,16 @@ export class SchemaModel {
 
   /**
    * `later: 'defer'` (the config's): the server answers `@defer` although its SDL does not
-   * declare it, so the directive is declared here (documents are validated with it).
+   * declare it, so the directive is declared here (documents are validated with it). Messages name the files relative to
+   * `root` (the config's).
    */
-  static fromFiles(files: readonly string[], later?: 'defer'): SchemaModel {
-    const read = files.map((file) => schemaText(file));
+  static fromFiles(files: readonly string[], later?: 'defer', root: string = process.cwd()): SchemaModel {
+    const read = files.map((file) => schemaText(file, root));
     const texts = read.map((entry) => entry.text);
     const sdl = texts.join('\n\n');
     let start = 0;
     const places = files.map((file, index) => {
-      const place = { file, start, text: texts[index]!, introspection: read[index]!.introspection };
+      const place = { file, shown: isAbsolute(file) ? displayed(file, root) : file, start, text: texts[index]!, introspection: read[index]!.introspection };
       start += texts[index]!.length + 2;
       return place;
     });
@@ -374,6 +375,8 @@ export async function introspectSchema(url: string, headers: Readonly<Record<str
 /** A schema file, and where its text starts in the SDL of all of them. */
 export interface SchemaFile {
   readonly file: string;
+  /** The file as messages name it (relative to the project's root); `file` when not given. */
+  readonly shown?: string;
   readonly start: number;
   readonly text: string;
   /** Read from an introspection result: `text` is its SDL, printed here, so a line in it is no line of the file. */
@@ -385,13 +388,13 @@ export interface SchemaFile {
  * that starts with `{`: `{ "__schema": … }` or the response `{ "data": { "__schema": … } }`), the
  * SDL of the schema it describes. What it cannot say is a `tactiql:` error naming the file.
  */
-function schemaText(file: string): { text: string; introspection: boolean } {
+function schemaText(file: string, base: string): { text: string; introspection: boolean } {
   let text: string;
   try {
     // Without a byte order mark: JSON.parse refuses one, and positions in the file are in the text without it.
     text = readSourceText(file);
   } catch (error) {
-    throw new Error(`tactiql: cannot read the schema file ${displayed(file)}: ${(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : (error as Error).message}. The config's "schema" names SDL files (.graphql) or introspection results (.json).`);
+    throw new Error(`tactiql: cannot read the schema file ${displayed(file, base)}: ${(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : (error as Error).message}. The config's "schema" names SDL files (.graphql) or introspection results (.json).`);
   }
   if (!/\.json$/i.test(file) && !text.trimStart().startsWith('{')) return { text, introspection: false };
   let json: unknown;
@@ -399,17 +402,17 @@ function schemaText(file: string): { text: string; introspection: boolean } {
     json = JSON.parse(text);
   } catch {
     const { at, why } = notJson(text);
-    throw new Error(`tactiql: ${displayed(file)}:${at} is not JSON: ${why}. A .json schema file is an introspection result: { "__schema": … } or { "data": { "__schema": … } }.`);
+    throw new Error(`tactiql: ${displayed(file, base)}:${at} is not JSON: ${why}. A .json schema file is an introspection result: { "__schema": … } or { "data": { "__schema": … } }.`);
   }
   const body = json as { __schema?: unknown; data?: { __schema?: unknown } } | null;
   const introspection = body?.__schema ? body : body?.data?.__schema ? body.data : undefined;
   if (!introspection) {
-    throw new Error(`tactiql: ${displayed(file)} is JSON but no introspection result: it has no "__schema"${body?.data ? ' (nor has its "data")' : ''}. Save the response to the introspection query ({ "__schema": … } or { "data": { "__schema": … } }), or the schema's SDL as a .graphql file.`);
+    throw new Error(`tactiql: ${displayed(file, base)} is JSON but no introspection result: it has no "__schema"${body?.data ? ' (nor has its "data")' : ''}. Save the response to the introspection query ({ "__schema": … } or { "data": { "__schema": … } }), or the schema's SDL as a .graphql file.`);
   }
   try {
     return { text: `${printSchema(buildClientSchema(introspection as IntrospectionQuery, { assumeValid: true }))}\n`, introspection: true };
   } catch (error) {
-    throw new Error(`tactiql: ${displayed(file)} is not an introspection result graphql-js can read: ${(error as Error).message}`);
+    throw new Error(`tactiql: ${displayed(file, base)} is not an introspection result graphql-js can read: ${(error as Error).message}`);
   }
 }
 
@@ -486,15 +489,18 @@ function place(offset: number | undefined, sdl: string, files: readonly SchemaFi
   const text = owner ? owner.text : sdl;
   const at = owner ? offset - owner.start : offset;
   const before = text.slice(0, at).split('\n');
-  const file = owner ? (isAbsolute(owner.file) ? displayed(owner.file) : owner.file) : 'the schema';
+  const file = owner ? owner.shown ?? (isAbsolute(owner.file) ? displayed(owner.file) : owner.file) : 'the schema';
   // An introspection result's SDL is printed here: its lines are none of the file's.
   if (owner?.introspection) return `${file} (introspection)`;
   return `${file}:${before.length}:${before.at(-1)!.length + 1}`;
 }
 
-/** A file as a message names it: relative to the working directory when it is under it. */
-export function displayed(file: string): string {
-  const near = relative(process.cwd(), file);
+/**
+ * A file as a message names it: relative to `base` when it is under it. `base` is the project's root, or the directory a
+ * config is looked for in (a CLI run with `--cwd`), not this process's working directory, which can be anywhere.
+ */
+export function displayed(file: string, base: string = process.cwd()): string {
+  const near = relative(base, file);
   return near.startsWith('..') || isAbsolute(near) ? file : near;
 }
 

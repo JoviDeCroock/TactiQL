@@ -1,11 +1,11 @@
-import { forwardRef, memo } from 'react';
+import { type ForwardedRef, forwardRef, memo } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
 // Components made by memo() and forwardRef(), renamed by a const (`const fa = A`) and picked by a condition: each one it
 // may be is followed, as plain functions are. A branch the compiler cannot see into is TACTIQL1055 at that branch.
 
 const A = memo(({ todo }: { todo: Todo }) => <span>{todo.text}</span>);
-const B = forwardRef(({ todo }: { todo: Todo }, ref: unknown) => <span ref={ref}>{String(todo.done)}</span>);
+const B = forwardRef(({ todo }: { todo: Todo }, ref: ForwardedRef<HTMLSpanElement>) => <span ref={ref}>{String(todo.done)}</span>);
 const C = memo(({ todo }: { todo: Todo }) => <span>{todo.tags.join(', ')}</span>);
 const fa = A;
 const fb = B;
@@ -59,7 +59,7 @@ export function Generic({ flag }: { flag: boolean }) {
   return <Read todo={todo} />;
 }
 
-function Show({ Read, todo }: { Read: typeof A; todo: Todo }) {
+function Show({ Read, todo }: { Read: typeof A | typeof B; todo: Todo }) {
   return <Read todo={todo} />;
 }
 

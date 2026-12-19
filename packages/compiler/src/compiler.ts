@@ -410,6 +410,9 @@ export interface TextReads {
  * Reads of the generated schema module, which changes only with the schema or the config: a
  * change of either binds a new snapshot and drops everything kept.
  */
+/** The key of `checkedWhole` in the snapshot's data, which `bind` clears. */
+const WHOLE_CHECK = 'wholeCheck';
+
 const SCHEMA_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
 /** The frame of an analysis (`id` its module) or a link (`link:` and its module), recording into its uses. */
@@ -606,7 +609,7 @@ function filesOf(plan: ReturnType<typeof codegenPlan>, schema: SchemaModel): { p
 }
 
 /** The files `tactiql codegen` writes for a config (see `codegenPlan`). */
-export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
+export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later, config.root)): { path: string; code: string }[] {
   checkKeys(config, schema);
   return filesOf(codegenPlan(config), schema);
 }
@@ -620,7 +623,7 @@ function checkKeys(config: ResolvedConfig, schema: SchemaModel): void {
 }
 
 /** The generated files whose contents on disk differ from what codegen writes (`tactiql codegen --check`): always generated and compared. */
-export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files = generatedFiles(config, schema)): string[] {
+export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later, config.root), files = generatedFiles(config, schema)): string[] {
   return files
     .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
     .map(({ path }) => path);
@@ -632,7 +635,7 @@ export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel
  * it wrote them (see `generatedUpToDate`), generates nothing. `files`: already generated for this
  * config and schema (`tactiql codegen`), written as they are.
  */
-export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files?: readonly { path: string; code: string }[]): boolean {
+export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later, config.root), files?: readonly { path: string; code: string }[]): boolean {
   checkKeys(config, schema);
   const plan = codegenPlan(config);
   const inputs = schema.sdl === undefined ? undefined : generatedInputs(schema.sdl, plan);
@@ -970,7 +973,7 @@ export class Compiler implements AnalysisHost {
   /** `schema`: already built from this config's schema files (`tactiql codegen` builds it once). */
   static async create(config: ResolvedConfig, schema?: SchemaModel): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
-    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later));
+    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later, config.root));
   }
 
   /**
@@ -983,7 +986,7 @@ export class Compiler implements AnalysisHost {
       throw new Error(`tactiql: the config's backend changed to "${config.backend}": restart to use it.`);
     }
     try {
-      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later));
+      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later, config.root));
     } catch (error) {
       // It may have written its schema module: this compiler's is the one in use.
       this.writeSchemaModule();
@@ -2521,7 +2524,7 @@ export class Compiler implements AnalysisHost {
 
   /** Re-reads the schema and regenerates the schema module. */
   reloadSchema(): void {
-    this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later);
+    this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later, this.config.root);
     this.writeSchemaModule();
     // The companions (graphql.cache.ts) change with the schema too.
     this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
@@ -4443,6 +4446,11 @@ export class Compiler implements AnalysisHost {
     return (fragment, field) => asked.get(`${fragment}.${field}`);
   }
 
+  /** @internal An operation's link if one was made (`link`), without making it: what an editor may answer from. */
+  heldLink(operation: OperationIR): LinkedOperation | undefined {
+    return this.links.get(operation);
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     // Under the frame of its module's links: what linking reads of other files is recorded in `linkUses`.
@@ -5566,7 +5574,15 @@ export class Compiler implements AnalysisHost {
       name: stub.name, kind: 'query', file: stub.file, variables: stub.variables, feed: stub.feed!,
       sentBy: [...new Set(operations.flatMap((operation) => (operation.routes ?? []).filter((route) => route.feed === stub.name).map((route) => route.pages.name)))].sort(),
     }));
-    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
+    const result: CheckResult = { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
+    // Kept for the snapshot: which operations include a fragment is then a filter of these (`operationsIncluding`).
+    if (!files) this.snapshotData.set(WHOLE_CHECK, result);
+    return result;
+  }
+
+  /** @internal The whole check made of this snapshot, if one was: every operation of the project, linked. */
+  checkedWhole(): CheckResult | undefined {
+    return this.snapshotData.get(WHOLE_CHECK) as CheckResult | undefined;
   }
 
   /** The operation each linked query was linked from, for its notes. */

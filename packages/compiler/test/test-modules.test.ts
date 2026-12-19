@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isTestModule, TEST_GLOBS } from '../src/config.ts';
-import { Compiler, registry, resolveConfig, why, writeSchemaModule, type BackendName, type TactiqlConfig } from '../src/index.ts';
+import { Compiler, hoverAt, lensesIn, readsAt, registry, resolveConfig, why, whyFile, writeSchemaModule, type BackendName, type TactiqlConfig } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -77,6 +77,26 @@ export async function run() {
   const one = await api.fetch(todo, '1');
   const all = await api.fetch(list);
   return [one?.done, tagsOf(one!), all.map((t) => <Done todo={t} />)];
+}
+`;
+
+/** A test whose fragment component renders one of another test module: a fragment of a test module in a test module's. */
+const NESTED = `import { connect, type Todo } from './graphql';
+import { todo, list } from './queries';
+import { Tags } from './__tests__/Tags';
+const api = connect({ url: '/graphql' });
+function Done({ todo }: { todo: Todo }) {
+  return <b>{todo.done}<Tags todo={todo} /></b>;
+}
+export async function run() {
+  const one = await api.fetch(todo, '1');
+  const all = await api.fetch(list);
+  return [one?.author?.name, one?.done, all.map((t) => <Done todo={t} />)];
+}
+`;
+const TAGS = `import type { Todo } from '../graphql';
+export function Tags({ todo }: { todo: Todo }) {
+  return <i>{todo.text}{todo.tags.length}</i>;
 }
 `;
 
@@ -200,6 +220,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       compiler.close();
     }
   });
+
+  // One backend: what is tested is how a compiler holding a whole check answers, over analyses the tests above compare
+  // on both.
+  if (backend === 'typescript') {
+    it('a compiler holding a whole check says why, hovers and finds reads in test modules as a fresh one does', async () => {
+      const files = { ...APP, 'page.test.tsx': NESTED, '__tests__/Tags.tsx': TAGS };
+      const { root, compiler: held } = await create(files);
+      const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      try {
+        held.check();
+        const reads = (compiler: Compiler) => Object.keys(files).flatMap((name) => (whyFile(compiler, join(root, 'src', name)) ?? [])
+          .flatMap((result) => result.read ? [{ name, file: join(root, 'src', name), start: result.read.start, why: JSON.stringify(result) }] : []));
+        // Why, the hover of every read and each module's lenses first: the fresh compiler's walk the held one's check
+        // replaces. Then readsAt, which checks the whole project. (`tactiql at` is these.)
+        const answers = (compiler: Compiler) => {
+          const each = reads(compiler).map((read) => `${read.name} ${read.why} ${JSON.stringify(hoverAt(compiler, read.file, read.start))}`);
+          const lenses = Object.keys(files).map((name) => JSON.stringify(lensesIn(compiler, join(root, 'src', name), { operations: true })));
+          return [...each, ...lenses, ...reads(compiler).map((read) => JSON.stringify(readsAt(compiler, read.file, read.start)))];
+        };
+        const expected = answers(fresh);
+        const text = expected.join('\n');
+        for (const field of ['done', 'tags']) expect(text).toMatch(new RegExp(`"field":"${field}"[^\\n]*"fetched":false`));
+        expect(text).toMatch(/__tests__\/Tags\.tsx {"file[^\n]*"test":{"fetched":true}/);
+        expect(answers(held)).toEqual(expected);
+      } finally {
+        fresh.close();
+        held.close();
+      }
+    });
+  }
 
   it("TACTIQL1320's recipes, applied, leave nothing to report and fetch what the test reads", async () => {
     const query = recipe('query-in-test');

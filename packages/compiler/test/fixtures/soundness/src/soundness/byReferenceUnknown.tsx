@@ -16,7 +16,7 @@ const cmp = (a: unknown, b: unknown): number => (a as { text: string }).text.loc
 const red = (acc: string, t: unknown): string => acc + (t as { text: string }).text;
 const flat = (t: unknown): string[] => [(t as { text: string }).text];
 const each = (t: unknown): void => { console.info((t as { text: string }).text); };
-const row = (t: unknown): JSX.Element => <li>{(t as { text: string }).text}</li>;
+const row = (t: unknown): React.JSX.Element => <li>{(t as { text: string }).text}</li>;
 const helpers = { key, cmp };
 
 export function MapByName() {

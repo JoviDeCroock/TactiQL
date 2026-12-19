@@ -4,4 +4,4 @@ import type { Todo } from '../graphql';
 export function QaPlain({ todo }: { todo: Todo }) {
   return <i>{todo.text}</i>;
 }
-export const qaOverride: { default?: (props: { todo: Todo }) => JSX.Element } = {};
+export const qaOverride: { default?: (props: { todo: Todo }) => React.JSX.Element } = {};

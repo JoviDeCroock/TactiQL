@@ -18,7 +18,7 @@ const cmp_a = (a: { todo: { text: string } }, b: { todo: { text: string } }): nu
 const red_a = (acc: string, t: { todo: { text: string } }): string => acc + t.todo.text;
 const flat_a = (t: { todo: { text: string } }): string[] => [t.todo.text];
 const each_a = (t: { todo: { text: string } }): void => { console.info(t.todo.text); };
-const row_a = (t: { todo: { text: string } }): JSX.Element => <li>{t.todo.text}</li>;
+const row_a = (t: { todo: { text: string } }): React.JSX.Element => <li>{t.todo.text}</li>;
 const helpers_a = { key: key_a, cmp: cmp_a };
 const key_b = <U extends { text: string }>(t: { todo: U }): string => t.todo.text;
 const pred_b = <U extends { text: string }>(t: { todo: U }): boolean => t.todo.text.length > 0;
@@ -26,7 +26,7 @@ const cmp_b = <U extends { text: string }>(a: { todo: U }, b: { todo: U }): numb
 const red_b = <U extends { text: string }>(acc: string, t: { todo: U }): string => acc + t.todo.text;
 const flat_b = <U extends { text: string }>(t: { todo: U }): string[] => [t.todo.text];
 const each_b = <U extends { text: string }>(t: { todo: U }): void => { console.info(t.todo.text); };
-const row_b = <U extends { text: string }>(t: { todo: U }): JSX.Element => <li>{t.todo.text}</li>;
+const row_b = <U extends { text: string }>(t: { todo: U }): React.JSX.Element => <li>{t.todo.text}</li>;
 const helpers_b = { key: key_b, cmp: cmp_b };
 const key_c = (t: { todo: Pick<Todo, 'text'> }): string => t.todo.text;
 const pred_c = (t: { todo: Pick<Todo, 'text'> }): boolean => t.todo.text.length > 0;
@@ -34,7 +34,7 @@ const cmp_c = (a: { todo: Pick<Todo, 'text'> }, b: { todo: Pick<Todo, 'text'> })
 const red_c = (acc: string, t: { todo: Pick<Todo, 'text'> }): string => acc + t.todo.text;
 const flat_c = (t: { todo: Pick<Todo, 'text'> }): string[] => [t.todo.text];
 const each_c = (t: { todo: Pick<Todo, 'text'> }): void => { console.info(t.todo.text); };
-const row_c = (t: { todo: Pick<Todo, 'text'> }): JSX.Element => <li>{t.todo.text}</li>;
+const row_c = (t: { todo: Pick<Todo, 'text'> }): React.JSX.Element => <li>{t.todo.text}</li>;
 const helpers_c = { key: key_c, cmp: cmp_c };
 const key_d = (t: { todo: Todo }): string => t.todo.text;
 const pred_d = (t: { todo: Todo }): boolean => t.todo.text.length > 0;
@@ -42,7 +42,7 @@ const cmp_d = (a: { todo: Todo }, b: { todo: Todo }): number => a.todo.text.loca
 const red_d = (acc: string, t: { todo: Todo }): string => acc + t.todo.text;
 const flat_d = (t: { todo: Todo }): string[] => [t.todo.text];
 const each_d = (t: { todo: Todo }): void => { console.info(t.todo.text); };
-const row_d = (t: { todo: Todo }): JSX.Element => <li>{t.todo.text}</li>;
+const row_d = (t: { todo: Todo }): React.JSX.Element => <li>{t.todo.text}</li>;
 const helpers_d = { key: key_d, cmp: cmp_d };
 type Key_eFn = (t: { todo: { text: string } }) => string;
 const key_e: Key_eFn = (t) => t.todo.text;
@@ -56,7 +56,7 @@ type Flat_eFn = (t: { todo: { text: string } }) => string[];
 const flat_e: Flat_eFn = (t) => [t.todo.text];
 type Each_eFn = (t: { todo: { text: string } }) => void;
 const each_e: Each_eFn = (t) => { console.info(t.todo.text); };
-type Row_eFn = (t: { todo: { text: string } }) => JSX.Element;
+type Row_eFn = (t: { todo: { text: string } }) => React.JSX.Element;
 const row_e: Row_eFn = (t) => <li>{t.todo.text}</li>;
 const helpers_e = { key: key_e, cmp: cmp_e };
 const key_u = (t: { todo: unknown }): string => (t.todo as { text: string }).text;
@@ -65,7 +65,7 @@ const cmp_u = (a: { todo: unknown }, b: { todo: unknown }): number => (a.todo as
 const red_u = (acc: string, t: { todo: unknown }): string => acc + (t.todo as { text: string }).text;
 const flat_u = (t: { todo: unknown }): string[] => [(t.todo as { text: string }).text];
 const each_u = (t: { todo: unknown }): void => { console.info((t.todo as { text: string }).text); };
-const row_u = (t: { todo: unknown }): JSX.Element => <li>{(t.todo as { text: string }).text}</li>;
+const row_u = (t: { todo: unknown }): React.JSX.Element => <li>{(t.todo as { text: string }).text}</li>;
 const helpers_u = { key: key_u, cmp: cmp_u };
 const key_h = (t: { todo: { text: string } }): string => readText(t.todo);
 const pred_h = (t: { todo: { text: string } }): boolean => readText(t.todo).length > 0;
@@ -73,7 +73,7 @@ const cmp_h = (a: { todo: { text: string } }, b: { todo: { text: string } }): nu
 const red_h = (acc: string, t: { todo: { text: string } }): string => acc + readText(t.todo);
 const flat_h = (t: { todo: { text: string } }): string[] => [readText(t.todo)];
 const each_h = (t: { todo: { text: string } }): void => { console.info(readText(t.todo)); };
-const row_h = (t: { todo: { text: string } }): JSX.Element => <li>{readText(t.todo)}</li>;
+const row_h = (t: { todo: { text: string } }): React.JSX.Element => <li>{readText(t.todo)}</li>;
 const helpers_h = { key: key_h, cmp: cmp_h };
 
 export function MapStructural() {
@@ -459,7 +459,7 @@ export function LodashLastBothAny() {
   return fp.sortBy(key_f, startQuery().todos({ limit: 2 }).map((todo) => ({ todo }))).length;
 }
 export function JsxAny() {
-  const row_f = (t: { todo: any }): JSX.Element => <li>{t.todo.text}</li>;
+  const row_f = (t: { todo: any }): React.JSX.Element => <li>{t.todo.text}</li>;
   return <ul>{startQuery().todos({ limit: 2 }).map((todo) => ({ todo })).map(row_f)}</ul>;
 }
 export function HeldAny() {

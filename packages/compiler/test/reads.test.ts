@@ -151,7 +151,8 @@ interface SnapshotNode {
  * is labelled as its fields' `per item of` ends. Returns how many operations it compared and how many had a bound.
  */
 function boundsAsSnapshot(compiler: Compiler): { compared: number; bounded: number; products: number } {
-  const linked = compiler.check().operations;
+  // The whole check a test before held, if one did: a second would read every module's diagnostics again.
+  const linked = (compiler.checkedWhole() ?? compiler.check()).operations;
   const trees = new Map<string, SnapshotNode[]>();
   for (const operation of snapshotOf(compiler, linked).operations) {
     const top: SnapshotNode[] = [];
@@ -416,6 +417,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads on %s', (backend) => {
         error: { code: 'TACTIQL1001', message: 'Cannot tell where "todo" comes from: "todo" is assigned at line 8 in a way the compiler cannot follow; assign it with "todo = value" instead.' },
         markdown: expect.stringMatching(/^\*\*Todo\.text\*\*\n\nNot fetched: TACTIQL1001 Cannot tell where "todo" comes from/),
       });
+      // A read only `why` finds, of a value typed structurally that callers hand schema data to (`user: { name: string }`):
+      // its module cannot tell whether the value is schema data, so asked for what is known (no whole check held yet) the
+      // hover says only which types have the field and that the rest is not computed yet, over the same range; once a
+      // hover in full has found it, that hover.
+      const sinks = join(app, 'src', 'sinks.tsx');
+      const structural = offsetOf(sinks, 'user.name', 'user.'.length);
+      expect(own.checkedWhole()).toBeUndefined();
+      const pending = hoverAt(own, sinks, structural, { operations: 'known' });
+      const full = hoverAt(own, sinks, structural)!;
+      expect(full).toMatchObject({ fields: ['User.name'], operations: [{ name: 'sinks_StructuralQuery', kind: 'query' }] });
+      expect(pending).toEqual({
+        start: full.start, end: full.end, fields: [], operations: [], pending: true,
+        markdown: '`name` is a field of `Board` and `User`. Whether this value is schema data is not computed yet.',
+      });
+      expect(hoverAt(own, sinks, structural, { operations: 'known' })).toBe(full);
+      expect(hoverAt(own, sinks, offsetOf(sinks, 'extra: 1'), { operations: 'known' })).toBeUndefined();
+      // Of more than three types, the first three and a count.
+      expect(hoverAt(own, sinks, offsetOf(sinks, 'value.who?.id', 'value.who?.'.length), { operations: 'known' })?.markdown)
+        .toBe('`id` is a field of `Comment`, `Node`, `Todo` and 1 more. Whether this value is schema data is not computed yet.');
+      // An ordinary object with a property the schema also has: the same before a whole check; after it, no hover.
+      const passed = join(app, 'src', 'ambient', 'passed', 'passed.tsx');
+      const sizes = offsetOf(passed, 'SIZES.avatar', 'SIZES.'.length);
+      expect(hoverAt(own, passed, sizes, { operations: 'known' })?.markdown)
+        .toBe('`avatar` is a field of `User`. Whether this value is schema data is not computed yet.');
+      own.check();
+      expect(hoverAt(own, passed, sizes, { operations: 'known' })).toBeUndefined();
       const sound = await Compiler.create(resolveConfig({ root: soundness, schema: 'schema.graphql', backend, keyFields: false }));
       const counted = countRequests(sound);
       try {

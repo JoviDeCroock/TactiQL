@@ -385,7 +385,8 @@ if (args.includes('--unfollowed')) for (const [test, packages] of unfollowed) co
 if (matrixReasons.length) console.log(`  and the edit matrix (pnpm test:matrix, hours: run it alone on a quiet machine; not run here), for: ${matrixReasons.join(', ')}`);
 if (list) process.exit(0);
 
-const run = (command, rest) => spawnSync(command, rest, { cwd: root, stdio: 'inherit' }).status ?? 1;
+// TACTIQL_TESTS=changed: a test may run less of itself here than in pnpm test (the library oracle, one backend).
+const run = (command, rest) => spawnSync(command, rest, { cwd: root, stdio: 'inherit', env: { ...process.env, TACTIQL_TESTS: 'changed' } }).status ?? 1;
 const build = run('pnpm', ['build']);
 if (build !== 0) process.exit(build);
 

@@ -1,7 +1,7 @@
 import { lazy } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
-type Loaded = Promise<{ default: (props: { todo: Todo }) => JSX.Element | null }>;
+type Loaded = Promise<{ default: (props: { todo: Todo }) => React.JSX.Element | null }>;
 
 // Loaders the compiler cannot read: a specifier in a variable, a template string, a loader handed in, a package's module.
 const path = './lazyDetails';
