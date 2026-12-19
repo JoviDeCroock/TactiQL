@@ -239,13 +239,44 @@ describe('where the socket goes', { timeout: compileLimit(4) }, () => {
     owner.kill('SIGKILL');
   });
 
-  it('a socket path longer than a socket takes: the workers compile on their own, and the build says why once', async () => {
+  /** withTactiql's directory as a user's long temporary directory makes it: no socket path in it fits. */
+  function longDir(): string {
     const dir = join(privateDir(), 'd'.repeat(120));
     mkdirSync(dir, { mode: 0o700 });
+    return dir;
+  }
+  const checkers = () => new Set(calls().map((call) => call.checker));
+
+  it("a socket path longer than a socket takes: the socket goes to tactiql-<uid> in /tmp instead, and the workers share one compiler process", async () => {
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', longDir());
+    // /tmp, as the test has it.
+    const short = privateDir();
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_SHORT_DIR', short);
+    const owner = newOwner();
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(owner.pid));
+    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'viewer.ts'))];
+    expect(results.flatMap((result) => result.warnings)).toEqual([]);
+    expect(checkers().size, 'the checkers of two workers').toBe(1);
+    expect(sockets(join(short, `tactiql-${process.getuid!()}`))).toHaveLength(1);
+    owner.kill('SIGKILL');
+  });
+
+  it('a socket path longer than a socket takes, and tactiql-<uid> in /tmp refused: each worker compiles on its own, and the build says once why, with the byte count', async () => {
+    const dir = longDir();
     vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', dir);
+    const short = privateDir();
+    const refused = join(short, `tactiql-${process.getuid!()}`);
+    mkdirSync(refused);
+    chmodSync(refused, 0o755);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_SHORT_DIR', short);
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(newOwner().pid));
-    const warnings = [...(await (await worker())(join(root, 'src', 'plain.ts'))).warnings, ...(await (await worker())(join(root, 'src', 'plain.ts'))).warnings];
-    expect(warnings).toEqual([expect.stringContaining('is longer than 103 bytes')]);
+    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'viewer.ts'))];
+    const warnings = results.flatMap((result) => result.warnings);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(`the socket's path ${dir}/`);
+    expect(warnings[0]).toMatch(/\.sock is 1\d\d bytes, more than the 103 a socket takes, and /);
+    expect(warnings[0]).toContain(`${refused} is open to other users (mode 755)`);
+    expect(checkers().size, 'the checkers of two workers').toBe(2);
   });
 
   it('TACTIQL_NEXT_SHARED_COMPILER=0: each worker compiles on its own, without a word', async () => {
