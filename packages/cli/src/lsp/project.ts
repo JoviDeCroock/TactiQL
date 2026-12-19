@@ -548,7 +548,7 @@ export class Project {
     const whole = this.wholeChecked();
     if (current && result.stage === 'full') this.wholeGeneration = result.generation;
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: !current, cancelled: result.cancelled === true, uris, ms: Math.round(result.ms) });
-    // The whole check is made: the lenses' costs are the second stage now.
+    // The whole check is made: a fragment's and a mutation's lens resolve to their second stage now (`runQuestion`).
     if (!whole && this.wholeChecked()) this.host.refreshLenses();
     this.pump();
   }

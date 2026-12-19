@@ -358,11 +358,13 @@ TypeScript still offers the member itself. A schema read from an introspection r
 of the field: there the server adds nothing, and the definition is the member.
 
 Above each request a module starts and each fragment its reads make, a code lens says what it is:
-the operation, how many fields it selects and how many objects each list fetches at most
-(`ListQuery · query · 11 fields · unbounded search; up to 50 todos · up to 5 comments each · at most
-250`), or the fragment and the operations it is part of, and for a mutation what each query does
-after it. A fragment's and a mutation's lens is filled in when the editor shows it, which once
-after an edit can take as long as checking the project. After a read of a list inside a list, an
+the operation, how many fields it selects and how many objects each list fetches at most (`ListQuery
+· query · 11 fields · unbounded search; up to 50 todos · up to 5 comments each · at most 250`), or
+the fragment and the operations it is part of, and for a mutation what each query does after it.
+That second part of a fragment's and a mutation's lens needs the whole project checked, which a save
+does: until then the lens says what its own module says, and after the save the server asks the
+editor for the lenses again (VS Code asks at once; an editor that does not take that request shows
+them at its next one). Showing a lens never starts a check. After a read of a list inside a list, an
 inlay hint gives the most objects it is fetched for (`×250`), the worst of the operations it is in;
 its tooltip has each operation's. Neovim shows code lenses after `vim.lsp.codelens.refresh()` and
 inlay hints after `vim.lsp.inlay_hint.enable()`.

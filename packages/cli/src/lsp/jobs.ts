@@ -171,7 +171,10 @@ export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
       }));
     }
     case 'lens': {
-      const found = resolveLens(c, ask.file, ask.name);
+      // The second stage only while the compiler holds the whole check of its texts: without it, resolveLens would link
+      // the project's operations itself, about a whole check. Before, the first stage's title, as lensesIn gives it;
+      // the editor asks again after the whole check (the project's refresh).
+      const found = c.checkedWhole() ? resolveLens(c, ask.file, ask.name) : lensesIn(c, ask.file)?.find((each) => each.name === ask.name);
       return answer(found && lens(found));
     }
     case 'definition': {
