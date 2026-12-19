@@ -19,7 +19,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract isConstName(name: Ast.Node): boolean;
   /** Whether a variable is declared at the top level of its module (in `Operations`). */
   protected abstract isModuleLevel(declaration: Ast.VariableDeclaration): boolean;
-  /** The property a name spells: an identifier, a string, a number (`{ 0x1: x }` names "1"), or a computed key the checker types as one literal; undefined otherwise. */
+  /** The property a name spells: an identifier, a string, a number (`{ 0x1: x }` names "1"), or a computed key the checker types as one literal; undefined otherwise (in `ModuleSyntax`). */
   protected abstract nameOfProperty(name: Ast.Node | undefined): string | undefined;
   /** What a callee names, as every classification of calls sees it: the binding or property it reads, with its symbol; undefined for a callee that names nothing the compiler can tell. */
   protected abstract calleeTarget(callee: Ast.Node, keys?: 'literal' | 'typed', depth?: number): CalleeTarget | undefined;
@@ -45,7 +45,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract valueCallees(call: Ast.CallExpression): { fns: readonly FnNode[]; unknown?: Ast.Node } | undefined;
   /** How the binding a declaration name introduces is written after it is declared. */
   protected abstract writesOf(name: Ast.Node): readonly Write[];
-  /** Name a function goes by: its own, or that of the variable/property it is assigned to. */
+  /** Name a function goes by: its own, or that of the variable/property it is assigned to (in `ModuleSyntax`). */
   protected abstract functionName(fn: FnNode): string | undefined;
   /** Which entry point of the generated module a call calls (`startQuery`, `refetch`, ...), if any (in `Operations`). */
   protected abstract generatedEntry(call: Ast.CallExpression): string | undefined;

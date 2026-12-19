@@ -59,6 +59,7 @@ const OWN_FRAME: Readonly<Record<string, string>> = {
   'checker-access.ts': 'a section of ModuleAnalysis',
   'fragment-arguments.ts': 'a section of ModuleAnalysis',
   'hoisting.ts': 'a section of ModuleAnalysis',
+  'module-syntax.ts': 'a section of ModuleAnalysis',
   'operations.ts': 'a section of ModuleAnalysis',
   'places.ts': 'a section of ModuleAnalysis',
   'queries-as-signals.ts': 'a section of ModuleAnalysis',
