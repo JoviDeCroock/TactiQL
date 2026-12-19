@@ -63,6 +63,8 @@ export interface JobResult {
   projectChanged: boolean;
   diagnostics: WireDiagnostic[];
   ms: number;
+  /** Its check stopped because the server had newer text (see `runJob`): it has no diagnostics. */
+  cancelled?: boolean;
 }
 
 export interface Ready {

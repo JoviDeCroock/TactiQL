@@ -10,7 +10,7 @@ import { runHover, runJob, runReferences } from './jobs.ts';
 import type { FromWorker, ToWorker } from './wire.ts';
 
 const port = parentPort!;
-const { root, configFile } = workerData as { root: string; configFile: string };
+const { root, configFile, current } = workerData as { root: string; configFile: string; current: Int32Array };
 const post = (message: FromWorker) => port.postMessage(message);
 
 let compiler: Compiler | undefined;
@@ -53,7 +53,8 @@ port.on('message', (message: ToWorker) => {
   if (!compiler) return;
   try {
     if (message.fail) throw new Error(message.fail);
-    post(runJob(compiler, message));
+    // The server has newer text than the job's: its check stops (see `runJob`).
+    post(runJob(compiler, message, () => Atomics.load(current, 0) !== message.generation));
   } catch (error) {
     post({
       type: 'error',

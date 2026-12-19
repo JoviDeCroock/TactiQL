@@ -14,6 +14,11 @@ import type { Document } from './project.ts';
 export class Schedule {
   /** Which state of the open documents a job checks. */
   generation = 0;
+  /**
+   * The generation, where the worker reads it while it checks (a message to it would wait until
+   * its check ends): a check of an older one stops (`runJob`'s `cancelled`).
+   */
+  readonly current = new Int32Array(new SharedArrayBuffer(4));
   /** The job the worker has. */
   busy: Job | undefined;
   /** For tests (`holdJobs`): the job that waits for `tactiql/release`. */
@@ -65,6 +70,7 @@ export class Schedule {
   /** The text the checker reads changed: what runs or waits checks an older one. */
   changed(): void {
     this.generation++;
+    Atomics.store(this.current, 0, this.generation);
   }
 
   /** Whether the worker's compiler has a buffer of the file as an overlay. */

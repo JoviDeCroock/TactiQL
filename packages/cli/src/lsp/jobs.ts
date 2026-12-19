@@ -3,7 +3,7 @@
  * the stage's check, its diagnostics with ranges in the text checked and the kind of each (see
  * stages.ts). Runs in the project's worker thread.
  */
-import { generatedMember, hasByteOrderMark, hoverAt, readsAt, sourceText, type Compiler, type Diagnostic } from '@tactiql/compiler';
+import { CheckCancelled, generatedMember, hasByteOrderMark, hoverAt, readsAt, sourceText, type CheckOptions, type Compiler, type Diagnostic } from '@tactiql/compiler';
 import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
 import { LineIndex } from './text.ts';
@@ -12,7 +12,13 @@ import { markedOnDisk, placesOf, wireOf, type HoverAnswer, type HoverAsk, type J
 /** Of each compiler, the files it has as buffers, and whether each began with a byte order mark (which the checker drops). */
 const buffers = new WeakMap<Compiler, Map<string, boolean>>();
 
-export function runJob(c: Compiler, job: Job): JobResult {
+/**
+ * `cancelled`: asked while the stage's checks run (see `CheckOptions`), true once the server has a
+ * newer text than the job's. A check stopped so returns a result marked `cancelled`, with no
+ * diagnostics, of every file it was given: the server drops it as a result of older text and
+ * queues those files again.
+ */
+export function runJob(c: Compiler, job: Job, cancelled?: () => boolean): JobResult {
   const started = performance.now();
   let marks = buffers.get(c);
   if (!marks) buffers.set(c, (marks = new Map()));
@@ -32,6 +38,16 @@ export function runJob(c: Compiler, job: Job): JobResult {
   }
   const modulesAfter = modulesBefore && new Set(c.sourceFiles());
   const projectChanged = onDisk.some((file) => modulesBefore!.has(file) || modulesAfter!.has(file));
+  try {
+    return checkStage(c, job, projectChanged, started, { cancelled });
+  } catch (error) {
+    if (!(error instanceof CheckCancelled)) throw error;
+    return { type: 'result', stage: job.stage, generation: job.generation, covered: job.stage === 'full' ? [] : job.files, outside: [], scope: [], projectChanged, diagnostics: [], ms: performance.now() - started, cancelled: true };
+  }
+}
+
+/** The stage's own checks, once the compiler has the job's changes. */
+function checkStage(c: Compiler, job: Job, projectChanged: boolean, started: number, options: CheckOptions): JobResult {
   const wire = wireOf((file) => c.sourceTextOf(file), markedOf(c));
   const covered: string[] = [];
   const outside: string[] = [];
@@ -56,8 +72,8 @@ export function runJob(c: Compiler, job: Job): JobResult {
   const scopedOf = (file: string) => {
     let found = scoped.get(file);
     if (!found) {
-      const checked = c.check([file]);
-      scoped.set(file, (found = [...checked.diagnostics, ...c.checkedNotes(checked, [file])].filter((diagnostic) => diagnostic.file === file)));
+      const checked = c.check([file], options);
+      scoped.set(file, (found = [...checked.diagnostics, ...c.checkedNotes(checked, [file], options)].filter((diagnostic) => diagnostic.file === file)));
     }
     return found;
   };
@@ -69,22 +85,22 @@ export function runJob(c: Compiler, job: Job): JobResult {
   } else if (job.stage === 'file') {
     const files = [...new Set(modules(job.files))];
     if (files.length) {
-      const checked = c.check(files);
-      for (const diagnostic of [...checked.diagnostics, ...c.checkedNotes(checked, files)]) {
+      const checked = c.check(files, options);
+      for (const diagnostic of [...checked.diagnostics, ...c.checkedNotes(checked, files, options)]) {
         diagnostics.push(wire(diagnostic, kindOf(diagnostic, ownOf(diagnostic.file), undefined)));
       }
       covered.push(...files);
     }
   } else {
     // What tactiql check reports: the operations snapshot's diagnostic too.
-    const checked = checkedProject(c);
+    const checked = checkedProject(c, options);
     // What a file stage would find of it, checking the open documents: the kind it may clear.
     const open = job.files.filter((file) => c.analyze(file));
     let linked: Set<string> | undefined;
     const linkedKeys = () => {
       if (!linked) {
-        const found = open.length ? c.check(open) : undefined;
-        linked = new Set(found ? [...found.diagnostics, ...c.checkedNotes(found, open)].map(keyOf) : []);
+        const found = open.length ? c.check(open, options) : undefined;
+        linked = new Set(found ? [...found.diagnostics, ...c.checkedNotes(found, open, options)].map(keyOf) : []);
       }
       return linked;
     };

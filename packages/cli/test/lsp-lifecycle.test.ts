@@ -11,11 +11,10 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Compiler, generatedFiles, loadConfig, type BackendName } from '@tactiql/compiler';
+import { generatedFiles, loadConfig, type BackendName } from '@tactiql/compiler';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { runJob } from '../src/lsp/jobs.ts';
 import { runner } from '../src/runner.ts';
-import { childrenOf, copyTodos, LspClient, todos, uriOf, type Diagnostic } from './lspClient.ts';
+import { childrenOf, copyTodos, freshDiagnostics, LspClient, releaseUntil, todos, uriOf, type Diagnostic } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-life-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -59,31 +58,6 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
   /** The next `tactiql/held` from `from` on, and the index after it. */
   const nextHeld = (client: LspClient, from: number) =>
     client.next((message, index) => (message.method === 'tactiql/held' ? { ...(message.params as { stage: string; generation: number }), after: index + 1 } : undefined), from);
-
-  /** Releases each job held from `from` on, until a check of `stage` is published (`tactiql/checked`, not dropped). */
-  async function releaseUntil(client: LspClient, stage: string, from: number): Promise<void> {
-    for (let cursor = from; ;) {
-      const next = await client.next((message, index) => {
-        const params = message.params as { stage: string; dropped?: boolean };
-        if (message.method === 'tactiql/held') return { held: true, after: index + 1 };
-        return message.method === 'tactiql/checked' && params.stage === stage && !params.dropped ? { held: false, after: index + 1 } : undefined;
-      }, cursor);
-      if (!next.held) return;
-      cursor = next.after;
-      await client.request('tactiql/release', null);
-    }
-  }
-
-  /** What the whole check publishes for `file` with `text` on a fresh compiler of the project: each code and range. */
-  async function fresh(root: string, file: string, text: string): Promise<{ code: string; range: Diagnostic['range'] }[]> {
-    const compiler = await Compiler.create(await loadConfig(root), undefined, { writes: false });
-    try {
-      const result = runJob(compiler, { type: 'job', stage: 'full', files: [file], generation: 0, overlay: { [file]: text }, asOnDisk: {}, restored: [], changed: [], created: [], deleted: [] });
-      return result.diagnostics.filter((wire) => wire.diagnostic.file === file).map((wire) => ({ code: wire.diagnostic.code, range: wire.range }));
-    } finally {
-      compiler.close();
-    }
-  }
 
   /** What the server showed the user as errors from `from` on. */
   const errors = (client: LspClient, from: number) => client.received.slice(from)
@@ -252,7 +226,7 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
       await releaseUntil(client, 'full', failed.after);
       const published = client.last(uri, mark).diagnostics.map(({ code, range }) => ({ code, range }));
       expect(published.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1002']);
-      expect(published).toEqual(await fresh(root, item, UNCALLED));
+      expect(published).toEqual(await freshDiagnostics(root, item, UNCALLED));
       expect(errors(client, 0)).toEqual([]);
     } finally {
       expect(await client.stop()).toBe(0);

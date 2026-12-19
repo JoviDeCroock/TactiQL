@@ -6,6 +6,8 @@ import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:chil
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Compiler, loadConfig } from '@tactiql/compiler';
+import { runJob } from '../src/lsp/jobs.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const bin = join(here, '..', 'bin', 'tactiql.js');
@@ -38,6 +40,8 @@ export interface Checked {
   stage: 'module' | 'file' | 'full';
   generation: number;
   dropped: boolean;
+  /** Its check stopped because the server had newer text. */
+  cancelled: boolean;
   uris: string[];
   ms: number;
 }
@@ -306,4 +310,29 @@ export function writeProjectFile(root: string, file: string, text: string): stri
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
   return path;
+}
+
+/** Releases each job held from `from` on, until a check of `stage` is published (`tactiql/checked`, not dropped). */
+export async function releaseUntil(client: LspClient, stage: string, from: number): Promise<void> {
+  for (let cursor = from; ;) {
+    const next = await client.next((message, index) => {
+      const params = message.params as { stage: string; dropped?: boolean };
+      if (message.method === 'tactiql/held') return { held: true, after: index + 1 };
+      return message.method === 'tactiql/checked' && params.stage === stage && !params.dropped ? { held: false, after: index + 1 } : undefined;
+    }, cursor);
+    if (!next.held) return;
+    cursor = next.after;
+    await client.request('tactiql/release', null);
+  }
+}
+
+/** What the whole check publishes for `file` with `text` on a fresh compiler of the project: each code and range. */
+export async function freshDiagnostics(root: string, file: string, text: string): Promise<{ code: string; range: Diagnostic['range'] }[]> {
+  const compiler = await Compiler.create(await loadConfig(root), undefined, { writes: false });
+  try {
+    const result = runJob(compiler, { type: 'job', stage: 'full', files: [file], generation: 0, overlay: { [file]: text }, asOnDisk: {}, restored: [], changed: [], created: [], deleted: [] });
+    return result.diagnostics.filter((wire) => wire.diagnostic.file === file).map((wire) => ({ code: wire.diagnostic.code, range: wire.range }));
+  } finally {
+    compiler.close();
+  }
 }

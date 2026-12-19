@@ -49,9 +49,13 @@ export class Checker {
   private readonly questions = new Map<number, (answer: HoverAnswer | ReferencesAnswer | undefined) => void>();
   private questionIds = 0;
 
-  constructor(configFile: string, root: string, events: CheckerEvents) {
+  /** The generation the server is at, shared with each worker (see `Schedule.current`). */
+  private readonly current: Int32Array;
+
+  constructor(configFile: string, root: string, current: Int32Array, events: CheckerEvents) {
     this.configFile = configFile;
     this.root = root;
+    this.current = current;
     this.events = events;
   }
 
@@ -70,7 +74,7 @@ export class Checker {
     this.checkerPid = undefined;
     const url = new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
     // The worker's console would be the server's stdout, which carries the protocol.
-    const worker = new Worker(url, { workerData: { root: this.root, configFile: this.configFile }, stdout: true, stderr: true });
+    const worker = new Worker(url, { workerData: { root: this.root, configFile: this.configFile, current: this.current }, stdout: true, stderr: true });
     worker.stdout.pipe(process.stderr);
     worker.stderr.pipe(process.stderr);
     worker.on('message', (message: FromWorker) => this.received(worker, message));

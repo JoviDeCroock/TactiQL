@@ -5,12 +5,12 @@
  * it; TACTIQL1341 when the config asks for one that is not there), once the project compiles.
  */
 import { relative } from 'node:path';
-import type { CheckResult, Compiler } from '@tactiql/compiler';
+import type { CheckOptions, CheckResult, Compiler } from '@tactiql/compiler';
 import { snapshotCheck } from '../snapshot-check.ts';
 
-export function checkedProject(compiler: Compiler): CheckResult {
-  const checked = compiler.check();
-  const result = { ...checked, diagnostics: [...checked.diagnostics, ...compiler.checkedNotes(checked)] };
+export function checkedProject(compiler: Compiler, options: CheckOptions = {}): CheckResult {
+  const checked = compiler.check(undefined, options);
+  const result = { ...checked, diagnostics: [...checked.diagnostics, ...compiler.checkedNotes(checked, undefined, options)] };
   const display = (file: string) => relative(compiler.config.root, file) || file;
   return { ...result, diagnostics: [...result.diagnostics, ...snapshotCheck(compiler, result, display)] };
 }

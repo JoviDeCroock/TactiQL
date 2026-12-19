@@ -2,7 +2,8 @@
  * What the worker of `tactiql lsp --stdio` is given when it is free: the module stage of what was typed
  * before a question that waits, a question only while it is of the text the document has, at most one
  * question waiting of each kind and document (a newer one replaces it), and none that the editor
- * cancelled (`$/cancelRequest`) before it was asked. Jobs wait for `tactiql/release` (`holdJobs`), so
+ * cancelled (`$/cancelRequest`) before it was asked; a check that a change makes stale stops, and the
+ * change's module stage runs next. Jobs wait for `tactiql/release` (`holdJobs`), so
  * the order is what the server decides; on a copy of the todos example, on the backends `backendOf` names.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { join } from 'node:path';
 import type { BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { copyTodos, LspClient, positionAt, todos, uriOf } from './lspClient.ts';
+import { copyTodos, freshDiagnostics, LspClient, positionAt, releaseUntil, todos, uriOf } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-order-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -19,6 +20,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
 const LIST = readFileSync(join(todos, 'src', 'TodoList.tsx'), 'utf8');
 const REQUEST_CANCELLED = -32800;
+/** TodoItem reading `avatar` without calling it: TACTIQL1002. */
+const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
 
 type Status = { projects: { asked: number }[] };
 
@@ -28,7 +31,7 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
    * The backend each test runs on: one, alternating. The order of jobs and questions is the server's
    * schedule, the same whatever checker answers.
    */
-  const backendOf = { moduleFirst: 'tsrs', staleVersion: 'typescript', cancelled: 'tsrs' } as const satisfies Record<string, BackendName>;
+  const backendOf = { moduleFirst: 'tsrs', staleVersion: 'typescript', cancelled: 'tsrs', givesWay: 'typescript' } as const satisfies Record<string, BackendName>;
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
   const held = (client: LspClient, from: number) => client.next((message) => (message.method === 'tactiql/held' ? message.params as { stage: string } : undefined), from);
@@ -54,6 +57,36 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
   const asked = async (client: LspClient) => (await client.request<Status>('tactiql/status', null)).projects[0]!.asked;
   const hoverAt = (client: LspClient, file: string, text: string, at: string) =>
     client.requestRaw('textDocument/hover', { textDocument: { uri: uriOf(file) }, position: positionAt(text, text.indexOf(at) + 2) });
+
+  it.runIf(on('givesWay'))('stops a whole check that a change makes stale: nothing of it is published, the change\'s module stage runs next, and what settles is a fresh compiler\'s', { timeout: compileLimit(12) }, async () => {
+    const { client, item } = await started('gives-way');
+    const uri = uriOf(item);
+    try {
+      // Saved: the file stage, then the whole check (held).
+      let mark = client.mark;
+      client.notify('textDocument/didSave', { textDocument: { uri } });
+      expect((await held(client, mark)).stage).toBe('file');
+      mark = client.mark;
+      await client.request('tactiql/release', null);
+      expect((await held(client, mark)).stage).toBe('full');
+      // The whole check starts, and a change comes in the same read: the server has newer text before the check asks.
+      mark = client.mark;
+      await client.requestThen('tactiql/release', null, [{ method: 'textDocument/didChange', params: { textDocument: { uri, version: 2 }, contentChanges: [{ text: UNCALLED }] } }]);
+      await releaseUntil(client, 'full', mark);
+      expect(client.checks(mark).map((check) => [check.stage, check.dropped, check.cancelled])).toEqual([
+        ['full', true, true],
+        ['module', false, false],
+        ['file', false, false],
+        ['full', false, false],
+      ]);
+      expect(client.checks(mark)[0]!.uris).toEqual([]);
+      const published = client.last(uri, mark).diagnostics.map(({ code, range }) => ({ code, range }));
+      expect(published.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1002']);
+      expect(published).toEqual(await freshDiagnostics(join(item, '..', '..'), item, UNCALLED));
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
 
   it.runIf(on('moduleFirst'))('runs the module stage of what was typed before a question that waits, and the question after it', { timeout: compileLimit(12) }, async () => {
     const { client, item, list } = await started('module-first');

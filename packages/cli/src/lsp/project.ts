@@ -119,7 +119,7 @@ export class Project {
     this.watched = new Set([configFile]);
     this.published = new PublishedFiles(host, this.documents, this.opened, this.say);
     this.schedule = new Schedule(host, () => this.pump());
-    this.checker = new Checker(configFile, root, {
+    this.checker = new Checker(configFile, root, this.schedule.current, {
       log: (message) => host.log(this.say(message)),
       cutting: () => this.schedule.cutting(),
       ready: (message) => this.ready(message),
@@ -514,7 +514,7 @@ export class Project {
     if (result.projectChanged) this.schedule.wantFull();
     const uris = current ? this.published.publish(result) : [];
     if (current && result.stage === 'full') this.wholeGeneration = result.generation;
-    this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: !current, uris, ms: Math.round(result.ms) });
+    this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: !current, cancelled: result.cancelled === true, uris, ms: Math.round(result.ms) });
     this.pump();
   }
 
