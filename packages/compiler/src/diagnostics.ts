@@ -722,6 +722,15 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-each-type',
+        when: 'Data of a union or an interface goes to a function the compiler cannot pick out',
+        title: 'Type the parameter with the fields it reads of each type the data can be',
+        before: 'declare function keep(result: SearchResult): void;',
+        after: "declare function keep(result: Pick<Todo, 'text'> | Pick<User, 'name'>): void;",
+        setup: "{{recipe}}\nexport function Results() {\n  return startQuery().search({ text: 'a' }).map((result) => <li onClick={() => keep(result)}>{result.__typename}</li>);\n}",
+        reads: ['Todo.text', 'User.name'],
+      },
+      {
         id: 'function-not-added-member',
         when: 'Data is read through a member the project adds to a library type with an interface (declare global { interface ReadonlyArray<T> { ... } }), whose code is a patched prototype',
         title: 'Write the member as a function of the project that takes the data, and call it',

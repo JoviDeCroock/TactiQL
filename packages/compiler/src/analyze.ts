@@ -22821,6 +22821,21 @@ export class ModuleAnalysis extends Operations {
         'function defined in this project.', { recipe: this.unseenRecipe(unseen!) });
       return;
     }
+    // Data of a union or interface (`result: SearchResult`): named as such, and typed by what is read of each type it can be,
+    // or narrowed where it is passed; a Pick of one of its types is not its type.
+    const abstract = direct.length ? targets.map((target) => target.set.type).find((name) => this.schema.isAbstract(name)) : undefined;
+    if (abstract) {
+      const possible = this.schema.possibleTypes(abstract);
+      const picks = possible.slice(0, 3).map((name) => this.pickHint(name)).join(' | ') + (possible.length > 3 ? ' | ...' : '');
+      const recipe = this.unseenRecipe(unseen!);
+      this.report('error', codes.slotNotTraceable, site,
+        `Cannot see what reads the ${abstract} data passed as "${this.text(site)}": ${unseen}` +
+        (unseen!.endsWith('.') ? '' : `. ${abstract} can be any of ${possible.join(', ')}: pass it to a component or function defined in this ` +
+          `project, or type the parameter with the fields it reads of each, like ${picks}, or narrow it by __typename where it is passed ` +
+          'and type the parameter with the fields it reads of that type.'),
+        { recipe: recipe === 'type-with-fields' ? 'type-each-type' : recipe });
+      return;
+    }
     if (direct.length) {
       this.report('error', codes.slotNotTraceable, site,
         `Cannot see what reads the ${direct.join(' | ')} data passed as "${this.text(site)}": ${unseen}` +
