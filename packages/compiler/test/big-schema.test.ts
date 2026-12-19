@@ -125,7 +125,7 @@ describe('a schema of GitHub’s size', () => {
     appendFileSync(join(root, 'schema.graphql'), '\ntype Extra {\n  name: String\n}\n');
     const changed = await counted(() => Compiler.create(config));
     expect([changed.schemaBuilds, changed.generations]).toEqual([1, 1]);
-    expect(readFileSync(config.output, 'utf8')).toContain('export interface Extra');
+    expect(readFileSync(config.output, 'utf8')).toContain('export type Extra = {');
     expect(readdirSync(records)).toHaveLength(1);
     expect(existsSync(join(records, 'gone.json'))).toBe(false);
     changed.result.close();

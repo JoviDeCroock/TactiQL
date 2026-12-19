@@ -23,61 +23,61 @@ export { temporaryId } from "@tactiql/runtime/preact";
  */
 export const useAction: typeof $useAction = $useAction;
 
-export interface Comment {
+export type Comment = {
   readonly __typename: 'Comment';
   readonly id: string;
   readonly body: string;
   readonly author: User;
-}
+};
 
-export interface Mutation {
+export type Mutation = {
   readonly __typename: 'Mutation';
   /** Adds a todo, written by the viewer. */
   addTodo(args: { text: string }): Todo;
   /** Marks an open todo done, or a done one open again. */
   toggleTodo(args: { id: string }): ToggleTodoPayload;
-}
+};
 
 export type Node = Comment | Todo | User;
 
-export interface Query {
+export type Query = {
   readonly __typename: 'Query';
   readonly todos: $Field<readonly Todo[], { limit?: number | null; offset?: number | null; status?: Status | null }>;
   search(args: { text: string }): readonly SearchResult[];
   readonly viewer: User;
-}
+};
 
 export type SearchResult = Todo | User;
 
 export type Status = 'OPEN' | 'DONE';
 
-export interface Subscription {
+export type Subscription = {
   readonly __typename: 'Subscription';
   /** Every todo that is added, as it is added. */
   readonly todoAdded: Todo;
-}
+};
 
-export interface Todo {
+export type Todo = {
   readonly __typename: 'Todo';
   readonly id: string;
   readonly text: string;
   readonly status: Status;
   readonly author: User;
   readonly comments: $Field<readonly Comment[], { first?: number | null }>;
-}
+};
 
 /** What toggleTodo changed: a payload wrapper, as many schemas have for each mutation. */
-export interface ToggleTodoPayload {
+export type ToggleTodoPayload = {
   readonly __typename: 'ToggleTodoPayload';
   readonly todo: Todo;
-}
+};
 
-export interface User {
+export type User = {
   readonly __typename: 'User';
   readonly id: string;
   readonly name: string;
   avatar(args: { size: number }): string;
-}
+};
 
 /** A field whose arguments are all optional: read it as is (no arguments), or call it with them. */
 type $Field<T, Args> = T & ((args?: Args) => T);

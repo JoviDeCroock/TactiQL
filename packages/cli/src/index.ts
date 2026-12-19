@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   applyFixes,
+  readSourceText,
   mutationAsks,
   laterMount,
   laterMountLine,
@@ -91,11 +92,13 @@ import {
   CHANGE_KINDS,
   type WhyGuarded,
 } from '@tactiql/compiler';
+import { atCommand, fieldReadJson, fieldReadLine } from './at.ts';
 import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicAlone, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
 import { runnable, runner, runtimeInstall } from './runner.ts';
+import { impactCommand } from './impact.ts';
 import { snapshotCheck } from './snapshot-check.ts';
 import { transform } from './transform.ts';
 import { checkWatch } from './watch.ts';
@@ -143,7 +146,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'tactiql codegen --check',
   },
   diff: {
-    usage: 'tactiql diff [--base <ref>] [--json | --markdown] [--fail-on <kinds>]',
+    usage: 'tactiql diff [files...] [--base <ref>] [--json | --markdown] [--fail-on <kinds>]',
     summary: 'Say what a change costs on the network: the operations against the base branch\'s snapshot',
     details:
       'Compiles the working tree\'s operations and compares them with the snapshot committed at the base, read with git\n' +
@@ -158,7 +161,10 @@ const COMMANDS: Record<string, Command> = {
       '{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before, after }, changes: [{\n' +
       'kind, field?, path?, perItemOf?, provenance?, everyItem?, because?, before?, after?, query?, deprecated? }] }],\n' +
       `counts }. Exit code 0, or 1 with --fail-on <kinds> (comma-separated: ${CHANGE_KINDS.join(', ')}) when a change of\n` +
-      'one of them is there. A base without a snapshot: says how to get one, exit code 0.',
+      'one of them is there. A base without a snapshot: says how to get one, exit code 0.\n' +
+      'Files given: what an edit of them costs. Only the operations they start, those their fragments are part of, one\n' +
+      'removed from them, and the mutations whose changes name those queries or their reads; the first line names the\n' +
+      'files, --json adds files, --fail-on counts only these. The same whole check: every change, nothing left out.',
     example: 'tactiql diff --base origin/main --markdown',
   },
   check: {
@@ -231,6 +237,25 @@ const COMMANDS: Record<string, Command> = {
       'why Type.field: every read of the field in the project, with the operations that fetch it because of it.',
     example: 'tactiql why src/TodoItem.tsx:5 --brief --json',
   },
+  at: {
+    usage: 'tactiql at <file>[:<line>[:<column>]] [--reads | --resolve]',
+    summary: 'What the editor shows at a position: the read\'s operations, the schema\'s definition, the reads of the field',
+    details:
+      'Takes a position as tools print it: file:line:column, file(line,column) (tsc), file:line:column-line:column (its\n' +
+      'start), file:line; the file relative to here or to the project root. Lines and columns start at 1, as diagnostics\n' +
+      'and grep -n count them. At a read: its field and the fragment or operation it lands in, each operation that fetches\n' +
+      'it with when and how many objects (up to 50 todos · at most 250), where the schema defines the field (file:line:column,\n' +
+      'description, deprecation), and how many reads of the field the project has; --reads lists them as "why Type.field"\n' +
+      'does. A read the compiler does not follow says its error. Without a column: every read on the line. On a field of\n' +
+      'the generated module: the schema and the reads. Nothing read there: says so and names the nearest reads, exit 1.\n' +
+      'A file alone: each request it starts and each fragment it makes, with its fields and lists; --resolve adds the\n' +
+      'operations each fragment is part of and what the queries do after each mutation (a whole check).\n' +
+      '--json: { file, line, column?, reads: [{ line, column, text, fields, landsIn?, deprecated?, operations?, error?,\n' +
+      'schema, fieldReads }], nearest? }; a file alone: { file, lenses: [{ name, kind, line, column, title, ... }] }.\n' +
+      'Exit code 0; 1 when nothing is read there or the read is not followed; 2 for a usage problem. "tactiql why" at the\n' +
+      'same position traces the read through every fragment to each operation.',
+    example: 'tactiql at src/TodoItem.tsx:27:56 --reads',
+  },
   usage: {
     usage: 'tactiql usage [Type...] [--unused | --deprecated]',
     summary: 'What the app fetches of the schema, for the API\'s owner: each field, the unused ones, the deprecated ones in use',
@@ -242,8 +267,31 @@ const COMMANDS: Record<string, Command> = {
       'clients of the API. Where schema data goes that the compiler cannot follow (a library typed any, TACTIQL1352;\n' +
       'JSON.stringify of it whole, TACTIQL1351; a read it lost), any field of those types may be read: those places\n' +
       'are listed under "Not known", and --unused exits 1 while there are any (its list is then incomplete).\n' +
-      '--json gives fetched, unused, deprecated, notKnown and incomplete. One check of the project.',
+      '--json gives fetched, unused, deprecated, notKnown and incomplete. One check of the project. Before a change:\n' +
+      'tactiql impact <next schema> says what it does to the app, read by read.',
     example: 'tactiql usage Todo --unused',
+  },
+  impact: {
+    usage: 'tactiql impact <next-schema...> [--project <config>]... [--fail-on breaking|meaning|deprecated] | tactiql impact <next-schema...> --manifest <file>... --schema <current>',
+    summary: 'What a proposed schema change does to the app, read by read: what breaks, what gets something else, what is safe',
+    details:
+      'The next schema is read as the config reads its schema: SDL files, or an introspection result (.json). Each change\n' +
+      'from the current schema is said with what depends on it: the reads (as "tactiql why Type.field" prints them),\n' +
+      'the requests that fail against the next schema and not the current one (GraphQL\'s own validation, said in its\n' +
+      'words), the code that names a field without a request (a mutation\'s patch, an insert value), the key fields the\n' +
+      'cache finds objects by, and the directives the config\'s operationDirectives sends. Breaking: a request fails,\n' +
+      'or code reads or writes a field that is gone. May break: only places the compiler cannot follow the data\n' +
+      '(TACTIQL1001, 1351, 1352) may read it: never said to be safe. Changes what it gets: a field that may now be null,\n' +
+      'another type, a default, an enum value; where TypeScript reports the code that does not handle it once the\n' +
+      'schema module is generated, it says so. Deprecated and read. Safe: removed fields no request fetches, additions.\n' +
+      '--project <config>, repeated: one report for several apps on one schema (each line says its project).\n' +
+      '--manifest <file>, repeated, with --schema <current>: the documents of released builds instead of the source, in\n' +
+      'a repository with no config and no TypeScript; beside --project, the requests deployed builds still send that\n' +
+      'the source no longer does. --json: { against, projects, counts, changes: [{ kind, coordinate, change, severity,\n' +
+      'typescript?, reads, requests, mentions, sends, notKnown }], safe, current, incomplete }. Exit code 0; 1 when a\n' +
+      'change is at the --fail-on level or worse (default breaking: breaking and may break); 2 for a schema it cannot\n' +
+      'read or a usage problem. One check of each project.',
+    example: 'tactiql impact ../api/next.graphql',
   },
   transform: {
     usage: 'tactiql transform [files...] (--out-dir <dir> | --stdout) [--verify]',
@@ -395,7 +443,10 @@ interface JsonDiagnostic {
   fix: { description: string; suggested?: true; edits: { file: string; range: { start: Position; end: Position }; text: string }[] } | undefined;
 }
 
-/** Turns offsets into 1-based lines and columns, reading each file once. */
+/**
+ * Turns offsets into 1-based lines and columns, reading each file once: its text without a byte order mark, which
+ * the compiler's offsets are in (see `sourceText`).
+ */
 class Positions {
   private texts = new Map<string, string>();
 
@@ -403,7 +454,7 @@ class Positions {
     let text = this.texts.get(file);
     if (text === undefined) {
       try {
-        text = readFileSync(file, 'utf8');
+        text = readSourceText(file);
       } catch {
         text = '';
       }
@@ -629,6 +680,8 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
         schema: { type: 'string' },
         header: { type: 'string', multiple: true },
         brief: { type: 'boolean' },
+        reads: { type: 'boolean' },
+        resolve: { type: 'boolean' },
         unused: { type: 'boolean' },
         deprecated: { type: 'boolean' },
         fields: { type: 'boolean' },
@@ -648,6 +701,8 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
         base: { type: 'string' },
         markdown: { type: 'boolean' },
         'fail-on': { type: 'string' },
+        manifest: { type: 'string', multiple: true },
+        project: { type: 'string', multiple: true },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -935,9 +990,11 @@ async function codegenSnapshot(context: Context, configFile: string | undefined,
 }
 
 /** Resolves module arguments, which must be part of the project. */
+/** The modules given, each relative to the directory tactiql runs in or else to the project's root (the config's directory). */
 function modules(context: Context, compiler: Compiler, files: readonly string[]): string[] {
   return files.map((file) => {
-    const path = resolve(context.cwd, file);
+    const here = resolve(context.cwd, file);
+    const path = existsSync(here) ? here : resolve(compiler.config.root, file);
     if (!existsSync(path)) throw new UsageError(`${file}: no such file.`);
     if (!compiler.analyze(path)) throw new UsageError(`${file} is not a module of the TypeScript project ${context.display(compiler.config.tsconfig)}.`);
     return path;
@@ -955,6 +1012,8 @@ async function run(
     schema?: string | undefined;
     header?: string[] | undefined;
     brief?: boolean | undefined;
+    reads?: boolean | undefined;
+    resolve?: boolean | undefined;
     fields?: boolean | undefined;
     opportunities?: boolean | undefined;
     outDir?: string | undefined;
@@ -974,6 +1033,8 @@ async function run(
     poll?: string | undefined;
     unused?: boolean | undefined;
     deprecated?: boolean | undefined;
+    manifest?: string[] | undefined;
+    project?: string[] | undefined;
   },
 ): Promise<number> {
   if (options.opportunities && (command !== 'print' || options.fixture !== undefined)) {
@@ -1150,7 +1211,7 @@ async function run(
       });
     }
     case 'diff':
-      return withCompiler(context, options.config, (compiler) => diffCommand(context, compiler, options));
+      return withCompiler(context, options.config, (compiler) => diffCommand(context, compiler, { ...options, files: modules(context, compiler, args) }));
     case 'print':
       if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false, options.opportunities ?? false));
@@ -1159,6 +1220,12 @@ async function run(
         transform(context, compiler, args, { outDir: options.outDir, stdout: options.stdout ?? false, verify: options.verify ?? false }));
     case 'why':
       return withCompiler(context, options.config, (compiler) => explainRead(context, compiler, args[0], options.brief ?? false));
+    case 'at':
+      return withCompiler(context, options.config, (compiler) =>
+        atCommand(context, compiler, args[0], { reads: options.reads, resolve: options.resolve }, (files) => modules(context, compiler, files)));
+    case 'impact':
+      return impactCommand(context, args, { manifests: options.manifest ?? [], schema: options.schema, projects: options.project ?? [], failOn: options.failOn },
+        (config, use) => withCompiler(context, config ?? options.config, use));
     case 'usage':
       return withCompiler(context, options.config, (compiler) => usageCommand(context, compiler, args, { unused: options.unused ?? false, deprecated: options.deprecated ?? false }));
     case 'persist':
@@ -1841,7 +1908,7 @@ function explainField(context: Context, compiler: Compiler, coordinate: string):
       ok: true,
       diagnostics: [],
       coordinate,
-      reads: reads.map((read) => ({ ...read, file: context.display(read.file), operations: read.operations.map((operation) => ({ ...operation, file: context.display(operation.file), ...(operation.bound ? { limits: boundLine(operation.bound) } : {}) })) })),
+      reads: reads.map((read) => fieldReadJson(context, read)),
     });
     return 0;
   }
@@ -1849,13 +1916,7 @@ function explainField(context: Context, compiler: Compiler, coordinate: string):
   const deprecated = compiler.schema.field(asked.type, asked.field)?.deprecationReason;
   if (deprecated != null) console.log(`${asked.type}.${asked.field} is deprecated: ${deprecated}`);
   if (!reads.length) console.log(`Nothing in the project reads ${coordinate}.`);
-  for (const read of reads) {
-    const on = `${read.on}.${read.field}` === coordinate ? '' : ` (on ${read.on})`;
-    const fetched = read.operations.length
-      ? read.operations.map((operation) => `${operation.name} data.${operation.path.join('.')}${operation.when ? ` when ${operation.when}` : ''}`).join(', ')
-      : read.kind === 'untraced' ? 'not fetched: the compiler lost the data before this read (TACTIQL1001, tactiql check shows it)' : 'no operation';
-    console.log(`${context.display(read.file)}:${read.line}:${read.column}  ${read.text}${on}  -> ${fetched}`);
-  }
+  for (const read of reads) console.log(fieldReadLine(context, read, [coordinate]));
   return 0;
 }
 

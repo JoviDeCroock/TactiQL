@@ -12,6 +12,7 @@ export function Rows() {
 
 export function Table() {
   const todos = startQuery().todos({ limit: 2 });
+  // @ts-expect-error: the generated list is readonly; the record-typed list is the form under test
   const rows: Record<string, unknown>[] = todos;
   return rows.map((row) => String(row['done']));
 }

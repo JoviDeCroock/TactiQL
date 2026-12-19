@@ -27,11 +27,15 @@ export function compileLimit(quietSeconds: number): number {
  */
 export const MEASURES = {
   soundnessSites: { cpu: 50, requests: 107_907 },
-  fieldsSoundness: { cpu: 48, requests: 78_919 },
   scopeSoundness: { cpu: 32, requests: 77_675 },
+  scopeWalksSoundness: { cpu: 31, modules: 495 },
+  scopeReasonsSoundness: { cpu: 45, modules: 495 },
   namesInCodeSoundness: { cpu: 40, modules: 495 },
   editMatrixCutSoundness: { cpu: 112, modules: 495 },
   readsSoundness: { cpu: 5, requests: 9 },
+  textReadsSoundness: { cpu: 27, requests: 79_969 },
+  editRequestsSoundness: { cpu: 117, requests: 389_220 },
+  editSequenceSeeded: { cpu: 455, modules: 495 },
 } as const satisfies Record<string, { cpu: number; requests: number } | { cpu: number; modules: number }>;
 
 const defaultLimit = compileLimit(24);

@@ -334,16 +334,18 @@ export function run(): string {
     const file = join(compiled.root, 'src', 'title.test.tsx');
     writeFileSync(file, test(printed[0]!));
     compiled.compiler.update({ overlay: { [file]: readFileSync(file, 'utf8') } });
-    // Type-checked against the runtime's published types.
-    const dist = join(import.meta.dirname, '..', 'dist');
-    writeFileSync(join(compiled.root, 'tsconfig.check.json'), JSON.stringify({
-      extends: './tsconfig.json',
-      compilerOptions: { paths: { '@tactiql/runtime': [join(dist, 'index.d.ts')], '@tactiql/runtime/*': [join(dist, '*.d.ts')] } },
-    }));
-    const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', '.bin', 'tsc');
-    const checked = spawnSync(tsc, ['--noEmit', '-p', join(compiled.root, 'tsconfig.check.json')], { encoding: 'utf8' });
-    expect(checked.stdout + checked.stderr).toBe('');
-    expect(checked.status).toBe(0);
+    // Type-checked against the runtime's published types: the printed fixture is the same on both backends (above), so once.
+    if (backend === 'typescript') {
+      const dist = join(import.meta.dirname, '..', 'dist');
+      writeFileSync(join(compiled.root, 'tsconfig.check.json'), JSON.stringify({
+        extends: './tsconfig.json',
+        compilerOptions: { paths: { '@tactiql/runtime': [join(dist, 'index.d.ts')], '@tactiql/runtime/*': [join(dist, '*.d.ts')] } },
+      }));
+      const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', '.bin', 'tsc');
+      const checked = spawnSync(tsc, ['--noEmit', '-p', join(compiled.root, 'tsconfig.check.json')], { encoding: 'utf8' });
+      expect(checked.stdout + checked.stderr).toBe('');
+      expect(checked.status).toBe(0);
+    }
     for (const verify of [true, false]) {
       const { load } = compiled.build({ verify });
       const { run } = await load<{ run(): string }>('title.test.tsx');

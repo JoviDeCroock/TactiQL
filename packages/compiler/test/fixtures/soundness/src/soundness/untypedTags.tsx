@@ -1,6 +1,8 @@
 import { forwardRef } from 'react';
+// @ts-expect-error: a module that does not resolve, on purpose
 import { Nowhere } from './untypedTagsNowhere';
 import { Untyped } from 'qa-untyped-tags';
+// @ts-expect-error: a name the module does not export, on purpose
 import { AnyRow, NoExport } from './untypedTagsRow';
 import { startQuery, type Todo } from '../graphql';
 
@@ -41,20 +43,24 @@ function narrow(props: { label: string }) {
   return props.label;
 }
 // forwardRef's type arguments in the wrong order: the props are typed as the element.
+// @ts-expect-error: forwardRef's type arguments in the wrong order, on purpose
 const Reversed = forwardRef<{ todo: Todo }, HTMLSpanElement>(({ todo }, ref) => <span ref={ref as never}>{todo.text}</span>);
 
 export function ExcessProp() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
+  // @ts-expect-error: a prop the component does not declare, on purpose
   return <Narrow label="x" todo={todo} />;
 }
 
 export function ExcessProperty() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
+  // @ts-expect-error: a property the parameter does not declare, on purpose
   return narrow({ label: 'x', todo });
 }
 
 export function ReversedForwardRef() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
+  // @ts-expect-error: the props typed as the element, on purpose
   return <Reversed todo={todo} />;
 }
 

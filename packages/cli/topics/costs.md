@@ -24,7 +24,7 @@ ListQuery   src/List.tsx:9
   again, a field, arguments changed, a field a read elsewhere puts in a mutation's response; then the cheaper ones.
 - In the summary of the work, quote the lines with `new request`, `per item of` and `in the response`, and say why
   each is needed. A `why every item` line has its fix in it: do it unless every item is shown anyway.
-- `--json` for tools, `--markdown` for a pull request comment, `--fail-on list-field,new-operation`: exit code 1.
+- `--json` for tools, `--markdown` for a pull request comment, `--fail-on list-field,new-operation`: exit code 1. `tactiql diff <files>` after each edit: the same lines for the operations those files start or are part of.
 
 ## The snapshot: `tactiql.operations.graphql`
 

@@ -30,7 +30,8 @@
  * function. Reads of a field in one place are one entry. `tactiql diff` compiles the working
  * tree and shows the lines there (`lines`, `line`: never written to the file).
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readSourceText } from './source-text.ts';
 import { dirname, relative, resolve, sep } from 'node:path';
 import {
   getNullableType,
@@ -174,6 +175,20 @@ export function namesakesIn(compiler: Compiler): (file: string) => string[] {
 export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[]): Snapshot {
   const operations = appOperations(linked);
   const reads = readIndex(compiler, compiler.sourceFiles());
+  const places = placesOf(compiler);
+  return assemble(compiler, operations.map((operation) =>
+    during({ task: 'writing the snapshot of', operation: operation.name, file: operation.file }, () => partOf(compiler, operation, reads, places))));
+}
+
+/**
+ * The sections of these operations alone, their reads found for them only (`readIndex` told the operations): what their
+ * own modules decide. What other operations add is not right in it: a mutation's `after this mutation` lines and `for
+ * other queries` notes, a `startQuery(todo)`'s `asked once per` lines (see `editCost`). No check: the modules the
+ * operations are made of.
+ */
+export function sectionsOf(compiler: Compiler, linked: readonly LinkedOperation[]): Snapshot {
+  const operations = appOperations(linked);
+  const reads = readIndex(compiler, fieldModules(operations), { operations });
   const places = placesOf(compiler);
   return assemble(compiler, operations.map((operation) =>
     during({ task: 'writing the snapshot of', operation: operation.name, file: operation.file }, () => partOf(compiler, operation, reads, places))));
@@ -333,6 +348,16 @@ function grouped(reasons: readonly string[]): string[] {
  * asked again (`patchReaches`): those that read a field it writes, `patch writes Todo.done` as
  * the request log names it.
  */
+/**
+ * The snapshot's `# after this mutation:` lines of a mutation of the project, as its section has them: from a whole check
+ * (every query, once per snapshot). For an editor's mutation lens (`resolveLens`).
+ */
+export function afterMutationLines(compiler: Compiler, name: string): string[] | undefined {
+  const operations = appOperations(compiler.check().operations);
+  const operation = operations.find((each) => each.name === name && each.kind === 'mutation');
+  return operation && afterLines(compiler, operation, operations.filter((each) => each.kind === 'query'));
+}
+
 function afterLines(compiler: Compiler, operation: LinkedOperation, queries: readonly LinkedOperation[]): string[] {
   const refetch = operation.refetch ?? { kind: 'none' as const };
   const typesText = (types: readonly string[]) => `[${types.map((type) => `'${type}'`).join(', ')}]`;
@@ -1082,10 +1107,10 @@ export function parseSnapshot(text: string): Snapshot {
   return { operations };
 }
 
-/** The snapshot file of a project, if it has one. */
+/** The snapshot file of a project, if it has one: its text without a byte order mark (see source-text.ts). */
 export function readSnapshot(file: string): string | undefined {
   try {
-    return readFileSync(file, 'utf8');
+    return readSourceText(file);
   } catch {
     return undefined;
   }

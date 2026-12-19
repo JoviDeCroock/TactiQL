@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readSourceText, sourceText } from './source-text.ts';
 import type { Topic } from './topics.ts';
 
 /**
@@ -4726,7 +4726,7 @@ function codeFrame(source: string, start: number, end: number, color: boolean): 
 
 function readSource(file: string): string | undefined {
   try {
-    return readFileSync(file, 'utf8');
+    return readSourceText(file);
   } catch {
     return undefined;
   }
@@ -4743,7 +4743,8 @@ export function formatDiagnostic(diagnostic: Diagnostic, options: string | Forma
   const lines = [
     `${paint(color, '36', `${file}:${diagnostic.line}:${diagnostic.column}`)} - ${severity} ${paint(color, '2', diagnostic.code)}: ${diagnostic.message}`,
   ];
-  const text = source ?? readSource(diagnostic.file);
+  // A module's text as a bundler gives it may start with a byte order mark: offsets are in the text without it.
+  const text = source !== undefined ? sourceText(source) : readSource(diagnostic.file);
   if (text !== undefined && diagnostic.start <= text.length) lines.push(codeFrame(text, diagnostic.start, diagnostic.end, color));
   for (const related of diagnostic.related ?? []) {
     lines.push(`  ${paint(color, '36', `${relativeTo(related.file, cwd)}:${related.line}:${related.column}`)}: ${related.message}`);

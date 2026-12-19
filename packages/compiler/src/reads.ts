@@ -1,7 +1,8 @@
 /**
  * The reads of schema data an editor asks about, as plain data: what the read at a position, or every read in a range,
  * selects, where it lands and which operations fetch it because of it (`readAt`, `readsIn`); every read of a field in
- * the project, the list to look at before changing or deprecating it (`fieldReads`). Built on what
+ * the project, the list to look at before changing or deprecating it (`fieldReads`), and the same list from a position on
+ * a read or on a field of the generated module (`readsAt`, an editor's "find reads"). Built on what
  * `tactiql why` and `print --fields` compute (why.ts), so they agree. Offsets are into the text the compiler has for
  * the module (`ModuleAnalysis.sourceText`, overlays included).
  *
@@ -17,6 +18,7 @@ import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { RootIR, SelectionSet } from './ir.ts';
+import { within } from './text-reads.ts';
 import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from './nearest-names.ts';
 import { formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
@@ -177,10 +179,7 @@ const HOVER_OPERATIONS = 6;
 export function hoverAt(compiler: Compiler, file: string, offset: number): ReadHover | undefined {
   const read = readAt(compiler, file, offset, { operations: true });
   if (!read) return undefined;
-  // The field read, not the key fields a read handed whole adds (`edge.node` given to a component: `TodoEdge.node`).
-  const name = /([_$A-Za-z][\w$]*)\s*(?:\([\s\S]*\))?\s*$/.exec(read.text)?.[1];
-  const own = read.coordinates.filter((coordinate) => coordinate.field === name);
-  const selected = own.length ? own : read.coordinates;
+  const selected = ownCoordinates(read);
   const fields = selected.map((coordinate) => `${coordinate.type}.${coordinate.field}`);
   const root = read.roots[0];
   const hover: Omit<ReadHover, 'markdown'> = { start: read.start, end: read.end, fields, ...(root ? { landsIn: { kind: root.kind, name: root.name } } : {}), operations: [] };
@@ -208,6 +207,13 @@ export function hoverAt(compiler: Compiler, file: string, offset: number): ReadH
     }
   }
   return { ...hover, markdown: hoverMarkdown(hover) };
+}
+
+/** The fields a read selects itself, not the key fields a read handed whole adds (`edge.node` given to a component: `TodoEdge.node`). */
+function ownCoordinates(read: ReadAt): FieldCoordinate[] {
+  const name = /([_$A-Za-z][\w$]*)\s*(?:\([\s\S]*\))?\s*$/.exec(read.text)?.[1];
+  const own = read.coordinates.filter((coordinate) => coordinate.field === name);
+  return own.length ? own : read.coordinates;
 }
 
 const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
@@ -453,6 +459,8 @@ export interface FieldRead {
   /** The names of the arguments this read gives the field. */
   arguments: string[];
   deprecated?: string;
+  /** The fragment or operation the read adds the field to, and its file; none for an untraced read. */
+  landsIn?: { kind: 'operation' | 'fragment'; name: string; file: string };
   /** None for an untraced read: a use of the field that nothing fetches (TACTIQL1001). */
   operations: ReadOperation[];
 }
@@ -529,6 +537,7 @@ function fieldReadIndex(compiler: Compiler): ReadonlyMap<string, readonly FieldR
             field: coordinate.field,
             arguments: coordinate.arguments,
             ...(coordinate.deprecated ? { deprecated: coordinate.deprecated } : {}),
+            ...(read.roots[0] ? { landsIn: { kind: read.roots[0].kind, name: read.roots[0].name, file: read.roots[0].file } } : {}),
             operations: read.operations ?? [],
           });
         }
@@ -566,7 +575,175 @@ export function fieldReads(compiler: Compiler, coordinate: string): FieldRead[] 
     for (const each of Object.values(schema.getTypeMap())) if (isUnionType(each) && each.getTypes().some((member) => member.name === type)) types.add(each.name);
   }
   const index = fieldReadIndex(compiler);
-  return [...types]
-    .flatMap((each) => index.get(`${each}.${field}`) ?? [])
-    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at || a.on.localeCompare(b.on)));
+  return [...types].flatMap((each) => index.get(`${each}.${field}`) ?? []).sort(byPlace);
+}
+
+const byPlace = (a: FieldRead, b: FieldRead) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at || a.on.localeCompare(b.on));
+
+/** What `readsAt` gives: the fields a position names, and every read of them in the project. */
+export interface ReadsAt {
+  /** The fields, as `tactiql why` takes them (`Todo.title`): a member of the generated module, or what a read selects. */
+  fields: string[];
+  /** What the position is on: the member's name in the generated module, the read's expression in the app's code. */
+  start: number;
+  end: number;
+  /** Every read of those fields, as `why Type.field` lists each (`fieldReads`), once, by file and position. */
+  reads: FieldRead[];
+}
+
+/**
+ * The reads of the field at a position, for an editor's "find reads": on a field of an object type in the generated
+ * module (`readonly title: string`, `todos(args?: ...)`), or on a read in the app's code (the fields it selects itself,
+ * as its hover names them). The same list as `tactiql why Type.field` (`fieldReads`): reads on the type, on an interface
+ * it implements and, of an interface's field, on each type implementing it. Undefined on anything else (an argument, an
+ * input type, a union's alias, a helper, code that reads nothing). The generated module is read as text, without the
+ * checker; the first call in a snapshot builds `fieldReads`' index (a whole check, if none was made), a lookup after.
+ */
+export function readsAt(compiler: Compiler, file: string, offset: number): ReadsAt | undefined {
+  const frame = compiler.questionFrame();
+  return frame ? within(frame, () => readsAtIn(compiler, file, offset)) : readsAtIn(compiler, file, offset);
+}
+
+function readsAtIn(compiler: Compiler, file: string, offset: number): ReadsAt | undefined {
+  const named = file === compiler.config.output ? generatedFieldAt(compiler, file, offset) : fieldsOfReadAt(compiler, file, offset);
+  if (!named?.fields.length) return undefined;
+  const reads = new Map<string, FieldRead>();
+  for (const coordinate of named.fields) {
+    for (const read of fieldReads(compiler, coordinate)) reads.set(`${read.file}:${read.start}:${read.end}:${read.on}.${read.field}`, read);
+  }
+  return { ...named, reads: [...reads.values()].sort(byPlace) };
+}
+
+/** Where the schema defines a field: its file and the range of its name, or for an introspection result the file alone. */
+export interface SchemaDefinition {
+  /** `Todo.title`. */
+  coordinate: string;
+  file: string;
+  /** The field's name in the file; absent for a schema read from an introspection result (`introspection`). */
+  start?: number;
+  end?: number;
+  line?: number;
+  column?: number;
+  /** The schema file is an introspection result: its SDL is printed by TactiQL, no line of the file is the field's. */
+  introspection?: true;
+  description?: string;
+  deprecated?: string;
+}
+
+/**
+ * Where the schema defines the field at a position, for an editor's "go to definition" to go to the schema rather than to
+ * the generated types: from a read in the app's code (each field it selects itself, as its hover names them) or from a
+ * field's member in the generated module. A field of an `extend type` is in the file of the extension. Undefined where
+ * `readsAt` is. Asks the checker nothing a read's analysis has not.
+ */
+export function schemaAt(compiler: Compiler, file: string, offset: number): SchemaDefinition[] | undefined {
+  const frame = compiler.questionFrame();
+  const run = () => {
+    const named = file === compiler.config.output ? generatedFieldAt(compiler, file, offset) : fieldsOfReadAt(compiler, file, offset);
+    if (!named?.fields.length) return undefined;
+    const out: SchemaDefinition[] = [];
+    for (const coordinate of named.fields) {
+      const [type, field] = coordinate.split('.') as [string, string];
+      const definition = compiler.schema.definitionOf(type, field);
+      if (!definition) continue;
+      const { description, deprecationReason } = compiler.schema.field(type, field)!;
+      out.push({ coordinate, ...definition, ...(description ? { description } : {}), ...(deprecationReason != null ? { deprecated: deprecationReason } : {}) });
+    }
+    return out.length ? out : undefined;
+  };
+  return frame ? within(frame, run) : run();
+}
+
+/** The fields the read at a position selects itself, and its range (see `ownCoordinates`). */
+function fieldsOfReadAt(compiler: Compiler, file: string, offset: number): Omit<ReadsAt, 'reads'> | undefined {
+  const read = readAt(compiler, file, offset);
+  return read && { fields: [...new Set(ownCoordinates(read).map((coordinate) => `${coordinate.type}.${coordinate.field}`))], start: read.start, end: read.end };
+}
+
+/** A member of the generated module's interface for an object type, on its first line: `  readonly title: string;`, `  todos(args?: ...)`. */
+const MEMBER = /^ {2}(readonly )?([_A-Za-z][_0-9A-Za-z]*)(?:<\$R>)?\??[(:]/;
+
+/** The schema field whose member the position is on, by the generated module's text (see codegen.ts). */
+function generatedFieldAt(compiler: Compiler, file: string, offset: number): Omit<ReadsAt, 'reads'> | undefined {
+  const text = compiler.sourceTextOf(file);
+  if (text === undefined || offset < 0 || offset > text.length) return undefined;
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+  const lineEnd = text.indexOf('\n', offset);
+  const member = MEMBER.exec(text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd));
+  if (!member) return undefined;
+  const field = member[2]!;
+  const start = lineStart + 2 + (member[1]?.length ?? 0);
+  if (offset < start || offset > start + field.length) return undefined;
+  // The interface it is in: the nearest line at the margin above it.
+  let at = lineStart;
+  while (at > 0) {
+    const previous = text.lastIndexOf('\n', at - 2) + 1;
+    const line = text.slice(previous, at - 1);
+    at = previous;
+    if (/^\s/.test(line) || !line) continue;
+    // `export type Todo = {`, or `export interface Todo {` in a module generated before codegen wrote aliases.
+    const type = /^export (?:type ([_A-Za-z][_0-9A-Za-z]*) = |interface ([_A-Za-z][_0-9A-Za-z]*) )\{$/.exec(line)?.slice(1).find(Boolean);
+    const named = type === undefined ? undefined : compiler.schema.type(type);
+    if (!isObjectType(named) || !(field in named.getFields())) return undefined;
+    return { fields: [`${type}.${field}`], start, end: start + field.length };
+  }
+  return undefined;
+}
+
+/** An inlay hint after a read of a list inside a list: for how many objects at most it is fetched (`×250`). */
+export interface ListHint {
+  /** Where the hint goes: the end of the read. */
+  at: number;
+  /** The read (`todo.comments({ first: 5 })`). */
+  start: number;
+  end: number;
+  /** `×250`; `×unbounded` when a list on the way has no limit; `×$limit×5` when a variable sets one. */
+  label: string;
+  /** Each operation's bound in the hover's words, a line each: `ListQuery: up to 50 todos · up to 5 comments each · at most 250`. */
+  tooltip: string;
+  operations: { name: string; bound: string }[];
+}
+
+/**
+ * The inlay hints of a range of a module: after each read of a list that is under another list in an operation that
+ * fetches it, the most objects it is fetched for (`ListBound.atMost`, the snapshot's `at most`), or `×unbounded`. Of
+ * several operations, the worst, listed first in the tooltip: unbounded, then a variable's, then the largest number.
+ * Made from `readsIn` with `operations` (as the hover): cheap in the module that starts the request, a walk up the
+ * importers in a fragment's module, which is a whole check when it cannot be complete (once per snapshot). Ask it for
+ * the range the editor shows.
+ */
+export function listHintsIn(compiler: Compiler, file: string, start: number, end: number): ListHint[] {
+  const frame = compiler.questionFrame();
+  const run = () => {
+    const hints: ListHint[] = [];
+    for (const read of readsIn(compiler, file, start, end, { operations: true })) {
+      if (read.kind !== 'read') continue;
+      // A list of objects: one of scalars is left bare, as in the snapshot (nothing is fetched per item of it).
+      if (!ownCoordinates(read).some((coordinate) => {
+        const field = compiler.schema.field(coordinate.type, coordinate.field);
+        return !!field && compiler.schema.compositeFieldType(field) !== undefined;
+      })) continue;
+      // The read is the list itself (its own step is the last), under at least one more.
+      const nested = (read.operations ?? []).filter((operation) => {
+        const steps = operation.bound?.steps;
+        return !!steps && steps.length >= 2 && steps.at(-1)!.path.join('.') === operation.path.join('.');
+      });
+      if (!nested.length) continue;
+      // The worst first: a list with no limit on the way, then one a variable limits, then the most objects.
+      const rank = (bound: ListBound) => bound.steps.some((step) => step.by === 'unbounded') ? Infinity
+        : bound.steps.some((step) => step.by === 'variable') ? Number.MAX_SAFE_INTEGER : bound.atMost ?? 0;
+      const bounds = nested.map((operation) => ({ name: operation.name, bound: operation.bound! })).sort((a, b) => rank(b.bound) - rank(a.bound));
+      const worst = bounds[0]!.bound;
+      // One sign throughout (`×$limit×5`): the snapshot's `·` separates steps.
+      const label = worst.steps.some((step) => step.by === 'unbounded')
+        ? '×unbounded'
+        : worst.atMost === undefined
+          ? `×${worst.steps.map((step) => (step.by === 'variable' ? `$${step.variable}` : String(step.limit))).join('×')}`
+          : `×${worst.atMost}`;
+      const operations = [...new Map(bounds.map(({ name, bound }) => [`${name} ${boundLine(bound)}`, { name, bound: boundLine(bound) }])).values()];
+      hints.push({ at: read.end, start: read.start, end: read.end, label, tooltip: operations.map((each) => `${each.name}: ${each.bound}`).join('\n'), operations });
+    }
+    return hints;
+  };
+  return frame ? within(frame, run) : run();
 }

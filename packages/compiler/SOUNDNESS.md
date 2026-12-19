@@ -188,8 +188,18 @@ kind of type, and what the types cannot answer is a diagnostic:
 | The parameter's type | What is selected | Fixture |
 | --- | --- | --- |
 | Names the fields (an interface, an object type) | Those fields (`sink`), as before | `app/src/soundness/declared.ts` |
-| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is TACTIQL1013; a field with arguments TACTIQL1007. A first name that is no field of the data is left to the library; a later segment of a path that is none is TACTIQL1013 at the string. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts` |
+| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is TACTIQL1013; a field with arguments TACTIQL1007. A first name that is no field of the data is left to the library; a later segment of a path that is none is TACTIQL1013 at the string. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts`, `passThrough.ts` |
 | Lets it read anything: `any`, `unknown`, `object`, `{}`, an index signature with such values, a list of those; given the data, or an object holding it in a property | Nothing: TACTIQL1352, with the data mapped to the fields the call names beside it (`dataKey="text"`) | `soundness/src/soundness/libraryAnyErrors.tsx`, `libraryKeysErrors.ts` |
+
+A package's function that gives back its argument's type (`T → T`: valtio's `proxy<T extends
+object>(value: T): T`, `<T extends Record<string, any>>(value: T): T`) is taken as parametric: what
+the code reads of the result is followed, and what the package reads of the data inside is not seen
+and is not a diagnostic, as for `Object.freeze`. A field the package enumerates that the code never
+reads is not fetched: a limit, stated in the guide's assumptions. A function given the data at such
+a type parameter that gives back anything else (`void`, `string`) is TACTIQL1352, as above. The
+generated types are aliases of object types, so `T extends Record<string, unknown>` infers them and
+`T → T` there is followed as well (a module generated as interfaces does not infer there: TACTIQL1352,
+the one row of `passThrough.ts` that the aliases changed).
 
 The rule ties key and data through the type parameter, so they may meet in different statements
 (`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`). A const
@@ -636,6 +646,7 @@ analysis.
 | `formHandlers` | 1 | path | whether the declaration of a function given to a form's method is in this module, and only then whether it is a function or a `const` of a function written out, to follow it as one written there |
 | `formKeys` | 1 | path | whether the declaration a name written where a form takes a path points to is a `const` of this module, and only then its initializer |
 | `libraryColumn` | 2 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
+| `helperTies` | 1 | nodes | the type alias or interface a column helper's type is declared by, out of sight: the names of its type parameters, matched to what the helper's type gives them |
 | `madeColumns` | 1 | path |  |
 | `addedMemberOwner` | 3 | path | whether a member is declared only by signatures of the project's interfaces, and whether the type it is read on is the library's with an interface of the project merged in (paths and kinds) |
 | `hasInstanceRuns` | 1 | path |  |
@@ -699,6 +710,7 @@ analysis.
 | `checkContextUses` | 2 | mixed | a context const's initializer; and the same declaration (identity) |
 | `checkContextsThroughNamespaces` | 1 | nodes | a namespace member's initializer (`createContext`) |
 | `checkContextDefault` | 1 | nodes | a context's default value, the argument of its `createContext` |
+| `projectedFrom` | 2 | mixed | whether a property of a context's value type is declared in the generated module (path), and the name of the interface or alias it is declared in there (nodes) |
 | `argumentObjects` | 1 | own |  |
 | `untracedStep` | 2 | nodes | where a declaration is and whether it is module-level (a message only) |
 | `containerStep` | 1 | own |  |
@@ -886,6 +898,7 @@ analysis.
 | `identityOf` | nothing: the schema and the config |
 | `keyFieldsOf` | nothing: the schema and the config |
 | `keyless` | nothing: the config |
+| `formImports` | the text of the project's declaration files it reads when react-hook-form is not installed (a `declare module` of it); the program's files, the package.json files of its installed packages and those nearest its files outside node_modules (`manifestFiles`) are the program's, a change of which makes a new snapshot |
 | `refetchFieldOf` | nothing: the schema and the config |
 | `entryFor` | analyses: the function's file |
 | `summaryFor` | analyses: the function's file |
@@ -927,6 +940,15 @@ per-snapshot cache that hands out nodes is a `ReadingCache`, or gets a row with 
 the table of `test/textReads.test.ts`. A node, or a function the checker API hands out, is kept
 only in a frame's own results or in a `ReadingCache`: one kept anywhere else is read later by a
 frame that never asked for it, which records nothing.
+
+The record is not all a module depends on: the checker hands an analysis types made from files
+whose nodes it never resolves (a union of keys two imports away, a re-export retargeted to
+another file). So an edit makes fall (`Compiler.lastEdit`) every frame whose module or recorded
+reads the edited file is, every frame of a module that imports, at any depth and through
+re-exports, an edited file whose declaration output changed or that has a syntax error (whose
+emit says nothing), and every frame that entered one that fell. A declaration file or JSON
+counts by its text. A file that is no file of the program (a config file, a schema), a
+package's file, or a file created or deleted makes every frame fall.
 
 A dev server asks the session what a change affects (`BuildSession.changed`), and the session
 holds every use. Webpack, Rspack and Next's loader hold only the files a module's output

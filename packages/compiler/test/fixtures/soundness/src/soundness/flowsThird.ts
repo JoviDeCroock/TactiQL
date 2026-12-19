@@ -54,13 +54,13 @@ export function Picked(first: boolean) {
 const zipFrom = <A, B>(a: readonly A[], b: readonly B[]): [A, B][] => Array.from({ length: a.length }, (_, i) => [a[i]!, b[i]!]);
 export function ZippedFrom() {
   const todos = startQuery().todos({ limit: 3 });
-  return zipFrom(todos, todos.map((todo) => todo.author)).map(([todo, author]) => [todo.text, author.name]);
+  return zipFrom(todos, todos.map((todo) => todo.author)).map(([todo, author]) => [todo.text, author!.name]);
 }
 const swap = <A, B>([a, b]: readonly [A, B]): [B, A] => [b, a];
 export function Swapped() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
   const [author, again] = swap([todo, todo.author] as const);
-  return [author.name, again.text];
+  return [author!.name, again.text];
 }
 
 // Functions called where they are written, with a parameter that is not data, and async.

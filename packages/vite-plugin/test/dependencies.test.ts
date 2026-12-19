@@ -30,8 +30,19 @@ const loaded = ['queries.ts', 'provider.tsx', 'list.ts', 'contact.ts', 'reader.t
 const entries = loaded.map((file) => `src/${file}`);
 const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
+/**
+ * The backend each tool's test runs on: one, alternating across the tools, so both meet the
+ * steps. The session's own test, which every tool asks, runs on both. What a tool does with
+ * a change does not depend on the backend: the session hands it to the checker the same way
+ * whichever tool reported it, and the compiler's edit matrix (`editMatrixCut.test.ts`)
+ * compares the session's compiles with cold builds on both backends.
+ */
+const backendOf = { dev: 'typescript', race: 'tsrs', buildWatch: 'tsrs', vitestWatch: 'typescript', vitestRun: 'tsrs' } as const satisfies Record<string, BackendName>;
+
 describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depends on, on %s', (backend) => {
   const config = { schema: 'schema.graphql', backend };
+  /** Whether the test runs on this backend (`backendOf`). */
+  const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
 
   it('the session reports exactly the modules whose output a change alters', { timeout: compileLimit(2) }, async () => {
     const root = depsProject(`session-${backend}`);
@@ -59,7 +70,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('the dev server serves the new document, and keeps modules whose output did not change', { timeout: compileLimit(2) }, async () => {
+  it.runIf(on('dev'))('the dev server serves the new document, and keeps modules whose output did not change', { timeout: compileLimit(2) }, async () => {
     const root = depsProject(`dev-${backend}`);
     /** The modules the plugin tells the dev server to update, for each changed file. */
     const updates = new Map<string, Set<string>>();
@@ -100,7 +111,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('the dev server does not keep a transform that started before a change it was told of', { timeout: compileLimit(1) }, async () => {
+  it.runIf(on('race'))('the dev server does not keep a transform that started before a change it was told of', { timeout: compileLimit(1) }, async () => {
     const root = depsProject(`dev-race-${backend}`);
     const list = join(root, 'src', 'list.ts');
     const row = join(root, 'src', 'row.ts');
@@ -151,7 +162,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('vite build --watch builds the new document', { timeout: compileLimit(3) }, async () => {
+  it.runIf(on('buildWatch'))('vite build --watch builds the new document', { timeout: compileLimit(3) }, async () => {
     const root = depsProject(`build-watch-${backend}`);
     let code = '';
     let failure: unknown;
@@ -229,11 +240,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     /** The runs the project's spec logged: the documents it sent, and what the reads returned. */
     const runs = (root: string): { sent: string[]; contact: unknown; badge: unknown; list: unknown; rendered: unknown }[] => {
       const file = join(root, 'documents.log');
-      return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+      return existsSync(file) ? readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line)) : [];
     };
     const documentsOf = (run: { sent: string[] }) => documentsSent(run.sent);
 
-    it('reruns the tests in watch mode with the new documents', async () => {
+    it.runIf(on('vitestWatch'))('reruns the tests in watch mode with the new documents', async () => {
       const root = project(`vitest-watch-${backend}`);
       let output = '';
       const child: ChildProcess = spawn(process.execPath, [vitest, '--watch'], { cwd: root, env: environment(), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -255,7 +266,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       }
     }, compileLimit(7));
 
-    it('runs, sharing the module cache on disk, with the new documents', () => {
+    it.runIf(on('vitestRun'))('runs, sharing the module cache on disk, with the new documents', () => {
       const root = project(`vitest-run-${backend}`);
       const run = () => {
         const result = spawnSync(process.execPath, [vitest, 'run'], { cwd: root, env: environment(), encoding: 'utf8' });
@@ -264,7 +275,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       };
       run();
       expect(existsSync(join(root, '.vitest-cache'))).toBe(true);
-      for (const step of steps) {
+      // Each run is a process of its own, whose session compiles every module cold: what the
+      // cache on disk can get wrong is the key (a digest of the output, `BuildSession.cacheKey`),
+      // the same for every kind of step. A file no read names, and a module that enters the
+      // project and leaves it, test it; every kind of step is the session test's above.
+      for (const step of [typeSteps[0]!, ...membershipSteps]) {
         step.apply(root);
         const last = run();
         expect(holds(step, documentsOf(last)), describeFailure(step, documentsOf(last))).toBe(true);

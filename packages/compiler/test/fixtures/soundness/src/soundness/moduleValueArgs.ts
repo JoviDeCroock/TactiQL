@@ -8,19 +8,19 @@ function avatar(user: User, size: number) {
   return user.avatar({ size });
 }
 export function Named() {
-  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author, AVATAR.size));
+  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author!, AVATAR.size));
 }
 export function Namespace() {
-  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author, settings.AVATAR.size));
+  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author!, settings.AVATAR.size));
 }
 export function Fixed() {
-  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author, Config.fixed));
+  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author!, Config.fixed));
 }
 export function Static() {
-  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author, Config.size));
+  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author!, Config.size));
 }
 export function DefaultExport() {
-  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author, defaults.size));
+  return startQuery().todos({ limit: 1 }).map((todo: Todo) => avatar(todo.author!, defaults.size));
 }
 
 // Read where the data is: each query including the fragment computes them where it starts.
@@ -28,5 +28,5 @@ function sizes(user: User) {
   return [user.avatar({ size: settings.AVATAR.size }), user.avatar({ size: Config.size }), user.avatar({ size: defaults.size })];
 }
 export function Read() {
-  return startQuery().todos({ limit: 1 }).map((todo: Todo) => sizes(todo.author));
+  return startQuery().todos({ limit: 1 }).map((todo: Todo) => sizes(todo.author!));
 }

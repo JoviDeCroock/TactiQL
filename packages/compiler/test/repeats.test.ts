@@ -8,7 +8,7 @@
  * refetch rule's) is the same, whatever reads it from the printed document; and `tactiql diff` says
  * a folded operation's persisted id changed with no field fetched differently.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -32,6 +32,8 @@ interface Compiled {
   artifacts: Map<string, Record<string, unknown>>;
   schema: GraphQLSchema;
   snapshot: Snapshot;
+  /** The codes of each module's diagnostics, by path. */
+  codes: Map<string, string[]>;
 }
 
 /** A project compiled with each repeat printed (the oracle) or without. */
@@ -43,14 +45,16 @@ async function compiled(config: ResolvedConfig, repeats: boolean): Promise<Compi
   const compiler = await Compiler.create(config);
   try {
     const artifacts = new Map<string, Record<string, unknown>>();
+    const codes = new Map<string, string[]>();
     const operations: LinkedOperation[] = [];
     for (const file of compiler.projectFiles().filter((each) => /\.[cm]?tsx?$/.test(each) && !each.includes('/node_modules/'))) {
       const result = compiler.transform(file);
       if (!result) continue;
+      codes.set(file, result.diagnostics.map((diagnostic) => diagnostic.code));
       operations.push(...result.operations);
       for (const [name, text] of artifactsIn(result.code ?? '')) artifacts.set(name, JSON.parse(text) as Record<string, unknown>);
     }
-    return { artifacts, schema: compiler.schema.schema, snapshot: parseSnapshot(renderSnapshot(snapshotOf(compiler, operations))) };
+    return { artifacts, codes, schema: compiler.schema.schema, snapshot: parseSnapshot(renderSnapshot(snapshotOf(compiler, operations))) };
   } finally {
     compiler.close();
     for (const [name, value] of [['TACTIQL_PRINT_REPEATS', before.repeats], ['TACTIQL_COMPACT_THRESHOLD', before.threshold]] as const) {
@@ -77,7 +81,7 @@ const unprinted = (artifact: unknown) => JSON.stringify(artifact, (key, value: u
  * A project's documents fetch what the oracle's do and write no field twice, and the rest of each
  * artifact is the oracle's. Returns the documents that changed, by where they are, and their bytes.
  */
-async function compare(config: ResolvedConfig): Promise<{ changed: string[]; bytes: number; oracle: number }> {
+async function compare(config: ResolvedConfig): Promise<{ changed: string[]; bytes: number; oracle: number; codes: Map<string, string[]> }> {
   const folded = await compiled(config, false);
   const oracle = await compiled(config, true);
   expect([...folded.artifacts.keys()].sort()).toEqual([...oracle.artifacts.keys()].sort());
@@ -106,7 +110,7 @@ async function compare(config: ResolvedConfig): Promise<{ changed: string[]; byt
   if (diff.operations.length) {
     expect(formatDiff(diff, { ref: 'main', commit: 'c', mergeBase: true })).toContain('(the same fields; the document changed');
   }
-  return { changed: changed.sort(), bytes, oracle: oracleBytes };
+  return { changed: changed.sort(), bytes, oracle: oracleBytes, codes: folded.codes };
 }
 
 const roots: string[] = [];
@@ -198,15 +202,10 @@ export function KeyOnly({ id }: { id: string }) {
 }
 `,
     });
-    const { changed } = await compare(config);
+    const { changed, codes } = await compare(config);
     expect(changed).toEqual(CHANGED.fold);
     // A part that reads only its parent's key is never a deferred fragment the fold could leave empty: the compiler refuses it.
-    const compiler = await Compiler.create(config);
-    try {
-      expect(compiler.transform(join(config.root, 'src', 'keyOnly.tsx'))!.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1345']);
-    } finally {
-      compiler.close();
-    }
+    expect(codes.get(join(config.root, 'src', 'keyOnly.tsx'))).toEqual(['TACTIQL1345']);
   }, compileLimit(4));
 
   it.each(['later', 'guards'])('in the %s fixture', async (name) => {
@@ -214,7 +213,15 @@ export function KeyOnly({ id }: { id: string }) {
     expect(changed).toEqual(CHANGED[name] ?? []);
   }, compileLimit(8));
 
-  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('in the %s example', async (name) => {
+  // Only an inline fragment can repeat a field of its selection set: an example whose committed snapshot (held to what
+  // the compiler writes by snapshot.test.ts) has none prints the same documents either way.
+  const inline = readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts') &&
+    readFileSync(join(examples, name, 'tactiql.operations.graphql'), 'utf8').includes('... on '));
+  it('compares the examples that have an inline fragment', () => {
+    expect(inline).toEqual(expect.arrayContaining(['next', 'todos']));
+  });
+
+  it.each(inline)('in the %s example', async (name) => {
     const { changed } = await compare({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
     // The operations whose persisted id this changed.
     expect(changed).toEqual(CHANGED[name] ?? []);

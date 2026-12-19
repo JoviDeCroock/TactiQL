@@ -6,6 +6,7 @@
  * one `const { fetch, preload } = api` are two fixes that both edit that line).
  */
 import type { Diagnostic, Fix, TextEdit } from './diagnostics.ts';
+import { sourceText, withMarkOf } from './source-text.ts';
 
 export interface FixedFile {
   file: string;
@@ -14,7 +15,10 @@ export interface FixedFile {
   fixes: { code: string; line: number; column: number; file: string; description: string }[];
 }
 
-/** The files the fixes of `diagnostics` change, with their new text; `read` gives a file's text. */
+/**
+ * The files the fixes of `diagnostics` change, with their new text; `read` gives a file's text as it is (on disk):
+ * the edits are applied to it without its byte order mark, which the new text keeps (see source-text.ts).
+ */
 export function applyFixes(diagnostics: readonly Diagnostic[], read: (file: string) => string): FixedFile[] {
   const taken: TextEdit[] = [];
   const chosen: { diagnostic: Diagnostic; fix: Fix }[] = [];
@@ -42,7 +46,8 @@ export function applyFixes(diagnostics: readonly Diagnostic[], read: (file: stri
   }
   for (const entry of files.values()) {
     const edits = taken.filter((edit) => edit.file === entry.file).sort((a, b) => b.start - a.start || b.end - a.end);
-    entry.text = edits.reduce((out, edit) => out.slice(0, edit.start) + edit.text + out.slice(edit.end), read(entry.file));
+    const original = read(entry.file);
+    entry.text = withMarkOf(original, edits.reduce((out, edit) => out.slice(0, edit.start) + edit.text + out.slice(edit.end), sourceText(original)));
   }
   return [...files.values()];
 }

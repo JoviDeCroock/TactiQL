@@ -5104,7 +5104,8 @@ describe('schema module', () => {
     `);
     // A schema type called `Pages` keeps its name.
     const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
-    expect(clash).not.toMatch(/export type Pages\b/);
+    expect(clash).not.toMatch(/export type Pages</);
+    expect(clash).toMatch(/export type Pages = \{\n  readonly __typename: 'Pages';/);
     expect(clash).toMatch(/: \$ByDirection<T, \$Pages<ReturnType<F>>, \$PreviousPages<ReturnType<F>>>;/);
   });
 

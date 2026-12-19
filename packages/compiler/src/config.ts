@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readSourceText } from './source-text.ts';
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { BackendName } from './backend.ts';
@@ -457,7 +458,8 @@ export function reloadConfig(file: string, options: { next?: NextOptions; previo
 
 /** A JSON config, or a `tactiql:` error naming the line where it is not JSON. */
 function jsonConfig(file: string): TactiqlConfig {
-  const text = readFileSync(file, 'utf8');
+  // JSON.parse refuses a byte order mark, which an editor may write.
+  const text = readSourceText(file);
   try {
     return JSON.parse(text);
   } catch {

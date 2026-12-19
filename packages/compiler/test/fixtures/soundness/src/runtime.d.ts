@@ -112,4 +112,9 @@ declare module '@tactiql/runtime/react' {
 
 declare module '@tactiql/runtime/testing' {
   export function mock<T>(data: unknown): T;
+  // What the generated graphql.testing.ts imports; no fixture calls them.
+  export type SchemaTable = object;
+  export type MockFixture<Q, M, S> = { query?: Partial<Q>; mutation?: Partial<M>; subscription?: Partial<S> };
+  export type ExactFixture<F, G> = unknown;
+  export function bindMockClient<F>(table: SchemaTable): unknown;
 }

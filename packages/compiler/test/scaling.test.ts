@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,27 +12,48 @@ import { runtimeStub } from './projectRuntime.ts';
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const HOOK = `import { startQuery } from './graphql';\nexport function useData() { return startQuery().todo({ id: 'x' })!; }\n`;
 
-/** Round trips per module of plain code reading schema data through the project's own non-generic helpers. */
-const PLAIN_REQUESTS: Record<BackendName, number> = { typescript: 49, tsrs: 49 };
+/**
+ * Round trips per module of plain code reading schema data through the project's own non-generic helpers: 49.05, one more
+ * per program (20 modules) than 49 with interfaces, which is the alias symbol that names the generated `Todo`.
+ */
+const PLAIN_REQUESTS = 49.05;
+/**
+ * The same modules, each importing a package that makes no form (lodash), in a program that has react-hook-form: 48.9, as
+ * before the form rule (51.9 at 3c4b884a, where every module paid for it; 52.95 at b405c959, where every module that
+ * imported a package did).
+ */
+const FORMS_IN_PROGRAM_REQUESTS = 49;
 
-/** A project with the fixture's schema and the given modules under `src/`. */
-function project(files: Record<string, string>): string {
+/**
+ * What these tests count (round trips, summaries, the CPU time of this process) is the compiler's own work, which has no
+ * code of its own per checker: they run on one. The two checkers' answers are held to the same results by the tests
+ * that compile on both (compiler.test.ts, soundness.test.ts and the edit matrix's cut).
+ */
+const BACKEND: BackendName = 'typescript';
+
+/** A project with the fixture's schema and the given modules under `src/`, and the given packages of this one installed. */
+function project(files: Record<string, string>, packages: readonly string[] = []): string {
   const root = mkdtempSync(join(tmpdir(), 'tactiql-scaling-'));
   mkdirSync(join(root, 'src'));
+  for (const name of packages) {
+    mkdirSync(dirname(join(root, 'node_modules', name)), { recursive: true });
+    symlinkSync(join(import.meta.dirname, '..', 'node_modules', name), join(root, 'node_modules', name));
+  }
   copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, name), join(root, name));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', name), text);
   return root;
 }
 
-describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) => {
+describe('scaling', () => {
+  const backend = BACKEND;
   const roots: string[] = [];
   afterAll(() => {
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   });
 
-  const compilerFor = async (files: Record<string, string>) => {
-    const root = project(files);
+  const compilerFor = async (files: Record<string, string>, packages: readonly string[] = []) => {
+    const root = project(files, packages);
     roots.push(root);
     return { root, compiler: await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend })) };
   };
@@ -50,9 +71,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
   };
 
   // Compare two sizes once for deterministic request counts. Only CPU measurements need
-  // a warmup and repeated samples to account for scheduling on different cores.
-  const growth = async (metric: 'requests' | 'cpu', files: (size: number) => Record<string, string>, size: number, run: (compiler: Compiler, root: string) => void) => {
-    const measure = async (n: number, runs: number) => {
+  // a warmup and repeated samples to account for scheduling on different cores. `check` looks at
+  // what the first run of the larger size compiled, after it is measured: no compile of its own.
+  const growth = async (
+    metric: 'requests' | 'cpu', files: (size: number) => Record<string, string>, size: number, run: (compiler: Compiler, root: string) => void,
+    check?: (compiler: Compiler, root: string) => void,
+  ) => {
+    const measure = async (n: number, runs: number, inspect?: typeof check) => {
       let best = { ms: Infinity, requests: 0 };
       for (let attempt = 0; attempt < runs; attempt++) {
         const { root, compiler } = await compilerFor(files(n));
@@ -63,15 +88,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
           const used = process.cpuUsage(start);
           const ms = (used.user + used.system) / 1000;
           if (ms < best.ms) best = { ms, requests: counter.requests };
+          if (attempt === 0) inspect?.(compiler, root);
         } finally {
           compiler.close();
         }
       }
       return best;
     };
+    let checked = false;
     const compare = async (runs: number) => {
       const small = await measure(size, runs);
-      const large = await measure(size * 2, runs);
+      const large = await measure(size * 2, runs, checked ? undefined : check);
+      checked = true;
       return { cpu: large.ms / small.ms, requests: large.requests / Math.max(1, small.requests), small, large };
     };
     if (metric === 'requests') return compare(1);
@@ -121,21 +149,16 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
       'Bulk.ts': `import { useData } from './Owner';\n${Array.from({ length: count }, (_, n) =>
         `export function f${n}() { return [${Array.from({ length: n % 3 ? 7 : 6 }, () => 'useData().text').join(', ')}]; }`).join('\n')}\n`,
     });
-    const { root, compiler } = await compilerFor(files(600));
-    try {
-      const owner = compiler.transform(join(root, 'src', 'Owner.ts'))!;
+    const growing = await growth('cpu', files, 300, (compiler, root) => {
+      compiler.transform(join(root, 'src', 'Owner.ts'));
       compiler.transform(join(root, 'src', 'Bulk.ts'));
+    }, (compiler, root) => {
+      const owner = compiler.transform(join(root, 'src', 'Owner.ts'))!;
       // Every caller's reads are merged into the hook's selection: one field, no fragments.
       expect(owner.diagnostics).toEqual([]);
       expect(owner.operations[0]!.document).not.toContain('fragment');
       expect(owner.operations[0]!.document).toMatch(/\btext\b/);
       expect(owner.operations[0]!.fragments).toHaveLength(4000);
-    } finally {
-      compiler.close();
-    }
-    const growing = await growth('cpu', files, 300, (compiler, root) => {
-      compiler.transform(join(root, 'src', 'Owner.ts'));
-      compiler.transform(join(root, 'src', 'Bulk.ts'));
     });
     expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(3);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
@@ -185,16 +208,12 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
       }
       return out;
     };
-    const { root, compiler } = await compilerFor(files(40));
-    try {
+    const growing = await growth('cpu', files, 100, (compiler, root) => {
+      for (let n = 0; n < 40; n++) compiler.transform(join(root, 'src', `site${n}.ts`));
+    }, (compiler, root) => {
       const site = compiler.transform(join(root, 'src', 'site3.ts'))!;
       expect(site.diagnostics).toEqual([]);
       expect(site.operations[0]!.document).toMatch(/\btext\b/);
-    } finally {
-      compiler.close();
-    }
-    const growing = await growth('cpu', files, 100, (compiler, root) => {
-      for (let n = 0; n < 40; n++) compiler.transform(join(root, 'src', `site${n}.ts`));
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
     expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(2.2);
@@ -240,17 +259,13 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
       }
       return out;
     };
-    const { root, compiler } = await compilerFor(files(20));
-    try {
-      const site = compiler.transform(join(root, 'src', 'site3.ts'))!;
-      expect(site.diagnostics).toEqual([]);
-      expect(site.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/\bdone\b/);
-      expect(site.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/\btext\b/);
-    } finally {
-      compiler.close();
-    }
     const growing = await growth('requests', files, 100, (compiler, root) => {
       for (let n = 0; n < 40; n++) compiler.transform(join(root, 'src', `site${n}.ts`));
+    }, (compiler, root) => {
+      const site = compiler.transform(join(root, 'src', 'site3.ts'))!;
+      expect(site.diagnostics).toEqual([]);
+      expect(site.operations[0]!.document).toMatch(/\bdone\b/);
+      expect(site.operations[0]!.document).toMatch(/\btext\b/);
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.5);
   });
@@ -271,7 +286,7 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
           `export function Site() { return startQuery().todos({ limit: 1 }).map((todo) => [${calls}]); }\n`,
       };
     };
-    const requests = async (factories: boolean) => {
+    const requests = async (factories: false) => {
       const { root, compiler } = await compilerFor(files(factories)(200));
       try {
         const counter = countRequests(compiler);
@@ -285,11 +300,17 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
       }
     };
     const plain = await requests(false);
-    const made = await requests(true);
-    expect(made, `${made} round trips with factories, ${plain} with plain functions`).toBeLessThanOrEqual(plain * 1.05 + 10);
+    // The factories at 200 are the larger size the growth compares.
     const growing = await growth('requests', files(true), 100, (compiler, root) => {
       compiler.transform(join(root, 'src', 'site.ts'));
+    }, (compiler, root) => {
+      const site = compiler.transform(join(root, 'src', 'site.ts'))!;
+      expect(site.diagnostics).toEqual([]);
+      expect(site.operations[0]!.document).toMatch(/\bdone\b/);
+      expect(site.operations[0]!.document).toMatch(/\btext\b/);
     });
+    const made = growing.large.requests;
+    expect(made, `${made} round trips with factories, ${plain} with plain functions`).toBeLessThanOrEqual(plain * 1.05 + 10);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
 
@@ -346,11 +367,42 @@ export function List${n}() {
       const counter = countRequests(compiler);
       for (let n = 0; n < 20; n++) compiler.transform(join(root, 'src', `plain${n}.ts`));
       // Measured on stack/candidate44, before generic helpers were followed.
-      expect(counter.requests / 20).toBeLessThanOrEqual(PLAIN_REQUESTS[backend]);
+      expect(counter.requests / 20).toBeLessThanOrEqual(PLAIN_REQUESTS);
     } finally {
       compiler.close();
     }
   });
+
+  it('asks the checker no more about a module that imports a package making no form, with react-hook-form in the program or not', async () => {
+    // The form rule asks of a module only where it imports react-hook-form or a package that depends on it (`formPackages`,
+    // from the program's files): one importing lodash pays nothing for it, also where another module makes a form.
+    const perModule = async (forms: boolean) => {
+      const files: Record<string, string> = {};
+      for (let n = 0; n < 20; n++) {
+        files[`plain${n}.ts`] = `import { VERSION } from 'lodash';
+import { startQuery, type Todo } from './graphql';
+function texts(todos: readonly Todo[]): string[] { return todos.map((todo) => todo.text); }
+function label(todo: Todo): string { return \`\${todo.text} \${todo.done ? 'done' : 'open'}\`; }
+export function List${n}() {
+  const todos = startQuery().todos({ limit: ${n + 1} });
+  const byId = new Map(todos.map((todo) => [todo.id, todo]));
+  return [...texts(todos), ...todos.map(label), \`\${byId.size} \${VERSION}\`];
+}
+`;
+      }
+      if (forms) files['form.ts'] = "import { useForm } from 'react-hook-form';\nexport const useAppForm = useForm;\n";
+      const { root, compiler } = await compilerFor(files, ['@types/lodash', '@types/react', 'react-hook-form']);
+      try {
+        const counter = countRequests(compiler);
+        for (let n = 0; n < 20; n++) compiler.transform(join(root, 'src', `plain${n}.ts`));
+        return counter.requests / 20;
+      } finally {
+        compiler.close();
+      }
+    };
+    expect(await perModule(false)).toBeLessThanOrEqual(PLAIN_REQUESTS);
+    expect(await perModule(true)).toBeLessThanOrEqual(FORMS_IN_PROGRAM_REQUESTS);
+  }, compileLimit(2));
 
   it('asks the checker about a module in a few round trips, not one per call', async () => {
     // Every request is a synchronous round trip to the checker process: on plain code,
@@ -579,38 +631,6 @@ export function page() {
     }
   });
 
-  it('keeps nodes of two modules apart when their spans coincide', async () => {
-    // Answers are cached by node. The padding gives a node of Page.ts the span of the
-    // node of Row.ts the analysis follows the callback into; mixing them up dropped the
-    // callback's fragment from the query.
-    const pad = (n: number) => ' '.repeat(n);
-    const cases: Record<string, string>[] = [
-      {
-        'wrapper.d.ts': 'export function memo<T>(value: T): T;\n',
-        'Row.ts': `import type { Todo } from './graphql';\nimport { memo } from './wrapper';\n${pad(109)}export const Row =memo(function Render(todo: Todo) { return todo.text; });\n`,
-        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nfunction local(_text: string) {}\n${pad(85)}const noise =local("${'x'.repeat(46)}");\n` +
-          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n`,
-      },
-      {
-        'external.d.ts': 'export function ignore(value: unknown): void;\n',
-        'Row.ts': `import type { Todo } from './graphql';\nfunction Render(todo: Todo) { return todo.text; }\n${pad(183)}export const Row =Render;\n`,
-        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nimport { ignore } from './external';\nconst localX = 0;\n` +
-          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n${pad(57)}ignore(localX);\n`,
-      },
-    ];
-    for (const files of cases) {
-      const { root, compiler } = await compilerFor(files);
-      try {
-        const page = compiler.transform(join(root, 'src', 'Page.ts'))!;
-        expect(page.diagnostics).toEqual([]);
-        expect(page.operations[0]!.document).toMatch(/\btext\b/);
-        expect(page.operations[0]!.dependencies).toEqual([join(root, 'src', 'Row.ts')]);
-      } finally {
-        compiler.close();
-      }
-    }
-  });
-
   it('compiles a thousand optional reads in one expression without asking for the type of each value', async () => {
     // Each type the checker computes here walks the control flow of every `?.` before it,
     // so asking for one per read, or per receiver of one, takes time quadratic in their
@@ -619,18 +639,14 @@ export function page() {
       'Many.ts': `import { startQuery } from './graphql';\nexport function Many() { const q = startQuery(); return [${
         Array.from({ length: count }, (_, n) => (n % 2 ? 'q.viewer?.name' : 'q.viewer?.todos.length')).join(', ')}]; }\n`,
     });
-    const { root, compiler } = await compilerFor(files(1600));
-    try {
-      const result = compiler.transform(join(root, 'src', 'Many.ts'))!;
-      expect(result.diagnostics).toEqual([]);
-      expect(result.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/viewer \{ __typename id name todos \{ __typename id \} \}/);
-    } finally {
-      compiler.close();
-    }
     // Not a request per read: as many for twice as many reads. The CPU time is not compared:
     // at tens of milliseconds it varies more with the machine than with the size (on the
     // clock, from 1.2x to 6x for twice the reads), and the requests are what grew with the square.
-    const growing = await growth('requests', files, 800, (compiler, root) => compiler.transform(join(root, 'src', 'Many.ts')));
+    const growing = await growth('requests', files, 800, (compiler, root) => compiler.transform(join(root, 'src', 'Many.ts')), (compiler, root) => {
+      const result = compiler.transform(join(root, 'src', 'Many.ts'))!;
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/viewer \{ __typename id name todos \{ __typename id \} \}/);
+    });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.5);
   });
 
@@ -659,10 +675,11 @@ export function page() {
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
   it("asks the checker no more for a project's test modules than for its other modules", async () => {
-    // Hundreds of readers of a hook, half of them tests: which are is a match of each path
-    // against the config's globs, and which only tests import is the import graph's.
+    // Readers of a hook, half of them tests: which are is a match of each path against the
+    // config's globs, and which only tests import is the import graph's. The counts are exact:
+    // one request more per test module is 50 more.
     const files: Record<string, string> = { 'Owner.ts': HOOK };
-    for (let n = 0; n < 200; n++) {
+    for (let n = 0; n < 50; n++) {
       files[`Consumer${n}.ts`] = `import { useData } from './Owner';\nexport function C() { return useData().text; }\n`;
       files[`Consumer${n}.test.ts`] = `import { useData } from './Owner';\nexport function T() { return useData().text; }\n`;
     }
@@ -698,8 +715,14 @@ export function page() {
       }
       return out;
     };
-    const { root, compiler } = await compilerFor(files(3));
-    try {
+    const growing = await growth('requests', files, 40, (compiler, root) => {
+      const leaf = join(root, 'src', 'Leaf.tsx');
+      compiler.transform(leaf);
+      writeFileSync(leaf, `import type { User } from './graphql';\nexport function Leaf({ user, size }: { user: User; size: number }) {\n  return <i title={user.avatar({ size })}>{user.name}</i>;\n}\n`);
+      compiler.update({ changed: [leaf] });
+      compiler.transform(leaf);
+    }, (compiler, root) => {
+      // After the save: the component still takes keys, and no module that renders it is one it depends on.
       const leaf = compiler.transform(join(root, 'src', 'Leaf.tsx'))!;
       expect(leaf.diagnostics).toEqual([]);
       expect(leaf.code).toContain('$tactiql: $tactiqlKeys');
@@ -707,15 +730,6 @@ export function page() {
       const both = compiler.transform(join(root, 'src', 'Both.tsx'))!;
       expect(both.diagnostics).toEqual([]);
       expect(both.code).toMatch(/size=\{96\} \$tactiql=\{\{"avatar_[0-9a-f]{8}":"avatar_[0-9a-f]{8}"\}\}/);
-    } finally {
-      compiler.close();
-    }
-    const growing = await growth('requests', files, 40, (compiler, root) => {
-      const leaf = join(root, 'src', 'Leaf.tsx');
-      compiler.transform(leaf);
-      writeFileSync(leaf, `import type { User } from './graphql';\nexport function Leaf({ user, size }: { user: User; size: number }) {\n  return <i title={user.avatar({ size })}>{user.name}</i>;\n}\n`);
-      compiler.update({ changed: [leaf] });
-      compiler.transform(leaf);
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
   });
@@ -730,19 +744,57 @@ export function page() {
       }
       return out;
     };
-    const { root, compiler } = await compilerFor(files(4));
-    try {
-      const read = why(compiler, join(root, 'src', 'Row0.tsx'), 3, 20)!;
-      expect(read.operations.map((inclusion) => inclusion.operation.name)).toEqual(['Page0Query']);
-      expect(operationsNamed(compiler, ['Page0Query'], true)?.map((operation) => operation.name)).toEqual(['Page0Query']);
-    } finally {
-      compiler.close();
-    }
     const growing = await growth('requests', files, 40, (compiler, root) => {
       why(compiler, join(root, 'src', 'Row0.tsx'), 3, 20);
       operationsNamed(compiler, ['Page0Query'], true);
+    }, (compiler, root) => {
+      const read = why(compiler, join(root, 'src', 'Row0.tsx'), 3, 20)!;
+      expect(read.operations.map((inclusion) => inclusion.operation.name)).toEqual(['Page0Query']);
+      expect(operationsNamed(compiler, ['Page0Query'], true)?.map((operation) => operation.name)).toEqual(['Page0Query']);
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
+  });
+});
+
+// Not a count: a read the query lost when two modules' nodes shared a span. It runs on both backends, whose nodes these are.
+describe.each<BackendName>(['typescript', 'tsrs'])('nodes of two modules, on %s', (backend) => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  it('keeps nodes of two modules apart when their spans coincide', async () => {
+    // Answers are cached by node. The padding gives a node of Page.ts the span of the
+    // node of Row.ts the analysis follows the callback into; mixing them up dropped the
+    // callback's fragment from the query.
+    const pad = (n: number) => ' '.repeat(n);
+    const cases: Record<string, string>[] = [
+      {
+        'wrapper.d.ts': 'export function memo<T>(value: T): T;\n',
+        'Row.ts': `import type { Todo } from './graphql';\nimport { memo } from './wrapper';\n${pad(109)}export const Row =memo(function Render(todo: Todo) { return todo.text; });\n`,
+        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nfunction local(_text: string) {}\n${pad(85)}const noise =local("${'x'.repeat(46)}");\n` +
+          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n`,
+      },
+      {
+        'external.d.ts': 'export function ignore(value: unknown): void;\n',
+        'Row.ts': `import type { Todo } from './graphql';\nfunction Render(todo: Todo) { return todo.text; }\n${pad(183)}export const Row =Render;\n`,
+        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nimport { ignore } from './external';\nconst localX = 0;\n` +
+          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n${pad(57)}ignore(localX);\n`,
+      },
+    ];
+    for (const files of cases) {
+      const root = project(files);
+      roots.push(root);
+      const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      try {
+        const page = compiler.transform(join(root, 'src', 'Page.ts'))!;
+        expect(page.diagnostics).toEqual([]);
+        expect(page.operations[0]!.document).toMatch(/\btext\b/);
+        expect(page.operations[0]!.dependencies).toEqual([join(root, 'src', 'Row.ts')]);
+      } finally {
+        compiler.close();
+      }
+    }
   });
 });
 
@@ -776,8 +828,12 @@ const pages = (features: number) => Array.from({ length: features }, (_, i) => `
 const hooks = (features: number) => Array.from({ length: features }, (_, i) => `f${i}/use${i}.ts`);
 const sorted = (files: readonly string[]) => [...files].sort();
 
-describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session, on %s', (backend) => {
+describe('what an edit costs a session', () => {
+  const backend = BACKEND;
   const edits = ['utility', 'hook', 'leaf', 'widely', 'sharedField'] as const;
+  /** Apps of 100 and 400 modules: request counts are the same on every run, so four times the size is all a ratio needs. */
+  const SMALL = 20;
+  const LARGE = 80;
   let small: Measured;
   let large: Measured;
   /** The field no query selected, with Graphcache: every mutation result of the type selects it. */
@@ -785,21 +841,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
   let largeGraphcache: Measured;
 
   beforeAll(async () => {
-    small = await measure(backend, 40, [...edits, 'global']);
-    large = await measure(backend, 160, edits);
-  }, compileLimit(49));
+    small = await measure(backend, SMALL, [...edits, 'global']);
+    large = await measure(backend, LARGE, edits);
+  }, compileLimit(25));
 
-  it('measures the field no query selected with Graphcache, at 40 and at 160 features', { timeout: compileLimit(30) }, async () => {
-    smallGraphcache = await measure(backend, 40, ['sharedField'], true);
-    largeGraphcache = await measure(backend, 160, ['sharedField'], true);
-    console.log(`checker requests on ${backend} with Graphcache, 40 and 160 features: sharedField ${smallGraphcache.edits.sharedField!.requests}, ${largeGraphcache.edits.sharedField!.requests}`);
+  it(`measures the field no query selected with Graphcache, at ${SMALL} and at ${LARGE} features`, { timeout: compileLimit(15) }, async () => {
+    smallGraphcache = await measure(backend, SMALL, ['sharedField'], true);
+    largeGraphcache = await measure(backend, LARGE, ['sharedField'], true);
+    console.log(`checker requests on ${backend} with Graphcache, ${SMALL} and ${LARGE} features: sharedField ${smallGraphcache.edits.sharedField!.requests}, ${largeGraphcache.edits.sharedField!.requests}`);
   });
 
   it('an edit that changes no document costs the same whatever the size of the app', () => {
     for (const name of ['utility', 'hook'] as const) {
       expect([small.edits[name]!.affected, large.edits[name]!.affected], name).toEqual([[], []]);
       expect(Math.abs(large.edits[name]!.requests - small.edits[name]!.requests), name).toBeLessThanOrEqual(20);
-      expect(small.edits[name]!.requests, name).toBeLessThan(small.handOut / 10);
+      expect(large.edits[name]!.requests, name).toBeLessThan(large.handOut / 10);
     }
   });
 
@@ -812,10 +868,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
 
   it('a component every feature renders, or a field every mutation result then selects (Graphcache): proportional to the modules that change', () => {
     // The documents that spread its fragment change (each page's queries, each hook's), not the components that render it.
-    expect(small.edits.widely!.affected).toEqual(sorted([...hooks(40), ...pages(40)]));
-    expect(large.edits.widely!.affected).toEqual(sorted([...hooks(160), ...pages(160)]));
-    expect(smallGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(40), 'f0/use0.ts']));
-    expect(largeGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(160), 'f0/use0.ts']));
+    expect(small.edits.widely!.affected).toEqual(sorted([...hooks(SMALL), ...pages(SMALL)]));
+    expect(large.edits.widely!.affected).toEqual(sorted([...hooks(LARGE), ...pages(LARGE)]));
+    expect(smallGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(SMALL), 'f0/use0.ts']));
+    expect(largeGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(LARGE), 'f0/use0.ts']));
     for (const [name, at] of [['widely', [small, large]], ['sharedField', [smallGraphcache, largeGraphcache]]] as const) {
       const perModule = (measured: Measured) => measured.edits[name]!.requests / measured.edits[name]!.affected.length;
       // Four times the modules: within a quarter of four times the requests.

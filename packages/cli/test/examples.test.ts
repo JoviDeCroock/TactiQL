@@ -8,15 +8,16 @@
  * - so does every link of the guide's examples index (docs/guide/examples.md), its feature index included;
  * - what a test pastes between `// $ tactiql print --fixture <Screen>` and
  *   `// (end of what it prints)` is what that command prints today, unchanged.
+ * The commands run in this process, with one compiler per example for all of its commands.
  */
-import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
+import { runCli, shareCompilers } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'bin', 'tactiql.js');
+const compilers = shareCompilers();
 const repo = join(here, '..', '..', '..');
 const examples = join(repo, 'examples');
 const names = readdirSync(examples).filter((name) => existsSync(join(examples, name, 'README.md')));
@@ -54,6 +55,7 @@ function checkLinks(base: string, readme: string) {
 describe.each(names)('examples/%s/README.md', (name) => {
   const root = join(examples, name);
   const readme = readFileSync(join(root, 'README.md'), 'utf8');
+  afterAll(() => compilers.close());
 
   it('links to files and lines the example has', () => checkLinks(root, readme));
 
@@ -62,14 +64,14 @@ describe.each(names)('examples/%s/README.md', (name) => {
     ? readdirSync(testDir).filter((file) => /\.tsx?$/.test(file)).flatMap((file) =>
       pastedFixtures(readFileSync(join(testDir, file), 'utf8')).map((paste) => [`${paste.args.join(' ')} (test/${file})`, paste] as const))
     : [];
-  if (pastes.length) it.each(pastes)('a test pastes what tactiql %s prints', (_command, paste) => {
-    const result = spawnSync(process.execPath, [bin, ...paste.args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  if (pastes.length) it.each(pastes)('a test pastes what tactiql %s prints', async (_command, paste) => {
+    const result = await runCli(root, paste.args);
     expect(result.stderr).toBe('');
     expect(result.stdout.trimEnd()).toBe(paste.text.trimEnd());
   });
 
-  it.each(pasted(readme).map((block) => [block.args.join(' '), block] as const))('pastes what tactiql %s prints', (_command, block) => {
-    const result = spawnSync(process.execPath, [bin, ...block.args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  it.each(pasted(readme).map((block) => [block.args.join(' '), block] as const))('pastes what tactiql %s prints', async (_command, block) => {
+    const result = await runCli(root, block.args);
     expect(result.stderr).toBe('');
     expect(result.stdout.trimEnd()).toBe(block.text.trimEnd());
   });
