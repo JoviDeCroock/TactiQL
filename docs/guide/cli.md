@@ -298,7 +298,11 @@ as `tactiql check`). The whole project is also checked again after a
 change on disk that can move problems into files you have not opened: a module of the project
 created, changed or deleted, the snapshot written, or the config, the schema or a tsconfig changed.
 A step shows only what it can know: a problem only a later step sees stays until that step runs,
-so a snapshot that your edits make out of date shows when you save them. A file that does not parse
+so a snapshot that your edits make out of date shows when you save them. A step that a change makes
+out of date stops before the next module it would check, shows nothing, and runs again on the new
+text, so what you type is checked next: within about 0.1 seconds during a save's whole check of a
+test app of 340 modules, and within 1 to 1.5 seconds while that app's queries are checked again
+after an edit, the time one module takes. A file that does not parse
 keeps the diagnostics it had until it parses again, where `tactiql check` reports the parse error
 (TACTIQL2008) that your editor's TypeScript already shows. A diagnostic kept that way follows the
 text it points at, and goes away as soon as you edit a line it covers (one only a save finds: the
@@ -337,7 +341,9 @@ makes the server ask once more, in the new text. When you have typed since the l
 find references costs that check first, the one a save runs, whose diagnostics it shows too: on
 the same test app, about 17 seconds, and about 2 seconds once the check is held.
 
-The server answers one hover or find references at a time, between its checks: what you type is
+The server answers one hover or find references at a time, between its checks: one asked while a
+check runs waits for it (on the same test app, about 5 seconds during the first whole check after
+the server starts, about a second at most during a later one). What you type is
 checked before a question that waits, a question about a version you have since changed is
 answered with nothing without being asked, a newer hover (or find references) of the same file
 replaces one that waits, and one the editor cancels before it is asked is never asked. A question
