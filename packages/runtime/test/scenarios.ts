@@ -256,15 +256,21 @@ interface Connection {
   pageInfo: { hasNextPage: boolean; endCursor: string | null };
 }
 
-/** Waits until `check` passes, or fails with its last error. */
+/**
+ * Waits until `check` passes, or fails with its last error once `timeout` ms have passed and it
+ * has looked `timeout / 2` times, one look per turn of a 2 ms timer. Counting looks as well as
+ * time keeps a stall of the whole process (a machine under load stops it for seconds) from using
+ * up the wait while the work it waits for has had no turn to run. A hang still fails: `check`
+ * never passes, and the wait ends after at least `timeout` ms, later only when the timers run late.
+ */
 export async function until(check: () => void, timeout = 2000): Promise<void> {
   const started = Date.now();
-  for (;;) {
+  for (let looks = 0; ; looks++) {
     try {
       check();
       return;
     } catch (error) {
-      if (Date.now() - started > timeout) throw error;
+      if (looks >= timeout / 2 && Date.now() - started > timeout) throw error;
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
   }

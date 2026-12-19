@@ -4,6 +4,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { MEASURES, testWorkers } from '../../../vitest.shared.ts';
+import { until } from './scenarios.ts';
 
 it('keeps workers within half the cores and limits their native tools', () => {
   expect(testWorkers('', 1)).toBe(1);
@@ -14,6 +15,20 @@ it('keeps workers within half the cores and limits their native tools', () => {
   expect(testWorkers('20', 8)).toBe(4);
   expect(process.env.GOMAXPROCS).toBe('1');
   expect(process.env.RAYON_NUM_THREADS).toBe('1');
+});
+
+it('until keeps waiting through a stall of the whole process, and still fails when the check never passes', async () => {
+  // What it waits for takes two turns of a 30 ms timer; before the first, the process stalls
+  // 250 ms (a loaded machine), longer than the wait's 100 ms.
+  let ready = false;
+  setTimeout(() => setTimeout(() => (ready = true), 30), 30);
+  setTimeout(() => {
+    for (const end = Date.now() + 250; Date.now() < end; );
+  }, 1);
+  await until(() => expect(ready).toBe(true), 100);
+  const started = Date.now();
+  await expect(until(() => expect('hung').toBe('done'), 100)).rejects.toThrow('expected');
+  expect(Date.now() - started).toBeGreaterThanOrEqual(100);
 });
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
