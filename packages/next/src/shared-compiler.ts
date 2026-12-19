@@ -246,6 +246,21 @@ function connectionFor(spec: Omit<ServerSpec, 'ownerStart'>): Promise<Connection
 /** Why this worker compiles on its own, once it does. */
 let ownReason: string | undefined;
 
+/**
+ * The build of this worker, as it was when the worker started: once the build is killed, the
+ * parent of a worker process is the system's first process, never a build.
+ */
+const startingOwner = ownerOf();
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /** This user's directory in the temporary directory, made for this user only; undefined when it is not that. */
 function userDir(): string | undefined {
   const dir = join(tmpdir(), `tactiql-${process.getuid?.() ?? 'user'}`);
@@ -263,7 +278,9 @@ function userDir(): string | undefined {
 function firstToSay(reason: string, owner: number, production: boolean): boolean {
   const name = `${createHash('sha256').update(JSON.stringify([owner, startOf(owner), production])).digest('hex').slice(0, 16)}.own`;
   const fromEnv = process.env[DIR_VARIABLE];
-  for (const dir of [fromEnv && !privateProblem(fromEnv) ? fromEnv : undefined, userDir()]) {
+  // This user's directory only where withTactiql's cannot be used: made only then.
+  for (const dirOf of [() => (fromEnv && !privateProblem(fromEnv) ? fromEnv : undefined), userDir]) {
+    const dir = dirOf();
     if (!dir) continue;
     try {
       writeFileSync(join(dir, name), reason, { flag: 'wx', mode: 0o600 });
@@ -285,7 +302,10 @@ export const WINDOWS_REASON = 'on Windows each worker of Turbopack compiles with
 /** Compiles a module in the build's shared compiler process, or in this worker's session; `warning`: what the build says once of it. */
 export async function compileShared(request: CompileRequest): Promise<{ reply: CompileReply; warning?: string }> {
   if (process.env[SHARED_VARIABLE] === '0') return { reply: await compileModule(request) };
-  const owner = ownerOf();
+  const owner = startingOwner;
+  // A killed build leaves its workers running: one asked to compile after it would start a
+  // compiler process and make directories that nothing ends or removes.
+  if (!alive(owner)) throw new Error(`tactiql: the build this worker compiled for has ended (process ${owner}); nothing is compiled for it.`);
   if (ownReason === undefined) {
     const own = (reason: string) => {
       ownReason = reason;
