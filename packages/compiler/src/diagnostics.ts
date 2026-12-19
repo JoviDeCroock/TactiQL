@@ -326,7 +326,7 @@ const entries = {
       },
       {
         id: 'plain-rows',
-        when: 'A function handed to a library (a table\'s column, a chart\'s accessor) reads schema data the library gives it',
+        when: 'A library gives back schema data it was handed: to a function handed to it (a table\'s column, a chart\'s accessor), or from a hook given the rows (a table\'s rows)',
         title: 'Give the library plain rows made from the query\'s data, typed by that row',
         before: 'const helper = createColumnHelper<Todo>();\nconst columns = [helper.accessor((todo) => todo.author.name, { id: \'author\' })];\nconst rows = todos;',
         after: 'type Row = { id: string; author: string };\nconst helper = createColumnHelper<Row>();\nconst columns = [helper.accessor((row) => row.author, { id: \'author\' })];\n' +
