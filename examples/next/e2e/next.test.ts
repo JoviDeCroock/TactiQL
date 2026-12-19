@@ -3918,7 +3918,8 @@ describe('the shared compiler of a Turbopack build', () => {
     const file = 'tactiql.operations.graphql';
     const committed = readFileSync(join(root, file), 'utf8');
     const reader = join(root, ADDED, 'Reader.tsx');
-    const AVATAR_64 = 'avatar(size: 64)';
+    // A size no operation of the app reads: todoById already reads 64 (Avatar.tsx).
+    const EDITED = 'avatar(size: 96)';
     /** What a run served after each edit, once its compiles settled: each route's document, each module's last output, the snapshot. */
     const run = async (shared: '0' | '1') => {
       const distDir = `.next-e2e-shared-edits-${shared}`;
@@ -3933,11 +3934,15 @@ describe('the shared compiler of a Turbopack build', () => {
       const settled = (name: string, paths: string[], served: (documents: Record<string, string | undefined>) => boolean) =>
         step(`next dev (shared ${shared}) ${name}`, async () => {
           let documents: Record<string, string | undefined> = {};
+          let state = { served: false, wrote: false };
           await untilProgress(async () => {
             documents = {};
             for (const path of paths) documents[path] = (await visit(server, path)).document;
-            return served(documents) && wroteAfterScheduling(traced(trace));
-          }, server.output, COMPILING);
+            state = { served: served(documents), wrote: wroteAfterScheduling(traced(trace)) };
+            return state.served && state.wrote;
+          }, server.output, COMPILING).catch((error: Error) => {
+            throw new Error(`the documents ${state.served ? 'were' : 'were not'} the ones asked for, the snapshot ${state.wrote ? 'was' : 'was not'} written after the last call that scheduled it; ${error.message}`);
+          });
           const outputs: Record<string, string | undefined> = {};
           for (const call of traced(trace).filter(isCall)) outputs[relative(root, call.file)] = call.output;
           states.push({ step: name, documents, outputs, snapshot: readFileSync(join(root, file), 'utf8') });
@@ -3946,10 +3951,10 @@ describe('the shared compiler of a Turbopack build', () => {
         await settled('started', ['/todos/t1'], (documents) => documents['/todos/t1'] !== undefined);
         addRoute();
         await settled('a route added', ['/todos/t1', '/added'], (documents) => !!documents['/added']?.includes(AVATAR_48));
-        writeFileSync(reader, readFileSync(reader, 'utf8').replace('size: 48', 'size: 64'));
-        await settled('its reader edited', ['/todos/t1', '/added'], (documents) => !!documents['/added']?.includes(AVATAR_64));
+        writeFileSync(reader, readFileSync(reader, 'utf8').replace('size: 48', 'size: 96'));
+        await settled('its reader edited', ['/todos/t1', '/added'], (documents) => !!documents['/added']?.includes(EDITED) && !documents['/added'].includes(AVATAR_48));
         route.remove();
-        await settled('its reader removed', ['/todos/t1'], (documents) => !documents['/todos/t1']?.includes(AVATAR_64));
+        await settled('its reader removed', ['/todos/t1'], (documents) => !documents['/todos/t1']?.includes(EDITED));
         expect(server.output()).not.toMatch(/TACTIQL\d+/);
       } finally {
         route.remove();
