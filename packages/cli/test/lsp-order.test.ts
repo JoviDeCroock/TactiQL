@@ -6,7 +6,7 @@
  * change's module stage runs next. Jobs wait for `tactiql/release` (`holdJobs`), so
  * the order is what the server decides; on a copy of the todos example, on the backends `backendOf` names.
  */
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendName } from '@tactiql/compiler';
@@ -31,7 +31,7 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
    * The backend each test runs on: one, alternating. The order of jobs and questions is the server's
    * schedule, the same whatever checker answers.
    */
-  const backendOf = { moduleFirst: 'tsrs', staleVersion: 'typescript', cancelled: 'tsrs', givesWay: 'typescript' } as const satisfies Record<string, BackendName>;
+  const backendOf = { moduleFirst: 'tsrs', staleVersion: 'typescript', cancelled: 'tsrs', givesWay: 'typescript', savedThenTyped: 'tsrs' } as const satisfies Record<string, BackendName>;
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
   const held = (client: LspClient, from: number) => client.next((message) => (message.method === 'tactiql/held' ? message.params as { stage: string } : undefined), from);
@@ -80,6 +80,31 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
         ['full', false, false],
       ]);
       expect(client.checks(mark)[0]!.uris).toEqual([]);
+      const published = client.last(uri, mark).diagnostics.map(({ code, range }) => ({ code, range }));
+      expect(published.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1002']);
+      expect(published).toEqual(await freshDiagnostics(join(item, '..', '..'), item, UNCALLED));
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('savedThenTyped'))('sends what is typed after a save before the next job as the buffer, not the file the save had the checker read again', { timeout: compileLimit(12) }, async () => {
+    const { client, item } = await started('saved-then-typed');
+    const uri = uriOf(item);
+    const SAVED = `${ITEM}\n// saved\n`;
+    const change = (version: number, text: string) => ({ textDocument: { uri, version }, contentChanges: [{ text }] });
+    try {
+      // The change's module stage is held: the worker is busy while the file is saved and typed in again.
+      let mark = client.mark;
+      client.notify('textDocument/didChange', change(2, SAVED));
+      expect((await held(client, mark)).stage).toBe('module');
+      writeFileSync(item, SAVED);
+      mark = client.mark;
+      await client.requestThen('tactiql/release', null, [
+        { method: 'textDocument/didSave', params: { textDocument: { uri } } },
+        { method: 'textDocument/didChange', params: change(3, UNCALLED) },
+      ]);
+      await releaseUntil(client, 'full', mark);
       const published = client.last(uri, mark).diagnostics.map(({ code, range }) => ({ code, range }));
       expect(published.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1002']);
       expect(published).toEqual(await freshDiagnostics(join(item, '..', '..'), item, UNCALLED));

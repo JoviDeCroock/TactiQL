@@ -190,6 +190,8 @@ export class Schedule {
       job.overlay[document.path] = document.text;
       this.sent.set(document.path, document.text);
     }
+    // Saved, then typed in before this job: the buffer replaces the overlay, and the file is not read again (the compiler would drop the overlay for it).
+    job.restored = job.restored.filter((path) => job.overlay[path] === undefined);
     this.busy = job;
     return job;
   }
