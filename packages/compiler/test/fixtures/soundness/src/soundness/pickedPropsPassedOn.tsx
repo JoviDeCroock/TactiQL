@@ -34,7 +34,7 @@ export function Labelled() {
 }
 
 // To a component called as a function, its type an interface with a call signature, typed by an Omit and more.
-type Omitted = Omit<Todo, 'note' | 'comments'> & { extra?: number };
+type Omitted = Omit<Todo, 'note' | 'comments' | 'tags'> & { extra?: number };
 interface Shows {
   (props: { todo: Omitted }): ReactNode | Promise<ReactNode>;
 }
