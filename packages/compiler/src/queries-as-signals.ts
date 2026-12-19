@@ -61,7 +61,7 @@ export abstract class QueriesAsSignals extends FragmentArguments {
   protected abstract pagesOfResult(value: Value): Value;
   /** The expression naming the context a JSX element provides, by syntax. */
   protected abstract providerNamed(node: Ast.Node): Ast.Node | undefined;
-  /** The text of a string literal key (`'fetch'`, `` `fetch` ``), else undefined. */
+  /** The text of a string literal key (`'fetch'`, `` `fetch` ``), else undefined (in `Provenance`). */
   protected abstract stringKey(key: Ast.Node): string | undefined;
   /** What a function of this module returns, as far as schema data goes (computed where its parameters resolve to its fragments, replayed by callers). */
   abstract summaryOf(fn: FnNode): readonly Returned[];

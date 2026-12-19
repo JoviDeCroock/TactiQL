@@ -27,7 +27,7 @@ export abstract class Selections extends Operations {
   protected rejectedFields = new Set<string>();
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** Records where a read lands for `tactiql why`, and a structural read with its declarations. */
+  /** Records where a read lands for `tactiql why`, and a structural read with its declarations (in `Provenance`). */
   protected abstract recordRead(read: Ast.Node, land: ReadProvenance['lands'][number], structural?: Sync.Symbol): void;
 
   // ---------------------------------------------------------------------------

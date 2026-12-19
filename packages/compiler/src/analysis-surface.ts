@@ -63,7 +63,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract functionFromExpression(expression: Ast.Node, depth?: number): FnNode | undefined;
   /** Expressions a function can return. */
   protected abstract returnsOf(fn: FnNode): Ast.Node[];
-  /** An expression's text on one line, cut at 60 characters. */
+  /** An expression's text on one line, cut at 60 characters (in `Provenance`). */
   protected abstract shortText(node: Ast.Node): string;
   /** Where a value that may be one of several expressions comes from: untraceable when one of them carries schema data that cannot be traced. */
   protected abstract union(nodes: readonly (Ast.Node | undefined)[]): Value;
