@@ -10,11 +10,10 @@ import * as esbuild from 'esbuild';
 import { watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import type { BackendName } from '@tactiql/compiler';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import tactiqlRollup from '../src/rollup.ts';
 import { tactiql } from '../src/index.ts';
-import { errorText, makeProject, play, scenarios, scratch, type Live, type Tool } from '../../vite-plugin/test/served.ts';
+import { backendFor, errorText, makeProject, play, scenarios, scratch, type Live, type Tool } from '../../vite-plugin/test/served.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -350,22 +349,22 @@ async function webpackLive(root: string): Promise<Live> {
 
 const tools: Record<Exclude<Tool, 'vite'>, (root: string) => Promise<Live>> = { rollup: rollupLive, esbuild: esbuildLive, webpack: webpackLive };
 
-describe.each<BackendName>(['typescript', 'tsrs'])('what a watching bundler serves, on %s', (backend) => {
-  describe.each(Object.keys(tools) as (keyof typeof tools)[])('%s', (tool) => {
-    it.each(scenarios.filter((scenario) => !scenario.tools || scenario.tools.includes(tool)).map((scenario) => [scenario.name, scenario] as const))(
-      '%s',
-      // At most 13 s each, three runs of the file on a busy machine (load 6 to 22).
-      { timeout: compileLimit(13) },
-      async (_, scenario) => {
-        const root = makeProject(join(`${tool}-${backend}`, scenario.name.replace(/\W+/g, '-')), backend);
-        const live = await tools[tool](root);
-        try {
-          expect(await play(scenario, root, live, { serve: false, production: false })).toEqual([]);
-        } finally {
-          await live.close();
-        }
-      },
-    );
-  });
+// Each scenario runs once on each tool, on the backend `backendFor` gives it: the three tools
+// share one per scenario (and so its cold builds), the Vite dev server (vite-plugin's
+// served.test.ts) takes the other.
+describe.each(Object.keys(tools) as (keyof typeof tools)[])('what a watching bundler serves: %s', (tool) => {
+  it.each(scenarios.filter((scenario) => !scenario.tools || scenario.tools.includes(tool)).map((scenario) => [scenario.name, backendFor(scenario, tool), scenario] as const))(
+    '%s, on %s',
+    // At most 13 s each, three runs of the file on a busy machine (load 6 to 22).
+    { timeout: compileLimit(13) },
+    async (_, backend, scenario) => {
+      const root = makeProject(join(`${tool}-${backend}`, scenario.name.replace(/\W+/g, '-')), backend);
+      const live = await tools[tool](root);
+      try {
+        expect(await play(scenario, root, live, { serve: false, production: false })).toEqual([]);
+      } finally {
+        await live.close();
+      }
+    },
+  );
 });
-

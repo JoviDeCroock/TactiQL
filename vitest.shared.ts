@@ -27,8 +27,9 @@ export function compileLimit(quietSeconds: number): number {
  */
 export const MEASURES = {
   soundnessSites: { cpu: 50, requests: 107_907 },
-  fieldsSoundness: { cpu: 48, requests: 78_919 },
   scopeSoundness: { cpu: 32, requests: 77_675 },
+  scopeWalksSoundness: { cpu: 31, modules: 495 },
+  scopeReasonsSoundness: { cpu: 45, modules: 495 },
   namesInCodeSoundness: { cpu: 40, modules: 495 },
   editMatrixCutSoundness: { cpu: 112, modules: 495 },
   readsSoundness: { cpu: 5, requests: 9 },

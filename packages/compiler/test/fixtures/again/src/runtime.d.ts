@@ -30,6 +30,7 @@ declare module '@tactiql/runtime/react' {
   export function temporaryId(): string;
   export const errorsOf: unknown;
   export const isStale: unknown;
+  export const isRefreshing: unknown;
   export interface QueryBoundaryProps {
     pending?: unknown;
     fallback?: (error: Error, retry: () => void) => unknown;

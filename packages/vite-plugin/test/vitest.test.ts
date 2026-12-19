@@ -38,7 +38,7 @@ function environment(): NodeJS.ProcessEnv {
 /** The lines a spec of the project appended, one per run of it. */
 function log(root: string, name: 'reads' | 'name'): unknown[] {
   const file = join(root, `${name}.log`);
-  return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line)) : [];
 }
 
 function edit(root: string, file: string, from: string, to: string): void {

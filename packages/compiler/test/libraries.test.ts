@@ -78,6 +78,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     expect(errors('tableV9.tsx')).toEqual(['52:61 TACTIQL1001']);
   });
 
+  it("selects what the columns written as objects in Table 9's column helper name and read, also in a group's columns", () => {
+    // Was: `helper.columns([{ accessorKey: 'author.name' }])` selected nothing for the key and said nothing (the helper's
+    // array was walked with no declared type, so no member of it was a key position), and a group's object was taken for a
+    // key; past the walk's depth (a helper's columns in a group in a helper's) nothing was looked at.
+    expect(fields('helperColumnsV9.tsx')).toEqual({
+      NestedKey: ['author', 'name'], KeyAndCell: ['tags', 'text'], Filtered: ['done'], Grouped: ['tags'], Deep: ['author', 'done', 'name'], Misspelt: [],
+    });
+    expect(errors('helperColumnsV9.tsx')).toEqual(['48:49 TACTIQL1019']);
+  });
+
   it('follows the data handed to a Table 8 table in each form its `TData[]` makes an app write', () => {
     // Was: only the first table of a module's columns selected what they read (`[...todos]` here); the others nothing.
     expect(fields('dataV8.tsx')).toEqual({

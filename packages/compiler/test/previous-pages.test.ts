@@ -7,12 +7,13 @@
  * `{ previous }` feed names its end (TACTIQL1296).
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, mutationAsks, resolveConfig, screenFixtureOf, type BackendName, type Diagnostic } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const runtime = join(here, '..', '..', 'runtime', 'src');
@@ -170,19 +171,28 @@ export const both = definePages(
 `,
 };
 
-/** A project of `files` under `src/` in a directory of its own. */
+/**
+ * A project of `files` under `src/` in a directory of its own. The compiler reads tsconfig.json, which declares the
+ * runtime with the stub the other compiler tests use (mapped to the runtime's sources, every check would analyse those
+ * too); `tsc` reads tsconfig.tsc.json, which maps it to the runtime's sources, whose types the generated module's are
+ * checked against.
+ */
 function write(name: string, files: Record<string, string>): string {
   const root = join(scratch, name);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
-  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', jsx: 'react-jsx', moduleResolution: 'bundler', strict: true, noEmit: true, allowImportingTsExtensions: true, skipLibCheck: true, types: [],
-      paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')], react: [join(reactTypes, 'index.d.ts')], 'react/*': [join(reactTypes, '*')] },
-    },
+  const compilerOptions = {
+    target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', jsx: 'react-jsx', moduleResolution: 'bundler', strict: true, noEmit: true, allowImportingTsExtensions: true, skipLibCheck: true, types: [],
+    paths: { react: [join(reactTypes, 'index.d.ts')], 'react/*': [join(reactTypes, '*')] },
+  };
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions, include: ['src'] }));
+  writeFileSync(join(root, 'tsconfig.tsc.json'), JSON.stringify({
+    compilerOptions: { ...compilerOptions, paths: { ...compilerOptions.paths, '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] } },
     include: ['src'],
+    exclude: ['src/runtime.d.ts'],
   }));
+  copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
   return root;
 }
@@ -287,7 +297,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
   it('types the feed by its direction: loadMore() on a { previous } feed and loadPrevious() on a forward one do not compile; a { previous } function of the wrong type is the error next gives', { timeout: compileLimit(12) }, () => {
     let output = '';
     try {
-      output = execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.json')], { cwd: root, encoding: 'utf8' });
+      output = execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.tsc.json')], { cwd: root, encoding: 'utf8' });
     } catch (error) {
       output = String((error as { stdout?: string }).stdout ?? error);
     }

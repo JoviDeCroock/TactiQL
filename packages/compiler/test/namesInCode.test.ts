@@ -58,11 +58,15 @@ async function missing(root: string, backend: BackendName, config?: object): Pro
   }
 }
 
-describe.each<BackendName>(['typescript', 'tsrs'])('the names a module\'s code holds, on %s', (backend) => {
+// Where the compiler writes a name, and what it records, is its own code, the same on either backend (the soundness tests
+// hold the analyses the names come from to both): the soundness project on one. The smaller projects run on both.
+describe('the names a module\'s code holds, on typescript', () => {
   it('are listed for every operation, fragment and part name in the soundness project\'s outputs', async () => {
-    expect(await missing(join(here, 'fixtures', 'soundness'), backend, { schema: 'schema.graphql' })).toEqual([]);
+    expect(await missing(join(here, 'fixtures', 'soundness'), 'typescript', { schema: 'schema.graphql' })).toEqual([]);
   }, compileLimit(MEASURES.namesInCodeSoundness.cpu));
+});
 
+describe.each<BackendName>(['typescript', 'tsrs'])('the names a module\'s code holds, on %s', (backend) => {
   // A `<Later>` part's label in a module that spreads its fragment and runs no operation.
   it('are listed for every part label in the later project\'s outputs', async () => {
     expect(await missing(join(here, 'fixtures', 'later'), backend, { schema: 'schema.graphql' })).toEqual([]);

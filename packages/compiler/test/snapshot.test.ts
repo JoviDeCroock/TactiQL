@@ -928,16 +928,21 @@ query Q($s: String = ${quoted}) {
 // Each example commits its operations snapshot, and `tactiql check` fails when it is stale. The
 // example's own tests run Vitest with the tactiql plugin, which must not write it (a write there
 // would hide a stale one from the `tactiql check` after it): this holds the committed file to what
-// the compiler writes, whatever ran before.
+// the compiler writes, whatever ran before. On the same compile, each example's persisted manifest
+// is the one its app modules make: emptying its test modules (whatever they read) changes no id.
 describe("every example's committed snapshot", () => {
   const examples = join(here, '..', '..', '..', 'examples');
-  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))('is current in the %s example', async (name) => {
+  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))('is current in the %s example, and its manifest the same without its test modules', async (name) => {
     const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
     try {
       const result = compiler.check();
       expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
       const state = snapshotState(compiler, result.operations)!;
       expect(state.current, `examples/${name}/tactiql.operations.graphql is stale: run tactiql codegen there`).toBe(state.text);
+      expect(result.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1320')).toEqual([]);
+      const tests = compiler.sourceFiles().filter((file) => compiler.testOnly(file));
+      compiler.update({ overlay: Object.fromEntries(tests.map((file) => [file, 'export {};\n'])) });
+      expect(compiler.check().manifest).toEqual(result.manifest);
     } finally {
       compiler.close();
     }

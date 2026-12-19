@@ -59,6 +59,12 @@ interface Ledger {
   readonly latest: Map<number, number>;
   /** The ticks of the `network-only` requests of each key on their way: each until its answer, all at the key's teardown. */
   readonly onItsWay: Map<number, Set<number>>;
+  /** The operation of each tick in `onItsWay`: what it was asked for (its tag) is what `requests` tells. */
+  readonly ways: Map<number, Operation>;
+  /** Per key, what is told once a microtask after its requests on their way (or an ask leaning on one) changed (see `watch`). */
+  readonly watchers: Map<number, Set<() => void>>;
+  /** Keys whose watchers are told at the next microtask. */
+  readonly changed: Set<number>;
   /**
    * The tick of the newest request of each key whose response in parts is coming: from its
    * first payload until a last one (or the stream's end, see `partsEnded`), whatever its policy.
@@ -154,6 +160,13 @@ export interface LedgerOf {
    * request sent at `tick` or after (the ask itself, its answer in while nothing read the key).
    */
   answeredSince(key: number, tick: number): boolean;
+  /**
+   * The operations of the key's `network-only` requests on their way, and of an ask again not sent
+   * because one of them answers it (`leans`): until their answer, or the key's teardown.
+   */
+  requests(key: number): Operation[];
+  /** Tells `told` a microtask after the key's `requests` changed; returns what stops it. */
+  watch(key: number, told: () => void): () => void;
 }
 
 /** The newest tick of the key's requests on their way, `undefined` when none is. */
@@ -203,12 +216,30 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
       return ledger?.sent.get(tag) ?? ledger?.tick ?? 0;
     },
     answeredSince: (key, tick) => (ledgers.get(client)?.passed.get(key) ?? -1) >= tick,
+    requests: (key) => {
+      const ledger = ledgers.get(client);
+      if (!ledger) return [];
+      const operations = [...(ledger.onItsWay.get(key) ?? [])].map((tick) => ledger.ways.get(tick)!).filter(Boolean);
+      const leaning = ledger.leaning.get(key);
+      return leaning ? [...operations, leaning.operation] : operations;
+    },
+    watch: (key, told) => {
+      const ledger = ledgers.get(client);
+      if (!ledger) return () => {};
+      let watchers = ledger.watchers.get(key);
+      if (!watchers) ledger.watchers.set(key, (watchers = new Set()));
+      watchers.add(told);
+      return () => {
+        watchers.delete(told);
+        if (!watchers.size && ledger.watchers.get(key) === watchers) ledger.watchers.delete(key);
+      };
+    },
   };
   if (ledgers.has(client)) return view;
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const ledger: Ledger = {
-    tick: 0, sent: new WeakMap(), wrote: 0, writing: 0, latest: new Map(), onItsWay: new Map(), streaming: new Map(), reread: new Map(), layered: new Map(), deferred: new Map(), leaning: new Map(), inFirst: new WeakSet(), readFirst: new Map(), owes, asked: new Map(), waiting: new Map(), passed: new Map(),
+    tick: 0, sent: new WeakMap(), wrote: 0, writing: 0, latest: new Map(), onItsWay: new Map(), ways: new Map(), watchers: new Map(), changed: new Set(), streaming: new Map(), reread: new Map(), layered: new Map(), deferred: new Map(), leaning: new Map(), inFirst: new WeakSet(), readFirst: new Map(), owes, asked: new Map(), waiting: new Map(), passed: new Map(),
     reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded, restComing, holds: (operation) => held(client, operation.key) && refetches(operation),
     forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false,
   };
@@ -235,6 +266,8 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
       const ways = ledger.onItsWay.get(operation.key);
       if (ways) ways.add(tick);
       else ledger.onItsWay.set(operation.key, new Set([tick]));
+      ledger.ways.set(tick, operation);
+      changed(ledger, operation.key);
     }
   }));
   client.executeRequestOperation = ((operation: Operation) => {
@@ -389,6 +422,7 @@ function leans(ledger: Ledger, operation: Operation, refetches: (operation: Oper
   const newest = newestOnItsWay(ledger, operation.key);
   if (newest === undefined || newest <= ledger.wrote) return false;
   ledger.leaning.set(operation.key, { on: newest, operation });
+  changed(ledger, operation.key);
   return true;
 }
 
@@ -404,6 +438,7 @@ function leaned(ledger: Ledger, key: number, result: OperationResult | undefined
   // reader's query the ask waits on (`onLatest`) is decided as its result comes (`answeredLatest`).
   if (!leaning || (result && ledger.onItsWay.get(key)?.has(leaning.on))) return;
   ledger.leaning.delete(key);
+  changed(ledger, key);
   if (result?.data != null) return;
   // After the teardown or the answer is through urql: a reader that subscribes again has by then.
   queueMicrotask(() => {
@@ -412,7 +447,10 @@ function leaned(ledger: Ledger, key: number, result: OperationResult | undefined
     // subscribed again, the cache lacking the key): its result tells, the cache's read or the
     // network's answer. One the cache answered as it passed is in already.
     const latest = ledger.latest.get(key);
-    if (latest !== undefined && latest > ledger.wrote && ledger.readFirst.get(key) !== latest) return void ledger.leaning.set(key, { on: latest, operation, onLatest: true });
+    if (latest !== undefined && latest > ledger.wrote && ledger.readFirst.get(key) !== latest) {
+      ledger.leaning.set(key, { on: latest, operation, onLatest: true });
+      return void changed(ledger, key);
+    }
     ledger.owes(operation);
     ledger.reexecute(operation);
   });
@@ -423,6 +461,7 @@ function answeredLatest(ledger: Ledger, key: number, result: OperationResult): v
   const leaning = ledger.leaning.get(key);
   if (!leaning?.onLatest) return;
   ledger.leaning.delete(key);
+  changed(ledger, key);
   if (networkAnswer(result) && result.data != null) return;
   ledger.owes(leaning.operation);
   ledger.reexecute(leaning.operation);
@@ -498,6 +537,8 @@ function release(ledger: Ledger, operation: Operation): void {
 /** Nothing of the key is on its way any more (its teardown, or urql let go of it): what waited for one of its requests hears. */
 function forget(ledger: Ledger, key: number): void {
   ledger.latest.delete(key);
+  for (const tick of ledger.onItsWay.get(key) ?? []) ledger.ways.delete(tick);
+  if (ledger.onItsWay.has(key)) changed(ledger, key);
   ledger.onItsWay.delete(key);
   ledger.streaming.delete(key);
   leaned(ledger, key, undefined);
@@ -559,6 +600,21 @@ function answeredOne(ledger: Ledger, key: number, tick: number): void {
   const ways = ledger.onItsWay.get(key);
   ways?.delete(tick);
   if (ways && !ways.size) ledger.onItsWay.delete(key);
+  ledger.ways.delete(tick);
+  changed(ledger, key);
+}
+
+/** The key's requests on their way changed: its watchers are told a microtask later, once for what changed meanwhile. */
+function changed(ledger: Ledger, key: number): void {
+  if (!ledger.watchers.has(key)) return;
+  if (!ledger.changed.size) {
+    queueMicrotask(() => {
+      const keys = [...ledger.changed];
+      ledger.changed.clear();
+      for (const each of keys) for (const told of [...(ledger.watchers.get(each) ?? [])]) told();
+    });
+  }
+  ledger.changed.add(key);
 }
 
 /**

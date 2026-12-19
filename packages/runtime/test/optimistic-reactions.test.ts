@@ -418,18 +418,18 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await thumbs;
         await settled();
-        expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=1*;');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=1*;'));
         server.release();
         await heart;
         await settled();
-        expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=2*;');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=2*;'));
         // And back, without waiting: shown at once, and it stays.
         server.hold = [];
         const back = exports.handles.i1('THUMBS_UP');
         await until(() => expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;'));
         await back;
         await settled();
-        expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;'));
         // The page is asked again after each reaction on the issue: it holds the issue and reads
         // its comments, which the result does not carry. The document cache asks after the
         // comment's too: the page holds a list of comments, and the groups have no key fields.
@@ -475,17 +475,17 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await thumbs;
         await settled();
-        expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=1*;');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=1*;'));
         server.release();
         await heart;
         await settled();
-        expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=2*;');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=2*;'));
         server.hold = [];
         const back = exports.handles.i1('THUMBS_UP');
         await until(() => expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;'));
         await back;
         await settled();
-        expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;'));
         // One request per reaction, on both caches: no query is asked again.
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
           'IssuePageQuery', 'ReactionBar_addReactionMutation', 'ReactionBar_addReactionMutation',
@@ -525,7 +525,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await thumbs;
         await settled();
         // Both reads carried: the server's count under each. The page is asked again once, for the issue's comments.
-        expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0 / 4;c1: THUMBS_UP=0 HEART=0 / ;');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0 / 4;c1: THUMBS_UP=0 HEART=0 / ;'));
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', 'IssuePageQuery']);
         expect(asked(), JSON.stringify(log, null, 1)).toEqual(['reads Issue.comments[]']);
         // What `tactiql print` says of each call, against what ran.
@@ -563,7 +563,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.hold = [];
         while (server.waiting()) server.release();
         await settled();
-        expect(view.text()).toBe(`i1: THUMBS_UP=4* HEART=0 / ${asking ? 4 : 3};c1: THUMBS_UP=0 HEART=0 / ;`);
+        await until(() => expect(view.text()).toBe(`i1: THUMBS_UP=4* HEART=0 / ${asking ? 4 : 3};c1: THUMBS_UP=0 HEART=0 / ;`));
         // Asked once, for the read the result does not carry; the rule each cache gives comes first:
         // the document cache's for the groups without key fields, Graphcache's for the issue's comments.
         const rule = cache === 'document cache' ? 'ReactionGroup has no key fields' : 'reads Issue.comments[]';
@@ -599,7 +599,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         // Another user's label came too: the server's count. The page is asked again once: the
         // connection has no key fields (document cache), and Graphcache never counts a field with
         // arguments, labels(first: 2), as carried.
-        expect(view.text()).toBe('4: bug,docs;');
+        await until(() => expect(view.text()).toBe('4: bug,docs;'));
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'Labels_addLabelMutation', 'IssuePageQuery']);
         expect(asked(), JSON.stringify(log, null, 1)).toEqual([cache === 'document cache' ? 'LabelConnection has no key fields' : 'reads Issue.labels(…)']);
         // What `tactiql print` says of each call, against what ran.
@@ -634,7 +634,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await heart;
         await settled();
-        expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=0;c2: THUMBS_UP=0 HEART=2*;');
+        await until(() => expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=0;c2: THUMBS_UP=0 HEART=2*;'));
         expect(rendered(exports.seen, 'c2', from), JSON.stringify(log, null, 1)).toEqual(['c2: THUMBS_UP=0 HEART=1*', 'c2: THUMBS_UP=0 HEART=2*']);
         // The document cache asks both pages again (page one comes with the issue's query): the page holds a list of comments.
         expect(server.requests.slice(before), JSON.stringify(log, null, 1)).toEqual(['ReactionBar_addReactionMutation', ...(cache === 'document cache' ? ['Thread_feedPagesQuery', 'IssuePageQuery'] : [])]);
@@ -663,7 +663,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await heart;
         await settled();
-        expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=2*;labeled bug;');
+        await until(() => expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=2*;labeled bug;'));
         expect(rendered(exports.seen, 'c1', from), JSON.stringify(log, null, 1)).toEqual(['c1: THUMBS_UP=0 HEART=1*', 'c1: THUMBS_UP=0 HEART=2*']);
         // The document cache asks the page again, as for a comment in a plain list: the page holds a list of comments.
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', ...(cache === 'document cache' ? ['IssuePageQuery'] : [])]);
