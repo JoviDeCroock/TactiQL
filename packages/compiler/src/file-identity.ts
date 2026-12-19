@@ -68,3 +68,57 @@ export function programNamesOf(files: readonly string[]): ProgramNames {
   }
   return { files: new Set(files), byLetters };
 }
+
+/**
+ * Where a program's files are on disk, through the folders linked into the project (the tsconfig's `include` walks into
+ * symlinked folders): each directory's real path asked of the file system once. Made again with each program.
+ */
+export class ProgramLinks {
+  private readonly real = new Map<string, string>();
+  private twins: Map<string, readonly string[]> | undefined;
+
+  private readonly files: readonly string[];
+
+  constructor(files: readonly string[]) {
+    this.files = files;
+  }
+
+  /** A directory's real path, or the directory where it is not on disk. */
+  realDirectory(directory: string): string {
+    let real = this.real.get(directory);
+    if (real === undefined) {
+      try {
+        real = realpathSync.native(directory);
+      } catch {
+        real = directory;
+      }
+      this.real.set(directory, real);
+    }
+    return real;
+  }
+
+  /** The path of a file in its directory's real path: where a bundler, which takes modules by their real paths, finds it. */
+  onDisk(file: string): string {
+    const directory = dirname(file);
+    const real = this.realDirectory(directory);
+    return real === directory ? file : join(real, basename(file));
+  }
+
+  /** The program's other names of a file: through a folder linked into the project twice, or linked and included as well. */
+  twinsOf(file: string): readonly string[] {
+    if (!this.twins) {
+      const byDisk = new Map<string, string[]>();
+      for (const each of this.files) {
+        const disk = this.onDisk(each);
+        const same = byDisk.get(disk);
+        if (same) same.push(each);
+        else byDisk.set(disk, [each]);
+      }
+      this.twins = new Map();
+      for (const names of byDisk.values()) {
+        if (names.length > 1) for (const name of names) this.twins.set(name, names.filter((other) => other !== name));
+      }
+    }
+    return this.twins.get(file) ?? [];
+  }
+}

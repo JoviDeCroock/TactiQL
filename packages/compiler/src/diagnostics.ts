@@ -161,6 +161,9 @@ export const codes = {
   graphcacheVersion: 'TACTIQL1250',
   importCasing: 'TACTIQL1260',
   stripWithGraphcache: 'TACTIQL1261',
+  fileTwoNames: 'TACTIQL1262',
+  importLeavesLink: 'TACTIQL1263',
+  outsideProgram: 'TACTIQL1265',
   testReadsMore: 'TACTIQL1320',
   snapshotStale: 'TACTIQL1340',
   snapshotMissing: 'TACTIQL1341',
@@ -3672,6 +3675,72 @@ const entries = {
         title: 'Keep the documents and send ids with @urql/exchange-persisted',
         before: "persisted: { manifest: 'persisted-operations.json', stripDocuments: true }",
         after: "persisted: { manifest: 'persisted-operations.json' }\n// client: persistedExchange({ generateHash: persistedHash }) before fetchExchange",
+      },
+    ],
+  },
+  TACTIQL1262: {
+    title: 'One file in the program under two names',
+    rule: 'Link a folder into the project once',
+    explanation:
+      "The tsconfig's `include` walks into symlinked folders: a folder linked into the project twice puts each of its files " +
+      'in the program twice, once under each name, and the compiler analyzes each copy on its own, with fragments named ' +
+      'after it. A bundler takes the module by its real path and runs one copy, whose names and keys need not be the ' +
+      "ones the other copy's readers were compiled with. The compiler does not pick one: keep one link, or leave the " +
+      "second out of the tsconfig's `include`.",
+    recipes: [
+      {
+        id: 'exclude-link',
+        when: 'A folder is linked into the project twice (src/a and src/b both link to vendor/shared)',
+        title: "Leave the second link out of the tsconfig's include, and import its modules through the first",
+        before: '"include": ["src"]',
+        after: '"include": ["src"],\n"exclude": ["src/b"]',
+      },
+    ],
+  },
+  TACTIQL1263: {
+    title: 'An import leaves a linked folder',
+    rule: 'Import it by a path that does not climb out of the linked folder',
+    explanation:
+      "A module in a folder linked into the project is in the program by the link's path, and the type checker resolves its " +
+      'relative imports from there. A bundler takes the module by its real path (Vite, Rolldown, esbuild, webpack and ' +
+      'Rspack do by default) and resolves them from the real folder. An import that climbs out of the folder (`../format`) ' +
+      'can name a file on each side: the compiler would follow the reads of one and the app run the other. Import it by ' +
+      "a path both resolve alike: an alias of the tsconfig's `paths`, or a module inside the linked folder.",
+    recipes: [
+      {
+        id: 'import-by-alias',
+        when: 'The file the program means is in the project, under an alias of `paths`',
+        title: "Import it through the tsconfig's paths",
+        before: "import { format } from '../format';",
+        after: "import { format } from '~/format';",
+      },
+    ],
+  },
+  TACTIQL1265: {
+    title: 'A module that must be compiled is not in the program',
+    rule: "Add the module to the tsconfig's include",
+    explanation:
+      'A bundler handed the compiler a module that imports a name from TactiQL that runs only compiled (`startQuery`, ' +
+      '`startMutation`, `startSubscription`, `startPages`, `defineQuery`, `definePages`, `connect` with `.query()` or ' +
+      "`.subscription()`), or `mock()`, whose fixtures the compiler checks, and the TypeScript program of the config's " +
+      'tsconfig does not hold it: the compiler cannot compile it or follow its reads. Add it to that tsconfig\'s `include`. A ' +
+      "module that belongs to another tsconfig (a test's) is compiled when the config's `tsconfig` names one whose " +
+      '`include` holds the app and the module. Everything else TactiQL exports (a provider, the fixture client and the ' +
+      "testing entry's helpers, `isRefreshing`, the error classes) runs as written, and so does a type import.",
+    recipes: [
+      {
+        id: 'include-module',
+        when: "The module is outside the folders the tsconfig's include names",
+        title: "Add the module's folder to the tsconfig's include",
+        before: '"include": ["src"]',
+        after: '"include": ["src", "test"]',
+      },
+      {
+        id: 'config-tsconfig',
+        when: 'The module belongs to another tsconfig, one that includes the app too',
+        title: "Name that tsconfig in the config's tsconfig",
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\ntsconfig: 'tsconfig.test.json',",
       },
     ],
   },

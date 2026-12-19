@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "test/**/*.test.tsx"]
+  "include": ["src", "test/**/*.test.tsx", "test/interact.tsx"]
 }

@@ -425,6 +425,12 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({ plugins: [tactiql()], test: { environment: 'happy-dom' } });
 ```
 
+A test that calls `mock()` or starts a query itself must be in the tsconfig the compiler
+reads (`tsconfig.json`, or the config's `tsconfig`): the compiler compiles only the files of
+that tsconfig's `include`, and fails the run with TACTIQL1265 at the import of such a name
+from a file outside it. Add the test's folder to that `include`. A setup file that only
+imports the fixture client, a provider or types needs nothing.
+
 ### Why did it fetch?
 
 Every operation tactiql starts carries, in production builds too, why it was started:
