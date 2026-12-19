@@ -7098,15 +7098,20 @@ export class ModuleAnalysis extends Operations {
     return names;
   }
 
-  /** Whether values of an object type, or of one member of a union, may hold schema data in their properties. */
+  /**
+   * Whether values of an object type, an intersection with one (`Pick<Todo, 'text' | 'author'> & { extra?: number }`), or of
+   * one member of a union, may hold schema data in their properties.
+   */
   private typeHolds(type: Sync.Type): boolean {
     const { TypeFlags } = this.host.backend.sync;
-    if (!(type.flags & (TypeFlags.Object | TypeFlags.Union))) return false;
+    if (!(type.flags & (TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return false;
     let holds = this.holding.get(type.id);
     if (holds === undefined) {
       holds = type.flags & TypeFlags.Union
         ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeHolds(member))
-        : this.recordSlots(type, true).length > 0 || this.indexHolds(type);
+        // (A member typed with some of a schema type's fields that holds a whole schema object, `todo: Pick<Todo, 'author'>`:
+        // see `projectedSlots`.)
+        : this.recordSlots(type, true).length > 0 || this.indexHolds(type) || this.projectedSlots(type).length > 0;
       this.holding.set(type.id, holds);
     }
     return holds;
@@ -14236,6 +14241,10 @@ export class ModuleAnalysis extends Operations {
         if (held.targets.length) {
           value = value ? this.mergeLost([value, held]) : held;
           at = spread;
+        } else if (held.param && !value?.targets.length) {
+          // The caller's own props spread on (`<Read {...props} />`): a path of its parameter, whose slots are its fragments.
+          value = held;
+          at = spread;
         }
         continue;
       }
@@ -14277,11 +14286,14 @@ export class ModuleAnalysis extends Operations {
       for (const slot of entry?.slots ?? []) {
         if (!fixed.includes(slot.index)) continue;
         const value = call ? this.passedIn(argumentsFor(fn, slot.index), slot.path) : this.jsxPassedAt(site as Ast.JsxSelfClosingElement, slot.path);
-        if (!value.targets.length) continue;
+        // The caller's own parameter, passed on below a member its type holds the data in (`<Read todo={todo} />` of `{ todo }:
+        // { todo: Pick<Todo, 'text' | 'author'> }`, see `projectedSlots`): its slot there is the caller's fragment.
+        const targets = value.targets.length || !value.param ? value.targets : this.slotTarget(value.param);
+        if (!targets.length) continue;
         // Inside `<Later>`: a part of its own for each component the tag may be (`<Read todo={todo} />` of `[Comments, Done].map((Read) => ...)`).
         const passed = !call && this.schema.canDefer && this.laterAround(site) ? this.jsxAttributeAt(site as Ast.JsxSelfClosingElement, slot.path[0]) : undefined;
-        if (passed) this.addSpread(value.targets, slot, entry!, passed, site, true, this.functionName(fn) ?? entry!.name);
-        else this.addSpread(value.targets, slot, entry!, site, site, true);
+        if (passed) this.addSpread(targets, slot, entry!, passed, site, true, this.functionName(fn) ?? entry!.name);
+        else this.addSpread(targets, slot, entry!, site, site, true);
       }
       if (!call) {
         // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
@@ -16440,7 +16452,19 @@ export class ModuleAnalysis extends Operations {
         continue;
       }
       if (!want) continue;
-      this.sinkValue(member, want, input.expression, this.unseen(context));
+      // A prop the callee takes with some of a schema type's fields (`<Read {...props} />` of `{ todo }: { todo: Pick<Todo,
+      // 'text' | 'author'> }`, see `projectedSlots`): what it reads of each member that is a whole schema object, spread on
+      // what is passed there (of the caller's own props, the caller's fragment there). Its other fields are what the type
+      // states, selected as for any prop typed so; nothing of it is out of sight.
+      const deeper = under === undefined ? (entry?.slots ?? []).filter((other) => other.index === input.index && other.path.length === 2 && other.path[0] === name) : [];
+      for (const slotBelow of deeper) {
+        const inner = slotBelow.path[1]!;
+        const held = member.param && !member.targets.length
+          ? { targets: this.slotTarget({ ...member.param, path: [...member.param.path, inner] }) }
+          : this.memberOf(member, inner, input.expression, undefined);
+        if (held.targets.length) this.addSpread(held.targets, slotBelow, entry!, input.expression, node);
+      }
+      this.sinkValue(member, want, input.expression, deeper.length ? undefined : this.unseen(context));
     }
   }
 
