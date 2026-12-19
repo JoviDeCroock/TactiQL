@@ -56,6 +56,9 @@ const SAID: Record<string, { said: string[]; unselected: string[]; says?: string
   // An atom keeps what is set in it across renders; it is not the data handed to the hook.
   'state.tsx#Jotai': { said: ['45:29 TACTIQL1001', '50:23 TACTIQL1007'], unselected: ['todos.text'], says: ['"todo" keeps a Todo across renders (useAtomValue)'] },
   'state.tsx#ImmerState': { said: ['66:36 TACTIQL1001'], unselected: ['todos.author'] },
+  // A column helper's function reading the row by lodash's get with a path: said at the row (was silent, QA20a).
+  'tableGets.tsx#V8HelperGet': { said: ['10:54 TACTIQL1001'], unselected: ['todos.author'], says: ['reads "author.name" of a Todo', 'author: { name: row.author.name }'] },
+  'tableGets.tsx#V9HelperGet': { said: ['19:65 TACTIQL1001'], unselected: ['todos.author'] },
   // lodash's wrappers whose methods the compiler does not follow (a path, a method on what another gave back, one kept).
   'wrappers.tsx#WrappedGet': { said: ['11:23 TACTIQL1352'], unselected: ['todos.author'], says: ['Call "_.get" on "todo" itself'] },
   'wrappers.tsx#ChainGet': { said: ['15:29 TACTIQL1352'], unselected: ['todos.author'] },

@@ -4522,7 +4522,18 @@ export abstract class Callbacks extends PackageForms {
     // Columns the code makes (literals, a column helper's calls, `useMemo` of them) handed beside the data: they hold no
     // data, and what they name or read of it is the data's, found by the walk of the data's input in the same call.
     if (!input.held && !targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;
-    if (!targets.length || !typenames.length) return false;
+    if (!typenames.length) return false;
+    // Schema data the compiler cannot trace (a parameter of a function nothing gives a query's data, `helper.accessor((row) =>
+    // get(row, 'author.name'))`): walked all the same, and where the call names fields of it, said where it is lost
+    // (below). Was: left to the place it is handed to, which a type parameter makes loose, so nothing was said (QA20a).
+    let untracedRows = false;
+    let untracedWhy: string | undefined;
+    if (!targets.length) {
+      const value = this.resolve(input.expression);
+      if (input.held || value.feed || (!value.why && this.madeHere(input.expression))) return false;
+      untracedRows = true;
+      untracedWhy = value.why;
+    }
     // A curried function's own parameter may also take an object (`List<T> | object` of lodash/fp): only a list is its `T`'s.
     if (curried && byAlias && !this.facts.isList(this.withoutNullish(given))) return false;
     // The fields the constraint of the data's type parameter names (`doneOnly<T extends { done: boolean }>(rows: T[])`):
@@ -5582,6 +5593,21 @@ export abstract class Callbacks extends PackageForms {
     // they name are not read, so neither selected nor said.
     const leftOut = call && node.kind === k.CallExpression ? this.leftOutArguments(node as Ast.CallExpression, declaration) : [];
     const outside = (at: Ast.Node) => !leftOut.some((argument) => argument.pos <= at.pos && at.end <= argument.end);
+    // (Untraced rows: what the call names of them would not be fetched. Said where they are lost, as a read of them is; with
+    // nothing named, left to the place they are handed to, as before, unless the walk said something.)
+    if (untracedRows) {
+      if ([...names.values()].some(outside)) {
+        // (Paths whose first name is a field of the data: a list of keys is also walked one key at a time, `name` of
+        // `['author', 'name']`.)
+        // (Nor a step of a longer path the same argument names, `author` of `['author', 'name']`.)
+        this.untracedNames.set(input.expression.getStart(this.sourceFile), [...names].filter(([name, at]) => outside(at) &&
+          typenames.some((typename) => !!this.schema.field(typename, name.split('.')[0]!)) &&
+          ![...names].some(([other, where]) => same(where, at) && other.startsWith(`${name}.`))).map(([name]) => name));
+        this.untraceable(input.expression, untracedWhy);
+        return true;
+      }
+      return this.diagnostics.length > saidBefore;
+    }
     for (const [name, at] of unfielded) if (outside(at)) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
     // A package that reads its items by the keys a map beside them names reads by a default name the keys it leaves out (or
     // all of them, with no map: chart.js's `x`, `y` and `r`). Where the item type has a field by such a name that the map

@@ -1487,7 +1487,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const diagnostics = failures(compile('tableColumns.tsx').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9:29 TACTIQL1001 plain-rows']);
     expect(diagnostics[0]!.message).toContain('The function handed to "helper.accessor" reads "author.name" of a Todo');
-    expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: todo.author.name }))');
+    // The plain row keeps the path where the function reads it (was `author: todo.author.name`, which a read of
+    // `row.author.name` finds undefined; QA20a, C).
+    expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: { name: todo.author.name } }))');
     // The columns handed to the table (14:51) are no second cause: the helper that made them is handed no data.
     expect(diagnostics[0]!.related ?? []).toEqual([]);
     // The column named by its key (`helper.accessor('text', ...)`, declared `K extends keyof T`) selects it (libraryColumn):
@@ -4238,6 +4240,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('rechartsChartsErrors.tsx')).toEqual(['17:21 TACTIQL1352']);
     const keyFunction = reportedDocuments('rechartsChartsErrors.tsx').rechartsChartsErrors_KeyFunctionQuery!;
     expect([...new Set(keyFunction.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id')).toEqual(['tags']);
+  });
+
+  it('says a column helper\'s function that reads the row by lodash\'s get with a path, naming the path, with plain rows that keep it (QA20a)', () => {
+    // Was: nothing said, `todos { __typename }`, for a string path (a list of keys was said, at 23:47). One cause, the
+    // helper's functions: one diagnostic, the others related.
+    expect(errors('columnHelperGets.tsx')).toEqual(['11:47 TACTIQL1001']);
+    const said = compile('columnHelperGets.tsx').diagnostics.find((diagnostic) => diagnostic.line === 11)!;
+    expect((said.related ?? []).map((related) => related.line)).toEqual([17, 23]);
+    expect(said.message).toContain('The function handed to "v8.accessor" reads "author.name" of a Todo');
+    // The plain row keeps the path where get reads it: `get(row, 'author.name')` finds it there.
+    expect(said.message).toContain('const rows = todos.map((row) => ({ id: row.id, author: { name: row.author.name } }))');
   });
 
   it('says data handed to a lodash wrapper whose methods it does not all follow: a path, a wrapper of other data, one kept in a name (QA20a)', () => {
