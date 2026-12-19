@@ -3977,7 +3977,7 @@ describe('the shared compiler of a Turbopack build', () => {
     }
   });
 
-  it.each(['0', '1'])('next dev (TACTIQL_NEXT_SHARED_COMPILER=%s): the generated schema module deleted, then written back with the same bytes: once the loader ran without it, the routes answer as before', { timeout: compileLimit(30) }, async (shared) => {
+  it.each(['0', '1'])('next dev (TACTIQL_NEXT_SHARED_COMPILER=%s): the generated schema module deleted: the loader writes it back, and the routes answer as before, also once it is written back again with the same bytes', { timeout: compileLimit(30) }, async (shared) => {
     const generated = 'src/graphql.ts';
     const bytes = readFileSync(join(root, generated));
     const distDir = `.next-e2e-shared-generated-${shared}`;
@@ -3997,11 +3997,14 @@ describe('the shared compiler of a Turbopack build', () => {
       expect(await answers()).toEqual(ok);
       const calls = traced(trace).filter(isCall).length;
       rmSync(join(root, generated));
-      // The loader ran while it was gone: a worker that compiled then saw it go.
+      // The loader ran after it went, and wrote it back.
       await untilProgress(async () => {
         await answers();
-        return traced(trace).filter(isCall).length > calls;
+        return traced(trace).filter(isCall).length > calls && existsSync(join(root, generated));
       }, server.output, COMPILING);
+      expect(readFileSync(join(root, generated))).toEqual(bytes);
+      // As an editor's undo or a git checkout writes it.
+      rmSync(join(root, generated));
       writeFileSync(join(root, generated), bytes);
       let last: string[] = [];
       await untilProgress(async () => JSON.stringify((last = await answers())) === JSON.stringify(ok), server.output, COMPILING).catch((error: Error) => {

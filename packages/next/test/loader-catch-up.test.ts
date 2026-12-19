@@ -1,10 +1,10 @@
 /**
  * What a loader worker's session sees of files another process (the editor, a git checkout)
  * deleted and wrote back between two of its calls: it looks at the project's files at each call
- * (`catchUp`), and must compile against the project as it is now. A call that fails for the
- * project's sake must tell the bundler what to watch, or the bundler keeps the failure until the
- * module itself changes. Called as Turbopack calls the loader in a worker that compiles on its
- * own, on the Vite plugin's test project.
+ * (`catchUp`), and must compile against the project as it is now. A failed call is kept by
+ * Turbopack until the module itself changes, so a project that lost its generated schema module
+ * gets it back rather than failing. Called as Turbopack calls the loader in a worker that
+ * compiles on its own, on the Vite plugin's test project.
  */
 import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,7 +40,7 @@ function load(options: LoaderOptions, file: string): Promise<{ code?: string; er
 }
 
 describe('next dev: a worker compiling on its own', () => {
-  it('the generated schema module deleted: the module that fails for it is watched for its return, and once it is written back, compiles as before', async () => {
+  it('the generated schema module deleted: the session writes it back as a start writes it, the module compiles as before, and so after it is written back again with the same bytes', async () => {
     const root = join(scratch, 'project');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
     linkRuntime(root);
@@ -52,11 +52,10 @@ describe('next dev: a worker compiling on its own', () => {
     expect(before.error).toBeUndefined();
     const bytes = readFileSync(generated);
     rmSync(generated);
-    const gone = await load(options, queries);
-    expect(gone.error).toContain(`the generated schema module ${generated} is not part of`);
-    // Turbopack runs the loader again only for a change of what the call named.
-    expect(gone.files).toContain(generated);
-    expect(gone.directories).toContain(join(root, 'src'));
+    expect(await load(options, queries)).toEqual(before);
+    expect(readFileSync(generated)).toEqual(bytes);
+    // As an editor's undo or a git checkout writes it.
+    rmSync(generated);
     writeFileSync(generated, bytes);
     expect(await load(options, queries)).toEqual(before);
   }, compileLimit(2));
