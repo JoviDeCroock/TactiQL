@@ -57,13 +57,18 @@ interface State {
   fellBack: string | undefined;
   including: Map<string, readonly LinkedOperation[]>;
   order: Map<string, number> | undefined;
+  /**
+   * Fragments a held whole check answered for without a walk: the walk runs when the scope is asked
+   * (`questionScope`), so that the label says what the code needs, not what the process computed before.
+   */
+  unwalked: Map<string, readonly { name: string; file: string }[]>;
 }
 
 const states = new WeakMap<Compiler, State>();
 
 function stateOf(compiler: Compiler): State {
   let state = states.get(compiler);
-  if (!state) states.set(compiler, (state = { project: false, fellBack: undefined, including: new Map(), order: undefined }));
+  if (!state) states.set(compiler, (state = { project: false, fellBack: undefined, including: new Map(), order: undefined, unwalked: new Map() }));
   return state;
 }
 
@@ -79,15 +84,30 @@ export function answersFromProject(compiler: Compiler): boolean {
   return stateOf(compiler).project;
 }
 
-/** `project` when a question asked since the last reset analysed the whole project. */
+/**
+ * `project` when a question asked since the last reset needed the whole project: the same
+ * whether the compiler held a whole check that answered it or walked up from its modules.
+ */
 export function questionScope(compiler: Compiler): QuestionScope {
-  const state = stateOf(compiler);
+  const state = settled(compiler);
   return state.project || state.fellBack ? 'project' : 'callers';
 }
 
-/** Why the last questions analysed the whole project, if they did. */
+/** Why the last questions needed the whole project, if they did. */
 export function projectReason(compiler: Compiler): string | undefined {
-  return stateOf(compiler).fellBack;
+  return settled(compiler).fellBack;
+}
+
+/** The state, with the walks a held whole check answered without run for whether they are complete. */
+function settled(compiler: Compiler): State {
+  const state = stateOf(compiler);
+  // A walk that cannot be complete notes why (`noteProjectScope`); one that can, nothing.
+  for (const fragments of state.unwalked.values()) {
+    if (state.project || state.fellBack) break;
+    walk(compiler, fragments);
+  }
+  state.unwalked.clear();
+  return state;
 }
 
 /**
@@ -100,6 +120,7 @@ export function forgetWalks(compiler: Compiler): void {
   if (!state) return;
   state.including.clear();
   state.order = undefined;
+  state.unwalked.clear();
 }
 
 /** Starts counting a new question (a command run on a compiler that answered others before). */
@@ -410,11 +431,13 @@ function spreadsOne(set: SelectionSet, targets: ReadonlySet<string>): boolean {
 export function operationsIncluding(compiler: Compiler, fragments: readonly { name: string; file: string }[]): readonly LinkedOperation[] {
   const state = stateOf(compiler);
   if (!fragments.length) return [];
-  if (state.project) return compiler.check().operations;
+  // The whole check held for this snapshot, when there is one: checking again re-reads every module's diagnostics.
+  if (state.project) return (compiler.checkedWhole() ?? compiler.check()).operations;
   // After a whole check of this snapshot every operation is linked, and says which modules' fragments it is made of:
   // no walk (which asks each module it reaches the names its functions are written under), a filter of those.
   const whole = compiler.checkedWhole();
   if (whole) {
+    state.unwalked.set(fragments.map(keyOf).sort().join('\u0001'), fragments);
     const files = new Set(fragments.map((fragment) => fragment.file));
     return inProjectOrder(compiler, whole.operations.filter((operation) => !operation.derived &&
       (files.has(operation.file) || operation.dependencies.some((file) => files.has(file)) || operation.fragments.some((fragment) => files.has(fragment.file)))));

@@ -50,6 +50,10 @@ export const TOPICS = {
     aliases: ['cost', 'diff', 'snapshot', 'operations-snapshot', 'network', 'pull-request', 'review', 'performance'],
     task: 'What a change costs on the network: the operations snapshot and `tactiql diff`; a field read on one item picked out of a list is fetched for every item, and a read elsewhere can grow a mutation\'s response',
   },
+  commands: {
+    aliases: ['command', 'json', 'cli', 'fields', 'output', 'why-kinds'],
+    task: "Reading a command's `--json`: the fields check, print, why, diff, at, impact and transform print, and what each of `why`'s kinds means",
+  },
 } as const satisfies Record<string, TopicInfo>;
 
 export type Topic = keyof typeof TOPICS;
