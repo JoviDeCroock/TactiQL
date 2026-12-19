@@ -16,7 +16,7 @@
  * `TACTIQL_EDIT_SEED` (a number, or `random`) also runs a seeded sequence of the edit matrix's edits over the soundness
  * fixture (`TACTIQL_EDIT_STEPS` steps, 6 by default), each compared with a cold compiler; a failure names its seed.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { buildSchema } from 'graphql';
@@ -329,6 +329,9 @@ describe.skipIf(!seedSetting).each<BackendName>(['typescript', 'tsrs'])('a seede
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-seeded-')));
     roots.push(root);
     cpSync(join(import.meta.dirname, 'fixtures', 'soundness'), root, { recursive: true });
+    // The fixture types against @types/react from the compiler package: a copy without it would have React \`any\`. The
+    // link goes with the copy (rmSync removes a link, not what it points at).
+    symlinkSync(join(import.meta.dirname, '..', 'node_modules'), join(root, 'node_modules'), 'dir');
     const resolved = resolveConfig({ root, schema: 'schema.graphql', backend });
     const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
     const compiler = await Compiler.create(resolved);
