@@ -93,6 +93,9 @@ const COMPILED: Record<string, { documents: Record<string, string[]>; said: stri
   },
 };
 
+// Both checker backends, as the analysis is what is tested: what a probe selects and says follows the checker's answers
+// about real libraries' declarations (their generics, overloads and mapped types), where the two may differ. Each probe
+// is compiled once per backend; the type check and the renders (one per module and documents) are shared.
 // `pnpm test:changed` runs one backend, the quick one; `pnpm test` runs both.
 const changed = process.env.TACTIQL_TESTS === 'changed';
 const backends: BackendName[] = changed ? ['tsrs'] : ['typescript', 'tsrs'];
