@@ -24,6 +24,7 @@ import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, untypedReadsOnLi
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 /**
@@ -89,10 +90,12 @@ interface Artifact {
   feed?: { path: string[]; keys: string[]; type: string; via: string };
 }
 
-it('type checks the suggested fixes with the fixture declarations', () => {
+// Every fixture is code an app could compile, the suggested fixes (the *Advised and *Advice modules) among them: a type
+// error would have the analysis answer for code no app has. One checker, once: the outcome is tsc's, not the analysis'.
+it('type checks every fixture, the suggested fixes among them, against the generated module', { timeout: compileLimit(3) }, () => {
   writeSchemaModule(resolveConfig({ root: own, schema: 'schema.graphql' }));
   const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
-  execFileSync(process.execPath, [tsc, '-p', join(own, 'tsconfig.advice.json')], { stdio: 'inherit' });
+  execFileSync(process.execPath, [tsc, '-p', join(own, 'tsconfig.json')], { stdio: 'inherit' });
 });
 
 /** Stand-ins for `@preact/signals` and React's contexts in compiled modules (see `run`). */
