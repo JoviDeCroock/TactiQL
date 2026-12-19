@@ -52,6 +52,7 @@ port.on('message', (message: ToWorker) => {
   }
   if (!compiler) return;
   try {
+    if (message.fail) throw new Error(message.fail);
     post(runJob(compiler, message));
   } catch (error) {
     post({

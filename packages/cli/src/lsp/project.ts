@@ -11,7 +11,7 @@ import { FileChangeType, type CodeAction, type Location, type LspDiagnostic, typ
 import { PublishedFiles } from './published.ts';
 import { Schedule } from './schedule.ts';
 import { readText, type Edit } from './text.ts';
-import type { JobResult, Ready } from './wire.ts';
+import type { FromWorker, JobResult, Ready } from './wire.ts';
 
 /** The files `runner` reads the project's package manager from. */
 const RUNNER_FILES = new Set(['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']);
@@ -105,6 +105,10 @@ export class Project {
   private asked = 0;
   /** The generation of the texts the last whole check that was published checked (none since a start). */
   private wholeGeneration: number | undefined;
+  /** The worker was started again because a job failed, and no job of it has finished yet. */
+  private retrying = false;
+  /** A job failed on a worker started again for a failed job: no job runs until the next document event. */
+  private broken = false;
 
   constructor(configFile: string, root: string, host: ProjectHost) {
     this.configFile = configFile;
@@ -124,13 +128,7 @@ export class Project {
         host.error(this.say(`tactiql: the project of ${this.configFile} did not start: ${message}`));
       },
       result: (result) => this.finished(result),
-      error: (message) => {
-        this.schedule.busy = undefined;
-        host.log(this.say(`tactiql: the ${message.stage} check of ${this.configFile} failed: ${message.message}`));
-        // The checker's process ended: a new one, and the open documents checked again.
-        if (message.ended) void this.restart();
-        else this.pump();
-      },
+      error: (message) => this.failed(message),
       exited: () => {
         this.schedule.busy = undefined;
         // Until a document event starts it again: nothing answers them.
@@ -141,7 +139,7 @@ export class Project {
   }
 
   get state(): 'starting' | 'ready' | 'failed' | 'closed' {
-    return this.closed ? 'closed' : this.checker.state;
+    return this.closed ? 'closed' : this.broken ? 'failed' : this.checker.state;
   }
 
   private ready(message: Ready): void {
@@ -207,9 +205,10 @@ export class Project {
     this.closeIfIdle();
   }
 
-  /** A worker that ended on its own (not closed) starts again at the next document event. */
+  /** A worker that ended on its own (not closed), or that a job failed on twice (`broken`), starts again at the next document event. */
   private revive(): void {
-    if (this.state === 'failed' && !this.checker.running) void this.restart();
+    if (this.closed) return;
+    if (this.broken || (this.checker.state === 'failed' && !this.checker.running)) void this.restart();
   }
 
   /** A document opened, or opened again: it replaces the one of its URI. */
@@ -365,7 +364,9 @@ export class Project {
    */
   private pump(): void {
     this.dropStale();
-    if (this.state !== 'ready' || this.schedule.busy || this.asking || !this.checker.running) return;
+    // Not trusted (`broken`): a question waits for no check, and answers nothing.
+    if (this.broken) this.settleQuestions();
+    if (this.state !== 'ready' || this.schedule.busy || this.asking || !this.checker.running || this.checker.stopping) return;
     const next = (moduleOnly: boolean) => this.schedule.next(this.documents, () => this.published.fileScope(), (path) => this.generated.has(path), moduleOnly);
     const question = this.questions.find((each) => this.sent(each) && (!each.everyText || this.wholeGeneration === this.schedule.generation));
     let job = question ? next(true) : next(false);
@@ -496,16 +497,17 @@ export class Project {
     this.questions = [];
   }
 
-  /** For tests (`holdJobs`): starts the job that waits. */
-  releaseHeld(): boolean {
+  /** For tests (`holdJobs`): starts the job that waits; with `fail`, the job throws that before it changes anything (see `Job.fail`). */
+  releaseHeld(fail?: string): boolean {
     const job = this.schedule.held;
     if (!job || !this.checker.running) return false;
     this.schedule.held = undefined;
-    this.checker.post(job);
+    this.checker.post(fail === undefined ? job : { ...job, fail });
     return true;
   }
 
   private finished(result: JobResult): void {
+    this.retrying = false;
     // A result of an older text is dropped: its files are checked again on the newer one.
     const current = this.schedule.finished(result);
     // A module of the project changed on disk: any file may report something else, which the whole check says.
@@ -514,6 +516,28 @@ export class Project {
     if (current && result.stage === 'full') this.wholeGeneration = result.generation;
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: !current, uris, ms: Math.round(result.ms) });
     this.pump();
+  }
+
+  /**
+   * A job failed. The worker's compiler is not trusted after that, whatever failed: an update that
+   * throws leaves the compiler as it was, so it may not have the overlays the schedule counts as sent,
+   * and the job took its files out of the queues and the files to read again with it. So, as when the
+   * checker ended, a new worker checks every open document and the whole project again. When a job of
+   * that worker fails too, before any finished, no worker is started again until the next document
+   * event (`revive`), and the user is told once.
+   */
+  private failed(message: Extract<FromWorker, { type: 'error' }>): void {
+    this.schedule.busy = undefined;
+    if (this.retrying) {
+      this.broken = true;
+      this.settleQuestions();
+      this.host.error(this.say(`tactiql: the ${message.stage} check of ${this.configFile} failed again on a new checker: ${message.message}. ` +
+        'Diagnostics are not updated until a document changes, which checks again.'));
+      return;
+    }
+    this.host.log(this.say(`tactiql: the ${message.stage} check of ${this.configFile} failed: ${message.message}`));
+    this.retrying = true;
+    void this.restart();
   }
 
   /** Whether a change of the file starts it again (its config, schema, a tsconfig), wherever it is. */
@@ -539,6 +563,7 @@ export class Project {
   /** The config, schema or tsconfig changed: a new compiler, the open documents checked again. */
   private restart(): Promise<void> {
     if (this.closed) return Promise.resolve();
+    this.broken = false;
     // What the old compiler still finishes is of another config: dropped.
     this.schedule.changed();
     // Another config, schema or tsconfig: any file may report something else, which the whole check says.

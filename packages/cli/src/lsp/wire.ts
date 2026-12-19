@@ -27,6 +27,11 @@ export interface Job {
   changed: string[];
   created: string[];
   deleted: string[];
+  /**
+   * For tests (`tactiql/release` with `fail`): the job throws this before it changes anything, as
+   * an update the compiler rolls back does, and its checker does not end.
+   */
+  fail?: string;
 }
 
 export interface WireEdit {

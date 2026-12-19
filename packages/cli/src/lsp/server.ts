@@ -146,7 +146,7 @@ class Server {
         case 'tactiql/status':
           return this.connection.reply(id, { projects: [...this.projects.values()].map((project) => project.status()), stopped: this.stopped, pid: process.pid });
         case 'tactiql/release':
-          return this.connection.reply(id, [...this.projects.values()].filter((project) => project.releaseHeld()).length);
+          return this.connection.reply(id, [...this.projects.values()].filter((project) => project.releaseHeld((params as { fail?: string } | null)?.fail)).length);
         default:
           return this.connection.fail(id, ErrorCodes.MethodNotFound, `Unknown method ${method}.`);
       }

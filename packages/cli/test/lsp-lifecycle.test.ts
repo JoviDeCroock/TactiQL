@@ -2,14 +2,17 @@
  * `tactiql lsp --stdio`: the lives of a project's worker and checker, driven over stdio on copies
  * of the todos example. Restarts that come together start one checker; a check that runs when the
  * project restarts or shuts down is cut short, its checker ended; a document opened while its
- * project shuts down gets a new one; a start says when the schema module on disk is out of date. Each test counts the server's child processes (its checkers).
+ * project shuts down gets a new one; a start says when the schema module on disk is out of date; a job
+ * that fails without its checker ending gets a new worker, once until the next change. Each test
+ * counts the server's child processes (its checkers).
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { generatedFiles, loadConfig, type BackendName } from '@tactiql/compiler';
+import { Compiler, generatedFiles, loadConfig, type BackendName } from '@tactiql/compiler';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { runJob } from '../src/lsp/jobs.ts';
 import { runner } from '../src/runner.ts';
 import { childrenOf, copyTodos, LspClient, todos, uriOf, type Diagnostic } from './lspClient.ts';
 
@@ -43,12 +46,48 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
    * The backend each test runs on: one, alternating. Starting, restarting and stopping checkers is the
    * server's, the same for either backend's checker process.
    */
-  const backendOf = { restartsTogether: 'typescript', openedWhileShuttingDown: 'tsrs', endsCheck: 'typescript', schemaWarning: 'tsrs' } as const satisfies Record<string, BackendName>;
+  const backendOf = {
+    restartsTogether: 'typescript', openedWhileShuttingDown: 'tsrs', endsCheck: 'typescript', schemaWarning: 'tsrs', jobFails: 'tsrs', failsAgain: 'typescript',
+  } as const satisfies Record<string, BackendName>;
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
 
   const held = (client: LspClient, stage: string, from: number) =>
     client.next((message) => (message.method === 'tactiql/held' && (message.params as { stage: string }).stage === stage ? message.params as { generation: number } : undefined), from);
+
+  /** The next `tactiql/held` from `from` on, and the index after it. */
+  const nextHeld = (client: LspClient, from: number) =>
+    client.next((message, index) => (message.method === 'tactiql/held' ? { ...(message.params as { stage: string; generation: number }), after: index + 1 } : undefined), from);
+
+  /** Releases each job held from `from` on, until a check of `stage` is published (`tactiql/checked`, not dropped). */
+  async function releaseUntil(client: LspClient, stage: string, from: number): Promise<void> {
+    for (let cursor = from; ;) {
+      const next = await client.next((message, index) => {
+        const params = message.params as { stage: string; dropped?: boolean };
+        if (message.method === 'tactiql/held') return { held: true, after: index + 1 };
+        return message.method === 'tactiql/checked' && params.stage === stage && !params.dropped ? { held: false, after: index + 1 } : undefined;
+      }, cursor);
+      if (!next.held) return;
+      cursor = next.after;
+      await client.request('tactiql/release', null);
+    }
+  }
+
+  /** What the whole check publishes for `file` with `text` on a fresh compiler of the project: each code and range. */
+  async function fresh(root: string, file: string, text: string): Promise<{ code: string; range: Diagnostic['range'] }[]> {
+    const compiler = await Compiler.create(await loadConfig(root), undefined, { writes: false });
+    try {
+      const result = runJob(compiler, { type: 'job', stage: 'full', files: [file], generation: 0, overlay: { [file]: text }, asOnDisk: {}, restored: [], changed: [], created: [], deleted: [] });
+      return result.diagnostics.filter((wire) => wire.diagnostic.file === file).map((wire) => ({ code: wire.diagnostic.code, range: wire.range }));
+    } finally {
+      compiler.close();
+    }
+  }
+
+  /** What the server showed the user as errors from `from` on. */
+  const errors = (client: LspClient, from: number) => client.received.slice(from)
+    .filter((message) => message.method === 'window/showMessage' && (message.params as { type: number }).type === 1)
+    .map((message) => (message.params as { message: string }).message);
 
   /** Polls the status until a project is in a state (each poll is one round trip). */
   async function until(client: LspClient, test: (status: Status) => boolean): Promise<Status> {
@@ -181,6 +220,87 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
       expect(await client.exited).toBe(0);
     } finally {
       await client.stop();
+    }
+  });
+
+  it.runIf(on('jobFails'))('starts a new worker when a job fails and its checker does not end, and publishes what a fresh compiler finds in the open texts', { timeout: compileLimit(8) }, async () => {
+    const root = project('fails');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const uri = uriOf(item);
+    const client = new LspClient(root);
+    try {
+      await client.initialize({ holdJobs: true });
+      let mark = client.mark;
+      client.open(item);
+      await releaseUntil(client, 'file', mark);
+      const { pid: server, projects: [first] } = await client.request<Status>('tactiql/status', null);
+
+      // The edit's module check throws before the compiler has the new text, as an update that fails does.
+      mark = client.mark;
+      client.change(item, 2, UNCALLED);
+      const failed = await nextHeld(client, mark);
+      expect(failed.stage).toBe('module');
+      expect(await client.request('tactiql/release', { fail: 'an update that failed' })).toBe(1);
+      // That compiler is not trusted: a new worker checks the open documents, then the whole project.
+      const next = await nextHeld(client, failed.after);
+      expect(next).toEqual(expect.objectContaining({ stage: 'module' }));
+      expect(next.generation).toBeGreaterThan(failed.generation);
+      const { projects: [restarted] } = await client.request<Status>('tactiql/status', null);
+      expect(restarted!.checkerPid).not.toBe(first!.checkerPid);
+      expect(live(server)).toEqual([restarted!.checkerPid]);
+      await releaseUntil(client, 'full', failed.after);
+      const published = client.last(uri, mark).diagnostics.map(({ code, range }) => ({ code, range }));
+      expect(published.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1002']);
+      expect(published).toEqual(await fresh(root, item, UNCALLED));
+      expect(errors(client, 0)).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('failsAgain'))('says once when a job fails again on the new worker, answers a hover with nothing, and starts a worker again at the next change', { timeout: compileLimit(8) }, async () => {
+    const root = project('fails-again');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const uri = uriOf(item);
+    const client = new LspClient(root);
+    try {
+      await client.initialize({ holdJobs: true });
+      let mark = client.mark;
+      client.open(item);
+      await releaseUntil(client, 'file', mark);
+      const { pid: server, projects: [first] } = await client.request<Status>('tactiql/status', null);
+
+      mark = client.mark;
+      client.change(item, 2, UNCALLED);
+      const failed = await nextHeld(client, mark);
+      await client.request('tactiql/release', { fail: 'an update that failed' });
+      // The new worker's first job fails the same way: no third worker, and the user is told.
+      const next = await nextHeld(client, failed.after);
+      await client.request('tactiql/release', { fail: 'an update that failed' });
+      const status = await until(client, (each) => each.projects[0]?.state === 'failed');
+      const second = status.projects[0]!.checkerPid;
+      expect(next.stage).toBe('module');
+      expect(second).not.toBe(first!.checkerPid);
+      expect(live(server)).toEqual([second]);
+      const [error, ...more] = errors(client, mark);
+      expect(more).toEqual([]);
+      expect(error).toContain('the module check');
+      expect(error).toContain('an update that failed');
+      // A question waits for no check of a compiler that is not trusted.
+      expect(await client.request('textDocument/hover', { textDocument: { uri }, position: { line: 0, character: 0 } })).toBeNull();
+
+      // The next change starts a new worker, which checks the open documents and the whole project.
+      mark = client.mark;
+      client.change(item, 3, `${UNCALLED}\n`);
+      await releaseUntil(client, 'full', mark);
+      const { projects: [third] } = await client.request<Status>('tactiql/status', null);
+      expect(third).toEqual(expect.objectContaining({ state: 'ready' }));
+      expect(live(server)).toEqual([third!.checkerPid]);
+      expect(third!.checkerPid).not.toBe(second);
+      expect(codes(client.last(uri, mark).diagnostics)).toEqual(['TACTIQL1002']);
+      expect(errors(client, mark)).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
     }
   });
 
