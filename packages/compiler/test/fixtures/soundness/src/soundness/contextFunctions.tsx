@@ -1,8 +1,8 @@
-import { createContext, useContext } from 'react';
+import { createContext, type ReactNode, useContext } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
 // A function provided in a context and called by its readers with schema data: what it reads is selected where they are rendered.
-const Show = createContext<(todo: Todo) => unknown>(() => '');
+const Show = createContext<(todo: Todo) => ReactNode>(() => '');
 function Row({ todo }: { todo: Todo }) {
   const show = useContext(Show);
   return <b>{show(todo)}</b>;

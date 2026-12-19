@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals';
+import { signal } from '@preact/signals'; import { createContext, useContext } from 'react';
 import { startPages, startQuery, type User } from '../graphql';
 
 // A nested feed whose page function reads a value every query computes for itself (a

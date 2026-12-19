@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests as countEditRequests, EDITS, generate, measureEdit, type EditCost } from '../bench/app.ts';
 import { ModuleAnalysis } from '../src/analyze.ts';
-import { BuildSession, Compiler, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
+import { BuildSession, Compiler, hoverAt, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
+import { operationsIncluding } from '../src/scope.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -754,6 +755,104 @@ export function page() {
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
   });
+
+  it("answers an editor's hover from the read's module when asked for what is known, and its operations after a whole check without a walk", { timeout: compileLimit(8) }, async () => {
+    // A read in the component every feature renders (`shared/Label.tsx`): its operations are every page's query, whose
+    // links analyse every module of the app (a whole hover costs about a whole check). Asked for what is known, a hover
+    // costs the analysis of its module, whatever the size of the app, and after any edit too; after a whole check, a lookup.
+    const open = async (features: number) => {
+      const root = mkdtempSync(join(tmpdir(), 'tactiql-hover-'));
+      roots.push(root);
+      generate(root, features);
+      const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      const file = join(root, 'src', 'shared', 'Label.tsx');
+      return { root, compiler, file, offset: readFileSync(file, 'utf8').indexOf('user.name') + 'user.na'.length };
+    };
+    const cost = <T,>(compiler: Compiler, run: () => T) => {
+      const counter = countRequests(compiler);
+      const result = run();
+      return { requests: counter.requests, result };
+    };
+    const known = { operations: 'known' } as const;
+    const moduleAlone = async (features: number) => {
+      const { compiler, file } = await open(features);
+      try {
+        return cost(compiler, () => compiler.analyze(file)).requests;
+      } finally {
+        compiler.close();
+      }
+    };
+    const analysis = await moduleAlone(10);
+    expect(await moduleAlone(20)).toBe(analysis);
+
+    const { root, compiler, file, offset } = await open(10);
+    let walked: string;
+    try {
+      const first = cost(compiler, () => hoverAt(compiler, file, offset, known));
+      expect(first.result).toMatchObject({ fields: ['User.name'], landsIn: { kind: 'fragment' }, pending: true, operations: [] });
+      expect(first.result!.markdown).toContain('Operations: not computed yet.');
+      expect(first.requests, `the module's analysis: ${analysis}`).toBeLessThanOrEqual(analysis);
+      // After an edit of another module, the module is analysed again; nothing else is asked.
+      const util = join(root, 'src', 'f3', 'util3.ts');
+      compiler.update({ overlay: { [util]: `${readFileSync(util, 'utf8')}\n// edited\n` } });
+      const edited = cost(compiler, () => hoverAt(compiler, file, offset, known));
+      expect(edited.result?.pending).toBe(true);
+      expect(edited.requests).toBeLessThanOrEqual(analysis);
+      // After a whole check: the operations, without a walk up the importers or a link.
+      compiler.check();
+      const including = cost(compiler, () => operationsIncluding(compiler, [...compiler.analyze(file)!.fragments.values()]));
+      expect(including.requests).toBe(0);
+      // Each page's query and each hook's own, which hands the todo to a page that renders the label.
+      const queries = Array.from({ length: 10 }, (_, i) => [`Page${i}Query`, `use${i}_useTodo${i}Query`]).flat().sort();
+      expect(including.result.filter((operation) => operation.kind === 'query').map((operation) => operation.name).sort()).toEqual(queries);
+      const checked = cost(compiler, () => hoverAt(compiler, file, offset, known));
+      expect(checked.result?.pending).toBeUndefined();
+      expect(checked.result!.operations.map((operation) => operation.name).sort()).toEqual(queries);
+      // (What the read's conditions ask of its own module: less than its analysis.)
+      expect(checked.requests, `the module's analysis: ${analysis}`).toBeLessThan(analysis);
+      // Asked again, in full or not: what the snapshot holds.
+      const again = cost(compiler, () => hoverAt(compiler, file, offset));
+      expect(again.requests).toBe(0);
+      expect(again.result).toEqual(checked.result);
+      walked = JSON.stringify(checked.result);
+    } finally {
+      compiler.close();
+    }
+    // The same operations as a hover in full on a fresh compiler, which walks up the importers and links what it finds.
+    const fresh = await open(10);
+    try {
+      const full = hoverAt(fresh.compiler, fresh.file, fresh.offset);
+      expect(JSON.stringify(full)).toBe(walked);
+      expect(hoverAt(fresh.compiler, fresh.file, fresh.offset, known)).toEqual(full);
+    } finally {
+      fresh.compiler.close();
+    }
+  });
+
+  it('asks the checker about the names a module destructures in the same round trips however many there are', async () => {
+    // `why` looks for reads of values typed structurally in every module it explains (`plainReadsIn`): a type and a
+    // property per destructured name were two round trips each (791 of the 1305 requests of "find reads" on the app fixture).
+    const files = (count: number) => ({
+      'Names.ts': Array.from({ length: count }, (_, n) =>
+        `export function name${n}(holder: { user: { name: string; id: string } | null }) {\n  const { name, id } = holder.user!;\n  const { user } = holder;\n  return name + id + String(user);\n}\n`).join(''),
+    });
+    const asked = async (count: number) => {
+      const { root, compiler } = await compilerFor(files(count));
+      try {
+        const file = join(root, 'src', 'Names.ts');
+        const analysis = compiler.analyze(file)!;
+        const counter = countRequests(compiler);
+        const reads = analysis.plainReadsIn(0, analysis.sourceText.length);
+        expect(reads.filter((read) => read.field === 'name')).toHaveLength(count);
+        return counter.requests;
+      } finally {
+        compiler.close();
+      }
+    };
+    const few = await asked(5);
+    const many = await asked(40);
+    expect(many, JSON.stringify({ few, many })).toBeLessThanOrEqual(few + 2);
+  }, compileLimit(2));
 });
 
 // Not a count: a read the query lost when two modules' nodes shared a span. It runs on both backends, whose nodes these are.

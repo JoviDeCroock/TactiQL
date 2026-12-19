@@ -1,16 +1,17 @@
 /**
  * Where a framework lets a client component add HTML to what a server streams, ahead of
- * the HTML it rendered: Next.js's `useServerInsertedHTML`. `<Hydrate>` sends the results of
+ * the HTML it rendered: Next.js's `useServerInsertedHTML`, or `hydrationStream()` from
+ * `@tactiql/runtime/react` in a server of your own. `<Hydrate>` sends the results of
  * queries client components fetched while the server rendered them this way, so the
- * browser does not ask again. Without a framework there is none; `@tactiql/next` puts its
- * own module in place of this one (an alias `withTactiql()` adds).
+ * browser does not ask again. `@tactiql/next` puts its own module in place of this one (an
+ * alias `withTactiql()` adds).
  */
-import type { ReactNode } from 'react';
+import { useContext } from 'react';
+import { HtmlStreamContext, type InsertHTML } from './html-stream-context.ts';
 
-/** Adds what `render` returns to the HTML, each time the server flushes some. */
-export type InsertHTML = (render: () => ReactNode) => void;
+export type { InsertHTML };
 
-/** A hook: the framework's way to insert HTML while a server renders, if it has one. */
+/** A hook: the way to insert HTML while a server renders, if there is one (`hydrationStream().wrap`). */
 export function useInsertHTML(): InsertHTML | undefined {
-  return undefined;
+  return useContext(HtmlStreamContext)?.insert;
 }

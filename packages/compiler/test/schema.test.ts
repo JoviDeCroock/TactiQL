@@ -105,10 +105,11 @@ describe('a schema graphql-js calls invalid', () => {
 describe('a schema codegen cannot type (TACTIQL2006)', () => {
   it('a field of a type the schema does not define: each, at its place in the schema file', async () => {
     const root = world('type Query {\n  project: Project\n}\n\ntype Project {\n  id: ID!\n  owner: Owner\n  files(after: Cursor): [String!]\n}\n', 'export {};\n');
+    // The file as the config names it, from the project's root (this process's working directory is elsewhere).
     await expect(Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }))).rejects.toThrow(
       'tactiql: TACTIQL2006 the schema refers to 2 types it does not define:\n' +
-        `  ${join(root, 'schema.graphql')}:7:10 - Project.owner has type Owner, which the schema does not define.\n` +
-        `  ${join(root, 'schema.graphql')}:8:16 - Project.files(after:) has type Cursor, which the schema does not define.\n`,
+        '  schema.graphql:7:10 - Project.owner has type Owner, which the schema does not define.\n' +
+        '  schema.graphql:8:16 - Project.files(after:) has type Cursor, which the schema does not define.\n',
     );
   }, compileLimit(1));
 

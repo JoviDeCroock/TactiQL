@@ -1,0 +1,75 @@
+# tactiql operations: every request this app sends, field by field. Generated: do not edit.
+# `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
+# A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
+# After a field: `list`, and `up to` how many items its first, last, limit or take asks
+# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when
+# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:
+# where it is read, as module › function, and a guard it is fetched whatever it says
+# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.
+# `__typename` is left out.
+
+# App_Feed_feedPagesQuery · query · src/App.tsx › Feed · id 707585d5cf64
+query App_Feed_feedPagesQuery($after: String) {
+  #@ read at src/App.tsx › Feed › feed
+  todoPages(after: $after, first: 2) {
+    #@ read at src/App.tsx › Feed
+    edges {  # list · up to 2
+      #@ read at src/App.tsx › Feed
+      cursor  # per item of todoPages(after: $after, first: 2).edges
+      #@ read at src/App.tsx › Feed
+      node {  # per item of todoPages(after: $after, first: 2).edges
+        id  # per item of todoPages(after: $after, first: 2).edges · key
+        #@ read at src/App.tsx › Feed
+        text  # per item of todoPages(after: $after, first: 2).edges
+      }
+    }
+    #@ read at src/App.tsx › Feed › feed
+    pageInfo {
+      #@ read at src/App.tsx › Feed › feed
+      endCursor
+      #@ read at src/App.tsx › Feed › feed
+      hasNextPage
+    }
+  }
+}
+
+# App_Row_toggleTodoMutation · mutation · src/App.tsx › Row · id 17cea773dd9a
+mutation App_Row_toggleTodoMutation($id: ID!) {
+  toggleTodo(id: $id) {
+    id  # key
+    #@ read at src/App.tsx › Row
+    status
+  }
+}
+# after this mutation: App_Feed_feedPagesQuery: asked again: list of Todo
+# after this mutation: queries_latestQuery: asked again: list of Todo
+
+# queries_latestQuery · query · src/queries.ts · id 902ad0e29612
+query queries_latestQuery {
+  #@ read at src/queries.ts › latest
+  todos(limit: 3) {  # list · up to 3
+    #@ read at src/App.tsx › Comments · from src/queries.ts › latest `query.todos({ limit: 3 })`
+    comments(first: 2) {  # list · up to 2 · per item of todos(limit: 3) · at most 6 · later, in part App_Row_Comments
+      #@ read at src/App.tsx › Comments · from src/queries.ts › latest `query.todos({ limit: 3 })`
+      body  # per item of todos(limit: 3) › comments(first: 2) · at most 6
+      id  # per item of todos(limit: 3) › comments(first: 2) · at most 6 · key
+    }
+    #@ read at src/App.tsx › Latest, src/App.tsx › Row · from src/queries.ts › latest `query.todos({ limit: 3 })`
+    id  # per item of todos(limit: 3) · key
+    #@ read at src/App.tsx › Row · from src/queries.ts › latest `query.todos({ limit: 3 })`
+    status  # per item of todos(limit: 3)
+    #@ read at src/App.tsx › Row · from src/queries.ts › latest `query.todos({ limit: 3 })`
+    text  # per item of todos(limit: 3)
+  }
+}
+# <Later> App_Row_Comments: a retry asks the whole query: the part is in each item of todos_63f06fd0
+
+# queries_viewerQuery · query · src/queries.ts · id 04c4fde08b40
+query queries_viewerQuery {
+  #@ read at src/queries.ts › viewer
+  viewer {
+    id  # key
+    #@ read at src/App.tsx › Viewer
+    name
+  }
+}

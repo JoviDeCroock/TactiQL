@@ -121,11 +121,11 @@ function tactiqlProcess(...args: string[]) {
 
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
-// The first test analyses the whole fixture app (7 s alone, minutes beside other full runs);
-// the others answer from the compiler it left, in about a second each, under the shared limit
-// (vitest.shared.ts).
+// The first test analyses the whole fixture app (13 s alone: 9 to 10 s of this process's CPU and 2.6 s of the checker's,
+// whose requests it waits for; minutes beside other full runs); the others answer from the compiler it left, in about a
+// second each, under the shared limit (vitest.shared.ts).
 describe('tactiql CLI', () => {
-  it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', { timeout: compileLimit(7) }, async () => {
+  it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', { timeout: compileLimit(13) }, async () => {
     const { status, json } = await tactiql('check', '--json');
     expect(status).toBe(1);
     expect(json).toMatchObject({ version: 1, ok: false, durationMs: expect.any(Number) });
@@ -943,11 +943,14 @@ describe('tactiql CLI', () => {
     expect(unknown.json.nearest).toEqual(['User.name']);
   });
 
-  it('every command what it prints names is written as the project runs it, never bare and never plain npx', { timeout: compileLimit(10) }, async () => {
+  // Alone it makes the whole check the file shares (13 s), and 3 s more.
+  it('every command what it prints names is written as the project runs it, never bare and never plain npx', { timeout: compileLimit(16) }, async () => {
     // The fixture is in this repository, a pnpm workspace: its form is `pnpm exec tactiql`.
     const bare = /(?<![\w@/.-]|exec |yarn |-- |install )(?:npx )?tactiql (?:init|codegen|diff|check|print|why|transform|persist|agents|explain|<command>)(?![\w-])(?! (?:against|stopped) )/;
+    // `print` of two modules, not of the whole app (10 MB, 17 s of CPU after the check): its lines that name a command,
+    // "why each field" under a request and "to ask fewer" under a mutation, are the whole app's, for other names.
     const runs: string[][] = [
-      ['--help'], ['print', '--help'], ['check', '--json'], ['check'], ['print'], ['print', 'NoSuchOperationName'],
+      ['--help'], ['print', '--help'], ['check', '--json'], ['check'], ['print', 'src/mutations.tsx', 'src/TodoList.tsx'], ['print', 'NoSuchOperationName'],
       ['why', 'src/errors.ts:1'], ['explain'], ...Object.keys(registry).map((code) => ['explain', code]),
       ['agents'], ['agents', '--all'], ['agents', '--topics'], ['agents', 'no such topic'], ...TOPIC_NAMES.map((topic) => ['agents', topic]),
     ];
@@ -1053,7 +1056,9 @@ describe('tactiql CLI', () => {
     expect(missing.stdout).toBe('');
     expect(missing.status).toBe(2);
     expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });
-    // A module that declares globals is seen without an import: the walk up from it cannot be complete.
+    // A module that declares globals is seen without an import: the walk up from it cannot be complete. The compiler
+    // these tests share holds a whole check, which answers which operations include a fragment without a walk: the
+    // scope says what the code needs all the same, as a fresh process does.
     expect((await tactiql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
   });
 
@@ -1417,8 +1422,8 @@ describe("the server's schema, as it is", () => {
   it('a field of a type the schema does not define is TACTIQL2006, at the field in the schema file', async () => {
     const root = project('schema-untypeable');
     appendFileSync(join(root, 'schema.graphql'), '\nextend type Todo {\n  owner: Owner\n}\n');
-    // In a process of its own: the schema's path is shown relative to the process's working directory.
-    const { status, json } = answer(['check', '--json'], runProcess(root, ['check', '--json']));
+    // Relative to the project, which the command is run in (`--cwd`), not to this process's working directory.
+    const { status, json } = await tactiqlIn(root, 'check', '--json');
     expect(status).toBe(2);
     expect(json.diagnostics[0].message).toContain('TACTIQL2006 the schema refers to a type it does not define:\n  schema.graphql:18:10 - Todo.owner has type Owner');
   });
@@ -1569,7 +1574,8 @@ describe('tactiql agents', () => {
     const rows = stdout.split('\n').filter((line) => /^\| TACTIQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
     // Then the costs topic's line in the index, the workflow's step after a change (tactiql diff) and diff's JSON: 3 lines.
-    // (397, then 400: three lines for what a library reads by name, TACTIQL1013 and TACTIQL1352.)
+    // (397, then 400: three lines for what a library reads by name, TACTIQL1013 and TACTIQL1352. Then 399: each command
+    // a line, its --json fields and why's kinds in `tactiql agents commands`, whose line the index gains.)
     expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(400);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`pnpm exec tactiql agents ${topic}\`\n`);
@@ -1592,6 +1598,8 @@ describe('tactiql agents', () => {
     again: 105,
     // tactiql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
     costs: 90,
+    // Each command's --json fields; a component, what why says of its line, and what each kind means; a diagnostic's shape.
+    commands: 60,
   };
 
   it('--topics lists the topics; a topic, or another name of it, prints it; each fits its budget', async () => {

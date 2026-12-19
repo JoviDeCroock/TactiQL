@@ -1,4 +1,4 @@
-import { produce, proxy, type Streams, useSnapshot } from 'draft-kit';
+import { produce, proxy, type Streams, useSnapshot } from 'draft-kit'; import { useMemo } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
 // A read through the draft is a read of the data (a write selects the field too, as a write to a copy of the data does).

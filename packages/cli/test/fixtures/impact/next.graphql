@@ -53,4 +53,5 @@ type Mutation {
   setStatus(id: ID!, status: Status!): Todo!
   markDone(ids: [ID!]!): Boolean!
   rename(id: ID!, text: String!): Todo!
+  archive(id: ID!): Boolean!
 }

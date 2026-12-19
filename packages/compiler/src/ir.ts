@@ -462,6 +462,10 @@ export interface OperationIR {
   patch?: OptimisticShape | undefined;
   /** The fields `patch` writes, by type (key fields left out): what `tactiql print` says it reaches. */
   patchWrites?: Readonly<Record<string, readonly string[]>> | undefined;
+  /** The fields the optimistic value of a mutation that returns a scalar writes, by type (key fields left out): it selects nothing. */
+  optimisticWrites?: Readonly<Record<string, readonly string[]>> | undefined;
+  /** An optimistic value or `patch` the compiler refused (an error says why), by its range: it may write any type's fields. */
+  writesNotKnown?: { option: 'optimistic' | 'patch'; start: number; end: number }[] | undefined;
   /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`), and whether it inserts into a list. */
   refetch?: RefetchOption | undefined;
   /** A subscription's `refetch` (the types whose queries refetch on each event): whether its events ask a list whose count a page reads (TACTIQL1364). */

@@ -394,6 +394,7 @@ export function optimisticShape(
   field: GraphQLField<unknown, unknown>,
   value: Ast.Node,
   set: SelectionSet | undefined,
+  writes?: Record<string, string[]>,
 ): OptimisticShape | undefined {
   if (isListType(getNullableType(field.type))) {
     host.report(codes.optimisticList, value,
@@ -403,7 +404,7 @@ export function optimisticShape(
     return undefined;
   }
   const type = host.schema.compositeFieldType(field);
-  if (!type || !set) return typedShape(host, field, value);
+  if (!type || !set) return typedShape(host, field, value, writes);
   // A mutation that takes no key of what it returns, as an argument or a field of an input
   // object it takes (`updateTodo(input: { id, ... })`), makes the object: it has no id yet.
   const keys = host.keyFieldsOf(type);
@@ -419,10 +420,10 @@ export function optimisticShape(
  * there is no result to shape it after, so it is one object, or an array of them, each
  * saying which type it is: `{ __typename: 'Repository', id, webhooksEnabled: true }`.
  * Nothing is selected for it; the queries it changed are asked again once the mutation
- * succeeds. The shape has one entry per type in `typed`.
+ * succeeds. The shape has one entry per type in `typed`; the fields it writes go in `writes`, as a patch's do.
  */
-function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>, value: Ast.Node): OptimisticShape | undefined {
-  return typedPatch(host, field, value, 'optimistic');
+function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>, value: Ast.Node, writes?: Record<string, string[]>): OptimisticShape | undefined {
+  return typedPatch(host, field, value, 'optimistic', writes);
 }
 
 /**

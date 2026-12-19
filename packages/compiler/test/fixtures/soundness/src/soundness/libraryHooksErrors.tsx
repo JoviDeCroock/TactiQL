@@ -1,6 +1,6 @@
-import { useMemo, useState, use, createContext } from 'react';
+import { createContext, use, useMemo, useState } from 'react';
 import { startQuery } from '../graphql';
-
+declare function useRef<T>(initial: T): { current: T }; // a hook declared without code, not React's
 // What a library hook runs during the call may throw, as may `use()` (it suspends), a hook that is not the library's
 // (a project's of the same name, or one declared as a global), and a hook whose function the compiler cannot follow.
 export function MemoThrows({ seed, divisor }: { seed: string; divisor: bigint }) {

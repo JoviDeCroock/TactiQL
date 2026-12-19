@@ -2,7 +2,7 @@ import { startQuery, type Todo } from '../graphql';
 
 // A component hands its rows by name to the function it was given: given by its name, the function is followed as if
 // called with the row; written in place where it is given, it is followed there, its reads in the component's fragment.
-function Items(props: { todos: readonly Todo[]; renderItem: (todo: Todo, index: number) => JSX.Element }) {
+function Items(props: { todos: readonly Todo[]; renderItem: (todo: Todo, index: number) => React.JSX.Element }) {
   return <ul>{props.todos.map(props.renderItem)}</ul>;
 }
 

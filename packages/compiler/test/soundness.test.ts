@@ -112,6 +112,8 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
   seen.add(helper);
   return readFileSync(file(`${helper}.ts`), 'utf8')
     .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+    // React's hooks and contexts: the stand-ins `runCode` gives.
+    .replace(/import\s*\{[^}]*\}\s*from\s*'react';?/g, '')
     .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen))
     .replace(/import\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen));
 };
@@ -467,8 +469,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         .replace(/import \{ again as ([\w$]+), isTemporaryKey as ([\w$]+) \} from "[^"]*";/g, 'const $1 = $again, $2 = $isTemporaryKey;')
         // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
         .replace(/import \{ connect \} from "@tactiql\/runtime";/, '')
-        // Signals and contexts: the stand-ins below.
+        // Signals, contexts and React's hooks: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
+        // (What the compiler adds to read a context, `import { useContext as $tactiql_useContext } from "react"`: the stand-in
+        // under that name.)
+        .replace(/import\s*\{([^}]*)\}\s*from\s*['"]react['"];?/g, (_, names: string) => names.split(',').map((part) => part.trim().split(/\s+as\s+/))
+          .filter((part) => part.length === 2).map(([inner, outer]) => `const ${outer} = ${inner};`).join(''))
         .replace(/\bexport\s+(?=(?:async\s+)?function|const|let|class|abstract\s+class)/g, ''),
     );
     const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', '$later', '$again', '$isTemporaryKey', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
@@ -732,18 +738,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(of('RestWhole')).toMatch(/copyProps_ShowWhole_todo on Todo \{ __typename author \{ __typename name \} text \}/);
     expect(of('RestCalled')).toMatch(/copyProps_authorName_t on Todo \{ __typename author \{ __typename name \} \}/);
     // Said: a copy in an object of a component that gets no fragment for it, as the data itself there; one handed to a
-    // function declared without a body (cloneElement, which names the data copied: was "User data", with TACTIQL1016); the
+    // package function whose type lets it read anything (React's cloneElement, its props `Partial<any>` from the element: the
+    // stub's took them as a function declared without a body, TACTIQL1007; before that "User data", with TACTIQL1016); the
     // rest of an object typed with the fields it keeps; and a copy that also holds other schema data under a field of the
     // data copied.
     expect(errors('copyProps.tsx')).toEqual([
-      '67:14 TACTIQL1001', '71:32 TACTIQL1007', '94:57 TACTIQL1007', '121:33 TACTIQL1007', '121:33 TACTIQL1016', '142:28 TACTIQL1007', '188:21 TACTIQL1007',
+      '67:14 TACTIQL1001', '71:32 TACTIQL1007', '94:57 TACTIQL1352', '121:33 TACTIQL1007', '121:33 TACTIQL1016', '142:28 TACTIQL1007', '188:21 TACTIQL1007',
     ]);
     expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 188)!.message).toBe(
       '"<ShowProps>" takes its props whole, so what it reads of them is selected on the data spread into them, "todo!", and they also hold ' +
         '"author={other!.author}", which may hold other schema data that would not be selected. Pass the data as a prop of its own, <ShowProps ' +
         "todo={todo!} />, typed with the data's type.",
     );
-    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 94)!.message).toContain('Cannot see what reads the Todo data passed as');
+    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 94)!.message).toContain('is Todo data handed to "cloneElement"');
     expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 142)!.message).toBe(
       '"{ ...todo!, author: other!.author }" is a copy of Todo data that also holds "author: other!.author", other schema data: what <ShowAuthor> reads of the ' +
         'copy is selected on the data copied, so a field it reads of "author" would be missing. Pass the data itself, and what you write over it as a prop of its own.',
