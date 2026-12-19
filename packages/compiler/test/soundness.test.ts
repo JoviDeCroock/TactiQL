@@ -24,6 +24,7 @@ import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, untypedReadsOnLi
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 /**
@@ -89,10 +90,12 @@ interface Artifact {
   feed?: { path: string[]; keys: string[]; type: string; via: string };
 }
 
-it('type checks the suggested fixes with the fixture declarations', () => {
+// Every fixture is code an app could compile, the suggested fixes (the *Advised and *Advice modules) among them: a type
+// error would have the analysis answer for code no app has. One checker, once: the outcome is tsc's, not the analysis'.
+it('type checks every fixture, the suggested fixes among them, against the generated module', { timeout: compileLimit(3) }, () => {
   writeSchemaModule(resolveConfig({ root: own, schema: 'schema.graphql' }));
   const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
-  execFileSync(process.execPath, [tsc, '-p', join(own, 'tsconfig.advice.json')], { stdio: 'inherit' });
+  execFileSync(process.execPath, [tsc, '-p', join(own, 'tsconfig.json')], { stdio: 'inherit' });
 });
 
 /** Stand-ins for `@preact/signals` and React's contexts in compiled modules (see `run`). */
@@ -112,6 +115,8 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
   seen.add(helper);
   return readFileSync(file(`${helper}.ts`), 'utf8')
     .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+    // React's hooks and contexts: the stand-ins `runCode` gives.
+    .replace(/import\s*\{[^}]*\}\s*from\s*'react';?/g, '')
     .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen))
     .replace(/import\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen));
 };
@@ -163,7 +168,9 @@ const $lazy = (load) => {
   };
 };
 const $libs = {
-  react: { lazy: $lazy, memo: (component) => component, forwardRef: (render) => (props) => render(props, 'no ref'), Suspense: (props) => props.children },
+  react: { lazy: $lazy, memo: (component) => component, forwardRef: (render) => (props) => render(props, 'no ref'), Suspense: (props) => props.children, useMemo: (compute) => compute() },
+  // A package's function, as it runs: lodash's get of one key.
+  lodash: { get: (object, key) => object?.[key] },
   'preact/compat': { lazy: $lazy },
   'next/dynamic': { default: (loader) => $lazy(typeof loader === 'function' ? loader : loader.loader) },
 };
@@ -348,8 +355,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       // (A module the compiler leaves as it is has no code of its own: its source runs. JSX: calls of `$h`, see `JSX_RUNTIME`.)
       const body = stripTypeScriptTypes(jsxToCalls(code ?? readFileSync(file(named), 'utf8')))
         // A library's module: its stand-in (`$libs`). `import()` of a module of the project: loaded a tick later.
-        .replace(/import\s+([\w$]+)\s+from\s*'((?:react|preact\/compat|next\/dynamic))';?/g, (_, local: string, from: string) => `const ${local} = $libs['${from}'].default;`)
-        .replace(/import\s*\{([^}]*)\}\s*from\s*'((?:react|preact\/compat|next\/dynamic))';?/g, (_, names: string, from: string) => `const { ${names.replace(/\bas\b/g, ':')} } = $libs['${from}'];`)
+        .replace(/import\s+([\w$]+)\s+from\s*'((?:react|preact\/compat|next\/dynamic|lodash))';?/g, (_, local: string, from: string) => `const ${local} = $libs['${from}'].default;`)
+        .replace(/import\s*\{([^}]*)\}\s*from\s*'((?:react|preact\/compat|next\/dynamic|lodash))';?/g, (_, names: string, from: string) => `const { ${names.replace(/\bas\b/g, ':')} } = $libs['${from}'];`)
         .replace(/\bimport\(\s*'\.\/(\w+)'\s*\)/g, (_, from: string) => (link(from), `new Promise((resolve) => setTimeout(resolve, 1)).then(() => $require('${from}'))`))
         .replace(/\bexport\s+default\s+function\s+([\w$]+)/g, (_, local: string) => {
           defaults.push(`Object.defineProperty($exports, 'default', { get: () => ${local}, enumerable: true });`);
@@ -467,8 +474,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         .replace(/import \{ again as ([\w$]+), isTemporaryKey as ([\w$]+) \} from "[^"]*";/g, 'const $1 = $again, $2 = $isTemporaryKey;')
         // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
         .replace(/import \{ connect \} from "@tactiql\/runtime";/, '')
-        // Signals and contexts: the stand-ins below.
+        // Signals, contexts and React's hooks: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
+        // (What the compiler adds to read a context, `import { useContext as $tactiql_useContext } from "react"`: the stand-in
+        // under that name.)
+        .replace(/import\s*\{([^}]*)\}\s*from\s*['"]react['"];?/g, (_, names: string) => names.split(',').map((part) => part.trim().split(/\s+as\s+/))
+          .filter((part) => part.length === 2).map(([inner, outer]) => `const ${outer} = ${inner};`).join(''))
         .replace(/\bexport\s+(?=(?:async\s+)?function|const|let|class|abstract\s+class)/g, ''),
     );
     const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', '$later', '$again', '$isTemporaryKey', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
@@ -732,18 +743,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(of('RestWhole')).toMatch(/copyProps_ShowWhole_todo on Todo \{ __typename author \{ __typename name \} text \}/);
     expect(of('RestCalled')).toMatch(/copyProps_authorName_t on Todo \{ __typename author \{ __typename name \} \}/);
     // Said: a copy in an object of a component that gets no fragment for it, as the data itself there; one handed to a
-    // function declared without a body (cloneElement, which names the data copied: was "User data", with TACTIQL1016); the
-    // rest of an object typed with the fields it keeps; and a copy that also holds other schema data under a field of the
+    // package function whose type lets it read anything (React's cloneElement, its props `Partial<any>` from the element: the
+    // stub's took them as a function declared without a body, TACTIQL1007; before that "User data", with TACTIQL1016); the
+    // rest of an object typed with the fields it keeps, an Omit that includes a field with arguments (one TACTIQL1016 naming
+    // it: was TACTIQL1007 naming User data beside it); and a copy that also holds other schema data under a field of the
     // data copied.
     expect(errors('copyProps.tsx')).toEqual([
-      '67:14 TACTIQL1001', '71:32 TACTIQL1007', '94:57 TACTIQL1007', '121:33 TACTIQL1007', '121:33 TACTIQL1016', '142:28 TACTIQL1007', '188:21 TACTIQL1007',
+      '67:14 TACTIQL1001', '71:32 TACTIQL1007', '94:57 TACTIQL1352', '121:33 TACTIQL1016', '142:28 TACTIQL1007', '188:21 TACTIQL1007',
     ]);
+    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 121)!.message).toBe(
+      '"rest" is passed as "todo", typed Omit<Todo, \'id\'>, which includes "note": note takes arguments, so the query cannot fetch it as a plain ' +
+        'field. Type "todo" by the fields "ShowRest" reads, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'id\' | \'note\'>.',
+    );
     expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 188)!.message).toBe(
       '"<ShowProps>" takes its props whole, so what it reads of them is selected on the data spread into them, "todo!", and they also hold ' +
         '"author={other!.author}", which may hold other schema data that would not be selected. Pass the data as a prop of its own, <ShowProps ' +
         "todo={todo!} />, typed with the data's type.",
     );
-    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 94)!.message).toContain('Cannot see what reads the Todo data passed as');
+    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 94)!.message).toContain('is Todo data handed to "cloneElement"');
     expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 142)!.message).toBe(
       '"{ ...todo!, author: other!.author }" is a copy of Todo data that also holds "author: other!.author", other schema data: what <ShowAuthor> reads of the ' +
         'copy is selected on the data copied, so a field it reads of "author" would be missing. Pass the data itself, and what you write over it as a prop of its own.',
@@ -4083,6 +4100,60 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       HashedObject: 'TACTIQL1352',
     });
   });
+  it("follows what a function reads of a schema object inside a prop typed with some of a schema type's fields, and says what to type where the type is all there is", async () => {
+    // Was: each component (as written, memo, forwardRef, Omit, Partial, Readonly, an interface extending a Pick, the object
+    // field a list, read two deep, handed on to a child or a package) and the parameter's object TACTIQL1001 at
+    // `todo.author` and TACTIQL1007 at the element, `author` selected empty. The parameter and the hook were followed.
+    expect(errors('pickedProps.tsx')).toEqual([]);
+    // (Text between two expressions in JSX that is only a space is dropped, as the run renders it.)
+    const rendered: Record<string, string> = {
+      Prop: 'todo 1user 1', Param: 'todo 1user 1', Hook: 'todo 1user 1', Memoized: 'todo 1user 1', Forwarded: 'todo 1user 1',
+      Omitted: 'todo 1user 1', Partly: 'todo 1user 1', Frozen: 'todo 1user 1', Extended: 'todo 1user 1', Listed: 'user 1todo 1',
+      Deep: 'user 1', Child: 'todo 1user 1', Packaged: 'todo 1user 1', RestPassed: 'todo 1user 1', Boxed: 'user 1',
+    };
+    expect(exported('pickedProps.tsx')).toEqual(Object.keys(rendered));
+    // The oracle: each renders with what its query fetched, and a read the query does not fetch throws.
+    for (const [fn, value] of Object.entries(rendered)) expect([fn, (await runProgram('pickedProps.tsx', 'pickedProps.tsx', fn)).value]).toEqual([fn, value]);
+    // The type states the selection of its other fields: those of the Omit, read or not.
+    expect(flat(documents('pickedProps.tsx').pickedProps_RestPassedQuery!)).toMatch(/todos\(limit: 14\) \{ __typename author \{ __typename \.\.\.pickedProps_ShowRest_todo_author \} done id text \}/);
+    expect(compile('pickedPropsErrors.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^16:27 TACTIQL1001\[type-the-parameter\] Cannot tell where "todo\.author" comes from: "todo" is a parameter of "Row", but it holds the data inside a type of the project's own, .*Type "todo" by the schema type, or by the fields it reads\./),
+      '10:38 TACTIQL1007[type-with-fields] Cannot see what reads the User data passed as "todo": "save" is declared without a body the compiler can see. ' +
+        '"todo.author" is the whole User there: type it with only the fields read of it, like author: Pick<User, \'id\' | \'name\'>, or pass the data to a component or function defined in this project.',
+      expect.stringMatching(/^20:21 TACTIQL1007\[type-with-fields\] Cannot see what reads the User data passed as "todo": "Row" does not get a fragment for it: it takes the data inside a type of the project's own, .*"todo\.author" is the whole User there/),
+      '29:26 TACTIQL1016[pick-what-is-read] "rest" is passed as "todo", typed Omit<Todo, \'id\'>, which includes "note": note takes arguments, so the query cannot fetch it as a plain field. ' +
+        'Type "todo" by the fields "ShowRest" reads, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'id\' | \'note\'>.',
+      // (Of a union's member: no Pick of one of its types, see unionMembers.tsx.)
+      expect.stringMatching(/^35:46 TACTIQL1007\[type-each-type\] Cannot see what reads the SearchResult data passed as "result": "keepResult" is declared without a body the compiler can see\. SearchResult can be any of Todo, User/),
+      '43:26 TACTIQL1016[pick-what-is-read] "rest" is passed where Omit<Todo, \'author\' | \'comments\' | \'id\'> is expected, which includes "note": note takes arguments, so the query cannot fetch it as a plain field. ' +
+        'Type it by the fields read of it, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'author\' | \'comments\' | \'id\' | \'note\'>.',
+    ]);
+  });
+  it("follows what is read of a prop typed with some of a schema type's fields where the component that gets it hands it on", async () => {
+    // Found by the oracle's generated programs. Was, with the prop's object field given a fragment: each compiled with
+    // `author { __typename }` and nothing said, so `author.name` was not fetched (Spread: TACTIQL1007 saying "ShowSpread" gets
+    // no fragment, though it does); before that, TACTIQL1001 and TACTIQL1007. WholeSpreadAliased (the whole Todo, props spread
+    // on to a const naming a wrapped component) selected nothing of what it reads, and said nothing.
+    expect(errors('pickedPropsPassedOn.tsx')).toEqual([]);
+    const rendered = ['Aliased', 'Labelled', 'Called', 'SpreadAliased', 'Spread', 'WholeSpreadAliased'];
+    expect(exported('pickedPropsPassedOn.tsx')).toEqual(rendered);
+    // The oracle: each renders with what its query fetched, and a read the query does not fetch throws.
+    for (const fn of rendered) expect([fn, (await runProgram('pickedPropsPassedOn.tsx', 'pickedPropsPassedOn.tsx', fn)).value]).toEqual([fn, 'todo 1user 1']);
+  });
+  it('says of union or interface data handed to code out of sight which types it can be, and follows the two ways out it gives', () => {
+    // Was: "the Todo data" (the union's first type) and "the Comment data" (the interface's), each with a Pick of that one
+    // type as the fix, which the data is not.
+    expect(compile('unionMembers.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      '9:38 TACTIQL1007[type-each-type] Cannot see what reads the SearchResult data passed as "result": "keep" is declared without a body the compiler can see. ' +
+        'SearchResult can be any of Todo, User: pass it to a component or function defined in this project, or type the parameter with the fields it reads ' +
+        "of each, like Pick<Todo, 'id' | 'text'> | Pick<User, 'id' | 'name'>, or narrow it by __typename where it is passed and type the parameter with the " +
+        'fields it reads of that type.',
+      expect.stringMatching(/^15:44 TACTIQL1007\[type-each-type\] Cannot see what reads the Node data passed as "node": .*Node can be any of Comment, Todo, User: .*like Pick<Comment, 'id' \| 'body'> \| Pick<Todo, 'id' \| 'text'> \| Pick<User, 'id' \| 'name'>,/),
+    ]);
+    const documents = reportedDocuments('unionMembers.tsx');
+    expect(flat(documents.unionMembers_PickedQuery!)).toMatch(/search\(text: "b"\) \{ __typename \.\.\. on Todo \{ __typename text \} \.\.\. on User \{ __typename name \} \}/);
+    expect(flat(documents.unionMembers_NarrowedQuery!)).toMatch(/search\(text: "c"\) \{ __typename \.\.\. on Todo \{ __typename text \} \}/);
+  });
   it('follows a key function in a list in an options object, says a deep copy of the values once, and offers only fixes that apply', () => {
     // Was: TACTIQL1001 at the key function's parameter; TACTIQL1016 and TACTIQL1017 beside the TACTIQL1352 for the defaults.
     expect(errors('packageTexts.tsx')).toEqual(['14:53 TACTIQL1352']);
@@ -4125,7 +4196,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(fields('lodashForms.ts', 'lodashForms')).toEqual({
       SortBy: ['text'], OrderBy: ['done'], UniqBy: ['text'], MapKey: ['text'], GetPath: ['author', 'name'], PickStringified: ['done'],
       SumBy: ['done'], MaxBy: ['text'], FilterShape: ['done'], FindPair: ['text'], KeyByKeys: ['text'], Predicates: ['done', 'text'],
-      ByKey: ['done', 'text'], Paths: ['author', 'done', 'name', 'tags', 'text'], Wrapped: ['text'], Chained: ['done'], GroupedEntries: ['done', 'text'],
+      ByKey: ['done', 'text'], Paths: ['author', 'done', 'name', 'text'], Wrapped: ['text'], Chained: ['done'], GroupedEntries: ['done', 'text'],
       PickChecked: ['done'],
     });
     expect(errors('lodashEsForms.tsx')).toEqual([]);

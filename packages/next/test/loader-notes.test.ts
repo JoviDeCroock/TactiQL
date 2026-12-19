@@ -12,6 +12,9 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
+// Sessions in this process, where the test sees them: the shared compiler process has its own test (shared-compiler.test.ts).
+process.env.TACTIQL_NEXT_SHARED_COMPILER = '0';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-loader-notes-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

@@ -642,7 +642,7 @@ function filesOf(plan: ReturnType<typeof codegenPlan>, schema: SchemaModel): { p
 }
 
 /** The files `tactiql codegen` writes for a config (see `codegenPlan`). */
-export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
+export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later, config.root)): { path: string; code: string }[] {
   checkKeys(config, schema);
   return filesOf(codegenPlan(config), schema);
 }
@@ -656,7 +656,7 @@ function checkKeys(config: ResolvedConfig, schema: SchemaModel): void {
 }
 
 /** The generated files whose contents on disk differ from what codegen writes (`tactiql codegen --check`): always generated and compared. */
-export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files = generatedFiles(config, schema)): string[] {
+export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later, config.root), files = generatedFiles(config, schema)): string[] {
   return files
     .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
     .map(({ path }) => path);
@@ -668,7 +668,7 @@ export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel
  * it wrote them (see `generatedUpToDate`), generates nothing. `files`: already generated for this
  * config and schema (`tactiql codegen`), written as they are.
  */
-export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files?: readonly { path: string; code: string }[]): boolean {
+export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later, config.root), files?: readonly { path: string; code: string }[]): boolean {
   checkKeys(config, schema);
   const plan = codegenPlan(config);
   const inputs = schema.sdl === undefined ? undefined : generatedInputs(schema.sdl, plan);
@@ -827,6 +827,8 @@ export class Compiler implements AnalysisHost {
   private watchdog: Watchdog | undefined;
   /** The checker's process (see `checkerProcess`). */
   private readonly checkerChild: CheckerProcess | undefined;
+  /** The process id of the type checker this compiler runs on, where its transport says it (a child process). */
+  readonly checkerPid: number | undefined;
   private readonly writeCycles = new FieldWriteCycles();
   private links = new Map<OperationIR, LinkedOperation>();
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
@@ -928,6 +930,7 @@ export class Compiler implements AnalysisHost {
     const transport = transportOf(this.api);
     this.checkerChild = checkerProcessOf(transport);
     const pid = this.checkerChild?.pid;
+    this.checkerPid = pid;
     // (A compile does not fail for want of its watchdog: without a worker thread it goes on unwatched.)
     const watchdog = limits && pid ? startWatchdog(pid, { limits }, () => { if (this.watchdog === watchdog) this.watchdog = undefined; }) : undefined;
     this.watchdog = watchdog;
@@ -1026,7 +1029,7 @@ export class Compiler implements AnalysisHost {
   /** `schema`: already built from this config's schema files (`tactiql codegen` builds it once). */
   static async create(config: ResolvedConfig, schema?: SchemaModel, options: CompilerOptions = {}): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
-    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later), options);
+    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later, config.root), options);
   }
 
   /**
@@ -1039,7 +1042,7 @@ export class Compiler implements AnalysisHost {
       throw new Error(`tactiql: the config's backend changed to "${config.backend}": restart to use it.`);
     }
     try {
-      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later), { writes: this.writes });
+      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later, config.root), { writes: this.writes });
     } catch (error) {
       // It may have written its schema module: this compiler's is the one in use.
       this.writeSchemaModule();
@@ -2636,7 +2639,7 @@ export class Compiler implements AnalysisHost {
 
   /** Re-reads the schema and regenerates the schema module. */
   reloadSchema(): void {
-    this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later);
+    this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later, this.config.root);
     if (!this.writes) {
       this.update({ overlay: this.generateInMemory() });
       return;
@@ -4572,6 +4575,11 @@ export class Compiler implements AnalysisHost {
       }
     }
     return (fragment, field) => asked.get(`${fragment}.${field}`);
+  }
+
+  /** @internal An operation's link if one was made (`link`), without making it: what an editor may answer from. */
+  heldLink(operation: OperationIR): LinkedOperation | undefined {
+    return this.links.get(operation);
   }
 
   /** Resolves the fragments an operation spreads, across modules, into one document. */

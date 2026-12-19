@@ -17,3 +17,5 @@ examples/*/src/tactiql-screens
 examples/todos/test/printed/src/tactiql-fixtures
 packages/compiler/test/.scratch
 packages/cli/test/.scratch
+packages/library-oracle/test/fixtures/*/src/graphql.ts
+packages/library-oracle/test/fixtures/*/src/graphql.*.ts

@@ -59,6 +59,8 @@ export interface NotKnownSite {
   message: string;
   /** The schema types whose fields it may read. */
   types: string[];
+  /** A value the code writes into the cache that the compiler refused (`tactiql impact`): it may write the types' fields. */
+  writes?: true;
 }
 
 export interface SchemaUsage {

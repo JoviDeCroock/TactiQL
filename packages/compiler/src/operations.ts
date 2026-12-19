@@ -1542,11 +1542,21 @@ export abstract class Operations extends Hoisting {
           `${field.name}() returns ${String(field.type)}, so its optimistic value and patch are the same thing: a typed patch of ` +
           'the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into ' +
           "it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.", { recipe: 'both' });
-      } else if (read.optimistic) operation.optimistic = optimisticShape(this.listOptionsHost(host, operation), field, read.optimistic, executor.target);
+      } else if (read.optimistic) {
+        // A mutation that returns a scalar selects nothing for its optimistic value: what it writes is said here.
+        const writes: Record<string, string[]> = {};
+        operation.optimistic = optimisticShape(this.listOptionsHost(host, operation), field, read.optimistic, executor.target, writes);
+        if (operation.optimistic && Object.keys(writes).length) operation.optimisticWrites = writes;
+      }
       if (read.patch) {
         const writes: Record<string, string[]> = {};
         operation.patch = patchShape(host, field, read.patch, writes);
         if (operation.patch) operation.patchWrites = writes;
+      }
+      // An optimistic value or patch it refused (an error says why): what it writes is not known (`tactiql impact`).
+      for (const option of ['optimistic', 'patch'] as const) {
+        const node = read[option];
+        if (node && !operation[option]) (operation.writesNotKnown ??= []).push({ option, start: node.getStart(this.sourceFile), end: node.end });
       }
       const refetch = refetchOption(host, options);
       if (refetch.kind !== 'none') operation.refetch = refetch;

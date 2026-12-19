@@ -1,13 +1,14 @@
 import type { FormEvent } from 'react';
 import { allTodos } from './feeds';
-import { refetch, startMutation, startPages, temporaryId } from './graphql';
+import { isRefreshing, refetch, startMutation, startPages, temporaryId } from './graphql';
 import { TodoItem } from './TodoItem';
 import { useViewer } from './useViewer';
 
 /**
  * Every todo, two at a time (the definition in feeds.ts): each page is one request, and all
  * of them stay current. It polls: every 30 seconds each loaded page is asked for again
- * (another tab's edits show), and "Refresh all" asks now (`refetch(feed)`).
+ * (another tab's edits show), and "Refresh all" asks now (`refetch(feed)`). While "Refresh all"
+ * or a mutation asks the pages again the button says so (`isRefreshing(feed)`); a poll does not.
  * Whatever failed, a page "Load more" asked for or a poll, `feed.error.during` says which and
  * "Retry" (`feed.retry()`) does it again; the poll goes on at its pace meanwhile.
  * A todo added here shows at the start of this feed at once (`insert: { into: feed }`), and
@@ -54,7 +55,9 @@ export function AllTodos() {
           </button>
         )
       )}{' '}
-      <button onClick={() => void refetch(feed).catch(() => {})}>Refresh all</button>
+      <button disabled={isRefreshing(feed)} onClick={() => void refetch(feed).catch(() => {})}>
+        {isRefreshing(feed) ? 'Refreshing…' : 'Refresh all'}
+      </button>
       <form onSubmit={onSubmit}>
         <input name="text" placeholder="Add to every todo" required /> <button>Add here</button> as{' '}
         <img src={viewer.avatar({ size: 24 })} alt="" width={24} height={24} /> {viewer.name}

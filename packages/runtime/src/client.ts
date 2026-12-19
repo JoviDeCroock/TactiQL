@@ -326,12 +326,18 @@ export function networkAnswer(source: ResultSource): Promise<OperationResult> {
  * without one (another reader tore the request down). urql's `toPromise()` would take a
  * cache's partial result for it. Given the policy it asked with, a `cache-only` read of the
  * same request that missed meanwhile is not its answer (see `missedElsewhere`); nor is one
- * `accept` declines (an answer to a request sent before a write, see ledger.ts).
+ * `accept` declines (an answer to a request sent before a write, see ledger.ts). `alsoAnswers`
+ * takes a result that is no final answer too (a feed's first page: restored data, `restoredBySsr`).
  */
-export function completeResult(source: ResultSource, asked?: RequestPolicy, accept: (result: OperationResult) => boolean = () => true): Promise<OperationResult | undefined> {
+export function completeResult(
+  source: ResultSource,
+  asked?: RequestPolicy,
+  accept: (result: OperationResult) => boolean = () => true,
+  alsoAnswers?: (result: OperationResult) => boolean,
+): Promise<OperationResult | undefined> {
   const own = operationOf(source);
   const answers = (result: OperationResult) =>
-    finalAnswer(result) && !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) && accept(result);
+    (finalAnswer(result) || !!alsoAnswers?.(result)) && !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) && accept(result);
   return wonkaPromise(pipe(source as unknown as Source<OperationResult>, filter(answers), map(answerOf), take(1)));
 }
 
@@ -344,17 +350,23 @@ export function completeResult(source: ResultSource, asked?: RequestPolicy, acce
  * its response is complete, or until `stop()` (a reader of the call site took over): letting
  * go after the first payload would tear the stream down. What comes after its answer, while it
  * reads, goes to `later` (a call site without a hook of its own hears of the parts there).
+ * `alsoAnswers` takes a result that is no answer otherwise (a feed's first page: restored data,
+ * complete, `restoredBySsr`); the request is read on until its refresh is complete. `now` is the
+ * answer when it came as the request was subscribed to (restored data, a cache's), before the
+ * promise settles.
  */
 export function firstPart(
   source: ResultSource,
   asked?: RequestPolicy,
   later?: (result: OperationResult) => void,
   accept: (result: OperationResult) => boolean = () => true,
-): { promise: Promise<OperationResult | undefined>; stop(): void } {
+  alsoAnswers?: (result: OperationResult) => boolean,
+): { promise: Promise<OperationResult | undefined>; stop(): void; readonly now: OperationResult | undefined } {
   const own = operationOf(source);
+  let now: OperationResult | undefined;
   const answers = (result: OperationResult) =>
     !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) && accept(result) &&
-    (finalAnswer(result) || (!!result.hasNext && !result.stale && result.data != null && (result.operation.context.meta?.cacheOutcome !== 'hit' || isRestoredPart(result))));
+    (finalAnswer(result) || !!alsoAnswers?.(result) || (!!result.hasNext && !result.stale && result.data != null && (result.operation.context.meta?.cacheOutcome !== 'hit' || isRestoredPart(result))));
   let subscription: { unsubscribe(): void } | undefined;
   let stopped = false;
   const stop = () => {
@@ -369,7 +381,8 @@ export function firstPart(
       wonkaSubscribe((result) => {
         if (!answered && answers(result)) {
           answered = true;
-          resolve(answerOf(result));
+          now = answerOf(result);
+          resolve(now);
         } else if (answered && !result.stale) later?.(answerOf(result));
         // Complete: let go once urql's fetch read on from it. Let go of while urql hands the
         // result out, the fetch aborts while urql still holds the body, and the body's
@@ -379,7 +392,13 @@ export function firstPart(
     );
     if (stopped) subscription.unsubscribe();
   });
-  return { promise, stop };
+  return {
+    promise,
+    stop,
+    get now() {
+      return now;
+    },
+  };
 }
 
 /**

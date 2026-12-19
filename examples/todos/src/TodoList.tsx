@@ -1,7 +1,7 @@
 import { Suspense, useState, type FormEvent } from 'react';
 import { useClient } from 'urql';
 import { todoDetails } from './details';
-import { connect, refetch, startMutation, startQuery, temporaryId } from './graphql';
+import { connect, isRefreshing, refetch, startMutation, startQuery, temporaryId } from './graphql';
 import { TodoDetails } from './TodoDetails';
 import { TodoItem } from './TodoItem';
 import { ViewerContext } from './viewer';
@@ -39,7 +39,9 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
     <section>
       <p>
         Signed in as {query.viewer.name}, {todos.length} todos, {query.openCount} open{' '}
-        <button onClick={() => refetch(query)}>Refresh</button>{' '}
+        {/* While the list is asked again (this button, or a mutation's refetch) it stays on screen and
+            the button waits: isRefreshing(query). */}
+        <button disabled={isRefreshing(query)} onClick={() => refetch(query)}>Refresh</button>{' '}
         <img src={query.viewer.avatar({ size: 24 })} alt="" width={24} height={24} />
       </p>
       <ul>

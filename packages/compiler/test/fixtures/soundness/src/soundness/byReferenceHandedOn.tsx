@@ -17,7 +17,7 @@ const cmp = (a: { text: string }, b: { text: string }): number => readText(a).lo
 const red = (acc: string, t: { text: string }): string => acc + readText(t);
 const flat = (t: { text: string }): string[] => [readText(t)];
 const each = (t: { text: string }): void => { console.info(readText(t)); };
-const row = (t: { text: string }): JSX.Element => <li>{readText(t)}</li>;
+const row = (t: { text: string }): React.JSX.Element => <li>{readText(t)}</li>;
 const helpers = { key, cmp };
 
 export function MapByName() {

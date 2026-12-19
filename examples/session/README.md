@@ -18,7 +18,7 @@ sign out.
    test each, with `requestLog` saying `client` for the new account's first request.
 
 The main screen, [`src/Notes.tsx`](src/Notes.tsx): what it reads is merged into the query of
-the definition `viewer`, which it [asks again every 30 seconds](src/Notes.tsx#L12) (`pollInterval`:
+the definition `viewer`, which it [asks again every 30 seconds](src/Notes.tsx#L13) (`pollInterval`:
 a note added on another device shows), and its mutation. `addNote` returns a payload wrapper,
 `{ note, userErrors }`: a text the server cannot take (empty, or over 80 characters) adds no
 note, and the form shows the message of the `userErrors` entry for its field next to it

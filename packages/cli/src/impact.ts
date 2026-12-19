@@ -42,7 +42,7 @@ const FAILS: Record<(typeof LEVELS)[number], readonly ImpactSeverity[]> = {
 const RANK: Record<ImpactSeverity, number> = { breaking: 0, unknown: 1, meaning: 2, deprecated: 3, safe: 4 };
 const HEADINGS: Record<Exclude<ImpactSeverity, 'safe'>, string> = {
   breaking: 'Breaking',
-  unknown: 'May break: read where the compiler cannot follow the data',
+  unknown: 'May break: read or written where the compiler cannot follow the data',
   meaning: 'Changes what it gets',
   deprecated: 'Deprecated and read',
 };
@@ -90,9 +90,10 @@ function readManifest(context: Context, file: string): Record<string, string> {
   return manifest as Record<string, string>;
 }
 
-function schemaOf(files: readonly string[], later?: 'defer'): SchemaModel {
+/** The schema of files named on the command line: a message names them as given, from `cwd`. */
+function schemaOf(files: readonly string[], cwd: string, later?: 'defer'): SchemaModel {
   try {
-    return SchemaModel.fromFiles(files, later);
+    return SchemaModel.fromFiles(files, later, cwd);
   } catch (error) {
     throw new UsageError((error as Error).message.replace(/^tactiql: /, ''));
   }
@@ -144,7 +145,7 @@ function addSource(context: Context, entries: Map<string, Entry>, source: Source
       entry.json.requests.push(...fetchedBy.map((operation) => ({ ...(several ? { project: source.label } : {}), operation, fetches: true })));
     }
     for (const site of impact.notKnown) {
-      entry.lines.push(`${prefix}may be read at ${context.display(site.file)}:${site.line}:${site.column}  ${site.text}  ${site.code ? `${site.code} ` : ''}${site.message}`);
+      entry.lines.push(`${prefix}may be ${site.writes ? 'written' : 'read'} at ${context.display(site.file)}:${site.line}:${site.column}  ${site.text}  ${site.code ? `${site.code} ` : ''}${site.message}`);
       entry.json.notKnown.push({ ...(several ? { project: source.label } : {}), ...site, file: context.display(site.file) });
     }
   }
@@ -179,7 +180,7 @@ export async function impactCommand(
     for (const config of configs) {
       await withProject(config, (compiler) => {
         const label = relative(context.cwd, compiler.config.root) || '.';
-        const nextModel = schemaOf(nextFiles, compiler.config.later);
+        const nextModel = schemaOf(nextFiles, context.cwd, compiler.config.later);
         const report = projectImpact(compiler, nextModel.schema);
         for (const file of compiler.config.schema) against.add(relative(context.cwd, file));
         projects.push({ config: relative(context.cwd, compiler.config.configFile ?? compiler.config.root), schema: compiler.config.schema.map((file) => relative(context.cwd, file)) });
@@ -195,7 +196,7 @@ export async function impactCommand(
       const firstProject = options.projects[0];
       await withProject(firstProject, (compiler) => {
         for (const file of options.manifests) {
-          const report = manifestImpact(compiler.schema.schema, schemaOf(nextFiles, compiler.config.later).schema, [readManifest(context, file)]);
+          const report = manifestImpact(compiler.schema.schema, schemaOf(nextFiles, context.cwd, compiler.config.later).schema, [readManifest(context, file)]);
           const source = { label: relative(context.cwd, resolve(context.cwd, file)), report, names: new Set([...names, ...compiler.check().operations.map((operation) => operation.name)]) };
           sources.push(source);
           addSource(context, entries, source, true);
@@ -203,8 +204,8 @@ export async function impactCommand(
       });
     }
   } else {
-    const current = schemaOf([resolve(context.cwd, options.schema!)]);
-    const nextModel = schemaOf(nextFiles);
+    const current = schemaOf([resolve(context.cwd, options.schema!)], context.cwd);
+    const nextModel = schemaOf(nextFiles, context.cwd);
     against.add(options.schema!);
     const several = options.manifests.length > 1;
     for (const file of options.manifests) {

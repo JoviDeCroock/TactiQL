@@ -1056,15 +1056,10 @@ describe('tactiql CLI', () => {
     expect(missing.stdout).toBe('');
     expect(missing.status).toBe(2);
     expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });
-    // A module that declares globals is seen without an import: the walk up from it cannot be complete. (In a small
-    // project of its own: the compiler these tests share holds a whole check, which answers which operations include a
-    // fragment without a walk, and costs the question nothing.)
-    const globals = join(scratch, 'scope-globals');
-    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), globals, { recursive: true });
-    writeFileSync(join(globals, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', snapshot: false }));
-    writeFileSync(join(globals, 'src', 'globalImpl.ts'), "// A script, not a module: a global any module may call without importing it.\nfunction tactiqlPassGlobal(t: import('./graphql').Todo) {\n  return t;\n}\n");
-    writeFileSync(join(globals, 'src', 'declared.ts'), "import { startQuery } from './graphql';\n\nexport function DeclaredGlobal() {\n  const t = startQuery().todos[0]!;\n  return tactiqlPassGlobal(t).text;\n}\n");
-    expect(answer(['--json'], await runHere(globals, ['print', 'src/globalImpl.ts', '--json'])).json.scope).toBe('project');
+    // A module that declares globals is seen without an import: the walk up from it cannot be complete. The compiler
+    // these tests share holds a whole check, which answers which operations include a fragment without a walk: the
+    // scope says what the code needs all the same, as a fresh process does.
+    expect((await tactiql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
   });
 
   it('has help with an example for each command', async () => {
@@ -1427,8 +1422,8 @@ describe("the server's schema, as it is", () => {
   it('a field of a type the schema does not define is TACTIQL2006, at the field in the schema file', async () => {
     const root = project('schema-untypeable');
     appendFileSync(join(root, 'schema.graphql'), '\nextend type Todo {\n  owner: Owner\n}\n');
-    // In a process of its own: the schema's path is shown relative to the process's working directory.
-    const { status, json } = answer(['check', '--json'], runProcess(root, ['check', '--json']));
+    // Relative to the project, which the command is run in (`--cwd`), not to this process's working directory.
+    const { status, json } = await tactiqlIn(root, 'check', '--json');
     expect(status).toBe(2);
     expect(json.diagnostics[0].message).toContain('TACTIQL2006 the schema refers to a type it does not define:\n  schema.graphql:18:10 - Todo.owner has type Owner');
   });
@@ -1579,7 +1574,8 @@ describe('tactiql agents', () => {
     const rows = stdout.split('\n').filter((line) => /^\| TACTIQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
     // Then the costs topic's line in the index, the workflow's step after a change (tactiql diff) and diff's JSON: 3 lines.
-    // (397, then 400: three lines for what a library reads by name, TACTIQL1013 and TACTIQL1352.)
+    // (397, then 400: three lines for what a library reads by name, TACTIQL1013 and TACTIQL1352. Then 399: each command
+    // a line, its --json fields and why's kinds in `tactiql agents commands`, whose line the index gains.)
     expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(400);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`pnpm exec tactiql agents ${topic}\`\n`);
@@ -1602,6 +1598,8 @@ describe('tactiql agents', () => {
     again: 105,
     // tactiql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
     costs: 90,
+    // Each command's --json fields; a component, what why says of its line, and what each kind means; a diagnostic's shape.
+    commands: 60,
   };
 
   it('--topics lists the topics; a topic, or another name of it, prints it; each fits its budget', async () => {

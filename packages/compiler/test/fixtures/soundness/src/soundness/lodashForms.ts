@@ -63,7 +63,8 @@ export function ByKey() {
 
 export function Paths() {
   const todo = startQuery().todo({ id: '1' })!;
-  return [has(todo, 'text'), at(todo, ['done']).length, omit(todo, ['tags']).author?.name];
+  // `omit` leaves the keys out of its copy and reads none of them: not `tags`, nor `comments`, which takes arguments.
+  return [has(todo, 'text'), at(todo, ['done']).length, omit(todo, ['tags']).author?.name, omit(todo, ['comments']).text];
 }
 
 // A chain: the wrapper's methods are declared on an interface over the data's type, so what each names of it is read.

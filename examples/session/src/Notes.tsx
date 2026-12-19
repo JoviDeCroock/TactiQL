@@ -1,12 +1,13 @@
 import { useSignal } from '@preact/signals';
-import { startMutation, startQuery } from './graphql';
+import { isRefreshing, startMutation, startQuery } from './graphql';
 import { viewer } from './session';
 
 /**
  * The main screen: the signed-in user's notes, asked again every 30 seconds while it is on
  * screen (a note added on another device shows), and a note to add. addNote returns a payload
  * wrapper (`{ note, userErrors }`): a text the server cannot take adds no note, and its
- * message shows next to the field it names.
+ * message shows next to the field it names. A note added asks the notes again: "Updating…"
+ * shows until they are in (`isRefreshing(user)`); the poll's requests do not show it.
  */
 export function Notes() {
   const user = startQuery(viewer, { pollInterval: 30_000 });
@@ -29,6 +30,7 @@ export function Notes() {
           <li key={note.id}>{note.text}</li>
         ))}
       </ul>
+      {isRefreshing(user) && <p aria-live="polite">Updating…</p>}
       <form onSubmit={add}>
         <input name="text" defaultValue={`A note of ${user.name}`} aria-invalid={problem.value ? 'true' : undefined} />{' '}
         <button>Add a note</button> {problem.value && <span role="alert">{problem.value}</span>}

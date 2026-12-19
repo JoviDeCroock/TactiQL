@@ -30,6 +30,7 @@ import { Later as PreactLater, Provider as PreactProvider, startQuery as preactS
 import { afterCacheExchange } from '../src/reasons.ts';
 import { lineOf, requestLog, resetHydration } from '../src/testing.ts';
 import { createDeferServer, gate } from './incremental.ts';
+import { forgetUnstreamedNote } from '../src/html-stream.ts';
 import { todoPage, todoPageAlone } from './later.ts';
 import { until } from './scenarios.ts';
 
@@ -435,9 +436,14 @@ describe('on a server that streams (connect({ stream: true }))', () => {
     const client = clientOf(server.fetch, true);
     // A page rendered at once, from what a loader preloaded: its first part.
     await connect(client).preload(page, 't1');
+    forgetUnstreamedNote();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const html = renderToString(page_(client));
     expect(html).toContain('<h1>first;</h1>');
     expect(html).toContain('Loading comments…');
+    // Development says where the page's data goes instead (outside a framework's way to insert HTML).
+    expect(warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('outside hydrationStream()'))).toHaveLength(1);
+    warn.mockRestore();
     Object.assign(unstreamed, { html, results: takeHydration(client).results });
     expect(Object.values(unstreamed.results!)[0]!.hasNext).toBe(true);
     comments.release();

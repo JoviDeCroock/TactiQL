@@ -141,14 +141,16 @@ describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
         // What the server holds once both ran: what the request from after them says.
         const last = ran === 'as called' || order === 'in order' ? 'OPEN' : 'CLOSED';
         await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(`Flaky: It fails (${last})`));
+        // Answered in another order than the calls: one request settles it, the page asked once after both,
+        // for the field the calls wrote (not the first one their results carry). In order, the last answer is
+        // the last edit's, as if they had not overlapped: nothing is asked. Run as called, the page already
+        // shows the server's word: the request is waited for by its count (a slow render asks it later).
+        const settling = order === 'in reverse' ? ['IssuePageQuery'] : [];
+        await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toHaveLength(3 + settling.length));
         await until(() => expect(log.every((entry) => entry.outcome), JSON.stringify(log, null, 1)).toBe(true));
         await new Promise((resolve) => setTimeout(resolve, 30));
         expect(view.text()).toBe(`Flaky: It fails (${last})`);
         expect(exports.seen, JSON.stringify(log, null, 1)).toEqual(last === 'OPEN' ? ['OPEN', 'CLOSED', 'OPEN'] : ['OPEN', 'CLOSED', 'OPEN', 'CLOSED']);
-        // Answered in another order than the calls: one request settles it, the page asked once after both,
-        // for the field the calls wrote (not the first one their results carry). In order, the last answer is
-        // the last edit's, as if they had not overlapped: nothing is asked.
-        const settling = order === 'in reverse' ? ['IssuePageQuery'] : [];
         expect(log.filter((entry) => entry.operation === 'IssuePageQuery' && entry.reason === 'mutation' && entry.outcome === 'network').map((entry) => entry.cause?.rule), JSON.stringify(log, null, 1)).toEqual(settling.map(() => 'writes Issue.state'));
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'IssuePage_close_closeIssueMutation', 'IssuePage_reopen_reopenIssueMutation', ...settling]);
       } finally {
@@ -200,12 +202,14 @@ describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
         // What the server holds once both ran.
         const last = ran === 'as called' || order === 'in order' ? 'MERGED' : 'CLOSED';
         await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(`Flaky: It fails (${last})`));
+        // The failed reopen asks nothing; close and merge answered in reverse ask the page once after both
+        // (waited for by its count: run as called, the page already shows the server's word).
+        const settling = order === 'in reverse' ? ['IssuePageQuery'] : [];
+        await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toHaveLength(4 + settling.length));
         await until(() => expect(log.every((entry) => entry.outcome), JSON.stringify(log, null, 1)).toBe(true));
         await new Promise((resolve) => setTimeout(resolve, 30));
         expect(view.text()).toBe(`Flaky: It fails (${last})`);
         expect(exports.seen, JSON.stringify(log, null, 1)).toEqual(['OPEN', 'CLOSED', 'OPEN', 'MERGED', ...(last === 'CLOSED' ? ['CLOSED'] : [])]);
-        // The failed reopen asks nothing; close and merge answered in reverse ask the page once after both.
-        const settling = order === 'in reverse' ? ['IssuePageQuery'] : [];
         expect(log.filter((entry) => entry.operation === 'IssuePageQuery' && entry.reason === 'mutation' && entry.outcome === 'network').map((entry) => entry.cause?.rule), JSON.stringify(log, null, 1)).toEqual(settling.map(() => 'writes Issue.state'));
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
           'IssuePageQuery', 'IssuePage_close_closeIssueMutation', 'IssuePage_reopen_reopenIssueMutation', 'IssuePage_merge_mergeIssueMutation', ...settling,

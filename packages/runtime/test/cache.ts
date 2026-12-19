@@ -11,7 +11,7 @@ import { fromPromise, mergeMap, pipe } from 'wonka';
 import { painted } from './preact-frames.ts';
 import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
-import { overlayCount } from '../src/optimistic.ts';
+import { insertKeysComputed, overlayCount } from '../src/optimistic.ts';
 import { connect } from '../src/client.ts';
 import { mock, requestLog } from '../src/testing.ts';
 import { createServer, gate, query, show, sleep, watchdog } from './optimistic.ts';
@@ -688,6 +688,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
         await until(() => expect(transport.sinks).toHaveLength(1));
         const asked = server.requests.length;
         const before = renders;
+        const keyed = insertKeysComputed();
         for (let index = 0; index < 250; index++) transport.push({ id: `e${index}`, done: false });
         await until(() => expect(text()).toBe(`${ALL} ${ids(0, 250)}`));
         for (let index = 250; index < 500; index++) {
@@ -695,6 +696,10 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
           if (index % 50 === 49) await sleep(0);
         }
         await until(() => expect(text()).toBe(`${ALL} ${ids(0, 500)}`));
+        // An insert looks its object up in the keys of the list, computed once a list: what that costs
+        // grows with the events (the server's rows, keyed again as the overlay applies), not with the
+        // rows the events put in (a scan of the list per insert computed 43 million keys here).
+        expect(insertKeysComputed() - keyed).toBeLessThan(500 * 4 * 5);
         expect(overlayCount(client)).toBe(1);
         // A render per burst of events, not per event.
         expect(renders - before).toBeLessThanOrEqual(12);

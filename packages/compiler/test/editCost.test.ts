@@ -25,6 +25,7 @@ import {
   type BackendName,
   type EditCost,
 } from '../src/index.ts';
+import { countRequests } from '../bench/app.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -68,7 +69,9 @@ const replace = (file: string, from: string, to: string): Record<string, string>
   return { [file]: APP[file]!.replace(from, to) };
 };
 
-describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs, on %s', (backend) => {
+// One backend: the lines are tactiql diff's, printed from the module's reads and the whole check's operations; the
+// analysis that finds those reads is compared on both backends by compiler.test.ts and reads.test.ts.
+describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend) => {
   let root: string;
   let compiler: Compiler;
   let base: string;
@@ -202,6 +205,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs, on %s', 
     ]);
     agrees(second, false);
     expect([...compiler.textReads().unattributed.keys()]).toEqual([]);
+  });
+
+  it('answers the second stage from a whole check held for the current texts, without checking again; a repeat makes nothing new', () => {
+    edit(replace('Row.tsx', '{todo.text}', "{todo.text}{todo.done ? ' ✓' : ''}"));
+    compiler.check();
+    const requests = countRequests(compiler);
+    const made = { checks: 0, links: 0, requests: 0 };
+    const { check, link } = compiler;
+    compiler.check = (...args) => (made.checks++, check.apply(compiler, args));
+    compiler.link = (...args) => (made.links++, link.apply(compiler, args));
+    const counted = () => ({ ...made, requests: [...requests.values()].reduce((sum, count) => sum + count, 0) });
+    try {
+      // The first: the snapshot of the held check's operations and its diff against the base (every module's reads).
+      const first = editCost(compiler, path('Row.tsx'), base, { operations: true })!;
+      expect(first.map((entry) => entry.operation)).toEqual(['ListQuery']);
+      expect(counted().checks).toBe(0);
+      const after = counted();
+      // Then a lookup, also of another module.
+      expect(editCost(compiler, path('Row.tsx'), base, { operations: true })).toEqual(first);
+      expect(editCost(compiler, path('Page.tsx'), base, { operations: true })).toEqual([expect.objectContaining({ operation: 'PageQuery', status: 'unchanged' })]);
+      expect(counted()).toEqual(after);
+    } finally {
+      compiler.check = check;
+      compiler.link = link;
+    }
   });
 
   it('makes every operation of a project without a committed snapshot a new request', () => {

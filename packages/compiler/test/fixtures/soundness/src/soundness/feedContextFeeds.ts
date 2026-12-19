@@ -1,4 +1,4 @@
-import { startPages, type User } from '../graphql';
+import { startPages, type User } from '../graphql'; import { createContext, useContext } from 'react';
 
 // Feeds kept in a context: a list screen shares its feed with a toolbar, the rows and an "add" form.
 

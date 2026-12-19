@@ -1158,6 +1158,29 @@ export class ModuleAnalysis extends Operations {
     return slots;
   }
 
+  /**
+   * Members of a props object typed with some of a schema type's fields (`{ todo: Pick<Todo, 'text' | 'author'> }`, `Omit<>`,
+   * `Partial<Pick<>>`, an interface that extends one) that hold a whole schema object (`author: User`, a list of them): one
+   * slot each at the member's path, so what the function reads of it is followed, as for a parameter typed so itself. Its
+   * other fields stay what the type states, selected where the data is passed.
+   */
+  private projectedSlots(type: Sync.Type): { path: readonly string[]; carried: readonly string[] }[] {
+    const { TypeFlags } = this.host.backend.sync;
+    const base = type.flags === TypeFlags.Object ? type : this.checker.getNonNullableType(type);
+    if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.isList(base)) return [];
+    const properties = this.checker.getPropertiesOfType(base);
+    if (!properties.length || properties.length > 64) return [];
+    const types = this.facts.typesOfSymbols(properties);
+    const slots: { path: readonly string[]; carried: readonly string[] }[] = [];
+    properties.forEach((property, index) => {
+      const member = this.checker.getNonNullableType(types[index]!);
+      if (!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.carried(member).length || this.facts.isList(member)) return;
+      if (!this.projectedFrom(this.checker.getPropertiesOfType(member))) return;
+      for (const inner of this.recordSlots(member)) slots.push({ path: [property.name, inner.name], carried: inner.carried });
+    });
+    return slots;
+  }
+
   /** The fragments a function owns, one per parameter slot that receives schema data. */
   entryOf(fn: FnNode): Entry | undefined {
     const key = keyOf(fn);
@@ -1199,6 +1222,7 @@ export class ModuleAnalysis extends Operations {
         return;
       }
       for (const slot of this.recordSlots(type)) add(index, [slot.name], slot.name, slot.carried, parameter);
+      for (const slot of this.projectedSlots(type)) add(index, slot.path, slot.path.join('_'), slot.carried, parameter);
     });
 
     if (!slots.length) return undefined;
@@ -5282,6 +5306,35 @@ export class ModuleAnalysis extends Operations {
   }
 
   /**
+   * Why a read below a parameter of a function of the project is lost where the parameter holds the data inside a type of
+   * the project's own (`todo.author` of `{ todo }: { todo: { text: string; author: User | null } }`, of `{ data: { todo:
+   * Pick<Todo, 'author'> } }`): a fragment is made for a parameter typed by a schema type or some of its fields, or a prop
+   * of a props object typed so (see `projectedSlots`), not for what a type of the project's holds deeper. Not "receive the
+   * data as a parameter": it is one.
+   */
+  private parameterMemberWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const read = this.skipOuter(node);
+    let root = read;
+    while (root.kind === k.PropertyAccessExpression || root.kind === k.ElementAccessExpression || root.kind === k.NonNullExpression) {
+      root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+    }
+    if (root.kind !== k.Identifier || same(root, read) || !this.facts.carried(this.typeAt(read)).length || this.facts.carried(this.typeAt(root)).length) return undefined;
+    // (A parameter is this module's: a declaration of another file is no parameter of a function read here.)
+    let declaration = this.declarationOf(root);
+    if (!declaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+    while (declaration?.kind === k.BindingElement) declaration = declaration.parent?.parent;
+    if (declaration?.kind !== k.Parameter || !declaration.parent || !this.isFnNode(declaration.parent)) return undefined;
+    const fn = declaration.parent as FnNode;
+    const name = this.functionName(fn);
+    if (!name || !fn.body) return undefined;
+    const holder = this.text(root);
+    return `"${holder}" is a parameter of "${name}", but it holds the data inside a type of the project's own, and only a parameter ` +
+      `typed by a schema type or by some of its fields (Pick<>, Omit<>), or a prop typed so, gets a fragment. Type "${holder}" by the ` +
+      'schema type, or by the fields it reads';
+  }
+
+  /**
    * Why data read from a parameter of a function put in a list or a Map after it is made (`renders.push((todo) => ...)`,
    * `byKind.set('done', (todo) => ...)`) is lost: a call of what the list or Map holds is followed to what is written
    * where it is declared, and not when something changes it (TACTIQL1055 there names the change). Written there, it is.
@@ -5472,14 +5525,14 @@ export class ModuleAnalysis extends Operations {
       const spans = new Set<string>();
       const related = [
         ...others.filter((other) => !starts.has(other.start) && !!starts.add(other.start)).map((other) => this.host.locate(this.file, other.start, other.end,
-          `also here, the same ${holder.kind === 'class' ? 'class component' : holder.kind === 'callback' ? `function handed to "${holder.name}"` : holder.kind}: "${this.sourceFile.text.slice(other.start, other.end)}"`)),
+          `also here, the same ${holder.kind === 'class' ? 'class component' : holder.kind === 'callback' ? `function handed to "${holder.name}"` : this.dataHandedToHook(holder) ? `result of ${holder.hook}` : holder.kind}: "${this.sourceFile.text.slice(other.start, other.end)}"`)),
         ...members.flatMap((member) => member.related ?? [])
           .filter((location) => location.file !== this.file || !starts.has(location.start)),
       ].filter((location) => location.file !== this.file || !spans.has(`${location.start}:${location.end}`) && !!spans.add(`${location.start}:${location.end}`));
       const count = related.filter((location) => location.message.startsWith('also ')).length;
       let message = this.keptMessage(holder, types[0] ?? 'schema');
       if (count) message += ` It is ${holder.kind === 'store' ? 'used' : holder.kind === 'class' || holder.kind === 'callback' ? 'read' : 'read or set'} in ${count} other place${count > 1 ? 's' : ''} (listed as related), which this fixes too.`;
-      const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
+      const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' || this.dataHandedToHook(holder) ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
       const folded = this.diagnostic('error', codes.untraceable, start, at.end, message, { recipe, related: related.length ? related : undefined });
       replaced.set(members[0]!, folded);
       for (const member of members.slice(1)) replaced.set(member, undefined);
@@ -5508,6 +5561,12 @@ export class ModuleAnalysis extends Operations {
         (refused ? `and ${refused}. ` : 'so where they are read the compiler cannot tell which query\'s data they hold, or whether that query has changed since. ') +
         `Pages appended to state one after another are what ${START_PAGES}() is for: it reads each page from its query and keeps them all current.`;
     }
+    const handed = this.dataHandedToHook(holder);
+    if (handed) {
+      return `"${holder.name}" holds ${data} that ${hook} gives back from what it was handed ("${this.shortText(handed)}"), and the compiler cannot see into ${hook}, ` +
+        `so where "${holder.name}" is read it cannot tell which query's data that is. Hand ${hook} plain rows made from the query's data, ` +
+        `const rows = ${many}.map((${one}) => ({ id: ${one}.id, ... })), and read the fields of those rows instead.`;
+    }
     const followed = `State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "${holder.name}" is fetched like a read of that data. `;
     if (holder.list) {
       return `"${holder.name}" keeps a list of ${type} across renders (${hook}), ` +
@@ -5526,6 +5585,32 @@ export class ModuleAnalysis extends Operations {
       'or whether that query has changed since. ' +
       `Keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
       `${many}.find((${one}) => ${one}.id === ${id}).`;
+  }
+
+  /**
+   * The schema data a hook is handed as a member of an object of options (TanStack's `useReactTable({ data: todos })`,
+   * downshift's `useSelect({ items })`), where what it gives back holds it: the data itself, a schema object or a list of
+   * them. Not data handed as the argument itself (`useState(todo)`, `useRef(todo)`), which the hook keeps across renders,
+   * nor a value that holds it (jotai's `useAtomValue(todoAtom)` gives back what the atom keeps). Decided by the call as
+   * written and the types, not by the hook's name.
+   */
+  private dataHandedToHook(holder: KeptHolder): Ast.Node | undefined {
+    const k = this.kind;
+    if (holder.kind !== 'state' || !holder.call) return undefined;
+    const data = (node: Ast.Node): boolean => {
+      const type = this.withoutNullish(this.typeAt(node));
+      return this.facts.direct(type).length > 0 || (this.facts.isList(type) && this.listItemTypes(type).some((item) => this.facts.direct(this.withoutNullish(item)).length > 0));
+    };
+    for (const argument of holder.call.arguments) {
+      const plain = this.skipOuter(argument);
+      if (plain.kind !== k.ObjectLiteralExpression) continue;
+      for (const property of (plain as Ast.ObjectLiteralExpression).properties) {
+        const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+        if (value && data(this.skipOuter(value))) return this.skipOuter(value);
+      }
+    }
+    return undefined;
   }
 
   private libraryCallbackMessage(holder: KeptHolder, type: string): string {
@@ -5904,7 +5989,8 @@ export class ModuleAnalysis extends Operations {
   }
 
   private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
-    why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node);
+    why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node) ??
+      this.parameterMemberWhy(node);
     const reason = why ? `: ${why}.` : '.';
     const message = `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.';
@@ -7044,15 +7130,20 @@ export class ModuleAnalysis extends Operations {
     return names;
   }
 
-  /** Whether values of an object type, or of one member of a union, may hold schema data in their properties. */
+  /**
+   * Whether values of an object type, an intersection with one (`Pick<Todo, 'text' | 'author'> & { extra?: number }`), or of
+   * one member of a union, may hold schema data in their properties.
+   */
   private typeHolds(type: Sync.Type): boolean {
     const { TypeFlags } = this.host.backend.sync;
-    if (!(type.flags & (TypeFlags.Object | TypeFlags.Union))) return false;
+    if (!(type.flags & (TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return false;
     let holds = this.holding.get(type.id);
     if (holds === undefined) {
       holds = type.flags & TypeFlags.Union
         ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeHolds(member))
-        : this.recordSlots(type, true).length > 0 || this.indexHolds(type);
+        // (A member typed with some of a schema type's fields that holds a whole schema object, `todo: Pick<Todo, 'author'>`:
+        // see `projectedSlots`.)
+        : this.recordSlots(type, true).length > 0 || this.indexHolds(type) || this.projectedSlots(type).length > 0;
       this.holding.set(type.id, holds);
     }
     return holds;
@@ -12329,6 +12420,12 @@ export class ModuleAnalysis extends Operations {
           this.spreadPassThrough(input, new Set(), context);
           continue;
         }
+        // Passed as a prop typed with some of a schema type's fields, whose object members the callee reads (`<Row todo={todo} />`
+        // of `{ todo: Pick<Todo, 'text' | 'author'> }`): the same, one member down (see `projectedSlots`).
+        if (input.name !== undefined && entry?.slots.some((other) => other.index === input.index && other.path.length === 2 && other.path[0] === input.name)) {
+          this.spreadPassThrough(input, new Set(), context, input.name);
+          continue;
+        }
         // A fixture of mock() (`mockLive(current, mock<Todo>({ ... }))`) selects nothing wherever it goes.
         if (this.isMockValue(input.expression)) continue;
         // A function that takes no parameter there is not what runs (`useMemo(() => run)` is not
@@ -14176,6 +14273,10 @@ export class ModuleAnalysis extends Operations {
         if (held.targets.length) {
           value = value ? this.mergeLost([value, held]) : held;
           at = spread;
+        } else if (held.param && !value?.targets.length) {
+          // The caller's own props spread on (`<Read {...props} />`): a path of its parameter, whose slots are its fragments.
+          value = held;
+          at = spread;
         }
         continue;
       }
@@ -14217,11 +14318,14 @@ export class ModuleAnalysis extends Operations {
       for (const slot of entry?.slots ?? []) {
         if (!fixed.includes(slot.index)) continue;
         const value = call ? this.passedIn(argumentsFor(fn, slot.index), slot.path) : this.jsxPassedAt(site as Ast.JsxSelfClosingElement, slot.path);
-        if (!value.targets.length) continue;
+        // The caller's own parameter, passed on below a member its type holds the data in (`<Read todo={todo} />` of `{ todo }:
+        // { todo: Pick<Todo, 'text' | 'author'> }`, see `projectedSlots`): its slot there is the caller's fragment.
+        const targets = value.targets.length || !value.param ? value.targets : this.slotTarget(value.param);
+        if (!targets.length) continue;
         // Inside `<Later>`: a part of its own for each component the tag may be (`<Read todo={todo} />` of `[Comments, Done].map((Read) => ...)`).
         const passed = !call && this.schema.canDefer && this.laterAround(site) ? this.jsxAttributeAt(site as Ast.JsxSelfClosingElement, slot.path[0]) : undefined;
-        if (passed) this.addSpread(value.targets, slot, entry!, passed, site, true, this.functionName(fn) ?? entry!.name);
-        else this.addSpread(value.targets, slot, entry!, site, site, true);
+        if (passed) this.addSpread(targets, slot, entry!, passed, site, true, this.functionName(fn) ?? entry!.name);
+        else this.addSpread(targets, slot, entry!, site, site, true);
       }
       if (!call) {
         // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
@@ -16282,16 +16386,17 @@ export class ModuleAnalysis extends Operations {
    * An object handed over as a whole whose properties the callee reads: spread
    * syntax (`<Item {...props} />`, `f({ ...view })`), or `f(view)` where `f` takes
    * the object apart. Each property the callee has a slot for gets its fragment
-   * spread on what is passed for it; others go through `sink`.
+   * spread on what is passed for it; others go through `sink`. `under`: the prop the object is passed as, for slots one
+   * member down (`<Row todo={todo} />` of `{ todo }: { todo: Pick<Todo, 'text' | 'author'> }`, see `projectedSlots`).
    */
-  private spreadPassThrough(input: Input, overridden: ReadonlySet<string | undefined>, context: SinkContext): void {
+  private spreadPassThrough(input: Input, overridden: ReadonlySet<string | undefined>, context: SinkContext, under?: string): void {
     const { node, entry } = context;
     // Resolved only for a property that is passed on: one written after the spread is not read from it.
     let resolved: Value | undefined;
     const valueOf = () => resolved ??= this.resolve(input.expression);
     let handedBack: boolean | undefined;
     const given = this.withoutNullish(this.typeAt(input.expression));
-    const expected = this.expectedAt(context, input.index, undefined, input.expression);
+    const expected = this.expectedAt(context, input.index, under, input.expression);
     // Spread into an object written in a call to a library whose type lets it read anything (`isEqual({ ...todo }, {})`):
     // every field the data has is handed, as the data itself would be (`libraryReadsAnything`).
     if (!context.fn && expected && this.libraryReadsAnything(input, context, expected)) return;
@@ -16327,7 +16432,8 @@ export class ModuleAnalysis extends Operations {
         const held = this.objectProperties(writtenAs())?.get(name);
         if (type && this.facts.carried(type).length && this.anyParameter(context, input.index, held ?? input.expression, { prop: name, carried: true })) continue;
       }
-      const slot = entry?.slots.find((candidate) => candidate.index === input.index && candidate.path.length === 1 && candidate.path[0] === name);
+      const slot = entry?.slots.find((candidate) => candidate.index === input.index &&
+        (under === undefined ? candidate.path.length === 1 : candidate.path.length === 2 && candidate.path[0] === under) && candidate.path.at(-1) === name);
       const want = !slot && wanted ? this.facts.propertyType(wanted, name) : undefined;
       // Nothing asked of a property neither a slot nor the parameter takes, unless a package's code is handed it.
       if (!slot && !want && !fromPackage) continue;
@@ -16339,6 +16445,9 @@ export class ModuleAnalysis extends Operations {
       if (!slot && !want && !library) continue;
       let member: Value;
       const value = valueOf();
+      // A field with arguments the prop's type of some fields includes (`note` of `todo: Omit<Todo, 'id'>`): the type asks for
+      // it, and a plain read cannot fetch it. Said once, naming the field and the type, with both ways out.
+      if (under !== undefined && !slot && want && this.argumentsInProjection(value, name, input, wanted!, under, context)) continue;
       if (value.param && !value.members?.has(name)) {
         // The caller's own props, passed on: their slots are the caller's fragments.
         const path: ParamPath = { ...value.param, path: [...value.param.path, name] };
@@ -16375,9 +16484,52 @@ export class ModuleAnalysis extends Operations {
         continue;
       }
       if (!want) continue;
-      this.sinkValue(member, want, input.expression, this.unseen(context));
+      // A prop the callee takes with some of a schema type's fields (`<Read {...props} />` of `{ todo }: { todo: Pick<Todo,
+      // 'text' | 'author'> }`, see `projectedSlots`): what it reads of each member that is a whole schema object, spread on
+      // what is passed there (of the caller's own props, the caller's fragment there). Its other fields are what the type
+      // states, selected as for any prop typed so; nothing of it is out of sight.
+      const deeper = under === undefined ? (entry?.slots ?? []).filter((other) => other.index === input.index && other.path.length === 2 && other.path[0] === name) : [];
+      for (const slotBelow of deeper) {
+        const inner = slotBelow.path[1]!;
+        const held = member.param && !member.targets.length
+          ? { targets: this.slotTarget({ ...member.param, path: [...member.param.path, inner] }) }
+          : this.memberOf(member, inner, input.expression, undefined);
+        if (held.targets.length) this.addSpread(held.targets, slotBelow, entry!, input.expression, node);
+      }
+      this.sinkValue(member, want, input.expression, deeper.length ? undefined : this.unseen(context));
     }
   }
+
+  /**
+   * `<ShowRest todo={rest} />` of `{ todo }: { todo: Omit<Todo, 'id'> }`, where the type includes `note`, a field with
+   * arguments: the type states what is selected, and a plain read of `note` has no value to select. TACTIQL1016 naming the
+   * field and the type, with a Pick of what is read or the field left out as the fix.
+   */
+  private argumentsInProjection(value: Value, name: string, input: Input, wanted: Sync.Type, under: string, context: SinkContext): boolean {
+    const typenames = [...new Set(value.targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
+    const definition = typenames.map((typename) => this.schema.field(typename, name)).find(Boolean);
+    if (!definition?.args.length || readableWithout(definition)) return false;
+    const callee = context.fn && this.functionName(context.fn);
+    this.report('error', codes.structuralArguments, input.expression,
+      this.argumentsInTypeMessage(input.expression, wanted, name, typenames.length === 1 ? typenames[0]! : value.targets[0]!.set.type,
+        { as: under, reader: callee ? `the fields "${callee}" reads` : undefined }), { recipe: 'pick-what-is-read' });
+    return true;
+  }
+
+  /**
+   * TACTIQL1016 where the type the data is passed as is some of a schema type's fields (`Omit<Todo, 'id'>`) and includes one
+   * that takes arguments: names the field and the type, and both ways out, a Pick of what is read or the field left out.
+   */
+  private argumentsInTypeMessage(site: Ast.Node, type: Sync.Type, name: string, typename: string, place: { as?: string; reader?: string }): string {
+    const written = this.checker.typeToString(type).replaceAll('"', "'");
+    const omitted = /^Omit<(\w+), (.+)>$/.exec(written);
+    const holder = place.as === undefined ? 'it' : `"${place.as}"`;
+    return `"${this.text(site)}" is passed ${place.as === undefined ? `where ${written} is expected,` : `as "${place.as}", typed ${written},`} which ` +
+      `includes "${name}": ${name} takes arguments, so the query cannot fetch it as a plain field. Type ${holder} by ` +
+      `${place.reader ?? 'the fields read of it'}, Pick<${typename}, ...>, or leave ${name} out ` +
+      `${omitted ? `as well: Omit<${omitted[1]}, ${omitted[2]} | '${name}'>` : `of ${written}`}.`;
+  }
+
 
   /**
    * Whether a spread's object is the parameter of the function it is written in, typed by the package whose element or
@@ -16631,6 +16783,10 @@ export class ModuleAnalysis extends Operations {
     if (fn?.type?.kind === k.TypePredicate) {
       return `"${callee}" is a type guard, and the compiler does not follow data into one: narrow the value with typeof instead ` +
         `(typeof value === 'object', typeof value !== 'string'), which the compiler follows to what is read after it.`;
+    }
+    if (fn && this.functionName(fn)) {
+      return `"${callee}" does not get a fragment for it: it takes the data inside a type of the project's own, and only a parameter typed ` +
+        'by a schema type or by some of its fields (Pick<>, Omit<>), or a prop typed so, gets one';
     }
     if (fn) return `"${callee}" does not get a fragment for it (only named functions do)`;
     const declaration = this.signatureOf(node).declaration;
@@ -18258,6 +18414,13 @@ export class ModuleAnalysis extends Operations {
         }
         return;
       }
+      // A string inside an object whose type lists paths of the rows' fields among other strings (AG Grid's `field:
+      // ColDefField<TData>`, `'text' | 'author.name' | `tags.${number}``): one of them, not known here.
+      if (where.length && members.some((member) => member.flags & TypeFlags.StringLike) && !members.every((member) => member.isStringLiteralType()) &&
+        members.some((member) => member.isStringLiteralType() && typenames.some((typename) => this.schema.field(typename, (member as Sync.StringLiteralType).value.split('.')[0]!)))) {
+        unknown.push({ value, where });
+        return;
+      }
       for (const member of members) {
         if (this.facts.isList(member)) {
           for (const item of this.listItemTypes(member)) typed(item, this.genericElement(declaredTypes), false, path, value, where, depth + 1);
@@ -18557,7 +18720,12 @@ export class ModuleAnalysis extends Operations {
           `${rowsText}.map((${item}) => ({ ${this.fieldsToShow(typenames).map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
         { recipe: rendered.length ? 'label-where-rendered' : 'plain-rows-that-name-the-fields' });
     };
-    for (const each of listOther) if (!each.single) sayKeys(each);
+    // (A value not seen here that also holds a function the library calls or a string at a key position (AG Grid's `columnDefs`
+    // kept in state, typed `ColDef<TData>[]`): said below with those, whose fix, the value written where the compiler sees it,
+    // covers its lists of strings too; the strings at a key position (`field`) are named first.)
+    const heldElsewhere = (value: Ast.Node): boolean => [...opaque, ...unknown].some((other) => keyOf(other.value) === keyOf(value));
+    const listsIn = (value: Ast.Node): string[] => listOther.filter((each) => !each.single && keyOf(each.value) === keyOf(value)).map((each) => each.name);
+    for (const each of listOther) if (!each.single && !heldElsewhere(each.value)) sayKeys(each);
     // Functions first: a value that also holds strings not known here is said once, with both (see `keys`).
     for (const { value } of opaque) {
       if (this.reportedKeys.has(keyOf(value))) continue;
@@ -18586,7 +18754,9 @@ export class ModuleAnalysis extends Operations {
     for (const { value, where } of unknown) {
       if (this.reportedKeys.has(keyOf(value))) continue;
       this.reportedKeys.add(keyOf(value));
-      const named = where.length ? `"${this.shortText(value)}" holds one (${where.join('.')}) as a string` : `"${this.shortText(value)}" names one by a string`;
+      const held = [...new Set([...unknown.filter((each) => keyOf(each.value) === keyOf(value) && each.where.length).map((each) => each.where.join('.')), ...listsIn(value)])];
+      const named = held.length > 1 ? `"${this.shortText(value)}" holds field names as strings (${held.slice(0, 3).join(', ')}${held.length > 3 ? ', ...' : ''})`
+        : where.length ? `"${this.shortText(value)}" holds one (${where.join('.')}) as a string` : `"${this.shortText(value)}" names one by a string`;
       this.report('error', codes.computedKey, value,
         `Cannot tell which field "${callee}" reads on "${rowsText}": ${named} ` +
           'not known until the program runs, and only the fields the code names are fetched. Pass the field name written out ' +
@@ -18597,7 +18767,11 @@ export class ModuleAnalysis extends Operations {
     // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
     // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
-    for (const [name, at] of unfielded) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
+    // Keys a call leaves out of what it returns (lodash's `omit(todo, ['comments'])`, see `leftOutArguments`): the fields
+    // they name are not read, so neither selected nor said.
+    const leftOut = call && node.kind === k.CallExpression ? this.leftOutArguments(node as Ast.CallExpression, declaration) : [];
+    const outside = (at: Ast.Node) => !leftOut.some((argument) => argument.pos <= at.pos && at.end <= argument.end);
+    for (const [name, at] of unfielded) if (outside(at)) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
     // A package that reads its items by the keys a map beside them names reads by a default name the keys it leaves out (or
     // all of them, with no map: chart.js's `x`, `y` and `r`). Where the item type has a field by such a name that the map
     // does not name, the package may read it there, out of sight: said at the map. With no field by those names, nothing of
@@ -18640,6 +18814,38 @@ export class ModuleAnalysis extends Operations {
     // Strings written in place that the library may read the rows by (`headerName: t('title')`, see `plainOther`), where
     // the element is not said whole above, and nothing that also holds functions said them.
     if (!whole) for (const each of listOther) if (each.seen && !opaque.some((other) => keyOf(other.value) === keyOf(each.value))) sayKeys(each);
+    // The call's result asked for a value of the data by a string nothing ties to it (`formik.getFieldProps('text')` of
+    // `useFormik({ initialValues: todo })`, see `keyedByString`): which field it gives back is not seen.
+    if (call && node.kind === k.CallExpression && !this.reportedKeys.has(keyOf(input.expression))) {
+      const asked = this.keyedByString(node as Ast.CallExpression);
+      if (asked.length) {
+        this.reportedKeys.add(keyOf(input.expression));
+        const list = this.facts.isList(this.withoutNullish(given));
+        const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+        const named = asked.flatMap((each) => each.keys).filter((key): key is string => key !== undefined)
+          .map((key) => key.split('.')[0]!).filter((field) => typenames.some((typename) => !!this.schema.field(typename, field)));
+        const fields = [...new Set([...named, ...this.fieldsToShow(typenames)])];
+        const operand = list ? item : this.isPlainOperand(this.skipOuter(input.expression)) ? rowsText : `(${rowsText})`;
+        const object = `{ ${fields.map((field) => `${field}: ${operand}.${field}`).join(', ')} }`;
+        // (The member and its arguments where what it is called on is not a name: `useFormik(...).getFieldProps('text')`.)
+        const textOf = (member: Ast.CallExpression): string => {
+          const callee = this.skipOuter(member.expression);
+          if (callee.kind !== k.PropertyAccessExpression || this.skipOuter((callee as Ast.PropertyAccessExpression).expression).kind === k.Identifier) return this.shortText(member);
+          return this.shortText(member).length > 60 || this.shortText(member).endsWith('...')
+            ? `${(callee as Ast.PropertyAccessExpression).name.text}(${member.arguments.map((argument) => this.shortText(argument)).join(', ')})` : this.shortText(member);
+        };
+        const calls = asked.slice(0, 3).map((each) => `"${textOf(each.at)}"`).join(', ') + (asked.length > 3 ? ', ...' : '');
+        this.report('error', codes.libraryAny, input.expression,
+          `Cannot tell which fields "${callee}" reads on "${rowsText}": ${calls} ${asked.length > 1 ? 'ask' : 'asks'} its result for a value by a name ` +
+            `typed string, which nothing ties to ${typenames.join(' | ')}, and ${asked.length > 1 ? 'get' : 'gets'} back the value of that name, so the ` +
+            'compiler cannot see which field is read. Only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
+            `Hand it the fields it needs as ${list ? `plain rows: ${rowsText}.map((${item}) => (${object}))` : `a plain object: ${object}`}.`,
+          {
+            recipe: list ? 'map-to-fields' : 'hand-the-fields',
+            related: asked.map((each) => this.host.locate(this.file, each.at.getStart(this.sourceFile), each.at.end, `asked by a name here: "${textOf(each.at)}"`)),
+          });
+      }
+    }
     // A call or `new` of code out of sight given the data whole at a place of its own type parameter, with nothing in the
     // call that names a field or reads one, and a result that does not give the data back (`Papa.unparse(todos)`,
     // `utils.json_to_sheet(todos)`, `useForm({ values: todo })`): the library consumed the data where it may read any field.
@@ -18661,9 +18867,126 @@ export class ModuleAnalysis extends Operations {
       return true;
     }
     for (const [name, at] of names) {
+      if (!outside(at)) continue;
       this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name), certainKeys.has(name) ? item : undefined);
     }
     return true;
+  }
+
+  /**
+   * The arguments of a call of a library function that name keys its result leaves out: those at a parameter typed by a
+   * type parameter that the declared result takes only as the keys `Omit` or `Exclude` remove (lodash's
+   * `omit<T, K extends PropertyName[]>(object: T, ...paths: K): Pick<T, Exclude<keyof T, K[number]>>`, or `Omit<T, K>`). The
+   * function copies what it is given without them, so it reads none of the fields they name. Read from the declaration's
+   * syntax, the overload the checker resolved.
+   */
+  private leftOutArguments(call: Ast.CallExpression, declaration: Ast.Node): Ast.Node[] {
+    const k = this.kind;
+    const signature = declaration as Ast.SignatureDeclaration;
+    const result = signature.type;
+    if (!result || !signature.typeParameters?.length || !signature.parameters) return [];
+    const typeNames = new Set(signature.typeParameters.map((parameter) => parameter.name.text));
+    // The type parameters a type node names.
+    const named = (node: Ast.Node, into: Set<string>): Set<string> => {
+      if (node.kind === k.TypeReference) {
+        const name = (node as Ast.TypeReferenceNode).typeName;
+        if (name.kind === k.Identifier && typeNames.has((name as Ast.Identifier).text)) into.add((name as Ast.Identifier).text);
+      }
+      node.forEachChild((child) => { named(child, into); });
+      return into;
+    };
+    // Where each type parameter is taken in the result: as the keys `Omit`/`Exclude` remove, or anywhere else.
+    const removed = new Set<string>();
+    const kept = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.TypeReference) {
+        const reference = node as Ast.TypeReferenceNode;
+        const name = reference.typeName.kind === k.Identifier ? (reference.typeName as Ast.Identifier).text : '';
+        const args = reference.typeArguments ?? [];
+        if ((name === 'Omit' || name === 'Exclude') && args.length === 2) {
+          visit(args[0]!);
+          named(args[1]!, removed);
+          return;
+        }
+        if (typeNames.has(name)) kept.add(name);
+      }
+      node.forEachChild((child) => { visit(child); });
+    };
+    visit(result);
+    const leftOut = new Set([...removed].filter((name) => !kept.has(name)));
+    if (!leftOut.size) return [];
+    const out: Ast.Node[] = [];
+    signature.parameters.forEach((parameter, index) => {
+      if (!parameter.type || ![...named(parameter.type, new Set())].some((name) => leftOut.has(name))) return;
+      out.push(...(parameter.dotDotDotToken ? call.arguments.slice(index) : call.arguments.slice(index, index + 1)));
+    });
+    return out;
+  }
+
+  /**
+   * Where the result of a call of code out of sight asks for a value by a string typed `string`, which nothing ties to what
+   * the call was given, and gives back what it finds there (formik's `useFormik(...)`, whose `getFieldProps('text')` and
+   * `getFieldMeta('text')` hand back the value at that name): a member of the result called with a string at a parameter
+   * typed `string`, that returns an object with a property typed any or by its own type parameter (`FieldInputProps<any>`'s
+   * `value`, `FieldMetaProps<Value>`'s): the value it found. A
+   * member that takes a name and gives back no value of it (`setFieldValue('done', true)`, `getFieldHelpers`) is not one.
+   * The result as the call gives it (`useFormik(...).getFieldProps('text')`), held in a const (`formik.getFieldProps`) or
+   * destructured (`const { getFieldProps } = useFormik(...)`), its uses found in this module. Each member call, with the
+   * strings it is given (undefined where one is not written out).
+   */
+  private keyedByString(call: Ast.CallExpression): { at: Ast.CallExpression; keys: (string | undefined)[] }[] {
+    const k = this.kind;
+    const TypeFlags = this.host.backend.sync.TypeFlags;
+    const out: { at: Ast.CallExpression; keys: (string | undefined)[] }[] = [];
+    const asks = (member: Ast.CallExpression, type: Sync.Type): void => {
+      const keys: (string | undefined)[] = [];
+      for (const signature of this.facts.callSignaturesOf(this.withoutNullish(type))) {
+        const own = signature.typeParameters ?? [];
+        const returned = this.withoutNullish(this.checker.getReturnTypeOfSignature(signature));
+        const gives = this.checker.getPropertiesOfType(returned).some((property) =>
+          this.unionMembers([this.checker.getTypeOfSymbol(property)]).some((each) => !!(each.flags & TypeFlags.Any) || own.includes(each.id)));
+        if (!gives) continue;
+        member.arguments.forEach((argument, index) => {
+          if (argument.kind === k.SpreadElement) return;
+          if (!this.unionMembers([this.facts.parameterType(signature, index)]).some((each) => !!(each.flags & TypeFlags.String))) return;
+          if (!(this.typeAt(argument).flags & TypeFlags.StringLike)) return;
+          keys.push(this.literalKey(this.skipOuter(argument)));
+        });
+      }
+      if (keys.length) out.push({ at: member, keys });
+    };
+    const calledOn = (access: Ast.Node | undefined, object: Ast.Node): void => {
+      if (access?.kind !== k.PropertyAccessExpression || !same((access as Ast.PropertyAccessExpression).expression, object)) return;
+      const member = access.parent;
+      if (member?.kind === k.CallExpression && same((member as Ast.CallExpression).expression, access)) asks(member as Ast.CallExpression, this.typeAt(access));
+    };
+    const usesOf = (binding: Ast.Node, use: (reference: Ast.Node) => void): void => {
+      const symbol = this.checker.getSymbolAtLocation(binding);
+      if (!symbol) return;
+      for (const handle of this.referencesTo(symbol)) {
+        const reference = handle.resolve();
+        if (reference && !same(reference, binding)) use(reference);
+      }
+    };
+    let outer: Ast.Node = call;
+    while (outer.parent && (outer.parent.kind === k.ParenthesizedExpression || outer.parent.kind === k.NonNullExpression)) outer = outer.parent;
+    const parent = outer.parent;
+    calledOn(parent, outer);
+    if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer && same((parent as Ast.VariableDeclaration).initializer!, outer)) {
+      const name = (parent as Ast.VariableDeclaration).name;
+      if (name.kind === k.Identifier) usesOf(name, (reference) => calledOn(reference.parent, reference));
+      else if (name.kind === k.ObjectBindingPattern) {
+        for (const element of (name as Ast.ObjectBindingPattern).elements) {
+          const binding = element.name;
+          if (binding?.kind !== k.Identifier) continue;
+          usesOf(binding, (reference) => {
+            const member = reference.parent;
+            if (member?.kind === k.CallExpression && same((member as Ast.CallExpression).expression, reference)) asks(member as Ast.CallExpression, this.typeAt(reference));
+          });
+        }
+      }
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------
@@ -20843,9 +21166,10 @@ export class ModuleAnalysis extends Operations {
    * For `libraryColumn`: the type parameters of the type a helper's method is declared in that the declared types name
    * (`TFeatures` and `TData` of `ColumnHelper<TFeatures, TData>`, in `ReadonlyArray<ColumnDef<TFeatures, TData>>`), each with
    * what the receiver's type gives it (`createColumnHelper<typeof features, Todo>()`: `TData` is `Todo`), matched by name
-   * to the type alias or interface the receiver's type is. None where the receiver's type says no such thing.
+   * to the type alias or interface the receiver's type is, whatever they are called; each given the rows' type ties (see
+   * `libraryKeys`). None where the receiver's type says no such thing.
    */
-  private helperTies(call: Ast.CallExpression, declared: readonly Sync.Type[]): { id: number; type: Sync.Type }[] {
+  private helperTies(call: Ast.CallExpression, declared: readonly Sync.Type[], own: ReadonlySet<number>): { id: number; type: Sync.Type }[] {
     const k = this.kind;
     const callee = this.skipOuter(call.expression);
     if (callee.kind !== k.PropertyAccessExpression) return [];
@@ -20860,7 +21184,8 @@ export class ModuleAnalysis extends Operations {
     const gather = (type: Sync.Type | undefined, depth: number): void => {
       if (!type || depth > 6) return;
       if (type.isTypeParameter()) {
-        const at = names.indexOf(type.getSymbol()?.name ?? '');
+        // (The method's own, `<TColumns>`, is none of them, even under the same name.)
+        const at = own.has(type.id) ? -1 : names.indexOf(type.getSymbol()?.name ?? '');
         if (at >= 0) found.set(type.id, args[at]!);
         return;
       }
@@ -20929,7 +21254,7 @@ export class ModuleAnalysis extends Operations {
         const items = this.facts.isList(declared) ? this.listItemTypes(declared) : [];
         const types = (items.length > 0 && items.every((each) => each.isTypeParameter()) ? items.map(bare) : [bare(declared)])
           .filter((each): each is Sync.Type => !!each);
-        other(argument, types, this.helperTies(call, types));
+        other(argument, types, this.helperTies(call, types, own));
         const inner = this.skipOuter(argument);
         if (inner.kind === k.ObjectLiteralExpression || inner.kind === k.ArrayLiteralExpression) said = true;
       }
@@ -22672,7 +22997,8 @@ export class ModuleAnalysis extends Operations {
    * field's selections (through lists and nullability). A list's targets are those
    * of its items, so arrays in the expected type are looked through.
    */
-  private selectExpected(targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, listDepth = 0): void {
+  private selectExpected(targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, listDepth = 0,
+    via: readonly string[] = []): void {
     const { TypeFlags } = this.host.backend.sync;
     if (depth > 8) {
       // (Under TACTIQL1352, a package's type that reads every field: its fix, the fields handed as a plain object, is the one.)
@@ -22692,7 +23018,7 @@ export class ModuleAnalysis extends Operations {
     }
     if (this.isLoose(type)) return;
     if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
-      for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) this.selectExpected(targets, member, site, unseen, depth, listDepth);
+      for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) this.selectExpected(targets, member, site, unseen, depth, listDepth, via);
       return;
     }
     const memo = `${targets.map((target) => this.setId(target.set)).join(',')}:${type.id}`;
@@ -22702,13 +23028,39 @@ export class ModuleAnalysis extends Operations {
     // Lists select on their items: TypeScript only lets lists go where arrays are expected.
     if (this.facts.isList(type)) {
       for (const element of this.listItemTypes(type)) {
-        this.selectExpected(targets, element, site, unseen, depth + 1, listDepth + 1);
+        this.selectExpected(targets, element, site, unseen, depth + 1, listDepth + 1, via);
       }
       return;
     }
     const typenames = [...new Set(targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))].sort();
     const direct = this.facts.direct(type);
     if (direct.length && unseen === undefined) return; // stays schema data, traced where it is read
+    if (direct.length === 1 && via.length && !unseen!.endsWith('.') && !targets.some((target) => this.schema.isAbstract(target.set.type))) {
+      // A member of a type of some fields (`todo: Pick<Todo, 'text' | 'author'>`) that is the whole schema object: what is
+      // read of it is what that type does not say. Not for a member of a union or interface (`result: SearchResult`): a
+      // Pick of one of its types is no fix there.
+      const member = [this.text(site), ...via].join('.');
+      this.report('error', codes.slotNotTraceable, site,
+        `Cannot see what reads the ${direct[0]} data passed as "${this.text(site)}": ${unseen}. "${member}" is the whole ${direct[0]} ` +
+        `there: type it with only the fields read of it, like ${via.at(-1)}: ${this.pickHint(direct[0])}, or pass the data to a component or ` +
+        'function defined in this project.', { recipe: this.unseenRecipe(unseen!) });
+      return;
+    }
+    // Data of a union or interface (`result: SearchResult`): named as such, and typed by what is read of each type it can be,
+    // or narrowed where it is passed; a Pick of one of its types is not its type.
+    const abstract = direct.length ? targets.map((target) => target.set.type).find((name) => this.schema.isAbstract(name)) : undefined;
+    if (abstract) {
+      const possible = this.schema.possibleTypes(abstract);
+      const picks = possible.slice(0, 3).map((name) => this.pickHint(name)).join(' | ') + (possible.length > 3 ? ' | ...' : '');
+      const recipe = this.unseenRecipe(unseen!);
+      this.report('error', codes.slotNotTraceable, site,
+        `Cannot see what reads the ${abstract} data passed as "${this.text(site)}": ${unseen}` +
+        (unseen!.endsWith('.') ? '' : `. ${abstract} can be any of ${possible.join(', ')}: pass it to a component or function defined in this ` +
+          `project, or type the parameter with the fields it reads of each, like ${picks}, or narrow it by __typename where it is passed ` +
+          'and type the parameter with the fields it reads of that type.'),
+        { recipe: recipe === 'type-with-fields' ? 'type-each-type' : recipe });
+      return;
+    }
     if (direct.length) {
       this.report('error', codes.slotNotTraceable, site,
         `Cannot see what reads the ${direct.join(' | ')} data passed as "${this.text(site)}": ${unseen}` +
@@ -22726,7 +23078,7 @@ export class ModuleAnalysis extends Operations {
       for (const argument of this.facts.typeArguments(type)) {
         // (`Iterable<T, any, any>`: an `any` that holds no data is no place of it.)
         if (argument.flags & TypeFlags.Any && !places.includes(argument)) continue;
-        this.selectExpected(targets, argument, site, unseen, depth + 1);
+        this.selectExpected(targets, argument, site, unseen, depth + 1, 0, via);
       }
     }
     const properties = this.checker.getPropertiesOfType(type);
@@ -22746,7 +23098,7 @@ export class ModuleAnalysis extends Operations {
         !this.anyQuietPlace(site)) this.anyInside(site);
       return;
     }
-    for (const info of indexes) this.selectExpected(targets, info.valueType, site, unseen, depth + 1);
+    for (const info of indexes) this.selectExpected(targets, info.valueType, site, unseen, depth + 1, 0, via);
     if (!properties.length) return;
     const types = this.facts.typesOfSymbols(properties);
     properties.forEach((property, index) => {
@@ -22761,13 +23113,19 @@ export class ModuleAnalysis extends Operations {
         // is the fields handed as a plain object, said there; calling a field here is not one the user can make.)
         const start = site.getStart(this.sourceFile);
         if (this.diagnostics.some((diagnostic) => diagnostic.code === codes.libraryAny && diagnostic.start <= start && site.end <= diagnostic.end)) return;
+        // A type of some of a schema type's fields (`Omit<User, 'id'>`) that includes it: said of the type the reader wrote.
+        const projected = direct.length ? undefined : this.projectedFrom(properties);
+        if (projected) {
+          this.report('error', codes.structuralArguments, site, this.argumentsInTypeMessage(site, type, name, projected, {}), { recipe: 'pick-what-is-read' });
+          return;
+        }
         this.report('error', codes.structuralArguments, site,
           `"${this.text(site)}" is passed where "${name}" is read as a plain property, but ${name} takes arguments. ` +
-          `Call ${name}({ ... }) here and pass the result instead.`);
+          `Call ${name}({ ... }) here and pass the result instead.`, { recipe: 'call-and-pass' });
         return;
       }
       const child = this.selectField(targets, typenames, name, site, undefined, property);
-      if (child.length) this.selectExpected(child, types[index]!, site, unseen, depth + 1);
+      if (child.length) this.selectExpected(child, types[index]!, site, unseen, depth + 1, 0, [...via, name]);
     });
   }
 
@@ -25817,3 +26175,4 @@ export class ModuleAnalysis extends Operations {
     }
   }
 }
+
