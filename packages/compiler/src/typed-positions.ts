@@ -32,11 +32,11 @@ export abstract class TypedPositions extends FragmentOwners {
   protected abstract anyStands(type: Sync.Type, source?: Sync.Type, seen?: Set<Sync.Type>, depth?: number): boolean;
   /** What a call runs, as written: its callee, or a tagged template's tag (in `ReturnSummaries`). */
   protected abstract calleeOf(call: Ast.CallExpression | Ast.TaggedTemplateExpression): Ast.Node;
-  /** What a call hands over, by parameter: JSX attributes and children are properties of the props parameter, and object literal arguments are taken apart. The receiver is the object a method is called on. */
+  /** What a call hands over, by parameter: JSX attributes and children are properties of the props parameter, and object literal arguments are taken apart. The receiver is the object a method is called on (in `FragmentSpreads`). */
   protected abstract callInputs(node: CallLike): { inputs: Input[]; receiver: Ast.Node | undefined };
-  /** For `followHanded`: a row that is no schema object or list but holds one in its members (an object, a tuple). */
+  /** For `followHanded`: a row that is no schema object or list but holds one in its members (an object, a tuple) (in `FragmentSpreads`). */
   protected abstract holdsInMembers(type: Sync.Type): boolean;
-  /** ` (import type { Issue } from '../graphql')`: how the module of `file` names the generated types of `type`; empty when it names none. */
+  /** ` (import type { Issue } from '../graphql')`: how the module of `file` names the generated types of `type`; empty when it names none (in `FragmentSpreads`). */
   protected abstract importNote(type: string, file: string): string;
   /** Whether an expected type (a type parameter's constraint) names no fields: `any`, `unknown`, `never`, `object` or a primitive (in `PackageForms`). */
   protected abstract isLoose(expected: Sync.Type): boolean;

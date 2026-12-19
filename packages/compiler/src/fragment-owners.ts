@@ -27,7 +27,7 @@ export abstract class FragmentOwners extends Provenance {
   private propertyOrdinals: Map<string, string> | undefined;
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** The name of a function given to `useAction(fn)`: the action is called through `run`, so its parameters get fragments as a named function's do, from what the calls of `run` pass. It goes by the function it is written in and by `run`'s name (`<Component>_<run>`, `<Component>_action` when the tuple is kept whole), with an ordinal when another action of this module goes by the same, so the locals of different functions never collide. Only syntax goes into it. */
+  /** The name of a function given to `useAction(fn)`: the action is called through `run`, so its parameters get fragments as a named function's do, from what the calls of `run` pass. It goes by the function it is written in and by `run`'s name (`<Component>_<run>`, `<Component>_action` when the tuple is kept whole), with an ordinal when another action of this module goes by the same, so the locals of different functions never collide. Only syntax goes into it (in `FragmentSpreads`). */
   protected abstract actionName(fn: FnNode): string | undefined;
   /** A type parameter's base constraint; any other type as it is (in `Callbacks`). */
   protected abstract constraintOf(type: Sync.Type): Sync.Type;
@@ -37,19 +37,19 @@ export abstract class FragmentOwners extends Provenance {
   protected abstract expectedAtPath(context: SinkContext, index: number, path: readonly string[], expression: Ast.Node): Sync.Type | undefined;
   /** Whether code is inside a function with type parameters (`function uniq<T>(...)`), as the syntax says: no checker request (in `Resolution`). */
   protected abstract inGeneric(node: Ast.Node): boolean;
-  /** Expressions written as children of a JSX element: together they are its `children` prop. */
+  /** Expressions written as children of a JSX element: together they are its `children` prop (in `FragmentSpreads`). */
   protected abstract jsxChildren(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): Ast.Node[];
   /** Whether a type is or holds a type parameter, through unions, type arguments and plain object types (4 levels) (in `Resolution`). */
   protected abstract mentionsTypeParameter(type: Sync.Type, depth: number): boolean;
-  /** Whether a `const` list may get other elements in this module (see `listWrite`). */
+  /** Whether a `const` list may get other elements in this module (see `listWrite`) (in `FragmentSpreads`). */
   protected abstract mutatedList(variable: Ast.VariableDeclaration): boolean;
-  /** The properties of an object literal, by name, with the expression each is given. */
+  /** The properties of an object literal, by name, with the expression each is given (in `FragmentSpreads`). */
   protected abstract objectProperties(node: Ast.Node): Map<string, Ast.Node> | undefined;
   /** The schema object type whose fields some of these properties are, declared in the generated module (a `Pick<>` or `Omit<>` keeps the field's declaration), when they are all one type's; the others are the app's own (`extra`) (in `ContextData`). */
   protected abstract projectedFrom(properties: readonly Sync.Symbol[]): string | undefined;
   /** A `const` of this module made by a library call that no code hands data to (`const column = createColumnHelper<Todo>()`): every use of it is a call of one of its methods given no schema data, and what each returns goes only where nothing puts data in it either (`quietPlace`: `column.accessor('text', { cell })` in a list of columns handed to the table). Whatever its type arguments name, it holds no data of a query: the functions it is given are called with the data where what it makes meets it. Not exported, not a `let`, not handed to project code (in `Resolution`). */
   protected abstract sealedHelper(node: Ast.Node): boolean;
-  /** What a spread hands on where the compiler can read it, by property, the later one winning: an object written in place (`{...{ rows: todos }}`, spreads of such objects inside), or a `const` of this module holding one that no code writes (`const props = { rows: todos }`). Undefined for anything else (a parameter, a call's result). */
+  /** What a spread hands on where the compiler can read it, by property, the later one winning: an object written in place (`{...{ rows: todos }}`, spreads of such objects inside), or a `const` of this module holding one that no code writes (`const props = { rows: todos }`). Undefined for anything else (a parameter, a call's result) (in `FragmentSpreads`). */
   protected abstract spreadObject(expression: Ast.Node, depth?: number): Map<string, Ast.Node> | undefined;
   /** Whether values of an object type, an intersection with one (`Pick<Todo, 'text' | 'author'> & { extra?: number }`), or of one member of a union, may hold schema data in their properties (in `ReturnSummaries`). */
   protected abstract typeHolds(type: Sync.Type): boolean;

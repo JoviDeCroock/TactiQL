@@ -25,7 +25,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract calleeTarget(callee: Ast.Node, keys?: 'literal' | 'typed', depth?: number): CalleeTarget | undefined;
   /** Whether a symbol's code is out of sight: declared in a package or a declaration file, and in the project only by types an interface adds (as `libraryDeclarations`) (in `WriteRuleAnalysis`). */
   protected abstract outOfSight(handles: Sync.Symbol['declarations']): boolean;
-  /** The project function a call or JSX element runs: what a `const` wrapper wraps, the declaration of its signature, or what its callee names; undefined for a library's. */
+  /** The project function a call or JSX element runs: what a `const` wrapper wraps, the declaration of its signature, or what its callee names; undefined for a library's (in `FragmentSpreads`). */
   protected abstract calleeFunction(node: CallLike): FnNode | undefined;
   /** `X | null | undefined` as `X` when one type remains; unlike `getNonNullableType`, never `T & {}` (in `Callbacks`). */
   protected abstract withoutNullish(type: Sync.Type): Sync.Type;
@@ -35,11 +35,11 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract isAssignment(node: Ast.Node): node is Ast.BinaryExpression;
   /** The parameter of the function around an expression that it is, as a path (`props.onSelect`, `onSelect` destructured from props, a `const` holding one); syntax only (in `Callbacks`). */
   protected abstract paramPathOf(expression: Ast.Node, depth?: number): ParamPath | undefined;
-  /** What property `name` of an object may hold, as far as the object is written out in this module. */
+  /** What property `name` of an object may hold, as far as the object is written out in this module (in `FragmentSpreads`). */
   protected abstract propertyValues(expression: Ast.Node, name: string, depth?: number, binding?: Ast.Node): PropertyValues;
   /** Where the data in an expression comes from, kept by expression; a value that depends on itself is cut as a cycle (in `Resolution`). */
   protected abstract resolve(node: Ast.Node): Value;
-  /** The expressions a function with a body returns, when every way out of it is a `return` of one. */
+  /** The expressions a function with a body returns, when every way out of it is a `return` of one (in `FragmentSpreads`). */
   protected abstract returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration): Ast.Node[] | undefined;
   /** For what a call returns (`resolveCall`): every function a callee that does not name its function may be, with `unknown` where the compiler cannot follow it; undefined for a callee that names its function (in `Callbacks`). */
   protected abstract valueCallees(call: Ast.CallExpression): { fns: readonly FnNode[]; unknown?: Ast.Node } | undefined;
@@ -59,7 +59,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract nameOfValue(expression: Ast.Node): string | undefined;
   /** Applies the rewrites that fall inside a range to the source text of that range (in `Operations`). */
   protected abstract textWithEdits(start: number, end: number, edits: readonly Edit[]): string;
-  /** Follows a function value to its implementation, through wrappers declared outside the project (`memo(fn)`). */
+  /** Follows a function value to its implementation, through wrappers declared outside the project (`memo(fn)`) (in `FragmentSpreads`). */
   protected abstract functionFromExpression(expression: Ast.Node, depth?: number): FnNode | undefined;
   /** Expressions a function can return (in `Resolution`). */
   protected abstract returnsOf(fn: FnNode): Ast.Node[];
@@ -71,6 +71,6 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract lineOf(node: Ast.Node): number;
   /** A name compiled code introduces (`$tactiqlVerify`, an artifact, a page parameter), unique in this module */
   abstract binding(base: string): string;
-  /** `Object`, `Array`, `Promise`, `undefined`: the global of that name, not a binding of the project's (a parameter named `undefined`, a local `JSON`) or an import of a package's (`import { Promise } from 'bluebird'`). */
+  /** `Object`, `Array`, `Promise`, `undefined`: the global of that name, not a binding of the project's (a parameter named `undefined`, a local `JSON`) or an import of a package's (`import { Promise } from 'bluebird'`) (in `FragmentSpreads`). */
   protected abstract isGlobalObject(node: Ast.Node, name: string): boolean;
 }

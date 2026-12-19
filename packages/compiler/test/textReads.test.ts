@@ -63,6 +63,7 @@ const OWN_FRAME: Readonly<Record<string, string>> = {
   'context-data.ts': 'a section of ModuleAnalysis',
   'fragment-arguments.ts': 'a section of ModuleAnalysis',
   'fragment-owners.ts': 'a section of ModuleAnalysis',
+  'fragment-spreads.ts': 'a section of ModuleAnalysis',
   'hoisting.ts': 'a section of ModuleAnalysis',
   'module-syntax.ts': 'a section of ModuleAnalysis',
   'operations.ts': 'a section of ModuleAnalysis',

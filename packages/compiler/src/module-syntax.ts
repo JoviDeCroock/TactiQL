@@ -14,7 +14,7 @@ import { Selections } from './selections.ts';
 export abstract class ModuleSyntax extends Selections {
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** The attributes of a JSX element written as `name={expression}`, by name. */
+  /** The attributes of a JSX element written as `name={expression}`, by name (in `FragmentSpreads`). */
   protected abstract jsxAttributes(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): Map<string, Ast.Node>;
   /** The field names a computed key can stand for: a literal, or an expression typed as a string literal or a union of them (each is selected). Any other key on schema data is an error, since the compiler cannot tell which field is read (in `Resolution`). */
   protected abstract keysOf(expression: Ast.Node, at: Ast.Node, report?: boolean): string[] | undefined;

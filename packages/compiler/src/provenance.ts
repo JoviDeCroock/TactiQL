@@ -38,7 +38,7 @@ export abstract class Provenance extends ArgumentSites {
   abstract entryOf(fn: FnNode): Entry | undefined;
   /** The state of a `useState` set and read in one component (`const [selected, setSelected] = useState<Todo | null>(null)`, then `setSelected(todo)`): one more name for the data it is given, like `cond ? a : b`. Every value it gets is seen (`boundValues`): the initial one, what a lazy initializer returns, each call of the setter and what each updater returns (`previous`, the state as it was, adds nothing). Each is null or undefined, an empty list, or data the compiler traces; the setter is only called, never handed on. A read through it is selected whatever its conditions (late): the state may hold an object of an earlier render's result, fetched under that render's conditions. Undefined for anything else, which stays the diagnostic of state that keeps data across renders (in `BindingWrites`). */
   protected abstract heldState(element: Ast.BindingElement): Value | undefined;
-  /** A call of a function declared outside the project's own code (a library, a `.d.ts`). */
+  /** A call of a function declared outside the project's own code (a library, a `.d.ts`) (in `FragmentSpreads`). */
   protected abstract isExternalCall(call: Ast.CallExpression): boolean;
   /** Whether values of a type are records keyed by strings or numbers (`Record<string, Todo[]>`), not lists, collections or schema objects (in `BindingWrites`). */
   protected abstract isRecordType(type: Sync.Type): boolean;

@@ -52,9 +52,9 @@ export abstract class Operations extends Hoisting {
 
 
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
-  /** The `useAction(fn)` call a function literal is given to. */
+  /** The `useAction(fn)` call a function literal is given to (in `FragmentSpreads`). */
   protected abstract actionCall(fn: FnNode): Ast.CallExpression | undefined;
-  /** Spreads a fragment where data is passed in. */
+  /** Spreads a fragment where data is passed in (in `FragmentSpreads`). */
   protected abstract addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge?: boolean, component?: string): void;
   /** The binding compiled code declares for an operation's artifact. */
   abstract artifactBinding(operation: OperationIR): string;
