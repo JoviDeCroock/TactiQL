@@ -360,6 +360,14 @@ export async function compileModule(request: CompileRequest, { projectOnly = fal
     return reply;
   } catch (error) {
     reply.error = thrown(error);
+    // A failure can be the project's rather than this module's (another process deleted the
+    // generated schema module): the bundler keeps it until a file the call named changes, so it
+    // names every file of the project, the generated modules and the project's directories.
+    reply.everyFile = true;
+    try {
+      reply.dependencies = [...new Set([...reply.dependencies, session.config.output, ...session.schemaFiles])];
+      reply.contexts = [...projectFiles(session).roots];
+    } catch {}
     return reply;
   } finally {
     if (reply.everyFile) {
