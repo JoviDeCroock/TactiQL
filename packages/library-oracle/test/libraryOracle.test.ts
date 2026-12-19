@@ -56,6 +56,13 @@ const SAID: Record<string, { said: string[]; unselected: string[]; says?: string
   // An atom keeps what is set in it across renders; it is not the data handed to the hook.
   'state.tsx#Jotai': { said: ['45:29 TACTIQL1001', '50:23 TACTIQL1007'], unselected: ['todos.text'], says: ['"todo" keeps a Todo across renders (useAtomValue)'] },
   'state.tsx#ImmerState': { said: ['66:36 TACTIQL1001'], unselected: ['todos.author'] },
+  // lodash's wrappers whose methods the compiler does not follow (a path, a method on what another gave back, one kept).
+  'wrappers.tsx#WrappedGet': { said: ['11:23 TACTIQL1352'], unselected: ['todos.author'], says: ['Call "_.get" on "todo" itself'] },
+  'wrappers.tsx#ChainGet': { said: ['15:29 TACTIQL1352'], unselected: ['todos.author'] },
+  'wrappers.tsx#ChainGetTwice': { said: ['19:29 TACTIQL1352'], unselected: ['todos.author.name'] },
+  'wrappers.tsx#ChainPickGet': { said: ['23:29 TACTIQL1352'], unselected: ['todos.author.name'] },
+  'wrappers.tsx#HeldChain': { said: ['26:27 TACTIQL1352'], unselected: ['todos.text'] },
+  'wrappers.tsx#BoxedChain': { said: ['30:34 TACTIQL1352'], unselected: ['todos.author'] },
   // The column helpers' accessors, at the module's top level.
   'tables.tsx#V8Helper': { said: ['16:30 TACTIQL1001'], unselected: ['todos.author'] },
   // The table gives back the rows it is handed each render, and keeps none of its own.

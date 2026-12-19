@@ -4351,6 +4351,82 @@ export abstract class Callbacks extends PackageForms {
       held: { targets: value.targets, type: this.typeAt(given), text: this.shortText(given) } }, { node: made as CallLike, fn: undefined, entry: undefined });
   }
 
+  /**
+   * Whether an object a library gives back holds the data it was handed and gives it back (lodash's `_(todo)`, whose
+   * `value()` returns the todo): a method that takes no arguments and returns data of the same schema types, or a list of it.
+   */
+  private givesDataBack(type: Sync.Type, typenames: readonly string[]): boolean {
+    const dataOf = (returned: Sync.Type): readonly string[] => {
+      let item = this.withoutNullish(returned);
+      if (this.facts.isList(item)) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
+      return this.facts.direct(item);
+    };
+    return this.checker.getPropertiesOfType(type).some((property) =>
+      this.facts.callSignaturesOf(this.withoutNullish(this.checker.getTypeOfSymbol(property))).some((signature) => {
+        if (signature.parameters.length) return false;
+        const data = dataOf(this.checker.getReturnTypeOfSignature(signature));
+        return data.length > 0 && data.length === typenames.length && data.every((typename) => typenames.includes(typename));
+      }));
+  }
+
+  /**
+   * A method called on a library's wrapper kept in a const (`const wrapped = _.chain(todos)`) or in a member of an object a
+   * const holds (`const state = { items: _.chain(todos) }`) that names fields by a literal: a string, a list of them or an
+   * object written in the call, at a parameter typed by a type parameter or as a property name (lodash's `map('text')`).
+   */
+  private keptWrapperKeys(wrapper: Ast.Node): Ast.CallExpression | undefined {
+    const k = this.kind;
+    let held: Ast.Node = wrapper;
+    while (held.parent && this.isWrapper(held.parent)) held = held.parent;
+    const holder = held.parent;
+    // The expressions that reach the wrapper: the const's name, or `state.items` of the const that holds the object.
+    const reaching: Ast.Node[] = [];
+    if (holder?.kind === k.VariableDeclaration && same((holder as Ast.VariableDeclaration).initializer, held) && (holder as Ast.VariableDeclaration).name.kind === k.Identifier &&
+      this.isConstName((holder as Ast.VariableDeclaration).name)) {
+      reaching.push(...this.usesOf((holder as Ast.VariableDeclaration).name as Ast.Identifier));
+    } else if (holder?.kind === k.PropertyAssignment && same((holder as Ast.PropertyAssignment).initializer, held)) {
+      const member = this.nameOfProperty((holder as Ast.PropertyAssignment).name);
+      let object: Ast.Node = holder.parent!;
+      while (object.parent && this.isWrapper(object.parent)) object = object.parent;
+      const declaration = object.parent;
+      if (member !== undefined && declaration?.kind === k.VariableDeclaration && same((declaration as Ast.VariableDeclaration).initializer, object) &&
+        (declaration as Ast.VariableDeclaration).name.kind === k.Identifier && this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+        for (const use of this.usesOf((declaration as Ast.VariableDeclaration).name as Ast.Identifier)) {
+          const access = use.parent;
+          if (access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, use) && (access as Ast.PropertyAccessExpression).name.text === member) reaching.push(access);
+        }
+      }
+    }
+    const { TypeFlags } = this.host.backend.sync;
+    const keyPlace = (type: Sync.Type): boolean => this.unionMembers([type]).some((member) => {
+      const item = this.facts.isList(member) ? this.listItemTypes(member)[0] ?? member : member;
+      return this.unionMembers([item]).some((each) => each.isTypeParameter()) ||
+        (this.unionMembers([item]).some((each) => !!(each.flags & TypeFlags.String)) && this.unionMembers([item]).some((each) => !!(each.flags & TypeFlags.Number)) &&
+          this.unionMembers([item]).some((each) => !!(each.flags & TypeFlags.ESSymbol)));
+    });
+    for (const at of reaching) {
+      let access = at.parent;
+      while (access && (access.kind === k.ParenthesizedExpression || access.kind === k.NonNullExpression)) access = access.parent;
+      const method = access?.parent;
+      if (access?.kind !== k.PropertyAccessExpression || method?.kind !== k.CallExpression || !same((method as Ast.CallExpression).expression, access)) continue;
+      // Each overload of the method: a plain string where another takes a key there (`map(iteratee: string)` beside
+      // `map<K extends keyof T>(key: K)`) names one too; a method with none (`search(query: string)`) names no field.
+      const overloads = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt((method as Ast.CallExpression).expression)));
+      const named = (method as Ast.CallExpression).arguments.some((argument, index) => {
+        const value = this.skipOuter(argument);
+        const literal = this.literalKey(value) !== undefined || value.kind === k.ObjectLiteralExpression || (value.kind === k.ArrayLiteralExpression &&
+          (value as Ast.ArrayLiteralExpression).elements.length > 0 && (value as Ast.ArrayLiteralExpression).elements.every((element) => this.literalKey(element) !== undefined));
+        return literal && overloads.some((overload) => {
+          const declaration = overload.declaration?.resolve();
+          const declared = declaration ? this.facts.declaredSignature(declaration) : overload;
+          return index < declared.parameters.length && keyPlace(this.facts.parameterType(declared, index));
+        });
+      });
+      if (named) return method as Ast.CallExpression;
+    }
+    return undefined;
+  }
+
   private libraryKeys(input: Input, context: SinkContext): boolean {
     const k = this.kind;
     const node = context.node;
@@ -5223,20 +5299,60 @@ export abstract class Callbacks extends PackageForms {
           !this.facts.callSignaturesOf(type).length && !!symbol?.declarations.length &&
           symbol.declarations.every((handle) => isExternalPath(handle.path)) && this.heldTypenames(type).length > 0;
       };
+      // Where the walk stops following a wrapper it was on (QA20a): the wrapper, and why. A method it does not follow reads
+      // what it names of data no document selects for it, so the data is said below, never left out.
       let outer: Ast.Node = node;
-      for (let steps = 0; steps < 32 && wrapper(outer); steps++) {
+      let stopped: { at: Ast.Node; why: string; method?: Ast.CallExpression } | undefined;
+      const methodName = (method: Ast.CallExpression) => this.text(((method.expression as Ast.PropertyAccessExpression).name));
+      for (let steps = 0; wrapper(outer); steps++) {
+        if (steps >= 32) {
+          stopped = { at: outer, why: 'it is called on through more methods than the compiler follows' };
+          break;
+        }
         let access = outer.parent;
         while (access && (access.kind === k.ParenthesizedExpression || access.kind === k.NonNullExpression)) access = access.parent;
         const method = access?.parent;
         if (access?.kind !== k.PropertyAccessExpression || !same(this.skipOuter((access as Ast.PropertyAccessExpression).expression), this.skipOuter(outer)) ||
-          method?.kind !== k.CallExpression || !same((method as Ast.CallExpression).expression, access)) break;
+          method?.kind !== k.CallExpression || !same((method as Ast.CallExpression).expression, access)) {
+          // Kept in a const, or in a member of an object a const holds: said where a method called on it there names fields by
+          // a literal (`wrapped.map('text')`), which nothing walks. Its other methods are followed where what they give back
+          // is read, as a package's object's are (`box.first()`); one handed on or returned is said where it goes.
+          const keyed = this.keptWrapperKeys(outer);
+          if (keyed) stopped = { at: outer, why: `it is kept where the compiler does not follow what its methods name ("${this.shortText(keyed)}")` };
+          break;
+        }
         const methodSignature = this.signatureOf(method as Ast.CallExpression);
         const handle = this.checker.isUnknownSignature(methodSignature) ? undefined : methodSignature.declaration;
         const methodDeclaration = handle && isExternalPath(handle.path) ? handle.resolve() : undefined;
         const owner = methodDeclaration?.parent;
-        if (!methodDeclaration || !owner || (owner.kind !== k.InterfaceDeclaration && owner.kind !== k.ClassDeclaration)) break;
-        for (const parameter of (owner as Ast.InterfaceDeclaration).typeParameters ?? []) tied.add(this.checker.getTypeAtLocation(parameter).id);
+        if (!methodDeclaration || !owner || (owner.kind !== k.InterfaceDeclaration && owner.kind !== k.ClassDeclaration)) {
+          stopped = { at: outer, why: `the compiler does not follow its "${methodName(method as Ast.CallExpression)}"`, method: method as Ast.CallExpression };
+          break;
+        }
+        // A method of a wrapper of other data than what it was handed (the author's, after `.get('author')`): what it names is
+        // that data's, not the rows' the walk selects on.
+        const holds = this.heldTypenames(this.withoutNullish(this.typeAt(outer)));
+        if ((method as Ast.CallExpression).arguments.length && (holds.length !== typenames.length || holds.some((typename) => !typenames.includes(typename)))) {
+          const before = outer.kind === k.CallExpression && this.skipOuter((outer as Ast.CallExpression).expression).kind === k.PropertyAccessExpression ? methodName(outer as Ast.CallExpression) : undefined;
+          stopped = { at: outer, why: `"${methodName(method as Ast.CallExpression)}" is called on what ${before ? `"${before}"` : 'an earlier method'} gave back, which the compiler does not follow`, method: method as Ast.CallExpression };
+          break;
+        }
         const methodDeclared = this.facts.declaredSignature(methodDeclaration);
+        // A key or path written at a type parameter of the method's own, constrained to a string and not tied to the data
+        // (`get<TPath extends string>(path: TPath)`): what it names is not followed.
+        const own = new Set(methodDeclared.typeParameters ?? []);
+        const untiedKey = (method as Ast.CallExpression).arguments.find((argument, index) => {
+          const value = this.skipOuter(argument);
+          const literal = this.literalKey(value) !== undefined || (value.kind === k.ArrayLiteralExpression &&
+            (value as Ast.ArrayLiteralExpression).elements.length > 0 && (value as Ast.ArrayLiteralExpression).elements.every((element) => this.literalKey(element) !== undefined));
+          return literal && this.unionMembers([this.facts.parameterType(methodDeclared, index)]).some((member) => member.isTypeParameter() && own.has(member.id) &&
+            !tied.has(member.id) && !!member.getConstraint() && !!(member.getConstraint()!.flags & TypeFlags.StringLike));
+        });
+        if (untiedKey) {
+          stopped = { at: outer, why: `the compiler does not follow what "${this.shortText(method)}" names`, method: method as Ast.CallExpression };
+          break;
+        }
+        for (const parameter of (owner as Ast.InterfaceDeclaration).typeParameters ?? []) tied.add(this.checker.getTypeAtLocation(parameter).id);
         currentCall = method as Ast.CallExpression;
         ((method as Ast.CallExpression).arguments ?? []).forEach((argument, index) => {
           const spread = argument.kind === k.SpreadElement;
@@ -5248,6 +5364,26 @@ export abstract class Callbacks extends PackageForms {
         outer = method;
       }
       currentCall = node;
+      // Said where the wrapper is one of the data it was handed, that gives it back (a method with no parameters that returns
+      // it, lodash's `value()`): not a table's or a store's object, whose data the analysis follows where it is read.
+      if (stopped && !input.held && input.name === undefined && this.givesDataBack(this.withoutNullish(this.typeAt(node)), typenames)) {
+        const calleeText = this.shortText((node as Ast.CallExpression).expression);
+        const rows = this.shortText(input.expression);
+        const first = stopped.method && same(this.skipOuter((stopped.method.expression as Ast.PropertyAccessExpression).expression), this.skipOuter(node));
+        // The function as the module reaches it: on the object the wrapping function is (`_.get` of `_.chain`, `_`), or by itself.
+        const wrapping = this.skipOuter((node as Ast.CallExpression).expression);
+        const holder = wrapping.kind === k.PropertyAccessExpression ? (wrapping as Ast.PropertyAccessExpression).expression : wrapping;
+        const named = stopped.method ? methodName(stopped.method) : '';
+        const reached = named && this.checker.getPropertyOfType(this.withoutNullish(this.typeAt(holder)), named) ? `${this.shortText(holder)}.${named}` : named;
+        const instead = first
+          ? `Call "${reached}" on "${rows}" itself, which the compiler follows: ${reached}(${[rows, ...stopped.method!.arguments.map((argument) => this.shortText(argument))].join(', ')})`
+          : `Call each function on "${rows}" itself, which the compiler follows, rather than as a method of what "${calleeText}" gives back`;
+        this.report('error', codes.libraryAny, input.expression,
+          `Cannot tell which fields "${calleeText}" reads on "${rows}": it gives back an object that holds them ("${this.shortText(node)}"), and ${stopped.why}, ` +
+            'so a field read through it would be missing at run time. ' +
+            `${instead}, or hand "${calleeText}" a plain object of the fields read through it.`,
+          { recipe: 'call-on-the-data' });
+      }
     } else {
       // Each prop as the element ends up with it, a later attribute or spread winning. A spread's members are walked where
       // its object is written (`spreadObject`); one the compiler cannot read is read by its type against the props' type, so
