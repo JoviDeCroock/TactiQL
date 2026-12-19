@@ -319,19 +319,23 @@ operation that fetches it with the condition it is fetched under and how many ob
 (`up to 50 todos · up to 5 comments each · at most 250`), and the schema's reason when the field is
 deprecated. Elsewhere the editor's own hover shows. A hover answers for the text you see: asked
 while a change is not checked yet, it waits for the server to have that text, and a hover of a
-version you have since changed shows nothing. The first hover of a read after an edit follows it
-into every operation it lands in, which in an app where a component is rendered by many queries
-takes about as long as checking the project; hovers after it, until the next edit, are immediate.
+version you have since changed shows nothing. It lists the operations once the project's whole
+check holds them, after a save (or a find references, which runs it); until then it shows the
+field, where it lands and any deprecation, and says that the operations are not computed yet and
+that saving the file computes them. A hover costs about as much as checking the module you edit,
+whatever the size of the app: on a test app of 340 modules, 30 to 90 milliseconds before the whole
+check and under 5 after it.
 
 Find references on a read, or on a field's member in the generated module (`readonly title:
 string`), lists every read of that field in the project, the list `tactiql why Todo.title` gives,
 with the member itself when the editor asks for the declaration too. Reads through an interface
 count: a type's field also lists the reads of it on an interface the type implements, and an
-interface's field lists its reads on every type that implements it. It waits until the server has
-the text of every document you changed, so each place is where your buffer has it; a document you
-change before the answer comes makes the server ask once more, in the new text. The first one
-after an edit checks the whole project, as saving does; the ones after it, until the next edit, are
-immediate.
+interface's field lists its reads on every type that implements it. Each place is where your
+buffer has it: the list is made once the server has the text of every document you changed and
+has checked the whole project for those texts, and a document you change before the answer comes
+makes the server ask once more, in the new text. When you have typed since the last whole check,
+find references costs that check first, the one a save runs, whose diagnostics it shows too: on
+the same test app, about 17 seconds, and about 2 seconds once the check is held.
 
 The server answers one hover or find references at a time, between its checks: what you type is
 checked before a question that waits, a question about a version you have since changed is
