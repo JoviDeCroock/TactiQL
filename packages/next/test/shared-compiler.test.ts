@@ -230,7 +230,9 @@ describe('where the socket goes', { timeout: compileLimit(4) }, () => {
     mkdirSync(temporary, { mode: 0o700 });
     vi.stubEnv('TMPDIR', temporary);
     const { buildDir } = await import('../src/shared-compiler.ts');
-    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', buildDir());
+    const made = buildDir();
+    if (!('dir' in made)) throw new Error(made.refused);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', made.dir);
     const owner = newOwner();
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(owner.pid));
     const result = await (await worker())(join(root, 'src', 'plain.ts'));

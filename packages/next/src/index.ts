@@ -19,7 +19,7 @@ import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '
 import tactiqlWebpack from '@tactiql/unplugin/webpack';
 import { optionsVariable, type LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
-import { buildDir, DIR_VARIABLE, SHARED_VARIABLE } from './shared-compiler.ts';
+import { buildDir, DIR_VARIABLE, noBuildDirWarning, SHARED_VARIABLE } from './shared-compiler.ts';
 
 export interface TactiqlNextOptions extends BuildOptions {
   /** Where the config is looked up, and what paths resolve against: the directory `next` runs in by default. */
@@ -154,11 +154,18 @@ export function withTactiql<C extends NextConfigLike>(nextConfig: C = {} as C, o
   process.env[optionsVariable(root, next.distDir)] = JSON.stringify(loader);
   // The private directory of the shared compiler's sockets (see `shared-compiler.ts`): made here,
   // where the config is evaluated first, and nothing started; Turbopack's workers and the
-  // processes Next.js starts inherit it. Removed when this process ends.
+  // processes Next.js starts inherit it. Removed when this process ends. Where it cannot be
+  // made, said here once, and the workers compile on their own without a word each (as with
+  // TACTIQL_NEXT_SHARED_COMPILER=0, which the processes this one starts inherit).
   if (process.env[SHARED_VARIABLE] !== '0' && !process.env[DIR_VARIABLE]) {
-    const dir = buildDir();
-    process.env[DIR_VARIABLE] = dir;
-    process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
+    const made = buildDir();
+    if ('dir' in made) {
+      process.env[DIR_VARIABLE] = made.dir;
+      process.once('exit', () => rmSync(made.dir, { recursive: true, force: true }));
+    } else {
+      console.warn(noBuildDirWarning(made.refused));
+      process.env[SHARED_VARIABLE] = '0';
+    }
   }
   return {
     ...nextConfig,
