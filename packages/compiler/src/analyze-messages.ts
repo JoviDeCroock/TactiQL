@@ -76,6 +76,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/returns "[^"]*", which cannot be traced|returns data (the compiler cannot trace|of types no GraphQL type covers)/, 'return-what-it-is-given'],
   [/the key does not name/, 'read-by-name'],
   [/is a parameter of a function put in "/, 'write-in-the-list'],
+  [/holds the data inside a type of the project's own/, 'type-the-parameter'],
 ];
 
 export const whyRecipe = (why: string | undefined): RecipeId<'TACTIQL1001'> =>

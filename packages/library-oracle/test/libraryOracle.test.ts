@@ -35,9 +35,10 @@ const WAITING: Record<string, string> = {};
 
 /**
  * Rows that read fields no document selects, or render differently without them, and carry diagnostics (see `saidIn`):
- * every diagnostic carried (position and code), and the fields read by name.
+ * every diagnostic carried (position and code), and the fields read by name; and, where a text was wrong for the library
+ * once, what one of the diagnostics carried says (`says`).
  */
-const SAID: Record<string, { said: string[]; unselected: string[] }> = {
+const SAID: Record<string, { said: string[]; unselected: string[]; says?: string[] }> = {
   'copies.tsx#JsonCopy': { said: ['15:42 TACTIQL1351', '16:14 TACTIQL1001'], unselected: [] },
   'copies.tsx#EntriesCopy': { said: ['24:50 TACTIQL1351', '25:14 TACTIQL1001'], unselected: [] },
   'copies.tsx#JsonCopyPassed': { said: ['29:52 TACTIQL1351'], unselected: [] },
@@ -52,13 +53,16 @@ const SAID: Record<string, { said: string[]; unselected: string[] }> = {
   'state.tsx#ZustandList': { said: ['31:28 TACTIQL1001'], unselected: ['todos.text'] },
   'state.tsx#ZustandGetState': { said: ['18:27 TACTIQL1001'], unselected: ['todos.done'] },
   // The atom's reader and setter, components of the module that Jotai renders.
-  'state.tsx#Jotai': { said: ['45:29 TACTIQL1001', '50:23 TACTIQL1007'], unselected: ['todos.text'] },
+  // An atom keeps what is set in it across renders; it is not the data handed to the hook.
+  'state.tsx#Jotai': { said: ['45:29 TACTIQL1001', '50:23 TACTIQL1007'], unselected: ['todos.text'], says: ['"todo" keeps a Todo across renders (useAtomValue)'] },
   'state.tsx#ImmerState': { said: ['66:36 TACTIQL1001'], unselected: ['todos.author'] },
   // The column helpers' accessors, at the module's top level.
   'tables.tsx#V8Helper': { said: ['16:30 TACTIQL1001'], unselected: ['todos.author'] },
-  'tables.tsx#V8InlineRows': { said: ['50:31 TACTIQL1001'], unselected: ['todos.text'] },
+  // The table gives back the rows it is handed each render, and keeps none of its own.
+  'tables.tsx#V8InlineRows': { said: ['50:31 TACTIQL1001'], unselected: ['todos.text'], says: ['"table" holds Todo data that useReactTable gives back from what it was handed ("todos")', 'the same result of useReactTable: "row.original"'] },
   'tables.tsx#V9Helper': { said: ['59:28 TACTIQL1001'], unselected: ['todos.author'] },
-  'tables.tsx#AgGrid': { said: ['91:90 TACTIQL1352'], unselected: ['todos.author', 'todos.done', 'todos.text'] },
+  // Columns kept in state, not seen: their functions, and `field` first among their strings (not a list such as allowedAggFuncs).
+  'tables.tsx#AgGrid': { said: ['91:90 TACTIQL1352'], unselected: ['todos.author', 'todos.done', 'todos.text'], says: ['"colDefs" may hold functions it calls with the data', 'nor which fields the strings it holds name (field, '] },
 };
 
 /**
@@ -192,6 +196,9 @@ describe.each(backends)('real libraries run on the oracle\'s data, compiled on %
       } else if (key in SAID) {
         const pinned = SAID[key]!;
         if (said.join(',') !== pinned.said.join(',') || row.unselected.join(',') !== pinned.unselected.join(',')) wrong.push(`${shown}: pinned as [${pinned.said.join(', ')}] with [${pinned.unselected.join(', ')}]`);
+        const texts = result.diagnostics.filter((d) => said.includes(`${d.line}:${d.column} ${d.code}`))
+          .flatMap((d) => [d.message, ...(d.related ?? []).map((r) => r.message)]);
+        for (const text of pinned.says ?? []) if (!texts.some((each) => each.includes(text))) wrong.push(`${shown}: says no "${text}" in [${texts.join(' / ')}]`);
       } else if (key in COPIES_EVERY_PROPERTY) {
         const { copies, extra } = COPIES_EVERY_PROPERTY[key]!;
         if (row.unselected.length || said.length || row.differs.length === 0 || !row.differs.every((d) => d.includes(extra))) wrong.push(`${shown}: listed in COPIES_EVERY_PROPERTY (${copies}, "${extra}")`);

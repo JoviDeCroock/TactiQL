@@ -281,6 +281,15 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-the-parameter',
+        when: 'A parameter holds the data inside a type the project writes out, a schema object as one of its members',
+        title: 'Type the parameter by the schema type, or by some of its fields',
+        before: 'function Item({ todo }: { todo: { text: string; author: User | null } }) {\n  return <li>{todo.text} {todo.author?.name}</li>;\n}',
+        after: "function Item({ todo }: { todo: Pick<Todo, 'text' | 'author'> }) {\n  return <li>{todo.text} {todo.author?.name}</li>;\n}",
+        setup: '{{recipe}}' + page('Item', 'todo', "todo({ id: '1' })"),
+        reads: ['Todo.text', 'User.name'],
+      },
+      {
         id: 'pass-by-itself',
         when: 'The compiler followed the value to data of a type it cannot be, with nothing in the code saying it is',
         title: 'Pass each value on by itself, as a property of its own',
@@ -326,7 +335,7 @@ const entries = {
       },
       {
         id: 'plain-rows',
-        when: 'A function handed to a library (a table\'s column, a chart\'s accessor) reads schema data the library gives it',
+        when: 'A library gives back schema data it was handed: to a function handed to it (a table\'s column, a chart\'s accessor), or from a hook given the rows (a table\'s rows)',
         title: 'Give the library plain rows made from the query\'s data, typed by that row',
         before: 'const helper = createColumnHelper<Todo>();\nconst columns = [helper.accessor((todo) => todo.author.name, { id: \'author\' })];\nconst rows = todos;',
         after: 'type Row = { id: string; author: string };\nconst helper = createColumnHelper<Row>();\nconst columns = [helper.accessor((row) => row.author, { id: \'author\' })];\n' +
@@ -711,6 +720,15 @@ const entries = {
         after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
         setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'type-each-type',
+        when: 'Data of a union or an interface goes to a function the compiler cannot pick out',
+        title: 'Type the parameter with the fields it reads of each type the data can be',
+        before: 'declare function keep(result: SearchResult): void;',
+        after: "declare function keep(result: Pick<Todo, 'text'> | Pick<User, 'name'>): void;",
+        setup: "{{recipe}}\nexport function Results() {\n  return startQuery().search({ text: 'a' }).map((result) => <li onClick={() => keep(result)}>{result.__typename}</li>);\n}",
+        reads: ['Todo.text', 'User.name'],
       },
       {
         id: 'function-not-added-member',
@@ -1218,12 +1236,23 @@ const entries = {
     recipes: [
       {
         id: 'call-and-pass',
+        when: 'A structural type written in the project names a field with arguments as a plain property',
         title: 'Call the field where the data is, and pass the result',
         before: "function Avatar({ user }: { user: { avatar: string | null } }) {\n  return <img src={user.avatar ?? ''} />;\n}\n" +
           'export function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} />;\n}',
         after: "function Avatar({ src }: { src: string | null }) {\n  return <img src={src ?? ''} />;\n}\n" +
           'export function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar src={user.avatar({ size: 64 })} />;\n}',
         reads: ['User.avatar'],
+      },
+      {
+        id: 'pick-what-is-read',
+        when: 'A prop typed with some of a schema type\'s fields (Omit<>, Pick<>) includes a field with arguments',
+        title: 'Type the prop by the fields the component reads, or leave the field out',
+        before: "function Row({ todo }: { todo: Omit<Todo, 'id'> }) {\n  return <li>{todo.text}</li>;\n}\n" +
+          "export function Page() {\n  const { id, ...rest } = startQuery().todos({})[0]!;\n  return <Row key={id} todo={rest} />;\n}",
+        after: "function Row({ todo }: { todo: Pick<Todo, 'text'> }) {\n  return <li>{todo.text}</li>;\n}\n" +
+          "export function Page() {\n  const { id, ...rest } = startQuery().todos({})[0]!;\n  return <Row key={id} todo={rest} />;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
