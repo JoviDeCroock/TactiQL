@@ -59,7 +59,7 @@ export abstract class QueriesAsSignals extends FragmentArguments {
   protected abstract mergeLost(values: readonly Value[]): Value;
   /** The pages of a feed, from what its page function returns: indexing and array callbacks keep its members. */
   protected abstract pagesOfResult(value: Value): Value;
-  /** The expression naming the context a JSX element provides, by syntax. */
+  /** The expression naming the context a JSX element provides, by syntax (in `ContextData`). */
   protected abstract providerNamed(node: Ast.Node): Ast.Node | undefined;
   /** The text of a string literal key (`'fetch'`, `` `fetch` ``), else undefined (in `Provenance`). */
   protected abstract stringKey(key: Ast.Node): string | undefined;

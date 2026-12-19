@@ -58,6 +58,7 @@ const OWN_FRAME: Readonly<Record<string, string>> = {
   'ambient-values.ts': 'a section of ModuleAnalysis',
   'argument-sites.ts': 'a section of ModuleAnalysis',
   'checker-access.ts': 'a section of ModuleAnalysis',
+  'context-data.ts': 'a section of ModuleAnalysis',
   'fragment-arguments.ts': 'a section of ModuleAnalysis',
   'fragment-owners.ts': 'a section of ModuleAnalysis',
   'hoisting.ts': 'a section of ModuleAnalysis',

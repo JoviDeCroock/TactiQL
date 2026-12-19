@@ -45,7 +45,7 @@ export abstract class FragmentOwners extends Provenance {
   protected abstract mutatedList(variable: Ast.VariableDeclaration): boolean;
   /** The properties of an object literal, by name, with the expression each is given. */
   protected abstract objectProperties(node: Ast.Node): Map<string, Ast.Node> | undefined;
-  /** The schema object type whose fields some of these properties are, declared in the generated module (a `Pick<>` or `Omit<>` keeps the field's declaration), when they are all one type's; the others are the app's own (`extra`). */
+  /** The schema object type whose fields some of these properties are, declared in the generated module (a `Pick<>` or `Omit<>` keeps the field's declaration), when they are all one type's; the others are the app's own (`extra`) (in `ContextData`). */
   protected abstract projectedFrom(properties: readonly Sync.Symbol[]): string | undefined;
   /** A `const` of this module made by a library call that no code hands data to (`const column = createColumnHelper<Todo>()`): every use of it is a call of one of its methods given no schema data, and what each returns goes only where nothing puts data in it either (`quietPlace`: `column.accessor('text', { cell })` in a list of columns handed to the table). Whatever its type arguments name, it holds no data of a query: the functions it is given are called with the data where what it makes meets it. Not exported, not a `let`, not handed to project code. */
   protected abstract sealedHelper(node: Ast.Node): boolean;

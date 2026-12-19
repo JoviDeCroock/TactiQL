@@ -41,7 +41,7 @@ export abstract class ArgumentSites extends ModuleSyntax {
   protected abstract foreignDataIn(node: Ast.Node, meta: PagesMeta): Ast.Identifier[];
   /** An imported binding declared with `let` or `var`, which its own module may change. */
   protected abstract importedLet(expression: Ast.Node): string | undefined;
-  /** An argument of a field read from a mutation/subscription result that is not known when it is sent. */
+  /** An argument of a field read from a mutation/subscription result that is not known when it is sent (in `ContextData`). */
   protected abstract notKnownWhenSent(expression: Ast.Node, operation: OperationIR, change?: string, at?: Ast.Node, extra?: Pick<Diagnostic, 'related'>): void;
   /** The first call in an expression, outside the functions written in it. */ /** The first part of a fragment's argument that is neither a constant nor a value every query can compute (see `ambientOf`): a call, or a name, `prop` when it is a parameter of the fragment's function. For TACTIQL1005. / /** Schema data an argument is computed from (`query.viewer` in `const n = query.viewer?.name.length`): the reads in the expression, and in the initializers of this module's consts it reads. */
   protected abstract queryDataIn(expression: Ast.Node, depth?: number): Ast.Node | undefined;

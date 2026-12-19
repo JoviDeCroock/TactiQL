@@ -64,7 +64,7 @@ export abstract class Operations extends Hoisting {
   protected abstract constantValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
   /** Where the feed an expression holds comes from: the `startPages()` calls it is what was returned by, or the parameter of the function it is in that it is handed in as. */
   abstract feedOriginOf(node: Ast.Node): FeedOrigin;
-  /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order. */
+  /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order (in `ContextData`). */
   protected abstract fieldArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): Argument[] | undefined;
   /** The first call, `new` or tagged template in an expression, outside the functions in it and other than a signal read. */
   protected abstract firstCall(expression: Ast.Node): Ast.Node | undefined;

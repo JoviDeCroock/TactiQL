@@ -11,7 +11,7 @@ import type { Ast, Sync } from './backend.ts';
 import { CheckerAccess } from './checker-access.ts';
 
 export abstract class AnalysisSurface extends CheckerAccess {
-  /** The context an expression names, when it carries schema data (see `dataContextOf`). */
+  /** The context an expression names, when it carries schema data (see `dataContextOf`) (in `ContextData`). */
   abstract dataContext(node: Ast.Node): DataContext | undefined;
   /** A read of a signal's current value, `count.value` or `count.peek()`: the signal (`count`), or undefined. */
   abstract signalRead(expression: Ast.Node): Ast.Node | undefined;
