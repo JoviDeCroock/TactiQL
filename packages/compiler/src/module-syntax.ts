@@ -16,13 +16,13 @@ export abstract class ModuleSyntax extends Selections {
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** The attributes of a JSX element written as `name={expression}`, by name. */
   protected abstract jsxAttributes(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): Map<string, Ast.Node>;
-  /** The field names a computed key can stand for: a literal, or an expression typed as a string literal or a union of them (each is selected). Any other key on schema data is an error, since the compiler cannot tell which field is read. */
+  /** The field names a computed key can stand for: a literal, or an expression typed as a string literal or a union of them (each is selected). Any other key on schema data is an error, since the compiler cannot tell which field is read (in `Resolution`). */
   protected abstract keysOf(expression: Ast.Node, at: Ast.Node, report?: boolean): string[] | undefined;
   /** The names a binding pattern binds, in order: `{ a, b: { c = 1 }, ...rest }` binds a, c and rest. */
   protected abstract namesBound(name: Ast.Node): Ast.Identifier[];
   /** The values returned expressions may be: both branches of a conditional, both sides of `??` and `||`, the right of `&&`. */
   protected abstract returnedLeaves(returned: readonly Ast.Node[]): Ast.Node[];
-  /** A call of a state hook whose code is out of sight (`useState`, `useReducer`), or of a store (`useStore(selector)`): what it keeps. A hook of the project is followed instead. / /** The name of a store's hook called (`useStore` of `const useStore = create(...)`), else undefined. */
+  /** A call of a state hook whose code is out of sight (`useState`, `useReducer`), or of a store (`useStore(selector)`): what it keeps. A hook of the project is followed instead. / /** The name of a store's hook called (`useStore` of `const useStore = create(...)`), else undefined (in `Resolution`). */
   protected abstract storeHookName(callee: Ast.Node): string | undefined;
 
   // ---------------------------------------------------------------------------

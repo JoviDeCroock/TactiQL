@@ -74,7 +74,7 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract isArrayCallback(fn: Ast.Node): boolean;
   /** Whether `child` of `node` runs only under a condition that is not a guard: the body of a loop, a `switch` case, a `try` block (what throws there is caught) or `catch` clause, a labeled statement (it can be left with `break`) (in `Hoisting`). */
   protected abstract isConditionalStatement(node: Ast.Node, child: Ast.Node): boolean;
-  /** Whether the checker types a node, without null and undefined, as a list. */
+  /** Whether the checker types a node, without null and undefined, as a list (in `Resolution`). */
   protected abstract isListValue(node: Ast.Node): boolean;
   /** A literal, under parentheses and `as`. */
   protected abstract isLiteralish(node: Ast.Node): boolean;

@@ -37,7 +37,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract paramPathOf(expression: Ast.Node, depth?: number): ParamPath | undefined;
   /** What property `name` of an object may hold, as far as the object is written out in this module. */
   protected abstract propertyValues(expression: Ast.Node, name: string, depth?: number, binding?: Ast.Node): PropertyValues;
-  /** Where the data in an expression comes from, kept by expression; a value that depends on itself is cut as a cycle. */
+  /** Where the data in an expression comes from, kept by expression; a value that depends on itself is cut as a cycle (in `Resolution`). */
   protected abstract resolve(node: Ast.Node): Value;
   /** The expressions a function with a body returns, when every way out of it is a `return` of one. */
   protected abstract returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration): Ast.Node[] | undefined;
@@ -61,13 +61,13 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract textWithEdits(start: number, end: number, edits: readonly Edit[]): string;
   /** Follows a function value to its implementation, through wrappers declared outside the project (`memo(fn)`). */
   protected abstract functionFromExpression(expression: Ast.Node, depth?: number): FnNode | undefined;
-  /** Expressions a function can return. */
+  /** Expressions a function can return (in `Resolution`). */
   protected abstract returnsOf(fn: FnNode): Ast.Node[];
   /** An expression's text on one line, cut at 60 characters (in `Provenance`). */
   protected abstract shortText(node: Ast.Node): string;
-  /** Where a value that may be one of several expressions comes from: untraceable when one of them carries schema data that cannot be traced. */
+  /** Where a value that may be one of several expressions comes from: untraceable when one of them carries schema data that cannot be traced (in `Resolution`). */
   protected abstract union(nodes: readonly (Ast.Node | undefined)[]): Value;
-  /** The line a node starts on, counted from 1. */
+  /** The line a node starts on, counted from 1 (in `Resolution`). */
   protected abstract lineOf(node: Ast.Node): number;
   /** A name compiled code introduces (`$tactiqlVerify`, an artifact, a page parameter), unique in this module */
   abstract binding(base: string): string;

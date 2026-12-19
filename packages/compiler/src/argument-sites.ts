@@ -37,7 +37,7 @@ export abstract class ArgumentSites extends ModuleSyntax {
   protected abstract copiesThis(owner: Ast.Node): boolean;
   /** A const of this module an argument reads that is declared after the query starts, in the same function. */
   protected abstract declaredAfter(expression: Ast.Node, meta: OperationMeta): Ast.VariableDeclaration | undefined;
-  /** References under `node` to schema data declared outside a nested feed's page function. */
+  /** References under `node` to schema data declared outside a nested feed's page function (in `Resolution`). */
   protected abstract foreignDataIn(node: Ast.Node, meta: PagesMeta): Ast.Identifier[];
   /** An imported binding declared with `let` or `var`, which its own module may change. */
   protected abstract importedLet(expression: Ast.Node): string | undefined;

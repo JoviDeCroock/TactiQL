@@ -49,7 +49,6 @@ The **Takes** column says which of three things a place uses:
 | --- | --- | --- | --- | --- |
 | `packageCode` | 1 | outside | Whether a call runs a package's code: its declaration has no code and is not the language's, the runtime's, the generated module's or a `useAction()` run; then a spread handed to it is walked as its props or arguments, or said (`unreadArguments`, `spreadPassThrough`). A value of several functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/gridSpreadsErrors.tsx` |
 | `isExternalCall` | 1 | outside | Inside, as above. | `soundness/src/soundness/castIntoLibrary.ts` |
-| `libraryCallbackOf` | 1 | outside | Grouping and wording only (`groupKept`): whether a function handed to a call is handed to code out of sight. What it reads is reported whatever this says. A value of project functions is inside. | `soundness/src/soundness/tableColumns.tsx` |
 | `unbound` | 1 | outside | Whether `.bind` is `Function.prototype`'s (outside) or a `bind` the project declares. | `soundness/src/soundness/actionsBoundMethod.ts` |
 | `mayBeProjectFunction` | 1 | outside | Every call signature of the value's type, not one: any declared in the project, or none, says it may be the project's. | `soundness/src/soundness/qa8ProtoLooseReader.ts` |
 | `registryHandedOut` | 3 | outside, type | Whether a list of functions is handed to code out of sight, and whether the callee is declared to take functions there. A value of project functions is inside: not handed out. Not probed. | `soundness/src/soundness/registryErrors.ts` |
@@ -61,13 +60,11 @@ The **Takes** column says which of three things a place uses:
 | `spreadBinders` | 1 | type | As `spreadFunctions`, for the functions bound to a callback parameter (`bindersOf`), each one's fragments spread. | `soundness/src/soundness/callbackObjects.ts` |
 | `sinkInput` | 1 | type | Only whether the checker resolved a signature at all: an input with no parameter to land in is an error or read whole. | `optimistic/src/calls/CallErrors.tsx` |
 | `unseen` | 1 | type | Wording of the error only, for an action's `run` or a callee with no declaration. | `app/src/soundness/declared.ts` |
-| `impossibleCause` | 2 | code | Wording of TACTIQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
 | `valueCallees` | 2 | code | The detector: compares the declaration with what the callee names (`functionsCalled`). | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `typeOnlyCallee` | 1 | code | The detector for a callee that names no function: a value, `list[i]`, `make()()`, a conditional, a loop's binding. | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `spreadCallees` | 3 | code | Each function the value may be is spread (`spreadFunctions`), and one it cannot find is TACTIQL1055. The checker's one is skipped only when it is the one function found. | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `spreadTagged` | 2 | code | A tag of several components: each one's reads are spread, or TACTIQL1055. The checker's one is skipped only when it is the one found. A tag a function typed `any` returns is refused where it is passed (`untyped`). | `app/src/soundness/pickedComponentErrors.tsx` |
 | `spreadsFor` | 1 | code | The fragment slots of the checker's one only where no slot was decided by value (`slot && !slot.param`). `spreadCallees` has spread each before. | `soundness/src/soundness/heldCallbacks.ts` |
-| `resolveCall` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
 | `calleesOf` | 2 | code | A conditional, an action's `run`, then `valueCallees`, then the checker's one. | `soundness/src/soundness/returnedFns.ts` |
 | `dispatchedMethods` | 1 | code | Identity only: `functionsRun`'s one function is the declared one, so there is nothing to merge. | `soundness/src/soundness/classForms.ts` |
 | `fillsOf` | 1 | code | What a list is filled with by a helper: `valueCallees` first, each helper's puts (ef52e601: `addSecond`'s were missed). One it cannot follow is a hand-off. | `soundness/src/soundness/grouping.ts` |
@@ -98,7 +95,6 @@ The **Takes** column says which of three things a place uses:
 | `madeReads` | 1 | outside, type | A function another call made, handed where a call gives it schema data (`sortBy(todos, prop('text'))` of remeda): the checker's signature of the call that made it names its declaration, whose generic signature says which of its arguments name a key of the type parameter the made function takes. A value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/byReferenceMade.ts` |
 | `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
 | `feedCalls` | 1 | code | The checker's one hook. A feed made by a value of two hooks is followed through `resolve` (the value's `feed`). Probed, no fixture: open. | `soundness/src/soundness/feedContext.tsx` |
-| `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
 | `tagComponent` | 1 | code | The props of the component a tag names, for `unreadUse`. A tag that is a value of several takes the checker's one. Not probed: open. A tag with no function (a class) or one without a body, declared in a package, takes no write of its props: a const handed there, or spread there (`gridSpreads.tsx` `Held`), is opened (`classGrid.tsx` `Held`). | `app/src/flows/columns.tsx` |
 
 ### `fragment-arguments.ts`
@@ -138,6 +134,15 @@ The **Takes** column says which of three things a place uses:
 | `checkUntypedTags` | 1 | code | Only whether the compiler finds a function for a tag typed `any` given schema data: one of the project's (`const Row: any = (props: { todo: Todo }) => ...`) is followed as before, and a tag already refused as TACTIQL1055 (what a function typed `any` returns) is passed over. Any other is TACTIQL1160 (`type-component`), as the call of it is. | `soundness/src/soundness/untypedTags.tsx` |
 | `checkUndeclaredProps` | 1 | type | The parameter type the checker's one declares, for each prop or object property that holds schema data: a type with properties and no index signature that lacks it is TACTIQL1160 (`declare-prop`). For a value of several functions the checker's one is a union's common parameter; a function that does not declare the prop cannot read it typed, and a cast to read it is judged by the checks of casts. Not probed for a value. | `soundness/src/soundness/untypedTags.tsx` |
 | `anyParameter` | 4 | code | The function whose parameter, or the member of its type a prop lands in, the checker types `any`: written `any`, implicit any, a type that does not resolve; for a call, a tagged template and a JSX element (an attribute, a child, a property of a spread). For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
+
+### `resolution.ts`
+
+| Method | Sites | Takes | A callee that is a value | Pinned by |
+| --- | --- | --- | --- | --- |
+| `libraryCallbackOf` | 1 | outside | Grouping and wording only (`groupKept`): whether a function handed to a call is handed to code out of sight. What it reads is reported whatever this says. A value of project functions is inside. | `soundness/src/soundness/tableColumns.tsx` |
+| `impossibleCause` | 2 | code | Wording of TACTIQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
+| `resolveCall` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
+| `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
 
 Paths are under `test/fixtures/`. The fixture is the one whose test reaches the site. A fixture
 that pins how a value is handled is named in the value column when it is another one.

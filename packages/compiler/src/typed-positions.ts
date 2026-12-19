@@ -44,7 +44,7 @@ export abstract class TypedPositions extends FragmentOwners {
   protected abstract mayHoldSchema(expression: Ast.Node): boolean;
   /** `expression` is handed to a place typed `expected` that the compiler cannot see into. What that place can read must be selected: nothing when it is typed loosely (`unknown`, a type parameter, `{}`), the properties of a structural type, and it is an error when the type is schema data, since its reads are out of sight. `unseen` undefined means the place is in sight: parts typed as schema data stay traced where they are read, so they need nothing here. */
   protected abstract sink(expression: Ast.Node, expected: Sync.Type, unseen: string | undefined): void;
-  /** `read` and `field` record the read it loses for `tactiql why`. */
+  /** `read` and `field` record the read it loses for `tactiql why` (in `Resolution`). */
   protected abstract untraceable(node: Ast.Node, why?: string, read?: Ast.Node, field?: string, lost?: Lost): void;
 
   // ---------------------------------------------------------------------------

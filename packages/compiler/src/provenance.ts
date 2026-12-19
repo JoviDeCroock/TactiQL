@@ -44,7 +44,7 @@ export abstract class Provenance extends ArgumentSites {
   protected abstract isRecordType(type: Sync.Type): boolean;
   /** An identifier that names a value where it stands: not a property name, a key or a label. */
   protected abstract isValueReference(node: Ast.Node): boolean;
-  /** `node` as the place data is lost, with what kind of expression loses it. */
+  /** `node` as the place data is lost, with what kind of expression loses it (in `Resolution`). */
   protected abstract lostAt(node: Ast.Node): Lost;
   /** Analyses the module once: what it reads, the operations and fragments it makes, and the checks on them. */
   abstract run(): this;

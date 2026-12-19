@@ -51,13 +51,13 @@ export abstract class QueriesAsSignals extends FragmentArguments {
   protected abstract branchName(node: Ast.Node): string | undefined;
   /** How a call runs a definition: `startQuery(def, ...)`, or `preload`, `fetch` or `watch` of what `connect(client)` returned; undefined for any other call (in `Operations`). */
   abstract definitionUse(call: Ast.CallExpression): DefinitionUse | undefined;
-  /** The schema types a value of a library type may hold: in its type arguments, or else in its properties and index signatures. */
+  /** The schema types a value of a library type may hold: in its type arguments, or else in its properties and index signatures (in `Resolution`). */
   protected abstract heldTypenames(type: Sync.Type): readonly string[];
-  /** A call of `mock()` from `@tactiql/runtime/testing`, recognised by the module that declares it. */
+  /** A call of `mock()` from `@tactiql/runtime/testing`, recognised by the module that declares it (in `Resolution`). */
   protected abstract isMock(call: Ast.CallExpression, name?: string): boolean;
-  /** `mergeValues` for values that may be untraceable: then so is the whole. */
+  /** `mergeValues` for values that may be untraceable: then so is the whole (in `Resolution`). */
   protected abstract mergeLost(values: readonly Value[]): Value;
-  /** The pages of a feed, from what its page function returns: indexing and array callbacks keep its members. */
+  /** The pages of a feed, from what its page function returns: indexing and array callbacks keep its members (in `Resolution`). */
   protected abstract pagesOfResult(value: Value): Value;
   /** The expression naming the context a JSX element provides, by syntax (in `ContextData`). */
   protected abstract providerNamed(node: Ast.Node): Ast.Node | undefined;

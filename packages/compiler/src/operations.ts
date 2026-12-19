@@ -58,7 +58,7 @@ export abstract class Operations extends Hoisting {
   protected abstract addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge?: boolean, component?: string): void;
   /** The binding compiled code declares for an operation's artifact. */
   abstract artifactBinding(operation: OperationIR): string;
-  /** The targets whose type may be one of `typenames`. */
+  /** The targets whose type may be one of `typenames` (in `Resolution`). */
   protected abstract compatible(targets: readonly Target[], typenames: readonly string[]): readonly Target[];
   /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal (in `ArgumentSites`). */
   protected abstract constantValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
