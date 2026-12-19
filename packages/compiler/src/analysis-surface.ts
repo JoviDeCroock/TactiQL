@@ -55,7 +55,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract ownParamPath(expression: Ast.Node, fn: FnNode): { index: number; path: readonly string[] } | undefined;
   /** Whether a function value may be one of the project's: its type has a signature declared in the project, or says nothing. */
   protected abstract mayBeProjectFunction(expression: Ast.Node): boolean;
-  /** The name a plain name or member reads (`continent`, `props.continent`, `shown.value`). */
+  /** The name a plain name or member reads (`continent`, `props.continent`, `shown.value`) (in `ArgumentSites`). */
   protected abstract nameOfValue(expression: Ast.Node): string | undefined;
   /** Applies the rewrites that fall inside a range to the source text of that range (in `Operations`). */
   protected abstract textWithEdits(start: number, end: number, edits: readonly Edit[]): string;

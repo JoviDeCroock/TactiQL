@@ -60,7 +60,7 @@ export abstract class Operations extends Hoisting {
   abstract artifactBinding(operation: OperationIR): string;
   /** The targets whose type may be one of `typenames`. */
   protected abstract compatible(targets: readonly Target[], typenames: readonly string[]): readonly Target[];
-  /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal. */
+  /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal (in `ArgumentSites`). */
   protected abstract constantValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
   /** Where the feed an expression holds comes from: the `startPages()` calls it is what was returned by, or the parameter of the function it is in that it is handed in as. */
   abstract feedOriginOf(node: Ast.Node): FeedOrigin;
@@ -68,7 +68,7 @@ export abstract class Operations extends Hoisting {
   protected abstract fieldArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): Argument[] | undefined;
   /** The first call, `new` or tagged template in an expression, outside the functions in it and other than a signal read. */
   protected abstract firstCall(expression: Ast.Node): Ast.Node | undefined;
-  /** Arithmetic and string concatenation over literals and constants (`PAGE + 1`, `` `%${PREFIX}%` ``), printed as the literal it always evaluates to. */
+  /** Arithmetic and string concatenation over literals and constants (`PAGE + 1`, `` `%${PREFIX}%` ``), printed as the literal it always evaluates to (in `ArgumentSites`). */
   protected abstract foldedValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
   /** The named function a node is in, or the module. */
   protected abstract ownerName(node: Ast.Node): string | undefined;
@@ -76,7 +76,7 @@ export abstract class Operations extends Hoisting {
   protected abstract prepare(): NonNullable<ModuleAnalysis['collected']>;
   /** Selects field `fieldName` (with the arguments of its call or of `known`) in each target that may be one of `typenames`, and gives the targets below it (in `Selections`). */
   protected abstract selectField(targets: readonly Target[], typenames: readonly string[], fieldName: string, access: Ast.Node, known?: { readonly args: readonly Argument[]; readonly key: string }, structural?: Sync.Symbol): readonly Target[];
-  /** The references to a binding in its module, but its declaration. */
+  /** The references to a binding in its module, but its declaration (in `ArgumentSites`). */
   protected abstract usesOf(name: Ast.Identifier): Ast.Node[];
 
   // ---------------------------------------------------------------------------
