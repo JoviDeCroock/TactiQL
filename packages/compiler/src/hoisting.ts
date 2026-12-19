@@ -53,9 +53,9 @@ export abstract class Hoisting extends WriteRuleAnalysis {
   protected abstract copiedThis(callback: FnNode): boolean;
   /** Whether a function is the callback of a `defineQuery()` call, in any module (in `Operations`). */
   protected abstract isDefinitionCallback(fn: FnNode): boolean;
-  /** A member of a module-level `const` of the project (`page.limit`, `SIZES['large']`), not a signal's value: the same object wherever it is read, like the const itself. */
+  /** A member of a module-level `const` of the project (`page.limit`, `SIZES['large']`), not a signal's value: the same object wherever it is read, like the const itself (in `ArgumentSites`). */
   protected abstract moduleConstMember(node: Ast.Node): boolean;
-  /** The outermost node with exactly this range. */
+  /** The outermost node with exactly this range (in `FragmentOwners`). */
   protected abstract nodeAt(start: number, end: number): Ast.Node | undefined;
   /** The operation a call defines or runs (`defineQuery`, `startQuery`, ...), kept by call (in `Operations`). */
   protected abstract operationFor(call: Ast.CallExpression): OperationIR | undefined;

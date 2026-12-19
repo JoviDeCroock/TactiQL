@@ -11,7 +11,7 @@ import type { Ast, Sync } from './backend.ts';
 import { CheckerAccess } from './checker-access.ts';
 
 export abstract class AnalysisSurface extends CheckerAccess {
-  /** The context an expression names, when it carries schema data (see `dataContextOf`). */
+  /** The context an expression names, when it carries schema data (see `dataContextOf`) (in `ContextData`). */
   abstract dataContext(node: Ast.Node): DataContext | undefined;
   /** A read of a signal's current value, `count.value` or `count.peek()`: the signal (`count`), or undefined. */
   abstract signalRead(expression: Ast.Node): Ast.Node | undefined;
@@ -19,7 +19,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract isConstName(name: Ast.Node): boolean;
   /** Whether a variable is declared at the top level of its module (in `Operations`). */
   protected abstract isModuleLevel(declaration: Ast.VariableDeclaration): boolean;
-  /** The property a name spells: an identifier, a string, a number (`{ 0x1: x }` names "1"), or a computed key the checker types as one literal; undefined otherwise. */
+  /** The property a name spells: an identifier, a string, a number (`{ 0x1: x }` names "1"), or a computed key the checker types as one literal; undefined otherwise (in `ModuleSyntax`). */
   protected abstract nameOfProperty(name: Ast.Node | undefined): string | undefined;
   /** What a callee names, as every classification of calls sees it: the binding or property it reads, with its symbol; undefined for a callee that names nothing the compiler can tell. */
   protected abstract calleeTarget(callee: Ast.Node, keys?: 'literal' | 'typed', depth?: number): CalleeTarget | undefined;
@@ -45,7 +45,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract valueCallees(call: Ast.CallExpression): { fns: readonly FnNode[]; unknown?: Ast.Node } | undefined;
   /** How the binding a declaration name introduces is written after it is declared. */
   protected abstract writesOf(name: Ast.Node): readonly Write[];
-  /** Name a function goes by: its own, or that of the variable/property it is assigned to. */
+  /** Name a function goes by: its own, or that of the variable/property it is assigned to (in `ModuleSyntax`). */
   protected abstract functionName(fn: FnNode): string | undefined;
   /** Which entry point of the generated module a call calls (`startQuery`, `refetch`, ...), if any (in `Operations`). */
   protected abstract generatedEntry(call: Ast.CallExpression): string | undefined;
@@ -55,7 +55,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract ownParamPath(expression: Ast.Node, fn: FnNode): { index: number; path: readonly string[] } | undefined;
   /** Whether a function value may be one of the project's: its type has a signature declared in the project, or says nothing. */
   protected abstract mayBeProjectFunction(expression: Ast.Node): boolean;
-  /** The name a plain name or member reads (`continent`, `props.continent`, `shown.value`). */
+  /** The name a plain name or member reads (`continent`, `props.continent`, `shown.value`) (in `ArgumentSites`). */
   protected abstract nameOfValue(expression: Ast.Node): string | undefined;
   /** Applies the rewrites that fall inside a range to the source text of that range (in `Operations`). */
   protected abstract textWithEdits(start: number, end: number, edits: readonly Edit[]): string;
@@ -63,7 +63,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract functionFromExpression(expression: Ast.Node, depth?: number): FnNode | undefined;
   /** Expressions a function can return. */
   protected abstract returnsOf(fn: FnNode): Ast.Node[];
-  /** An expression's text on one line, cut at 60 characters. */
+  /** An expression's text on one line, cut at 60 characters (in `Provenance`). */
   protected abstract shortText(node: Ast.Node): string;
   /** Where a value that may be one of several expressions comes from: untraceable when one of them carries schema data that cannot be traced. */
   protected abstract union(nodes: readonly (Ast.Node | undefined)[]): Value;
