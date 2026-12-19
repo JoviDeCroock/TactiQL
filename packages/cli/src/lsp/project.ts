@@ -469,8 +469,8 @@ export class Project {
 
   /**
    * The lenses of an open module (`lensesIn`), each followed on its line by the costs of its operations against the
-   * operations snapshot at the base, as `tactiql diff` reads it: the first stage, the second once the worker has made
-   * its whole check. No costs without a snapshot or outside a git repository.
+   * operations snapshot at the base, as `tactiql diff` reads it: the first stage only (`runQuestion`). No costs without a
+   * snapshot or outside a git repository.
    */
   lenses(document: Document, signal?: AbortSignal): Promise<WireLens[] | null | typeof CANCELLED> {
     const cost = this.snapshot ? this.cost(this.snapshot) : undefined;

@@ -164,7 +164,7 @@ export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
     case 'lenses': {
       const found = lensesIn(c, ask.file);
       if (!found) return answer(undefined);
-      const costs = ask.cost ? costsOn(c, ask.file, found, ask.cost.base, c.checkedWhole() !== undefined) : new Map<Lens, CostLens[]>();
+      const costs = ask.cost ? costsOn(c, ask.file, found, ask.cost.base) : new Map<Lens, CostLens[]>();
       return answer(found.flatMap((each) => {
         const shown = lens(each);
         return [shown, ...(costs.get(each) ?? []).map((cost) => ({ ...cost, range: shown.range, resolvable: false }))];
@@ -194,19 +194,19 @@ type CostLens = Omit<WireLens, 'range' | 'resolvable'>;
 
 /**
  * The cost lenses of a module's operations (`editCost`), each on the line of a lens `lensesIn` gives, so that none adds
- * a line: an operation the module starts on its call's lens; in the second stage (`whole`), one that includes a
- * fragment the module makes on that fragment's lens; any other is not shown. Of each operation, its first two change
- * lines and how many more, all of its lines on each; in the first stage, what it does not count yet, once a line.
+ * a line: an operation the module starts on its call's lens; any other is not shown. Of each operation, its first two
+ * change lines and how many more, all of its lines on each, and what the first stage does not count, once a line. Only
+ * the first stage (`operations: false`), also while the whole check is held: the second costs about a whole check on
+ * every call.
  */
-function costsOn(c: Compiler, file: string, lenses: readonly Lens[], base: string, whole: boolean): Map<Lens, CostLens[]> {
+function costsOn(c: Compiler, file: string, lenses: readonly Lens[], base: string): Map<Lens, CostLens[]> {
   const out = new Map<Lens, CostLens[]>();
-  const entries = editCost(c, file, base, { operations: whole }) ?? [];
-  const fragments = whole ? lenses.filter((each) => each.kind === 'fragment').map((each) => ({ lens: each, in: new Set(resolveLens(c, file, each.name)?.operations?.map((operation) => operation.name)) })) : [];
+  const entries = editCost(c, file, base, { operations: false }) ?? [];
   for (const entry of entries) {
     // The lines of its changes, without the first (its name and place) and the details under each.
     const changes = entry.lines.slice(1).filter((line) => /^ {2}\S/.test(line)).map((line) => line.trim());
     if (!changes.length) continue;
-    const anchor = lenses.find((each) => each.kind === 'operation' && each.name === entry.operation) ?? fragments.find((each) => each.in.has(entry.operation))?.lens;
+    const anchor = lenses.find((each) => each.kind === 'operation' && each.name === entry.operation);
     if (!anchor) continue;
     const lines = entry.note ? [...entry.lines, entry.note] : entry.lines;
     const shown = out.get(anchor) ?? [];
@@ -214,7 +214,7 @@ function costsOn(c: Compiler, file: string, lenses: readonly Lens[], base: strin
     if (changes.length > 2) shown.push({ kind: 'more', name: entry.operation, title: `${changes.length - 2} more`, lines });
     out.set(anchor, shown);
   }
-  // The first stage's note, once a line that shows a cost.
+  // What the first stage does not count, once a line that shows a cost.
   for (const [anchor, shown] of out) {
     const note = entries.find((entry) => entry.partial && shown.some((cost) => cost.name === entry.operation))?.note;
     if (note) shown.push({ kind: 'note', name: anchor.name, title: note });
