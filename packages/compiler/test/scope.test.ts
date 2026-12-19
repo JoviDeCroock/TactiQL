@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isInterfaceType, isObjectType } from 'graphql';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   answerFromProject,
   Compiler,
+  fieldReads,
   loadConfig,
   mayNameOperation,
   modulesNamingFunction,
@@ -134,14 +136,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
     });
 
     if (root === app) {
-      it('says the same scope, and finds the same operations, once the compiler holds a whole check', async () => {
+      it('says the same scope, finds the same operations and the same reads of every field once the compiler holds a whole check', async () => {
         // The check answers which operations include a fragment without a walk; the scope is the walk's all the same.
         const compiler = await fresh();
         compiler.check();
         const { differ, fromProject } = includesByWalking(whole, project.operations, compiler, root);
         expect(differ).toEqual([]);
         expect(fromProject).toEqual(['src/soundness/declaredGlobalImpl.ts']);
-      }, compileLimit(12)); // 12 s alone: 9 s of this process's CPU (8.6 of them the check), about 3 s of the checker's
+        // An editor's "find reads" (`readsAt`) of every field, each read with its operations, as the whole project says them.
+        const types = Object.values(whole.schema.schema.getTypeMap()).filter((type) => (isObjectType(type) || isInterfaceType(type)) && !type.name.startsWith('__'));
+        const coordinates = types.flatMap((type) => Object.keys((type as { getFields(): object }).getFields()).map((field) => `${type.name}.${field}`));
+        const reads = (each: Compiler) => coordinates.map((coordinate) => `${coordinate} ${JSON.stringify(fieldReads(each, coordinate))}`);
+        const expected = reads(whole);
+        expect(expected.join('\n').length).toBeGreaterThan(100_000);
+        expect(reads(compiler)).toEqual(expected);
+      }, compileLimit(15)); // 15 s alone: 11.4 s of this process's CPU (8.6 of them the check), about 3 s of the checker's
     }
 
     it('looks for each fragment in the modules that can name its function', async () => {
