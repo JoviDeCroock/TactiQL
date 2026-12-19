@@ -43,6 +43,22 @@ export interface Scenario {
 }
 export type Tool = 'vite' | 'rollup' | 'esbuild' | 'webpack';
 
+/**
+ * The type checker a scenario runs on with a tool: every scenario runs once on each tool, and
+ * on both backends across the tools. The Vite dev server takes one backend, the unplugin tools
+ * (Rollup, esbuild, the webpack model) the other, alternating by scenario, so each tool meets
+ * both. What a tool serves depends on the backend only through the session, which hands every
+ * change to the checker the same way whichever tool reported it (`BuildSession.changed`,
+ * `Compiler.update`); the session's incremental compiles are compared with cold builds on both
+ * backends by the compiler's edit matrix (`editMatrixCut.test.ts`). The unplugin tools share a
+ * backend so they share each step's cold build (`cold`).
+ */
+export function backendFor(scenario: Scenario, tool: Tool): BackendName {
+  const index = scenarios.indexOf(scenario);
+  if (index < 0) throw new Error(`not a scenario: ${scenario.name}`);
+  return (index + (tool === 'vite' ? 0 : 1)) % 2 ? 'tsrs' : 'typescript';
+}
+
 // ---------------------------------------------------------------------------
 // Files
 // ---------------------------------------------------------------------------

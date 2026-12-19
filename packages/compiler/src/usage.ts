@@ -12,7 +12,7 @@ import type { Compiler } from './compiler.ts';
 import { isTestModule } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { nearestTypeNames } from './nearest-names.ts';
-import { allFieldReads } from './reads.ts';
+import { allFieldReads, type FieldRead } from './reads.ts';
 
 /** A field the app's operations fetch. */
 export interface FieldUsage {
@@ -84,6 +84,32 @@ const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message
 const byCoordinate = <T extends { type: string; field: string }>(a: T, b: T) => a.type.localeCompare(b.type) || a.field.localeCompare(b.field);
 
 /**
+ * Where schema data goes that the compiler cannot follow, outside tests: each lost read, and each place data is handed
+ * whole (TACTIQL1351) or to a library typed any (TACTIQL1352), with the schema types whose fields it may read.
+ */
+export function notKnownSites(compiler: Compiler, diagnostics: readonly Diagnostic[], index: ReadonlyMap<string, readonly FieldRead[]> = allFieldReads(compiler)): NotKnownSite[] {
+  const isTest = (file: string) => isTestModule(compiler.config, file);
+  const notKnown: NotKnownSite[] = [];
+  const losing = new Set<string>([codes.wholeRead, codes.libraryAny]);
+  for (const diagnostic of diagnostics) {
+    if (!losing.has(diagnostic.code) || isTest(diagnostic.file)) continue;
+    const analysis = compiler.analyze(diagnostic.file);
+    const text = analysis?.sourceText.slice(diagnostic.start, diagnostic.end) ?? '';
+    notKnown.push({ file: diagnostic.file, line: diagnostic.line, column: diagnostic.column, text, code: diagnostic.code, message: firstSentence(diagnostic.message), types: [...(analysis?.carriedTypesAt(diagnostic.start, diagnostic.end) ?? [])].sort() });
+  }
+  const errorsOf = new Map<string, Diagnostic[]>();
+  for (const diagnostic of diagnostics) if (diagnostic.severity === 'error') (errorsOf.get(diagnostic.file) ?? errorsOf.set(diagnostic.file, []).get(diagnostic.file)!).push(diagnostic);
+  for (const reads of index.values()) {
+    for (const read of reads) {
+      if (read.kind !== 'untraced' || isTest(read.file)) continue;
+      const error = errorsOf.get(read.file)?.find((each) => each.start <= read.start && each.end >= read.start) ?? errorsOf.get(read.file)?.find((each) => each.line === read.line);
+      notKnown.push({ file: read.file, line: read.line, column: read.column, text: read.text, code: error?.code ?? '', message: error ? firstSentence(error.message) : 'The compiler lost the data before this read: tactiql why on it says where.', types: [read.on] });
+    }
+  }
+  return notKnown.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column));
+}
+
+/**
  * What the app fetches of the schema (see the module's comment), for the given types or every type its operations
  * fetch a field of. Throws `UnknownType` for a type the schema does not have.
  */
@@ -130,25 +156,7 @@ export function schemaUsage(compiler: Compiler, only?: readonly string[]): Schem
   const types = (only ? [...only] : [...touched]).sort();
   const keyFieldsOf = (type: string): readonly string[] => compiler.config.keys[type] ?? compiler.config.keyFields;
 
-  // Where data goes that the compiler cannot follow: each lost read, and each place data is handed whole (TACTIQL1351) or to a library typed any (TACTIQL1352).
-  const notKnown: NotKnownSite[] = [];
-  const losing = new Set<string>([codes.wholeRead, codes.libraryAny]);
-  for (const diagnostic of checked.diagnostics) {
-    if (!losing.has(diagnostic.code) || isTest(diagnostic.file)) continue;
-    const analysis = compiler.analyze(diagnostic.file);
-    const text = analysis?.sourceText.slice(diagnostic.start, diagnostic.end) ?? '';
-    notKnown.push({ file: diagnostic.file, line: diagnostic.line, column: diagnostic.column, text, code: diagnostic.code, message: firstSentence(diagnostic.message), types: [...(analysis?.carriedTypesAt(diagnostic.start, diagnostic.end) ?? [])].sort() });
-  }
-  const errorsOf = new Map<string, Diagnostic[]>();
-  for (const diagnostic of checked.diagnostics) if (diagnostic.severity === 'error') (errorsOf.get(diagnostic.file) ?? errorsOf.set(diagnostic.file, []).get(diagnostic.file)!).push(diagnostic);
-  for (const reads of index.values()) {
-    for (const read of reads) {
-      if (read.kind !== 'untraced' || isTest(read.file)) continue;
-      const error = errorsOf.get(read.file)?.find((each) => each.start <= read.start && each.end >= read.start) ?? errorsOf.get(read.file)?.find((each) => each.line === read.line);
-      notKnown.push({ file: read.file, line: read.line, column: read.column, text: read.text, code: error?.code ?? '', message: error ? firstSentence(error.message) : 'The compiler lost the data before this read: tactiql why on it says where.', types: [read.on] });
-    }
-  }
-  notKnown.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column));
+  const notKnown = notKnownSites(compiler, checked.diagnostics, index);
 
   const fetched: FieldUsage[] = [];
   const deprecated: DeprecatedUsage[] = [];

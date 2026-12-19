@@ -3,7 +3,7 @@
  * against a GraphQL executor: what a compiled program sends, and whether every read
  * finds its field, with the development guard and the argument check (`verify`) on.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, subscriptionExchange } from '@urql/core';
@@ -87,19 +87,32 @@ export function executorClient(sent: Sent[]): Client {
   return new Client({ url: 'http://localhost/graphql', exchanges: [exchange] });
 }
 
-export function fixtureCompiler(backend: BackendName) {
-  return Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend, keyFields: false }));
+/**
+ * The compiler on the test app, or, with `only`, on a project of those directories of its `src` alone (its schema and
+ * tsconfig, the same paths under `src`): for modules whose output does not depend on the rest of the app, without the
+ * analysis of a thousand other operations.
+ */
+export function fixtureCompiler(backend: BackendName, only?: readonly string[]) {
+  let root = app;
+  if (only) {
+    root = join(scratch, `project-${backend}`);
+    rmSync(root, { recursive: true, force: true });
+    for (const file of ['schema.graphql', 'tsconfig.json']) cpSync(join(app, file), join(root, file));
+    for (const dir of only) cpSync(join(app, 'src', dir), join(root, 'src', dir), { recursive: true });
+  }
+  return Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
 }
 
 // Report errors in the directory under test, but also emit the modules it imports.
 export function compileFixtures(compiler: Compiler, dir: string, ...also: string[]) {
   const base = join(scratch, compiler.backend.name);
+  const src = join(compiler.config.root, 'src');
   const out = join(base, dir);
   rmSync(out, { recursive: true, force: true });
   const errors: Diagnostic[] = [];
   const walk = (path: string): string[] => (statSync(path).isDirectory() ? readdirSync(path).flatMap((name) => walk(join(path, name))) : [path]);
   for (const path of [dir, ...also]) {
-    for (const file of walk(join(app, 'src', path))) {
+    for (const file of walk(join(src, path))) {
       if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) continue;
       const result = compiler.transform(file, undefined, { verify: true });
       if (path === dir) errors.push(...(result?.diagnostics ?? []).filter((diagnostic) => diagnostic.severity === 'error'));
@@ -107,7 +120,7 @@ export function compileFixtures(compiler: Compiler, dir: string, ...also: string
         .replace(/from\s*(['"])(?:\.\.\/)+graphql\1/g, `from ${JSON.stringify(join(here, 'compiledGraphql.ts'))}`)
         .replace(/from\s*"@tactiql\/runtime"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`)
         .replace(/from\s*(['"])@preact\/signals\1/g, `from ${JSON.stringify(join(here, 'compiledSignals.ts'))}`);
-      const target = join(base, relative(join(app, 'src'), file));
+      const target = join(base, relative(src, file));
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, code);
     }

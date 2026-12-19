@@ -43,6 +43,11 @@ export function Screen() {
     return todo.text;
   });
 }
+
+export function Erased() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return (Object.fromEntries(Object.entries(todo)) as { text: string }).text;
+}
 `;
 
 copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
@@ -123,6 +128,17 @@ describe('generated object types are aliases', () => {
       const fromAliases = answers(aliases);
       expect(fromAliases.operations.length).toBeGreaterThan(0);
       expect(fromAliases.reads).toEqual([`/src/Screen.tsx:${line('return todo.text')}:${'    return todo.'.length + 1}`]);
+      // The data through Object.entries and Object.fromEntries and cast back: one diagnostic, the same text on either form
+      // (on an alias, Object.entries takes its index-signature overload, and what it gives back holds the schema types).
+      const erased = (code: string) => {
+        compiler.update({ overlay: { [output]: code } });
+        return compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.endsWith('Screen.tsx') && diagnostic.line === line('Object.fromEntries'))
+          .map((diagnostic) => `${diagnostic.code} ${diagnostic.recipe} ${diagnostic.message}`);
+      };
+      expect(erased(aliases)).toEqual([expect.stringContaining(
+        'TACTIQL1001 drop-the-cast Cannot tell where "Object.fromEntries(Object.entries(todo)) as { text: string }" comes from: "todo" passes through ' +
+          'Object.entries and Object.fromEntries here and comes back typed as { text: string; }')]);
+      expect(erased(interfaces)).toEqual(erased(aliases));
       // One difference, at a call TypeScript refuses with interfaces: the type parameter constrained by an index
       // signature is not inferred from an interface, so the result is typed by the constraint, which ties no field to
       // the data (TACTIQL1352). Everything else is the same.

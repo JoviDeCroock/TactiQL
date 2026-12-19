@@ -24,6 +24,7 @@ import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
 import { computesNames } from '../src/scope.ts';
 import { withinMeasure } from './measures.ts';
+import { checkReasons } from './reasons.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
@@ -102,6 +103,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
     let scoped: Compiler | undefined;
     // Keep the full project as the reference. Each comparison starts with a cold compiler.
     const fresh = async () => (scoped = await Compiler.create(config));
+    /**
+     * One cold compiler for the searches by name and the walks: the searches read only the modules' text (the caller
+     * index), never an analysis, so the walks after them still start from no analysis.
+     */
+    let cold: Compiler | undefined;
+    const textAndWalks = async () => (cold ??= await Compiler.create(config));
     beforeAll(async () => {
       whole = await Compiler.create(config);
       const counted = countRequests(whole);
@@ -113,7 +120,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       scoped?.close();
       scoped = undefined;
     });
-    afterAll(() => whole.close());
+    afterAll(() => {
+      cold?.close();
+      whole.close();
+    });
 
     it('chooses a recipe for every diagnostic with several causes', () => {
       const unchosen = project.diagnostics.filter(({ code, recipe }) => (registry[code]?.recipes.length ?? 0) > 1 && recipe === undefined);
@@ -122,20 +132,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
 
     it('retains the module of every operation for full and partial name searches', async () => {
       expect(project.operations.length).toBeGreaterThan(1000);
-      expect(missedByName(await fresh(), project.operations)).toEqual([]);
+      expect(missedByName(await textAndWalks(), project.operations)).toEqual([]);
     });
 
     it('finds the operations that include the fragments of each module', async () => {
-      const { modules, differ, fromProject } = includesByWalking(whole, project.operations, await fresh(), root);
+      const { modules, differ, fromProject } = includesByWalking(whole, project.operations, await textAndWalks(), root);
       expect(modules).toBeGreaterThan(minModules);
       expect(differ).toEqual([]);
       // A module declaring globals can be used without an import.
       expect(fromProject).toEqual(root === app ? ['src/soundness/declaredGlobalImpl.ts'] : []);
-    });
+    }, compileLimit(MEASURES.scopeWalksSoundness.cpu)); // the app's are fewer
 
     it('looks for each fragment in the modules that can name its function', async () => {
-      expect(functionsMissed(whole, await fresh())).toEqual([]);
+      expect(functionsMissed(whole, await textAndWalks())).toEqual([]);
     });
+
+    // print --fields over the whole project, asked as the CLI asks it: of a compiler that answers from the modules each
+    // question is about. (The app's, with every kind of reason, is fields.test.ts's.)
+    it.skipIf(root === app)('gives every field of every operation a reason, and names no null test as a guard', async () => {
+      const compiler = await textAndWalks();
+      checkReasons(compiler, compiler.check().operations);
+    }, compileLimit(MEASURES.scopeReasonsSoundness.cpu));
 
     if (root !== app) return;
 
@@ -170,11 +187,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       expect(JSON.stringify(whyFile(compiler, file))).toBe(JSON.stringify(expected));
     });
   });
+});
 
+// A search by name reads the modules' text (the caller index), on either backend alike: the examples on one. Their
+// syntax trees, which tell a computed key, are held to both backends below.
+describe('questions about one part of the project, over the examples', () => {
   it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))(
     'find every operation of the %s example by its name',
     async (example) => {
-      const exampleConfig = { ...(await loadConfig(join(examples, example))), backend };
+      const exampleConfig = { ...(await loadConfig(join(examples, example))), backend: 'typescript' as const };
       const project = await Compiler.create(exampleConfig);
       try {
         const operations = project.check().operations;

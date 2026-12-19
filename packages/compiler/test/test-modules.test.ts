@@ -5,19 +5,18 @@
  * operation only tests start compiles as before and is marked `test`, outside the
  * persisted manifest. `tests: []` turns the rule off.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isTestModule, TEST_GLOBS } from '../src/config.ts';
-import { Compiler, loadConfig, registry, resolveConfig, why, writeSchemaModule, type BackendName, type TactiqlConfig } from '../src/index.ts';
+import { Compiler, registry, resolveConfig, why, writeSchemaModule, type BackendName, type TactiqlConfig } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'app');
 /** Inside the package, so that the generated module resolves `@tactiql/runtime` and reads are typed. */
 const scratch = join(here, '.scratch');
-const examples = join(here, '..', '..', '..', 'examples');
 
 it("the default tests: test and spec files, __tests__ and __mocks__ anywhere, the project's test, tests and e2e folders, stories", () => {
   const config = { root: '/p', tests: [...TEST_GLOBS] };
@@ -133,6 +132,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
     return { root, compiler: await Compiler.create(resolved) };
   };
 
+  /** The app without a test module, whose manifest the tests below compare theirs with: compiled once. */
+  let appOnly: Promise<ReturnType<Compiler['check']>> | undefined;
+  const appCheck = () => appOnly ??= create(APP).then(({ compiler }) => {
+    try {
+      return compiler.check();
+    } finally {
+      compiler.close();
+    }
+  });
+
   const byName = (result: ReturnType<Compiler['check']>) =>
     Object.fromEntries(result.operations.map((operation) => [operation.name, operation]));
   const errors = (result: ReturnType<Compiler['check']>, code = 'TACTIQL1320') =>
@@ -147,10 +156,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
   };
 
   it('a test reading what the app reads changes nothing', async () => {
-    const app = await create(APP);
+    const before = await appCheck();
     const both = await create({ ...APP, 'page.test.tsx': SAME });
     try {
-      const before = app.compiler.check();
       const after = both.compiler.check();
       expect(after.diagnostics.map((diagnostic) => diagnostic.message)).toEqual(before.diagnostics.map((diagnostic) => diagnostic.message));
       expect(after.manifest).toEqual(before.manifest);
@@ -159,16 +167,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       const todo = after.operations.find((operation) => operation.name === 'queries_todoQuery')!;
       expect(todo.leftOut).toEqual([{ name: 'page_run_todo', file: join(both.root, 'src', 'page.test.tsx') }]);
     } finally {
-      app.compiler.close();
       both.compiler.close();
     }
   });
 
   it('a test reading what the app does not is TACTIQL1320 at the read, and the document does not gain it', async () => {
-    const app = await create(APP);
+    const before = await appCheck();
     const { root, compiler } = await create({ ...APP, 'page.test.tsx': MORE });
     try {
-      const before = app.compiler.check();
       const result = compiler.check();
       expect(result.manifest).toEqual(before.manifest);
       const documents = Object.values(byName(result)).map((operation) => operation.document).join('\n');
@@ -191,7 +197,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       // The app's own modules have nothing to say about it.
       expect(errors(result).filter((diagnostic) => !diagnostic.file.endsWith('.test.tsx'))).toEqual([]);
     } finally {
-      app.compiler.close();
       compiler.close();
     }
   });
@@ -255,36 +260,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
   });
 
   it('a .stories. module is a test module', async () => {
-    const app = await create(APP);
+    const before = await appCheck();
     const { compiler } = await create({ ...APP, 'TodoPage.stories.tsx': MORE });
     try {
       const result = compiler.check();
-      expect(result.manifest).toEqual(app.compiler.check().manifest);
+      expect(result.manifest).toEqual(before.manifest);
       expect(errors(result).length).toBeGreaterThan(0);
       expect(errors(result).every((diagnostic) => diagnostic.file.endsWith('TodoPage.stories.tsx'))).toBe(true);
     } finally {
-      app.compiler.close();
       compiler.close();
     }
   });
 });
 
-/**
- * Every example's persisted manifest is the one its app modules make: emptying its test
- * modules (whatever they read) changes no id.
- */
-describe.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('examples/%s', (example) => {
-  it('has the same manifest with and without its test modules', async () => {
-    const compiler = await Compiler.create(await loadConfig(join(examples, example)));
-    try {
-      const withTests = compiler.check();
-      const tests = compiler.sourceFiles().filter((file) => compiler.testOnly(file));
-      expect(withTests.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1320')).toEqual([]);
-      compiler.update({ overlay: Object.fromEntries(tests.map((file) => [file, 'export {};\n'])) });
-      const without = compiler.check();
-      expect(without.manifest).toEqual(withTests.manifest);
-    } finally {
-      compiler.close();
-    }
-  });
-});
+// Every example's manifest without its test modules is checked on the compile snapshot.test.ts makes of it.
