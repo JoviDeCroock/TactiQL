@@ -3,7 +3,8 @@
  * (`fixtures/impact`) reads, writes and sends what `next.graphql` changes, one change per row: each row's text is exact.
  * Its reads are the lines `tactiql why Type.field` prints. A place the compiler cannot follow (TACTIQL1001, TACTIQL1352)
  * that carries a type whose field is removed makes that removal "may break", never safe. A manifest is read without a
- * config and without TypeScript.
+ * config and without TypeScript. Each limit is the step's CPU alone (the CLI processes it runs, user and sys, the larger
+ * backend's): the fixture checks in under a second, so every one is compileLimit's floor.
  */
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -166,7 +167,7 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     root = project(backend);
     text = tactiql(root, ['impact', 'next.graphql']);
     json = tactiql(root, ['impact', 'next.graphql', '--json']);
-  }, compileLimit(6));
+  }, compileLimit(1.5));
 
   it('says each change with what depends on it, in groups by what it does to the app', () => {
     expect(text.stderr).toBe('');
@@ -230,7 +231,7 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
       const coordinates = [...asked].filter(([, places]) => [...places].some((place) => line.startsWith(place))).map(([coordinate]) => coordinate);
       expect(coordinates.some((coordinate) => why.get(coordinate)!.includes(line)), line).toBe(true);
     }
-  }, compileLimit(10));
+  }, compileLimit(4.9));
 
   it('exits 1 at the --fail-on level or worse, 0 below it, 2 for a schema it cannot read or a level it does not know', () => {
     // A change that only makes a field nullable and one that deprecates: what the app gets, and what it reads.
@@ -249,7 +250,7 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     const missing = tactiql(root, ['impact', 'nowhere.graphql']);
     expect([missing.status, missing.stderr]).toEqual([2, expect.stringContaining('cannot read the schema file nowhere.graphql: no such file')]);
     expect(tactiql(root, ['impact']).status).toBe(2);
-  }, compileLimit(12));
+  }, compileLimit(4.3));
 
   it('makes one report of several projects on one schema, each line naming its project, and says when their schemas differ', () => {
     const parent = realpathSync(mkdtempSync(join(scratchRoot, 'impact-mono-')));
@@ -273,7 +274,7 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     expect(audit).toMatchObject({ kind: 'field-removed', severity: 'safe' });
     const text = tactiql(parent, ['impact', 'next.graphql', '--project', 'web/tactiql.config.json', '--project', 'admin/tactiql.config.json']);
     expect(text.stdout.split('\n')[1]).toBe('The projects read different schemas: each is compared against its own (web, admin).');
-  }, compileLimit(12));
+  }, compileLimit(3.1));
 
   it('calls a removal "may break", never safe, where an optimistic value the compiler refused may write it', () => {
     // A spread hides which fields the object gets (TACTIQL1070): it may be any type's, as its __typename may be.
@@ -295,7 +296,7 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
       types: ['Book', 'Gadget', 'Query', 'Todo', 'User'],
     }]);
     expect(result.json.safe.removedUnread).toEqual([]);
-  }, compileLimit(6));
+  }, compileLimit(0.7));
 });
 
 describe('tactiql impact --manifest', () => {
@@ -309,7 +310,7 @@ describe('tactiql impact --manifest', () => {
     manifest = JSON.stringify(Object.fromEntries(printed.operations.map((operation) => [operation.id, operation.document])), null, 2);
     dir = realpathSync(mkdtempSync(join(scratchRoot, 'impact-manifest-')));
     roots.push(dir);
-  }, compileLimit(4));
+  }, compileLimit(0.6));
 
   /** A hook that fails the run when anything loads TypeScript (or tsrs). */
   const noTypeScript = () => {
@@ -381,7 +382,7 @@ register('data:text/javascript,' + encodeURIComponent('export async function res
       '    .: reads_renameTodo_renameMutation data.rename.note  (src/reads.ts:37:9)  Cannot query field "note" on type "Todo".',
       '    old.json: OldList data.todos.note  (id a1, deployed only)  Cannot query field "note" on type "Todo".',
     ].join('\n'));
-  }, compileLimit(4));
+  }, compileLimit(0.9));
 
   it('says what it needs when the manifest is not one', () => {
     writeFileSync(join(dir, 'bad.json'), '[1, 2]');
@@ -411,4 +412,4 @@ it("the CLI guide's tactiql impact sample is what the command prints in the todo
   expect(result.stderr).toBe('');
   expect(result.status).toBe(1);
   expect(result.stdout).toBe(sample![1]);
-}, compileLimit(8));
+}, compileLimit(2.6));
