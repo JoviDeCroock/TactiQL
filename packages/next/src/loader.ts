@@ -1,11 +1,12 @@
 /**
  * `@tactiql/next/loader`: the tactiql compiler as a webpack loader, for Turbopack, which runs
  * webpack loaders (`turbopack.rules`) in worker processes of its own. A call hands the module
- * to the project's compiler (see `session-host.ts`) and gives Turbopack what it answers: every
- * compiler sees the whole project, so the server graph and the client graph get the same
- * documents.
+ * to the build's one compiler process (see `shared-compiler.ts`), or to this worker's own session
+ * where there is none, and gives Turbopack what it answers: the compiler sees the whole
+ * project, so the server graph and the client graph get the same documents.
  */
-import { compileModule, currentOptions, type CompileReply, type LoaderOptions, type ReplyError } from './session-host.ts';
+import { currentOptions, type CompileReply, type LoaderOptions, type ReplyError } from './session-host.ts';
+import { compileShared } from './shared-compiler.ts';
 
 export { currentOptions, isCall, optionsVariable, sessionCount, wroteAfterScheduling } from './session-host.ts';
 export type { LoaderOptions, Traced, TracedCall, TracedSnapshot } from './session-host.ts';
@@ -53,8 +54,12 @@ export default function tactiqlLoader(this: LoaderContext, code: string): void {
   const production = this.mode === 'production';
   const key = JSON.stringify([options.root, options.next?.distDir, production]);
   const known = projectFileLists.get(key);
-  compileModule({ file: this.resourcePath, code, given, options, current, production, ...(known ? { filesVersion: known.version } : {}) }).then(
-    (reply) => apply(this, key, code, reply, callback),
+  compileShared({ file: this.resourcePath, code, given, options, current, production, ...(known ? { filesVersion: known.version } : {}) }).then(
+    ({ reply, warning }) => {
+      // Said once in the build, on the module that met it (see `compileShared`).
+      if (warning) this.emitWarning(new Error(warning));
+      apply(this, key, code, reply, callback);
+    },
     (error: Error) => callback(error),
   );
 }

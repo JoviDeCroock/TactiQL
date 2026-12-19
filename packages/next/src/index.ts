@@ -8,16 +8,19 @@
  * - webpack: `@tactiql/unplugin`'s webpack plugin in every compiler Next makes, sharing one
  *   `BuildSession` (Next runs them in one process when the config has a `webpack` function).
  * - Turbopack: `@tactiql/next/loader` in `turbopack.rules`, for the project's modules. Turbopack
- *   runs loaders in worker processes, each with a compiler that sees the whole project.
+ *   runs loaders in worker processes, which all ask one compiler process of the build (see
+ *   `shared-compiler.ts`), a compiler that sees the whole project.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '@tactiql/compiler';
 import tactiqlWebpack from '@tactiql/unplugin/webpack';
 import { optionsVariable, type LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
+import { DIR_VARIABLE, SHARED_VARIABLE } from './shared-compiler.ts';
 
 export interface TactiqlNextOptions extends BuildOptions {
   /** Where the config is looked up, and what paths resolve against: the directory `next` runs in by default. */
@@ -95,13 +98,14 @@ const REQUEST = '@tactiql/runtime/request';
 
 /**
  * What a module's output depends on beside its own files and withTactiql's options, for the
- * loader's `stamp`: `@tactiql/next` as it is installed (its version, its loader's code) and the
- * project's config file, which no module's output names as a dependency.
+ * loader's `stamp`: `@tactiql/next` as it is installed (its version, the code of its loader and
+ * of the session host that compiles) and the project's config file, which no module's output
+ * names as a dependency.
  */
 function inputs(root: string, config: TactiqlNextOptions['config']): string {
   const parts: string[] = [];
   const configFile = typeof config === 'object' ? undefined : findConfigFile(root, config);
-  for (const path of [fileURLToPath(new URL('../package.json', import.meta.url)), fileURLToPath(new URL('./loader.js', import.meta.url)), configFile]) {
+  for (const path of [fileURLToPath(new URL('../package.json', import.meta.url)), fileURLToPath(new URL('./loader.js', import.meta.url)), fileURLToPath(new URL('./session-host.js', import.meta.url)), configFile]) {
     if (!path) continue;
     try {
       parts.push(readFileSync(path, 'utf8'));
@@ -149,6 +153,14 @@ export function withTactiql<C extends NextConfigLike>(nextConfig: C = {} as C, o
   // The loader runs with these whatever options a task of Turbopack's persistent cache carries
   // (see `optionsVariable`): Turbopack's workers start from this process's environment.
   process.env[optionsVariable(root, next.distDir)] = JSON.stringify(loader);
+  // The private directory of the shared compiler's sockets (see `shared-compiler.ts`): made here,
+  // where the config is evaluated first, and nothing started; Turbopack's workers and the
+  // processes Next.js starts inherit it. Removed when this process ends.
+  if (process.env[SHARED_VARIABLE] !== '0' && !process.env[DIR_VARIABLE]) {
+    const dir = mkdtempSync(join(tmpdir(), 'tactiql-next-'));
+    process.env[DIR_VARIABLE] = dir;
+    process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
+  }
   return {
     ...nextConfig,
     // Inlined into the app's code: a route handler reads the manifest of its own build.

@@ -5,7 +5,8 @@
  * (see `compile-server.ts`), or a loader worker that compiles on its own.
  */
 import { createHash } from 'node:crypto';
-import { appendFileSync, statSync } from 'node:fs';
+import { appendFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { BuildSession, type NextOptions, type TactiqlConfig } from '@tactiql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
@@ -280,8 +281,22 @@ export function thrown(error: unknown): ReplyError {
   return error instanceof Error ? { kind: 'thrown', message: error.message, ...(error.stack !== undefined ? { stack: error.stack } : {}) } : { kind: 'thrown', message: String(error) };
 }
 
-/** Compiles a module in this process's session of its project. */
-export async function compileModule(request: CompileRequest): Promise<CompileReply> {
+/** Whether `file` is the project's: under its root, or a source of its compiler (a module of the workspace its tsconfig includes). */
+function ofProject(session: BuildSession, root: string, file: string): boolean {
+  let base = resolve(root);
+  try {
+    base = realpathSync(base);
+  } catch {}
+  const path = relative(base, resolve(file));
+  if (path && !path.startsWith('..') && !isAbsolute(path)) return true;
+  return session.compiler?.sourceFiles().includes(file) ?? false;
+}
+
+/**
+ * Compiles a module in this process's session of its project. `projectOnly` (the shared compiler
+ * process): a file that is not the project's is handed back as it came, never compiled.
+ */
+export async function compileModule(request: CompileRequest, { projectOnly = false }: { projectOnly?: boolean } = {}): Promise<CompileReply> {
   const reply: CompileReply = { dependencies: [], everyFile: false, contexts: [], warnings: [] };
   let running: Running;
   try {
@@ -297,6 +312,7 @@ export async function compileModule(request: CompileRequest): Promise<CompileRep
   const { session } = running;
   const { file, code } = request;
   try {
+    if (projectOnly && !ofProject(session, request.options.root, file)) return reply;
     catchUp(running);
     const result = session.transform(file, code);
     if (!result) return reply;
