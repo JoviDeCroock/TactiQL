@@ -904,7 +904,7 @@ async function fixProject(context: Context, configFile: string | undefined, args
     restart = false;
     await withCompiler(context, configFile, (compiler) => {
       if (regenerate) {
-        writeSchemaModule(compiler.config, SchemaModel.fromFiles(compiler.config.schema, compiler.config.later));
+        writeSchemaModule(compiler.config, SchemaModel.fromFiles(compiler.config.schema, compiler.config.later, compiler.config.root));
         compiler.update({ changed: [compiler.config.output] });
         regenerate = false;
       }
@@ -1054,7 +1054,7 @@ async function run(
       let unconfigured: string[];
       let schema: SchemaModel;
       try {
-        schema = SchemaModel.fromFiles(config.schema, config.later);
+        schema = SchemaModel.fromFiles(config.schema, config.later, config.root);
         // Generated once: compared with the files on disk, and written as they are.
         const generated = generatedFiles(config, schema);
         files = generated.map((file) => file.path);

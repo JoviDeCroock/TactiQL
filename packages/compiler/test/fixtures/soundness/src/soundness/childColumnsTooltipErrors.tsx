@@ -92,7 +92,7 @@ export function ForwardRefComponent() {
 }
 
 // 9. Made by a wrapper of this project: the function the walk opens takes its props by name.
-function wrap<P>(inner: (props: P) => JSX.Element | null) {
+function wrap<P>(inner: (props: P) => React.JSX.Element | null) {
   return (props: P) => inner(props);
 }
 const Wrapped = wrap(({ active }: Props) => (active ? <p>shown</p> : null));

@@ -70,7 +70,9 @@ export function Clear() {
 `,
 };
 
-describe.each<BackendName>(['typescript', 'tsrs'])('lenses on %s', (backend) => {
+// One backend: a lens prints what the module's reads, the operations and the snapshot say; the analysis that finds
+// those reads is compared on both backends by compiler.test.ts and reads.test.ts.
+describe.each<BackendName>(['typescript'])('lenses on %s', (backend) => {
   let root: string;
   let compiler: Compiler;
   const file = (name: string) => join(root, 'src', name);
