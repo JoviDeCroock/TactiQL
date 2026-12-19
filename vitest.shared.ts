@@ -53,6 +53,7 @@ export const MEASURES = {
   textReadsSoundness: { cpu: 36, requests: 88_914 },
   editRequestsSoundness: { cpu: 121, requests: 433_422 },
   editSequenceSeeded: { cpu: 455, modules: 495 },
+  oracleGenerated: { cpu: 60, requests: 33_747 },
 } as const satisfies Record<string, { cpu: number; requests: number } | { cpu: number; modules: number }>;
 
 const defaultLimit = compileLimit(24);
