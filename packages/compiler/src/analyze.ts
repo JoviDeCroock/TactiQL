@@ -18597,7 +18597,11 @@ export class ModuleAnalysis extends Operations {
     // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
     // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
-    for (const [name, at] of unfielded) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
+    // Keys a call leaves out of what it returns (lodash's `omit(todo, ['comments'])`, see `leftOutArguments`): the fields
+    // they name are not read, so neither selected nor said.
+    const leftOut = call && node.kind === k.CallExpression ? this.leftOutArguments(node as Ast.CallExpression, declaration) : [];
+    const outside = (at: Ast.Node) => !leftOut.some((argument) => argument.pos <= at.pos && at.end <= argument.end);
+    for (const [name, at] of unfielded) if (outside(at)) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
     // A package that reads its items by the keys a map beside them names reads by a default name the keys it leaves out (or
     // all of them, with no map: chart.js's `x`, `y` and `r`). Where the item type has a field by such a name that the map
     // does not name, the package may read it there, out of sight: said at the map. With no field by those names, nothing of
@@ -18693,9 +18697,60 @@ export class ModuleAnalysis extends Operations {
       return true;
     }
     for (const [name, at] of names) {
+      if (!outside(at)) continue;
       this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name), certainKeys.has(name) ? item : undefined);
     }
     return true;
+  }
+
+  /**
+   * The arguments of a call of a library function that name keys its result leaves out: those at a parameter typed by a
+   * type parameter that the declared result takes only as the keys `Omit` or `Exclude` remove (lodash's
+   * `omit<T, K extends PropertyName[]>(object: T, ...paths: K): Pick<T, Exclude<keyof T, K[number]>>`, or `Omit<T, K>`). The
+   * function copies what it is given without them, so it reads none of the fields they name. Read from the declaration's
+   * syntax, the overload the checker resolved.
+   */
+  private leftOutArguments(call: Ast.CallExpression, declaration: Ast.Node): Ast.Node[] {
+    const k = this.kind;
+    const signature = declaration as Ast.SignatureDeclaration;
+    const result = signature.type;
+    if (!result || !signature.typeParameters?.length || !signature.parameters) return [];
+    const typeNames = new Set(signature.typeParameters.map((parameter) => parameter.name.text));
+    // The type parameters a type node names.
+    const named = (node: Ast.Node, into: Set<string>): Set<string> => {
+      if (node.kind === k.TypeReference) {
+        const name = (node as Ast.TypeReferenceNode).typeName;
+        if (name.kind === k.Identifier && typeNames.has((name as Ast.Identifier).text)) into.add((name as Ast.Identifier).text);
+      }
+      node.forEachChild((child) => { named(child, into); });
+      return into;
+    };
+    // Where each type parameter is taken in the result: as the keys `Omit`/`Exclude` remove, or anywhere else.
+    const removed = new Set<string>();
+    const kept = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.TypeReference) {
+        const reference = node as Ast.TypeReferenceNode;
+        const name = reference.typeName.kind === k.Identifier ? (reference.typeName as Ast.Identifier).text : '';
+        const args = reference.typeArguments ?? [];
+        if ((name === 'Omit' || name === 'Exclude') && args.length === 2) {
+          visit(args[0]!);
+          named(args[1]!, removed);
+          return;
+        }
+        if (typeNames.has(name)) kept.add(name);
+      }
+      node.forEachChild((child) => { visit(child); });
+    };
+    visit(result);
+    const leftOut = new Set([...removed].filter((name) => !kept.has(name)));
+    if (!leftOut.size) return [];
+    const out: Ast.Node[] = [];
+    signature.parameters.forEach((parameter, index) => {
+      if (!parameter.type || ![...named(parameter.type, new Set())].some((name) => leftOut.has(name))) return;
+      out.push(...(parameter.dotDotDotToken ? call.arguments.slice(index) : call.arguments.slice(index, index + 1)));
+    });
+    return out;
   }
 
   /**
