@@ -69,9 +69,14 @@ export function privateProblem(dir: string): string | undefined {
   return undefined;
 }
 
-/** `withTactiql`'s private directory of a build's sockets: made for this user only, in the temporary directory. */
+/**
+ * `withTactiql`'s private directory of a build's sockets: made for this user only, in the
+ * temporary directory. Its name and a socket's take 33 bytes (`/tactiql-XXXXXX/<12 hex>.sock`),
+ * which leaves 70 of a socket's 103 to the temporary directory: macOS's is 48, and a test
+ * runner's own directory in it (as the e2e makes) is 62.
+ */
 export function buildDir(): string {
-  return mkdtempSync(join(tmpdir(), 'tactiql-next-'));
+  return mkdtempSync(join(tmpdir(), 'tactiql-'));
 }
 
 /** The private directory of the sockets: `withTactiql`'s (`env`), else this user's (`user`); or why there is none. */
@@ -120,7 +125,7 @@ export function socketPathOf(dir: string, request: Pick<CompileRequest, 'options
   try {
     root = realpathSync(root);
   } catch {}
-  const hash = createHash('sha256').update(JSON.stringify([root, request.options.next?.distDir ?? '.next', request.production, owner, stampOfServer()])).digest('hex').slice(0, 16);
+  const hash = createHash('sha256').update(JSON.stringify([root, request.options.next?.distDir ?? '.next', request.production, owner, stampOfServer()])).digest('hex').slice(0, 12);
   return join(dir, `${hash}.sock`);
 }
 

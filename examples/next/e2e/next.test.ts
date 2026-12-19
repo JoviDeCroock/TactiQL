@@ -3774,7 +3774,7 @@ function temporaryDir(): string {
   return mkdtempSync(join(tmpdir(), 'tq-e2e-'));
 }
 
-/** What of TactiQL a build left in a temporary directory: withTactiql's directory (tactiql-next-*), this user's (tactiql-<uid>). */
+/** What of TactiQL a build left in a temporary directory: withTactiql's directory (tactiql-XXXXXX), this user's (tactiql-<uid>). */
 function leftoversIn(temporary: string): string[] {
   return readdirSync(temporary).filter((name) => name.startsWith('tactiql-'));
 }
