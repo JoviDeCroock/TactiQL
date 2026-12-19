@@ -3,6 +3,8 @@ node_modules
 next-env.d.ts
 persisted-operations.json
 tsconfig.tsbuildinfo
+# The tsconfig of a build directory of its own (next.config.ts).
+/tsconfig.dist-*
 .next-e2e-*
 # What the end-to-end test writes into the app (e2e/generated.ts): a run killed before its cleanup leaves it.
 /src/app/e2e/

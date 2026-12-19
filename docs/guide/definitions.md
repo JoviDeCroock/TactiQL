@@ -403,8 +403,12 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   first load that failed elsewhere (`api.fetch()`, a component). Its request goes with the live query: one
   made while something subscribes is let go of when the last subscriber leaves, one made
   while nothing does by `dispose()` (which lets go of both); the promise then rejects with an
-  `AbortError`, and urql aborts the fetch when nothing else reads it. `refetch`, `errorsOf` and `isStale` also take
-  `current.data.value`.
+  `AbortError`, and urql aborts the fetch when nothing else reads it. `refetch`, `errorsOf`, `isStale` and
+  `isRefreshing` also take `current.data.value`.
+- `loading` is `true` while anything is on its way for the data: a first load, new
+  variables, a refetch, a poll's request. `isRefreshing(current.data.value)` is `true` only
+  while the data shown is asked again for the same variables, not by a poll, as for
+  `startQuery()` ([Keeping data on screen](queries.md#keeping-data-on-screen)).
 - Options: `requestPolicy`, `partial`, `keepPrevious` and `context`, as for `startQuery()`.
 - The compiler follows the live query wherever it is read: `current.data.value?.text` and
   `.peek()`, destructured (`const { data } = current`), in components, hooks, effects,
@@ -486,6 +490,10 @@ export function TodoPages() {
   showed stay readable, and the next subscriber starts again at page one. A read nobody
   watches starts nothing. A new argument, client or variable starts again at page one;
   with `{ keepPrevious: true }` the previous pages stay meanwhile, with `isStale(shown)` true.
+- `loading` is `true` while page one or a page `loadMore()` asked for is on its way.
+  `isRefreshing(shown)` is `true` while a page the list shows is asked again (`refetch(shown)`,
+  a mutation), not by a poll. The feed has no field for it, but the call is read as a signal: a component, an
+  effect or a `computed` that calls it follows it.
 - The compiler follows `shown.pages.value` as it follows a live query's `data.value`, under
   the same rules and errors (TACTIQL1145 to TACTIQL1148). `mockLive(shown, [page])` puts pages
   in it for a test.

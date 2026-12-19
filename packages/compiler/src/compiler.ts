@@ -799,6 +799,8 @@ export class Compiler implements AnalysisHost {
   private running: ModuleAnalysis[] = [];
   /** Watches each request to the checker and ends the checker when it hangs (checker-watchdog.ts); none under TACTIQL_CHECKER_TIMEOUT=0. */
   private watchdog: Watchdog | undefined;
+  /** The process id of the type checker this compiler runs on, where its transport says it (a child process). */
+  readonly checkerPid: number | undefined;
   private readonly writeCycles = new FieldWriteCycles();
   private links = new Map<OperationIR, LinkedOperation>();
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
@@ -883,6 +885,7 @@ export class Compiler implements AnalysisHost {
     this.unattributed = unattributedReads((this.api as unknown as { client: object }).client);
     const transport = (this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport;
     const pid = transport?.child?.pid;
+    this.checkerPid = pid;
     // (A compile does not fail for want of its watchdog: without a worker thread it goes on unwatched.)
     const watchdog = limits && pid ? startWatchdog(pid, { limits }, () => { if (this.watchdog === watchdog) this.watchdog = undefined; }) : undefined;
     this.watchdog = watchdog;

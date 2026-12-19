@@ -5,8 +5,8 @@
  * `cache-and-network` that shows what the cache has. Never on a first load, never for a query
  * the rule left alone (nothing is asked), and not for data of earlier arguments
  * (`keepPrevious`), which is `isStale`'s. The same under urql's document cache and Graphcache,
- * as the request log says. The same scenarios run in React and Preact
- * (`react-refreshing.test.ts`, `preact-refreshing.test.ts`).
+ * as the request log says. The scenarios run in React (`react-refreshing.test.ts`); Preact
+ * (`preact-refreshing.test.ts`) runs those where its binding is what is tested (see `ledger`; the other cases of a table run in React).
  */
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { cacheExchange, type Client } from '@urql/core';
@@ -100,6 +100,11 @@ export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Binding
   ] as const;
   /** And a client without a cache, whose call sites hold what their request brought (no urql hook hands out anything new). */
   const clients = [...caches, ['a client without a cache', () => []]] as const;
+  // Which request counts as a refresh, by cache and client, is the ledger's (reasons.ts): the same
+  // code under React's binding and Preact's. Those cases run once, with React. Preact runs what
+  // its binding does: a first load, a render as a refresh starts and ends (refetch(), a poll, a
+  // cache-and-network mount), keepPrevious and a failure, under the document cache.
+  const ledger = view.react ? it : Object.assign(() => {}, { each: () => () => {} }) as unknown as typeof it;
 
   it('is false for data on screen with nothing asked, and true for neither while a first load suspends', async () => {
     const server = helpdeskServer();
@@ -112,7 +117,7 @@ export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Binding
     expect(renders.filter((render) => render.refreshing || render.stale)).toEqual([]);
   });
 
-  it('is true while a mutation asks the query again by the types it can hold (the document cache), until the answer is in', async () => {
+  ledger('is true while a mutation asks the query again by the types it can hold (the document cache), until the answer is in', async () => {
     const server = helpdeskServer();
     const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQueryUnlisted, id: 't1', label: 'old' }));
     await shown('old: t1 Printer OPEN Ada;');
@@ -126,7 +131,7 @@ export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Binding
     await until(() => expect(text()).toBe('old: t1 Printer CLOSED Ada;'));
   });
 
-  it.each(caches)('is true while a mutation asks a query again by the refetch rule (%s), until the answer is in', async (_name, exchanges) => {
+  ledger.each(caches)('is true while a mutation asks a query again by the refetch rule (%s), until the answer is in', async (_name, exchanges) => {
     const server = helpdeskServer();
     const log = start(server.client(exchanges()), h(Ticket, { key: 'a', artifact: noteQuery, id: 't1', label: 'note' }));
     await shown('note: t1 OPEN note vip;');
@@ -141,7 +146,7 @@ export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Binding
     await until(() => expect(text()).toBe('note: t1 CLOSED note closed by Ada;'));
   });
 
-  it.each(caches)('is never true for a query a mutation asks nothing of (%s): the patch shows the result', async (name, exchanges) => {
+  ledger.each(caches)('is never true for a query a mutation asks nothing of (%s): the patch shows the result', async (name, exchanges) => {
     const server = helpdeskServer();
     const log = start(server.client(exchanges()), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
     await shown('ticket: t1 Printer OPEN Ada;');
@@ -155,7 +160,7 @@ export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Binding
     expect(renders.filter((render) => render.refreshing)).toEqual([]);
   });
 
-  it.each(clients)('is true while refetch() is on its way (%s), and false once its answer is in', async (_name, exchanges) => {
+  it.each(view.react ? clients : clients.slice(0, 1))('is true while refetch() is on its way (%s), and false once its answer is in', async (_name, exchanges) => {
     const server = helpdeskServer();
     const log = start(server.client(exchanges()), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
     await shown('ticket: t1 Printer OPEN Ada;');
@@ -171,7 +176,7 @@ export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Binding
     await until(() => expect(text()).toBe('ticket: t1 Printer jam OPEN Ada;'));
   });
 
-  it.each(caches)("is true while a mount with cache-and-network shows the cache's data and asks the network (%s)", async (_name, exchanges) => {
+  it.each(view.react ? caches : caches.slice(0, 1))("is true while a mount with cache-and-network shows the cache's data and asks the network (%s)", async (_name, exchanges) => {
     const server = helpdeskServer();
     const client = server.client(exchanges());
     const options = { requestPolicy: 'cache-and-network' };
@@ -190,7 +195,7 @@ export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Binding
     await until(() => expect(text()).toBe('back: t1 Printer jam OPEN Ada;'));
   });
 
-  it.each(clients)('is never true for a poll (%s), though its request is on its way', async (_name, exchanges) => {
+  it.each(view.react ? clients : clients.slice(0, 1))('is never true for a poll (%s), though its request is on its way', async (_name, exchanges) => {
     const server = helpdeskServer();
     const log = start(server.client(exchanges()), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket', options: { pollInterval: 30 } }));
     await shown('ticket: t1 Printer OPEN Ada;');

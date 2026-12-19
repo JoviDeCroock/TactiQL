@@ -730,6 +730,7 @@ analysis.
 | `originNodeOf` | 2 | mixed | whether a receiver is a library's (path); this module's own declarations |
 | `prototypeMethodWhy` | 1 | nodes | a class declaration's methods (a message only) |
 | `keptFunctionWhy` | 1 | own |  |
+| `parameterMemberWhy` | 1 | own |  |
 | `restParameterWhy` | 1 | identity |  |
 | `lossInner` | 1 | own |  |
 | `checkPages` | 1 | identity |  |

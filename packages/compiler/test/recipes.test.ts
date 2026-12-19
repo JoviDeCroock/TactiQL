@@ -228,6 +228,9 @@ const alsoReported: Record<string, string[]> = {
   // A component out of sight given the items whole, beside the state its callback sets (TACTIQL1001): which fields it
   // shows of them is not seen either (TACTIQL1352).
   'TACTIQL1001/keep-the-id': ['TACTIQL1352'],
+  // A parameter whose own type holds a schema object deeper: the read of it (TACTIQL1001) and the data handed to it at the
+  // element (TACTIQL1007).
+  'TACTIQL1001/type-the-parameter': ['TACTIQL1007'],
 };
 
 /**

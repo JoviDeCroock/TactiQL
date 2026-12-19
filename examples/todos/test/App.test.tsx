@@ -28,16 +28,22 @@ function setup() {
   const held = () => new Promise<void>((resolve) => (release = resolve));
   /** Set by the test: the feed's requests fail. */
   const offline = { now: false };
+  /** Set by the test: the lists' answers wait for `answer()`, a request in flight until then. */
+  const slow = { now: false };
+  const waiting: (() => void)[] = [];
+  const late = <T,>(value: () => T): T | Promise<T> => (slow.now ? new Promise<T>((resolve) => waiting.push(() => resolve(value()))) : value());
   const fixture = {
     query: {
       viewer,
-      todos: ({ limit }) => todos.slice(0, limit ?? todos.length),
+      todos: ({ limit }) => late(() => todos.slice(0, limit ?? todos.length)),
       openCount: () => todos.filter((todo) => todo.status === 'OPEN').length,
       todoPages: ({ first, after }) => {
         if (offline.now) throw networkError('offline');
-        const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
-        const page = todos.slice(start, start + first);
-        return { edges: page.map((node) => ({ cursor: node.id, node })), pageInfo: { endCursor: page.at(-1)?.id ?? null, hasNextPage: start + first < todos.length } };
+        return late(() => {
+          const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
+          const page = todos.slice(start, start + first);
+          return { edges: page.map((node) => ({ cursor: node.id, node })), pageInfo: { endCursor: page.at(-1)?.id ?? null, hasNextPage: start + first < todos.length } };
+        });
       },
     },
     mutation: {
@@ -71,8 +77,11 @@ function setup() {
   const container = document.createElement('div');
   const root = createRoot(container);
   return {
-    todos, client, log, container, offline,
+    todos, client, log, container, offline, slow,
     release: () => act(async () => release()),
+    /** The lists' answers held since `slow.now` was set. */
+    answer: () => act(async () => void waiting.splice(0).forEach((resolve) => resolve())),
+    button: (text: string) => [...container.querySelectorAll('button')].find((each) => each.textContent === text),
     // An entry is an operation started, a cache's answer included: the requests are `network`.
     sent: () => log.sent,
     checked: () => [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].map((box) => box.checked),
@@ -252,6 +261,69 @@ it('adds at the start of the feed and removes from it at once, while each mutati
     'page feeds_allTodosPagesQuery (mutation: addTodo) after 1',
     'mutation deleteTodo (call)',
   ]);
+  screen.log.stop();
+  await screen.unmount();
+});
+
+it('Refresh waits while the list is asked again, by it or by a mutation; the list stays on screen', async () => {
+  const screen = setup();
+  await screen.render(<TodoList limit={3} showComments={false} />);
+  await until(() => screen.checked().length === 3);
+  const refresh = () => screen.button('Refresh')!;
+  expect(refresh().disabled).toBe(false);
+
+  screen.slow.now = true;
+  await act(async () => refresh().click());
+  await until(() => refresh().disabled);
+  expect(refresh().disabled).toBe(true);
+  expect(screen.checked()).toEqual([false, true, false]);
+  await screen.answer();
+  await until(() => !refresh().disabled);
+  expect(refresh().disabled).toBe(false);
+
+  // markDone's patch shows at once and asks nothing: not refreshing. Its answer asks the list again: refreshing.
+  screen.log.clear();
+  await act(async () => screen.button('Mark all done')!.click());
+  expect(screen.checked()).toEqual([true, true, true]);
+  expect(refresh().disabled).toBe(false);
+  await screen.release();
+  await until(() => refresh().disabled);
+  expect(screen.sent()).toEqual(['mutation markDone (call)', 'query TodoListQuery (mutation: markDone) after 1']);
+  expect(refresh().disabled).toBe(true);
+  await screen.answer();
+  await until(() => !refresh().disabled);
+  expect(refresh().disabled).toBe(false);
+  screen.log.stop();
+  await screen.unmount();
+});
+
+it('"Refresh all" says the feed is refreshing until its pages are in; a poll does not', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] });
+  const screen = setup();
+  await screen.render(<AllTodos />);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(screen.checked()).toHaveLength(2);
+  const refresh = () => screen.button('Refresh all') ?? screen.button('Refreshing…')!;
+  expect(refresh().textContent).toBe('Refresh all');
+
+  // A tick of the poll, its answer held: the button says nothing of it.
+  screen.slow.now = true;
+  screen.log.clear();
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(screen.sent().map((line) => line.replace(/ after \d+$/, ''))).toEqual(['page feeds_allTodosPagesQuery (refetch: poll)']);
+  expect(refresh().textContent).toBe('Refresh all');
+  await screen.answer();
+  await act(() => vi.advanceTimersByTimeAsync(50));
+
+  await act(async () => refresh().click());
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(refresh().textContent).toBe('Refreshing…');
+  expect(refresh().disabled).toBe(true);
+  expect(screen.checked()).toHaveLength(2);
+  await screen.answer();
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(refresh().textContent).toBe('Refresh all');
+  expect(refresh().disabled).toBe(false);
   screen.log.stop();
   await screen.unmount();
 });
