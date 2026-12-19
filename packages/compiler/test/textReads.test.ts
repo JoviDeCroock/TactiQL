@@ -68,6 +68,7 @@ const OWN_FRAME: Readonly<Record<string, string>> = {
   'queries-as-signals.ts': 'a section of ModuleAnalysis',
   'selections.ts': 'a section of ModuleAnalysis',
   'syntax-helpers.ts': 'a section of ModuleAnalysis',
+  'typed-positions.ts': 'a section of ModuleAnalysis',
   'write-rule.ts': 'a section of ModuleAnalysis',
   'operation-link.ts': "an OperationLink's own: one link, under the link's frame",
 };
