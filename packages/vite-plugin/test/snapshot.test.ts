@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { BuildSession } from '@tactiql/compiler';
 import { build, createServer, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
 import { viteWatch } from './watching.ts';
 
@@ -37,13 +37,9 @@ function edit(root: string, file: string, from: string, to: string): void {
 }
 
 /** Waits for the snapshot file to hold a text (written after changes settle). */
-async function until(root: string, includes: string): Promise<string> {
+function until(root: string, includes: string): Promise<string> {
   const file = join(root, SNAPSHOT);
-  for (const started = Date.now(); ;) {
-    const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
-    if (text.includes(includes) || Date.now() - started > 60_000) return text;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  return lookUntil(() => (existsSync(file) ? readFileSync(file, 'utf8') : ''), (text) => text.includes(includes), { timeout: 60_000, every: 50 });
 }
 
 function serve(root: string): Promise<ViteDevServer> {
