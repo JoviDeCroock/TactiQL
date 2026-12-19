@@ -123,7 +123,7 @@ import type {
   Callback, Capture, CheckedRead, ComputedMember,
   FieldSite, FnNode, Input, KeptHolder, Narrowing,
   NestedMeta, OperationMeta, PagesMeta, ParamPath, Place, PropertyValues,
-  Target, Value, Write,
+  Target, Value, Write, CalleeTarget, FormKey, FormUses, SinkContext,
 } from './analysis-types.ts';
 import {
   checkedPaths, constant, consumerName, consumerNameOn, dedupeTargets, dependsOnVariable,
@@ -155,7 +155,7 @@ export { moduleNameOf, moduleNamesFor, moduleParts } from './module-names.ts';
 export { same } from './node-keys.ts';
 export type {
   FnNode, CallLike, CheckedRead, AnalysisHost, PropertyValues, Target, Value, AmbientValueRead,
-  AmbientRead, Throwing, Narrowing, WritesOfType,
+  AmbientRead, Throwing, Narrowing, WritesOfType, CalleeTarget,
 } from './analysis-types.ts';
 export { pathText, consumerName, consumerNameOn } from './analyze-functions.ts';
 export { ELEMENT, PROTOTYPE, ANY_MEMBER, MAX_CALLBACK_HOPS } from './analyze-tables.ts';
@@ -164,45 +164,6 @@ export type {
   Lost, LiveQuery, DataContext, OpaqueRun, GuardContext, KeyedQuery, LaterSite, FixtureSite,
   ArgumentSite, ReadProvenance, StructuralSelection, LineCall,
 } from './analysis-results.ts';
-
-/** What a callee names (see `ModuleAnalysis.calleeTarget`). */
-export interface CalleeTarget {
-  /** The node its symbol is looked up at: the identifier, the property name or the key. */
-  name: Ast.Node;
-  text: string;
-  receiver?: Ast.Node | undefined;
-  symbol?: Sync.Symbol | undefined;
-}
-
-/** A path a form takes, written out (`register('author.name')`): its steps, and where it is written. */
-interface FormKey {
-  path: string[];
-  at: Ast.Node;
-}
-
-/** How a form a package makes of schema data is used in this module (see `formUses`). */
-interface FormUses {
-  /**
-   * The data given to it: where it is made (`defaultValues: todo`) and to its methods (`reset(todo)`), each at the path of
-   * the form a method gives it beside (`setValue('author', todo.author)`).
-   */
-  data: { node: Ast.Node; prefix: string[] }[];
-  /** The paths written out where it takes one. */
-  keys: FormKey[];
-  /** Values given where it takes a path, known only when the program runs. */
-  runtime: Ast.Node[];
-  /** The first place it, or its values, go where the compiler does not follow them, as a message says it. */
-  leaves: { at: Ast.Node; where: string } | undefined;
-  /** Data a function of its options gives it (`defaultValues: async () => todo`). */
-  returned: Ast.Node[];
-}
-
-interface SinkContext {
-  node: CallLike;
-  /** The function the call runs, when the compiler can see it. */
-  fn: FnNode | undefined;
-  entry: Entry | undefined;
-}
 
 /** Identities of a symbol's declarations, comparable between modules of one program. */
 const declarationKeys = (symbol: Sync.Symbol): string[] =>
