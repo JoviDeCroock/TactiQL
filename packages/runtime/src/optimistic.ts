@@ -1520,6 +1520,9 @@ function equal(a: unknown, b: unknown): boolean {
 /** How many items of a list an insert computed the entity key of, to tell whether the list has its object. For tests. */
 let insertKeys = 0;
 export const insertKeysComputed = (): number => insertKeys;
+/** For tests: the items copied into the lists inserts made, a count that must not grow with each insert's list. */
+let insertCopies = 0;
+export const insertItemsCopied = (): number => insertCopies;
 
 /**
  * The entity keys of a list's items (an edge's node's where `edges`), by the list: what an insert
@@ -1594,12 +1597,40 @@ function apply(
   variables?: Asked,
 ): unknown {
   const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
+  /** The keys of the lists this application's inserts made, by list: those of the list each came from, and its objects'. */
+  const madeKeys = new Map<readonly unknown[], { has(key: string | undefined): boolean }>();
   /**
-   * The keys of the lists this application's inserts made, by list: the keys of the list each came
-   * from and its object's. Each insert into a list takes the keys of the list before it, so a list
-   * that was a step on the way has none left (nothing reads it again).
+   * A list inserts add to in one pass over an object (see `insertInto`): the items put at its start
+   * (the last first) and at its end kept beside it, and the list made once after the pass, not once
+   * per insert (a copy of a list as long as the events made it, per event, grew with their cube).
    */
-  const madeKeys = new Map<readonly unknown[], Set<string | undefined>>();
+  interface Growing {
+    readonly base: readonly unknown[];
+    readonly front: unknown[];
+    readonly back: unknown[];
+    readonly added: Set<string | undefined>;
+    has(key: string | undefined): boolean;
+  }
+  const growing = (base: readonly unknown[], edges: boolean): Growing => {
+    const keys = madeKeys.get(base) ?? keysOf(base, edges, typenames);
+    const added = new Set<string | undefined>();
+    return { base, front: [], back: [], added, has: (key) => added.has(key) || keys.has(key) };
+  };
+  /** The first item of the list as the inserts so far made it that passes `test`. */
+  const findIn = (list: Growing, test: (item: unknown) => boolean): unknown => {
+    for (let index = list.front.length - 1; index >= 0; index--) if (test(list.front[index])) return list.front[index];
+    return list.base.find(test) ?? list.back.find(test);
+  };
+  const lastOf = (list: Growing): unknown => (list.back.length ? list.back.at(-1) : list.base.length ? list.base.at(-1) : list.front[0]);
+  const firstOf = (list: Growing): unknown => (list.front.length ? list.front.at(-1) : list.base.length ? list.base[0] : list.back[0]);
+  /** The list the inserts made: once, after the pass. */
+  const made = (list: Growing): readonly unknown[] => {
+    if (!list.front.length && !list.back.length) return list.base;
+    const next = [...list.front.slice().reverse(), ...list.base, ...list.back];
+    insertCopies += next.length;
+    madeKeys.set(next, list);
+    return next;
+  };
   // The query's document, which names it where a written value cannot show (`unshaped`).
   const document = variables?.document;
 
@@ -1899,7 +1930,8 @@ function apply(
    * is the path with its members (see `visit`), under which the query's shapes are found.
    */
   const insertInto = (object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined, typed = path): Record<string, unknown> => {
-    let out = object;
+    // The lists the inserts add to, by field: a list, or a connection's edges and nodes.
+    const lists = new Map<string, { plain?: Growing; edges?: Growing; nodes?: Growing }>();
     for (const inserted of merged.inserts) {
       let name: string | undefined;
       if (inserted.feed !== undefined) {
@@ -1914,24 +1946,29 @@ function apply(
       } else if ((inserted.parent === null ? !path : own !== undefined && own === inserted.parent) && sameVariables(inserted, variables)) {
         name = inserted.key!;
       } else continue;
-      const list = out[name];
+      const list = object[name];
       const where = at(path, name);
       const shaped = at(typed, name);
-      let next: unknown;
-      if (Array.isArray(list)) next = add(list, where, inserted, false, undefined, shaped);
+      let growth = lists.get(name);
+      if (!growth) lists.set(name, (growth = {}));
+      if (Array.isArray(list)) add((growth.plain ??= growing(list, false)), where, inserted, false, undefined, shaped);
       else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
         // A connection: its edges and its nodes, whichever the query reads, each gain the object.
-        let connection = list;
-        if (Array.isArray(list.edges)) {
-          const edges = add(list.edges, at(where, 'edges'), inserted, true, list, at(shaped, 'edges'));
-          if (edges !== list.edges) connection = { ...connection, edges };
-        }
-        if (Array.isArray(list.nodes)) {
-          const nodes = add(list.nodes, at(where, 'nodes'), inserted, false, undefined, at(shaped, 'nodes'));
-          if (nodes !== list.nodes) connection = { ...connection, nodes };
-        }
-        next = connection;
-      } else continue;
+        if (Array.isArray(list.edges)) add((growth.edges ??= growing(list.edges, true)), at(where, 'edges'), inserted, true, list, at(shaped, 'edges'));
+        if (Array.isArray(list.nodes)) add((growth.nodes ??= growing(list.nodes, false)), at(where, 'nodes'), inserted, false, undefined, at(shaped, 'nodes'));
+      }
+    }
+    let out = object;
+    for (const [name, growth] of lists) {
+      const list = object[name];
+      let next = list;
+      if (growth.plain) next = made(growth.plain);
+      else if (isObject(list)) {
+        const edges = growth.edges && made(growth.edges);
+        if (edges && edges !== list.edges) next = { ...(next as Record<string, unknown>), edges };
+        const nodes = growth.nodes && made(growth.nodes);
+        if (nodes && nodes !== list.nodes) next = { ...(next as Record<string, unknown>), nodes };
+      }
       if (next === list) continue;
       if (out === object) out = { ...object };
       out[name] = next;
@@ -1940,24 +1977,23 @@ function apply(
   };
 
   /**
-   * The list with the inserted object at its start or end: unless it has it, or the value lacks a
-   * field its items select. `path` is where the list is; `shaped` the same with its members, under
+   * The inserted object put at the list's start or end: unless the list has it, or the value lacks
+   * a field its items select. `path` is where the list is; `shaped` the same with its members, under
    * which the query's shapes are (`node|Project.todos.nodes.tags`, a feed's page asked by key).
    */
-  const add = (list: readonly unknown[], path: string, inserted: Inserted, edges: boolean, connection?: Record<string, unknown>, shaped = path): readonly unknown[] => {
+  const add = (list: Growing, path: string, inserted: Inserted, edges: boolean, connection?: Record<string, unknown>, shaped = path): void => {
     const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
     const itemOf = (item: unknown) => (edges && isObject(item) ? item.node : item);
     // Removed by a call made after the one that inserts it.
-    if ((merged.removed.get(inserted.entity) ?? -1) > inserted.seq) return list;
-    const keys = madeKeys.get(list) ?? keysOf(list, edges, typenames);
-    if (keys.has(inserted.entity)) return list;
-    const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename);
+    if ((merged.removed.get(inserted.entity) ?? -1) > inserted.seq) return;
+    if (list.has(inserted.entity)) return;
+    const sample = findIn(list, (item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename);
     // The query's shape of this type's items (a list of an interface or union has one per type), or of every item, or another item.
     const typed = `${shaped}|${typename}`;
-    const form = isObject(sample) ? sample : shapes?.[typed] ?? shapes?.[shaped] ?? list.find((item) => isObject(item));
+    const form = isObject(sample) ? sample : shapes?.[typed] ?? shapes?.[shaped] ?? findIn(list, (item) => isObject(item));
     if (!isObject(form)) {
       inserted.unshaped ??= shaped;
-      return list;
+      return;
     }
     let missing: string | undefined;
     /**
@@ -2064,7 +2100,7 @@ function apply(
       const edge: Record<string, unknown> = {};
       for (const name of Object.keys(form)) {
         if (name === '__typename') edge[name] = inserted.edge;
-        else if (name === 'cursor') edge[name] = cursorBeside(list, inserted.at, connection);
+        else if (name === 'cursor') edge[name] = cursorBeside(inserted.at === 'end' ? lastOf(list) : firstOf(list), inserted.at, connection);
         else if (name === 'node') edge[name] = item;
         // A field of the edge's own (`starredAt`): what insert.edge gives for it, built to the query's shape where it is an object.
         else if (inserted.edgeFields && valueAt(inserted.edgeFields, name) !== undefined) {
@@ -2088,17 +2124,14 @@ function apply(
     }
     if (!item) {
       inserted.missing ??= missing ?? '(an object field)';
-      return list;
+      return;
     }
     inserted.shown = true;
     used.push('inserted', inserted.entity, inserted.value, path);
     // What other mutations write of the object (a patch of the row the insert shows) applies to it too.
     item = visit(item, path, undefined, itemPath) as Record<string, unknown>;
-    const next = inserted.at === 'end' ? [...list, item] : [item, ...list];
-    const nextKeys = madeKeys.get(list) ?? new Set(keys);
-    madeKeys.delete(list);
-    madeKeys.set(next, nextKeys.add(inserted.entity));
-    return next;
+    (inserted.at === 'end' ? list.back : list.front).push(item);
+    list.added.add(inserted.entity);
   };
 
   /**
@@ -2107,8 +2140,7 @@ function apply(
    * the connection's `pageInfo.endCursor` (`startCursor`) where the query selects it and it is
    * set; else the empty string. The server's answer gives the row its own.
    */
-  const cursorBeside = (list: readonly unknown[], at: 'start' | 'end', connection: Record<string, unknown> | undefined): string => {
-    const neighbour = at === 'end' ? list[list.length - 1] : list[0];
+  const cursorBeside = (neighbour: unknown, at: 'start' | 'end', connection: Record<string, unknown> | undefined): string => {
     if (isObject(neighbour) && typeof neighbour.cursor === 'string') return neighbour.cursor;
     const info = connection?.pageInfo;
     const cursor = isObject(info) ? info[at === 'end' ? 'endCursor' : 'startCursor'] : undefined;
