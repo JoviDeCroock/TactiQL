@@ -369,19 +369,24 @@ class Server {
     }
   }
 
-  /** What the read at a position of an open document fetches (`Project.hover`); null elsewhere, and for a text that is no longer the document's. */
-  private async hover(params: HoverParams, signal: AbortSignal): Promise<Hover | null | typeof CANCELLED> {
-    const document = this.document(params.textDocument.uri);
-    if (!document?.project || document.aside) return null;
-    const found = await document.project.hover(document, params.position, signal);
-    return found === CANCELLED ? found : found && { contents: { kind: 'markdown', value: found.markdown }, range: found.range };
+  /** The open module of a URI, with its project; none for a document of no project or one kept aside (a .graphql file). */
+  private module(uri: string): (Document & { project: Project }) | undefined {
+    const document = this.document(uri);
+    return document?.project && !document.aside ? (document as Document & { project: Project }) : undefined;
   }
 
-  /** Every read of the field read, or declared in the generated module, at a position of an open document (`Project.references`); null elsewhere, as for a hover. */
+  /** What the read at a position of an open document fetches (`hoverAt`); null elsewhere, and for a text that is no longer the document's. */
+  private async hover(params: HoverParams, signal: AbortSignal): Promise<Hover | null | typeof CANCELLED> {
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.ask(document, 'hover', { position: params.position }, signal));
+    return found === CANCELLED ? found : found ? { contents: { kind: 'markdown', value: found.markdown }, range: found.range } : null;
+  }
+
+  /** Every read of the field read, or declared in the generated module, at a position of an open document (`readsAt`, see `Project.ask`); null elsewhere, as for a hover. */
   private async references(params: ReferenceParams, signal: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
-    const document = this.document(params.textDocument.uri);
-    if (!document?.project || document.aside) return null;
-    return document.project.references(document, params.position, params.context?.includeDeclaration === true, signal);
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.ask(document, 'references', { position: params.position, declaration: params.context?.includeDeclaration === true }, signal));
+    return found === CANCELLED ? found : found ? found.map((place) => ({ uri: document.project.uriOf(place.file), range: place.range })) : null;
   }
 
   /** Runs a fix command: its edit, made against the files' text now, is sent to the editor, or it says why not. */

@@ -81,57 +81,47 @@ export interface Ready {
   snapshot: string | undefined;
 }
 
-/**
- * A hover asked of the worker, at a position of an open document's `text` (as the editor has it: a
- * byte order mark, CR LF line ends): answered only while the compiler holds that text.
- */
-export interface HoverAsk {
-  type: 'hover';
-  id: number;
+/** A place in a file, as a range in its text as the editor has it. */
+export interface Place {
   file: string;
-  text: string;
-  position: Position;
+  range: Range;
 }
 
-export interface HoverAnswer {
-  type: 'hover';
-  id: number;
-  /** What `hoverAt` says, its range in the text asked about; undefined: nothing read there, or the compiler holds other text. */
-  hover: { markdown: string; range: Range } | undefined;
-  ms: number;
+/** What an editor asks about an open document, and what the worker answers each (undefined: nothing there). */
+export interface Questions {
+  /** `hoverAt`: what the read at the position fetches. */
+  hover: { ask: { position: Position }; answer: { markdown: string; range: Range } };
+  /** `readsAt`: every read of the field there, the generated members of its fields first with `declaration` (`generatedMember`). */
+  references: { ask: { position: Position; declaration: boolean }; answer: Place[] };
 }
+
+export type QuestionKind = keyof Questions;
 
 /**
- * Find references asked of the worker, at a position of an open document's `text` (as for a hover):
- * the reads `readsAt` lists, and the generated members of their fields too with `declaration`.
+ * A question asked of the worker about an open document's `text` (as the editor has it: a byte
+ * order mark, CR LF line ends): answered only while the compiler holds that text.
  */
-export interface ReferencesAsk {
-  type: 'references';
-  id: number;
-  file: string;
-  text: string;
-  position: Position;
-  declaration: boolean;
-}
+export type QuestionAsk = {
+  [K in QuestionKind]: { type: 'question'; id: number; kind: K; file: string; text: string } & Questions[K]['ask'];
+}[QuestionKind];
 
-export interface ReferencesAnswer {
-  type: 'references';
+export interface QuestionAnswer {
+  type: 'answer';
   id: number;
-  /** Each place, as a range in its file's text as the editor has it; undefined: no read of a field there, or the compiler holds other text. */
-  locations: { file: string; range: Range }[] | undefined;
+  /** Undefined: nothing there, or the compiler holds other text. */
+  answer: Questions[QuestionKind]['answer'] | undefined;
   ms: number;
 }
 
 export type FromWorker =
   | Ready
   | JobResult
-  | HoverAnswer
-  | ReferencesAnswer
+  | QuestionAnswer
   | { type: 'failed'; message: string }
   | { type: 'error'; message: string; generation: number; stage: Stage; ended: boolean }
   | { type: 'closed'; watchdogs: number; timers: number };
 
-export type ToWorker = Job | HoverAsk | ReferencesAsk | { type: 'close' };
+export type ToWorker = Job | QuestionAsk | { type: 'close' };
 
 /**
  * Places in the text the editor has, of offsets the compiler gives, each file's text read once (the

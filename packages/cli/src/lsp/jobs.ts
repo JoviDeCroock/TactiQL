@@ -6,8 +6,8 @@
 import { CheckCancelled, generatedMember, hasByteOrderMark, hoverAt, readsAt, sourceText, type CheckOptions, type Compiler, type Diagnostic } from '@tactiql/compiler';
 import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
-import { LineIndex } from './text.ts';
-import { markedOnDisk, placesOf, wireOf, type HoverAnswer, type HoverAsk, type Job, type JobResult, type ReferencesAnswer, type ReferencesAsk, type WireDiagnostic } from './wire.ts';
+import { LineIndex, type Position } from './text.ts';
+import { markedOnDisk, placesOf, wireOf, type Job, type JobResult, type QuestionAnswer, type QuestionAsk, type WireDiagnostic } from './wire.ts';
 
 /** Of each compiler, the files it has as buffers, and whether each began with a byte order mark (which the checker drops). */
 const buffers = new WeakMap<Compiler, Map<string, boolean>>();
@@ -125,23 +125,6 @@ function checkStage(c: Compiler, job: Job, projectChanged: boolean, started: num
 /** Said after a hover whose operations are not computed yet: the save's whole check computes them. */
 export const PENDING_NOTE = 'Saving the file computes them.';
 
-/**
- * A hover (`hoverAt` with `operations: 'known'`: the read's module, and the operations only where
- * the last whole check holds them), only while the compiler holds the text it was asked in: never
- * an answer from another text. No check is made for it, and it never links the operations itself:
- * it costs about a module stage. The position is moved into the compiler's offsets (past a byte
- * order mark) and the read's range back into the text asked in.
- */
-export function runHover(c: Compiler, ask: HoverAsk): HoverAnswer {
-  const started = performance.now();
-  const answer = (hover: HoverAnswer['hover']): HoverAnswer => ({ type: 'hover', id: ask.id, hover, ms: performance.now() - started });
-  if (c.sourceTextOf(ask.file) !== sourceText(ask.text)) return answer(undefined);
-  const index = new LineIndex(ask.text);
-  const shift = hasByteOrderMark(ask.text) ? 1 : 0;
-  const found = hoverAt(c, ask.file, Math.max(0, index.offset(ask.position) - shift), { operations: 'known' });
-  return answer(found && { markdown: found.pending ? `${found.markdown} ${PENDING_NOTE}` : found.markdown, range: index.range(found.start + shift, found.end + shift) });
-}
-
 /** Whether the text the editor has of a file starts with a byte order mark: its buffer's, else the file's. */
 function markedOf(c: Compiler): (file: string) => boolean {
   const marks = buffers.get(c);
@@ -149,18 +132,33 @@ function markedOf(c: Compiler): (file: string) => boolean {
 }
 
 /**
- * The places `readsAt` lists for the read or the generated member at a position, in the text of
- * the document asked about, the members of their fields first with `declaration`; nothing unless
- * the compiler holds that text. Every place is a range in its file's text as the editor has it.
+ * An editor's question about an open document (see `Questions`), only while the compiler holds the
+ * text it was asked in: never an answer from another text. Positions are moved into the compiler's
+ * offsets (past a byte order mark), and what it gives back into each file's text as the editor has
+ * it. What each asks of the checker is the compiler call's (`EDITOR_API`).
  */
-export function runReferences(c: Compiler, ask: ReferencesAsk): ReferencesAnswer {
+export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
   const started = performance.now();
-  const answer = (locations: ReferencesAnswer['locations']): ReferencesAnswer => ({ type: 'references', id: ask.id, locations, ms: performance.now() - started });
+  const answer = (found: QuestionAnswer['answer']): QuestionAnswer => ({ type: 'answer', id: ask.id, answer: found, ms: performance.now() - started });
   if (c.sourceTextOf(ask.file) !== sourceText(ask.text)) return answer(undefined);
+  const index = new LineIndex(ask.text);
   const shift = hasByteOrderMark(ask.text) ? 1 : 0;
-  const found = readsAt(c, ask.file, Math.max(0, new LineIndex(ask.text).offset(ask.position) - shift));
-  if (!found) return answer(undefined);
-  const places = placesOf((file) => c.sourceTextOf(file), markedOf(c));
-  const members = ask.declaration ? found.fields.flatMap((field) => generatedMember(c, field) ?? []) : [];
-  return answer([...members, ...found.reads].map((place) => ({ file: place.file, range: places.range(place.file, place.start, place.end) })));
+  const offset = (position: Position) => Math.max(0, index.offset(position) - shift);
+  const range = (start: number, end: number) => index.range(start + shift, end + shift);
+  const places = () => placesOf((file) => c.sourceTextOf(file), markedOf(c));
+  switch (ask.kind) {
+    case 'hover': {
+      // The read's module, and the operations only where the last whole check holds them: it never links the
+      // operations itself, so it costs about a module stage.
+      const found = hoverAt(c, ask.file, offset(ask.position), { operations: 'known' });
+      return answer(found && { markdown: found.pending ? `${found.markdown} ${PENDING_NOTE}` : found.markdown, range: range(found.start, found.end) });
+    }
+    case 'references': {
+      const found = readsAt(c, ask.file, offset(ask.position));
+      if (!found) return answer(undefined);
+      const members = ask.declaration ? found.fields.flatMap((field) => generatedMember(c, field) ?? []) : [];
+      const at = places();
+      return answer([...members, ...found.reads].map((place) => ({ file: place.file, range: at.range(place.file, place.start, place.end) })));
+    }
+  }
 }

@@ -7,11 +7,11 @@
 import { basename, relative } from 'node:path';
 import { runnable, runner } from '../runner.ts';
 import { Checker } from './checker.ts';
-import { FileChangeType, type CodeAction, type Location, type LspDiagnostic, type Position, type Range, type WorkspaceEdit } from './protocol.ts';
+import { FileChangeType, type CodeAction, type LspDiagnostic, type Range, type WorkspaceEdit } from './protocol.ts';
 import { PublishedFiles } from './published.ts';
 import { Schedule } from './schedule.ts';
 import { readText, type Edit } from './text.ts';
-import type { FromWorker, JobResult, Ready } from './wire.ts';
+import type { FromWorker, JobResult, QuestionKind, Questions, Ready } from './wire.ts';
 
 /** The files `runner` reads the project's package manager from. */
 const RUNNER_FILES = new Set(['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']);
@@ -28,13 +28,13 @@ export interface Document {
   overlaid: boolean;
 }
 
-/** A question about a version of a document (a hover, references), waiting for the worker to have that text (see `Project.hover`). */
 /** What a question that never reached the worker answers once it is cancelled, or replaced by a newer one of its kind. */
 export const CANCELLED = Symbol('cancelled');
 
+/** An editor's question about a version of a document, waiting for the worker to have its texts (see `Project.ask`). */
 interface PendingQuestion {
   /** Of one kind and document, at most one question waits: a newer one replaces it. */
-  kind: 'hover' | 'references';
+  key: string;
   document: Document;
   version: number;
   /**
@@ -375,7 +375,7 @@ export class Project {
     if (this.broken) this.settleQuestions();
     if (this.state !== 'ready' || this.schedule.busy || this.asking || !this.checker.running || this.checker.stopping) return;
     const next = (moduleOnly: boolean) => this.schedule.next(this.documents, () => this.published.fileScope(), (path) => this.generated.has(path), moduleOnly);
-    const question = this.questions.find((each) => this.sent(each) && (!each.everyText || this.wholeGeneration === this.schedule.generation));
+    const question = this.questions.find((each) => this.sent(each) && (!each.everyText || this.wholeChecked()));
     let job = question ? next(true) : next(false);
     if (!job && question) {
       this.questions.splice(this.questions.indexOf(question), 1);
@@ -397,55 +397,40 @@ export class Project {
   }
 
   /**
-   * What `hoverAt` says at a position of an open document, in the text of this version only. It
-   * waits until the worker is free and has that text (a change not sent yet goes with the module
-   * stage, which may run now); a newer version, or the worker holding other text, answers null,
-   * never what another text has there. No check is made for it. `signal`: cancelled before the
-   * worker is asked, it answers CANCELLED (as does one a newer hover of the document replaces).
+   * What the compiler's editor call (see `Questions`) answers for an open document, in the text of
+   * this version only. It waits until the worker is free and has that text (a change not sent yet
+   * goes with the module stage, which may run now); a newer version, or the worker holding other
+   * text, answers null, never what another text has there. No check is made for it, but for
+   * references. Of the generated module, only what starts at a field's member (references).
+   * `signal`: cancelled before the worker is asked, it answers CANCELLED (as does one
+   * a newer question of its kind and document replaces).
+   *
+   * References also wait for every other document's text and the files changed on disk, and for the
+   * whole check of those texts (the one a save runs, its diagnostics published; asked for now when
+   * none has): `readsAt` is then a lookup, and each place is in its file's text as the editor has it.
+   * One any text changed under while the worker answered (a newer generation) is asked again, once,
+   * in the new texts; then null.
    */
-  hover(document: Document, position: Position, signal?: AbortSignal): Promise<{ markdown: string; range: Range } | null | typeof CANCELLED> {
-    if (this.generated.has(document.path) || this.closed) return Promise.resolve(null);
-    return this.question('hover', document, false, signal, () => this.checker.hover(document.path, document.text, position));
-  }
-
-  /**
-   * The reads `readsAt` lists for the read, or the generated member, at a position of an open
-   * document (with the members of their fields first, `declaration`), as for a hover, once the worker
-   * has every other document's text and the files changed on disk, and the whole check of those
-   * texts has run (the one a save runs, its diagnostics published; asked for now when none has):
-   * `readsAt` is then a lookup. Each place is in its file's text as the editor has it.
-   */
-  references(document: Document, position: Position, declaration: boolean, signal?: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
-    if (this.closed) return Promise.resolve(null);
-    return this.question('references', document, true, signal, async () => {
-      const found = await this.checker.references(document.path, document.text, position, declaration);
-      return found?.map((place) => ({ uri: this.published.uriOf(place.file), range: place.range }));
-    });
-  }
-
-  /**
-   * Asks the worker once it has the texts, and gives its answer only while the question is current.
-   * One of every text (`everyText`: references, which name places in other files) is also of the
-   * texts of every other document: one any text changed under while the worker answered (a newer
-   * generation) is asked again, once, in the new texts; then null.
-   */
-  private question<T>(kind: PendingQuestion['kind'], document: Document, everyText: boolean, signal: AbortSignal | undefined, asking: () => Promise<T | undefined>): Promise<T | null | typeof CANCELLED> {
+  ask<K extends QuestionKind>(document: Document, kind: K, question: Questions[K]['ask'], signal?: AbortSignal): Promise<Questions[K]['answer'] | null | typeof CANCELLED> {
+    if (this.closed || (this.generated.has(document.path) && kind !== 'references')) return Promise.resolve(null);
     if (signal?.aborted) return Promise.resolve(CANCELLED);
+    const everyText = kind === 'references';
+    const key = `${kind} ${document.uri}`;
     return new Promise((resolve) => {
       let again = everyText;
-      const question: PendingQuestion = {
-        kind,
+      const pending: PendingQuestion = {
+        key,
         document,
         version: document.version,
         everyText,
         ask: (done) => {
           const generation = this.schedule.generation;
-          void asking().then((found) => {
-            if (found === undefined || !this.current(question)) resolve(null);
+          void this.checker.ask(kind, document.path, document.text, question).then((found) => {
+            if (found === undefined || !this.current(pending)) resolve(null);
             else if (everyText && generation !== this.schedule.generation) {
               if (again) {
                 again = false;
-                this.questions.push(question);
+                this.questions.push(pending);
                 this.schedule.wholeNow();
               } else {
                 resolve(null);
@@ -460,20 +445,30 @@ export class Project {
         cancel: () => resolve(CANCELLED),
       };
       // The editor moved on: the one of its kind and document that waits is replaced.
-      const replaced = this.questions.findIndex((each) => each.kind === kind && each.document.uri === document.uri);
+      const replaced = this.questions.findIndex((each) => each.key === key);
       if (replaced >= 0) this.questions.splice(replaced, 1)[0]!.cancel();
-      this.questions.push(question);
-      if (everyText && this.wholeGeneration !== this.schedule.generation) this.schedule.wholeNow();
+      this.questions.push(pending);
+      if (everyText && !this.wholeChecked()) this.schedule.wholeNow();
       signal?.addEventListener('abort', () => {
-        const at = this.questions.indexOf(question);
+        const at = this.questions.indexOf(pending);
         // Asked already: it runs to its end, and answers.
         if (at < 0) return;
         this.questions.splice(at, 1);
-        question.cancel();
+        pending.cancel();
       }, { once: true });
       this.schedule.hurry();
       this.pump();
     });
+  }
+
+  /** The URI a file is published under (its open document's, else its own). */
+  uriOf(path: string): string {
+    return this.published.uriOf(path);
+  }
+
+  /** Whether the worker holds the whole check of the texts it has: the last one published is of this generation. */
+  private wholeChecked(): boolean {
+    return this.wholeGeneration === this.schedule.generation;
   }
 
   /** Whether a question is still of the text the document has (its version, the document still open as it was). */
