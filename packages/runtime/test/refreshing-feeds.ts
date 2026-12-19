@@ -85,10 +85,13 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
     await until(() => expect(view.text()).toBe(expected));
     await painted();
   };
-  /** Holds the answers of page requests while `held` is set (a mutation's goes through). */
+  /**
+   * Holds the answers of page requests while `held` is set (a mutation's goes through), and counts
+   * those it held. The server looks after its delay: a request sent just before `held` was set is held too.
+   */
   const holding = (server: ReturnType<typeof createServer>) => {
-    const state = { held: undefined as ReturnType<typeof gate> | undefined };
-    server.hold = (_number, variables) => ('offset' in variables ? state.held?.promise : undefined);
+    const state = { held: undefined as ReturnType<typeof gate> | undefined, holds: 0 };
+    server.hold = (_number, variables) => ('offset' in variables && state.held ? (state.holds++, state.held.promise) : undefined);
     return state;
   };
   const caches = [
@@ -156,8 +159,8 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
     await shown('list: t1,t2;');
     hold.held = gate();
     server.todos[0]!.text = 'one';
-    const before = server.requests.length;
-    await until(() => expect(server.requests.length).toBeGreaterThan(before));
+    // A poll is held (one sent before the hold was set may be it: no other goes out while it is on its way).
+    await until(() => expect(hold.holds).toBeGreaterThan(0));
     await new Promise((resolve) => setTimeout(resolve, 60));
     hold.held.release();
     await until(() => expect(view.text()).toBe('list: one,t2;'));

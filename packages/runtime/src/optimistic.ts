@@ -1517,6 +1517,32 @@ function equal(a: unknown, b: unknown): boolean {
   return keys.every((key) => Object.hasOwn(b, key) && equal((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }
 
+/** How many items of a list an insert computed the entity key of, to tell whether the list has its object. For tests. */
+let insertKeys = 0;
+export const insertKeysComputed = (): number => insertKeys;
+
+/**
+ * The entity keys of a list's items (an edge's node's where `edges`), by the list: what an insert
+ * looks its object up in, instead of a scan of the list for each insert. A list is never changed
+ * in place, so its keys are computed once and kept for as long as the list is, from one
+ * application of the overlays to the next.
+ */
+const listKeys = new WeakMap<readonly unknown[], { typenames: ReadonlyMap<string, readonly string[]>; edges: boolean; keys: ReadonlySet<string | undefined> }>();
+
+function keysOf(list: readonly unknown[], edges: boolean, typenames: ReadonlyMap<string, readonly string[]>): ReadonlySet<string | undefined> {
+  const known = listKeys.get(list);
+  if (known && known.typenames === typenames && known.edges === edges) return known.keys;
+  const keys = new Set<string | undefined>();
+  for (const item of list) {
+    const value = edges && isObject(item) ? item.node : item;
+    if (!isObject(value)) continue;
+    insertKeys++;
+    keys.add(entityOf(value, typenames));
+  }
+  listKeys.set(list, { typenames, edges, keys });
+  return keys;
+}
+
 const entityOf = (object: Record<string, unknown>, typenames: ReadonlyMap<string, readonly string[]>): string | undefined => {
   const typename = object.__typename;
   if (typeof typename !== 'string') return undefined;
@@ -1568,6 +1594,12 @@ function apply(
   variables?: Asked,
 ): unknown {
   const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
+  /**
+   * The keys of the lists this application's inserts made, by list: the keys of the list each came
+   * from and its object's. Each insert into a list takes the keys of the list before it, so a list
+   * that was a step on the way has none left (nothing reads it again).
+   */
+  const madeKeys = new Map<readonly unknown[], Set<string | undefined>>();
   // The query's document, which names it where a written value cannot show (`unshaped`).
   const document = variables?.document;
 
@@ -1917,7 +1949,8 @@ function apply(
     const itemOf = (item: unknown) => (edges && isObject(item) ? item.node : item);
     // Removed by a call made after the one that inserts it.
     if ((merged.removed.get(inserted.entity) ?? -1) > inserted.seq) return list;
-    if (list.some((item) => isObject(itemOf(item)) && entityOf(itemOf(item) as Record<string, unknown>, typenames) === inserted.entity)) return list;
+    const keys = madeKeys.get(list) ?? keysOf(list, edges, typenames);
+    if (keys.has(inserted.entity)) return list;
     const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename);
     // The query's shape of this type's items (a list of an interface or union has one per type), or of every item, or another item.
     const typed = `${shaped}|${typename}`;
@@ -2061,7 +2094,11 @@ function apply(
     used.push('inserted', inserted.entity, inserted.value, path);
     // What other mutations write of the object (a patch of the row the insert shows) applies to it too.
     item = visit(item, path, undefined, itemPath) as Record<string, unknown>;
-    return inserted.at === 'end' ? [...list, item] : [item, ...list];
+    const next = inserted.at === 'end' ? [...list, item] : [item, ...list];
+    const nextKeys = madeKeys.get(list) ?? new Set(keys);
+    madeKeys.delete(list);
+    madeKeys.set(next, nextKeys.add(inserted.entity));
+    return next;
   };
 
   /**
