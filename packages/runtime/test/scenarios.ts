@@ -11,6 +11,7 @@ import { afterCacheExchange, type OperationArtifact, type Pages, type PreviousPa
 import { failureHoldsStarted, holdFailures } from '../src/bindings.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
+import { lookUntil } from '../../../vitest.shared.ts';
 import { forwardView, mirrorWith, unmirrored } from './mirror.ts';
 
 export interface Bindings {
@@ -257,23 +258,24 @@ interface Connection {
 }
 
 /**
- * Waits until `check` passes, or fails with its last error once `timeout` ms have passed and it
- * has looked `timeout / 2` times, one look per turn of a 2 ms timer. Counting looks as well as
- * time keeps a stall of the whole process (a machine under load stops it for seconds) from using
- * up the wait while the work it waits for has had no turn to run. A hang still fails: `check`
- * never passes, and the wait ends after at least `timeout` ms, later only when the timers run late.
+ * Waits until `check` passes, or fails with its last error: a look every 2 ms, given up only once
+ * `timeout` ms have passed and it has looked `timeout / 2` times (`lookUntil`), so a stall of the
+ * whole process under load does not use up the wait. A hang still fails, after at least `timeout` ms.
  */
 export async function until(check: () => void, timeout = 2000): Promise<void> {
-  const started = Date.now();
-  for (let looks = 0; ; looks++) {
-    try {
-      check();
-      return;
-    } catch (error) {
-      if (looks >= timeout / 2 && Date.now() - started > timeout) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 2));
-    }
-  }
+  const failed = await lookUntil(
+    () => {
+      try {
+        check();
+        return undefined;
+      } catch (error) {
+        return { error };
+      }
+    },
+    (seen) => !seen,
+    { timeout, every: 2 },
+  );
+  if (failed) throw failed.error;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
