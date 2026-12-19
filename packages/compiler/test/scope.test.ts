@@ -30,6 +30,8 @@ import { withinMeasure } from './measures.ts';
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
 const soundness = join(here, 'fixtures', 'soundness');
+/** The app's module that declares globals: a walk up from it cannot be complete. */
+const DECLARES_GLOBALS = 'src/soundness/declaredGlobalImpl.ts';
 const examples = join(here, '..', '..', '..', 'examples');
 
 /** The texts a name is looked up by: itself, and parts of it that start or end inside a piece. */
@@ -132,7 +134,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       expect(modules).toBeGreaterThan(minModules);
       expect(differ).toEqual([]);
       // A module declaring globals can be used without an import.
-      expect(fromProject).toEqual(root === app ? ['src/soundness/declaredGlobalImpl.ts'] : []);
+      expect(fromProject).toEqual(root === app ? [DECLARES_GLOBALS] : []);
     });
 
     if (root === app) {
@@ -142,7 +144,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
         compiler.check();
         const { differ, fromProject } = includesByWalking(whole, project.operations, compiler, root);
         expect(differ).toEqual([]);
-        expect(fromProject).toEqual(['src/soundness/declaredGlobalImpl.ts']);
+        expect(fromProject).toEqual([DECLARES_GLOBALS]);
         // An editor's "find reads" (`readsAt`) of every field, each read with its operations, as the whole project says them.
         const types = Object.values(whole.schema.schema.getTypeMap()).filter((type) => (isObjectType(type) || isInterfaceType(type)) && !type.name.startsWith('__'));
         const coordinates = types.flatMap((type) => Object.keys((type as { getFields(): object }).getFields()).map((field) => `${type.name}.${field}`));
