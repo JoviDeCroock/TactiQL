@@ -15,7 +15,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   abstract dataContext(node: Ast.Node): DataContext | undefined;
   /** A read of a signal's current value, `count.value` or `count.peek()`: the signal (`count`), or undefined. */
   abstract signalRead(expression: Ast.Node): Ast.Node | undefined;
-  /** A name declared by `const` (or `using`), possibly inside a destructuring pattern. */
+  /** A name declared by `const` (or `using`), possibly inside a destructuring pattern (in `BindingWrites`). */
   protected abstract isConstName(name: Ast.Node): boolean;
   /** Whether a variable is declared at the top level of its module (in `Operations`). */
   protected abstract isModuleLevel(declaration: Ast.VariableDeclaration): boolean;
@@ -31,7 +31,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract withoutNullish(type: Sync.Type): Sync.Type;
   /** The functions a callee may be: as `callbacksIn` finds them, and through `bindingSource` for a name bound by a pattern or a loop. */
   protected abstract functionsCalled(callee: Ast.Node): Passed;
-  /** Whether a node is an assignment (`=`, `+=`, `??=`, ...). */
+  /** Whether a node is an assignment (`=`, `+=`, `??=`, ...) (in `BindingWrites`). */
   protected abstract isAssignment(node: Ast.Node): node is Ast.BinaryExpression;
   /** The parameter of the function around an expression that it is, as a path (`props.onSelect`, `onSelect` destructured from props, a `const` holding one); syntax only. */
   protected abstract paramPathOf(expression: Ast.Node, depth?: number): ParamPath | undefined;
@@ -43,7 +43,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration): Ast.Node[] | undefined;
   /** For what a call returns (`resolveCall`): every function a callee that does not name its function may be, with `unknown` where the compiler cannot follow it; undefined for a callee that names its function. */
   protected abstract valueCallees(call: Ast.CallExpression): { fns: readonly FnNode[]; unknown?: Ast.Node } | undefined;
-  /** How the binding a declaration name introduces is written after it is declared. */
+  /** How the binding a declaration name introduces is written after it is declared (in `BindingWrites`). */
   protected abstract writesOf(name: Ast.Node): readonly Write[];
   /** Name a function goes by: its own, or that of the variable/property it is assigned to (in `ModuleSyntax`). */
   protected abstract functionName(fn: FnNode): string | undefined;

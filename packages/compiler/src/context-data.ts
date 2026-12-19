@@ -43,9 +43,9 @@ export abstract class ContextData extends TypedPositions {
   protected abstract isObjectish(type: Sync.Type): boolean;
   /** Reading a property of a value that is not typed as schema data: a member of an object literal, a field of schema data typed structurally (`{ text: string }`, a rest element, a copy), or a deeper part of a plain props parameter (in `Resolution`). */
   protected abstract memberOf(base: Value, name: string, access: Ast.Node, receiver: Ast.Node | undefined): Value;
-  /** The page function of a feed, the function of api.query() or the definition a node is in, if any. */
+  /** The page function of a feed, the function of api.query() or the definition a node is in, if any (in `BindingWrites`). */
   protected abstract pagesAround(node: Ast.Node): PagesMeta | undefined;
-  /** The node a parenthesized or asserted expression is in, past the wrappers. */
+  /** The node a parenthesized or asserted expression is in, past the wrappers (in `BindingWrites`). */
   protected abstract skipOuterUp(node: Ast.Node | undefined): Ast.Node;
 
   // ---------------------------------------------------------------------------

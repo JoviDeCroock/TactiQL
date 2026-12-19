@@ -63,7 +63,7 @@ export abstract class Hoisting extends WriteRuleAnalysis {
   protected abstract pagesOf(fn: Ast.Node): { operation: OperationIR; meta: PagesMeta; role: 0 | 1 } | undefined;
   /** Whether `node` reads a property of (or tests a key in) a name an `api.query()` callback uses whole: the object is not copied at the call, so what the property is when the read runs is not what it was then. */
   protected abstract readsWholeCapture(node: Ast.Node, meta: OperationMeta): boolean;
-  /** The call a message says to compute a value before, by the kind of query: a feed's `startPages()`, `api.query()`, `startQuery()`. */
+  /** The call a message says to compute a value before, by the kind of query: a feed's `startPages()`, `api.query()`, `startQuery()` (in `BindingWrites`). */
   protected abstract startName(pages: PagesMeta | undefined): string;
   /** The function or class member whose `this` a node sees: the nearest one around it that is not an arrow function (arrows see the `this` around them), or the module. */
   protected abstract thisOwner(node: Ast.Node): Ast.Node;

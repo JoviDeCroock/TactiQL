@@ -76,7 +76,7 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract isConditionalStatement(node: Ast.Node, child: Ast.Node): boolean;
   /** Whether the checker types a node, without null and undefined, as a list (in `Resolution`). */
   protected abstract isListValue(node: Ast.Node): boolean;
-  /** A literal, under parentheses and `as`. */
+  /** A literal, under parentheses and `as` (in `BindingWrites`). */
   protected abstract isLiteralish(node: Ast.Node): boolean;
   /** The key fields printing selects in each set whatever the code reads (see `withKeys` in print.ts): a read of one behind a guard gets no variable, which would go unused. */
   protected abstract keyedFields(set: SelectionSet, inherited: readonly string[] | undefined): Map<SelectionSet, Set<string>>;
@@ -88,7 +88,7 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract noteGuardVariable(root: RootIR, name: string, sites: readonly { start: number; end: number }[]): void;
   /** Edits that rename the names a page parameter binds within a range (see `pageParamText`) (in `Hoisting`). */
   protected abstract pageParamEdits(root: Ast.Node): Edit[];
-  /** The first binding in an expression that is assigned after it is declared, if any. */
+  /** The first binding in an expression that is assigned after it is declared, if any (in `BindingWrites`). */
   protected abstract reassignedBinding(expression: Ast.Node): Ast.Identifier | undefined;
   /** Whether the callee of a call declares a function for its parameter `index` (any parameter, for undefined): a callback it may call (in `WriteRuleAnalysis`). */
   protected abstract takesFunctionAt(call: Ast.CallExpression | Ast.NewExpression, index: number | undefined): boolean;

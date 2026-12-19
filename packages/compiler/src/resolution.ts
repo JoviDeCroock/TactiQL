@@ -56,9 +56,9 @@ export abstract class Resolution extends ContextData {
   protected abstract callResult(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, args?: readonly Ast.Node[]): Value | undefined;
   /** The result of calling a project function: its summary replayed on what this call passes, so reads of the result select on the caller's own data. / /** What a method call returns when the method that runs may be one of several of the project (`functionsRun`): each one's result together. Undefined when it is the one declared, or not a method of the project. */
   protected abstract dispatchedMethods(call: Ast.CallExpression): Value | undefined;
-  /** What a field read selects; nothing, already reported, when its arguments were rejected. */
+  /** What a field read selects; nothing, already reported, when its arguments were rejected (in `BindingWrites`). */
   protected abstract fieldValue(targets: readonly Target[], access: Ast.Node): Value;
-  /** What the code puts into a container it makes (`list.push(todo)`, `list[i] = todo`, `map.set(key, todo)`), through its name, a `const` that names it again, or, with `member`, a property of the object it is made in (`acc.open.push(todo)`). Undefined when nothing put in may be schema data; why not, when it is handed to code that may put other data in. */
+  /** What the code puts into a container it makes (`list.push(todo)`, `list[i] = todo`, `map.set(key, todo)`), through its name, a `const` that names it again, or, with `member`, a property of the object it is made in (`acc.open.push(todo)`). Undefined when nothing put in may be schema data; why not, when it is handed to code that may put other data in (in `BindingWrites`). */
   protected abstract fillsOf(name: Ast.Identifier, label: string, member?: string, force?: boolean, typedBy?: readonly Sync.Type[]): Ast.Node[] | string | undefined;
   /** The functions of the project a value is, each with its code, when the compiler follows it to all of them. */
   protected abstract followedFunctions(value: Ast.Node): FnNode[] | undefined;
@@ -72,9 +72,9 @@ export abstract class Resolution extends ContextData {
   protected abstract indexHolds(type: Sync.Type): boolean;
   /** Whether a callee may be a function another call returned: that call itself, a binding it initializes (`const add = useAddTodo()`, `const { add } = useActions()`), or a property of one. */
   protected abstract isCallResult(callee: Ast.Node, depth?: number): boolean;
-  /** `[]`, `[a, b]`, `new Map(...)`, `new Set(...)`, `new Array()`: a list or collection the code makes. */
+  /** `[]`, `[a, b]`, `new Map(...)`, `new Set(...)`, `new Array()`: a list or collection the code makes (in `BindingWrites`). */
   protected abstract isContainer(node: Ast.Node): boolean;
-  /** `[]`, `{}`, `new Map()`: a container the code makes empty. */
+  /** `[]`, `{}`, `new Map()`: a container the code makes empty (in `BindingWrites`). */
   protected abstract isEmptyContainer(inner: Ast.Node): boolean;
   /** A library's copy of schema data whose type the library computes from the data's (`merge(todo, { done: true })`, ramda's `mergeRight`, remeda's `set(todo, 'done', true)`, typed `Merge<T, S>`, `O.Assign<L, [R]>`, a mapped type): the declared result is built from a type parameter that an argument of one schema type fills, and the result the call gets is an object whose properties are fields of that type, at least one, or properties of what the call is handed beside it. Its fields are the argument's, read where they are read (`libraryResult`), and listing or serializing it reads every one (`wholePart`). `'unrelated'` where the result is built from the data but the checker reduces it to `any` or to an index signature, so nothing ties what is read of it to the data's fields (TACTIQL1352 at the call, see `checkWholeReads`). Undefined for any other call. The data itself or a list of it (`clone`, `sortBy`), `Pick<T, K>` and `Omit<T, K>` are `heldTypenames`'. */
   protected abstract libraryCopy(call: Ast.CallExpression): readonly string[] | 'unrelated' | undefined;

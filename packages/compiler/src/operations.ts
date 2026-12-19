@@ -66,7 +66,7 @@ export abstract class Operations extends Hoisting {
   abstract feedOriginOf(node: Ast.Node): FeedOrigin;
   /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order (in `ContextData`). */
   protected abstract fieldArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): Argument[] | undefined;
-  /** The first call, `new` or tagged template in an expression, outside the functions in it and other than a signal read. */
+  /** The first call, `new` or tagged template in an expression, outside the functions in it and other than a signal read (in `BindingWrites`). */
   protected abstract firstCall(expression: Ast.Node): Ast.Node | undefined;
   /** Arithmetic and string concatenation over literals and constants (`PAGE + 1`, `` `%${PREFIX}%` ``), printed as the literal it always evaluates to (in `ArgumentSites`). */
   protected abstract foldedValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined;

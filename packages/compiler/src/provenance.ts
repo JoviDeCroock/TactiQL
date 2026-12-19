@@ -36,11 +36,11 @@ export abstract class Provenance extends ArgumentSites {
   protected abstract calleeText(node: CallLike): string;
   /** The fragments a function owns, one per parameter slot that receives schema data (in `FragmentOwners`). */
   abstract entryOf(fn: FnNode): Entry | undefined;
-  /** The state of a `useState` set and read in one component (`const [selected, setSelected] = useState<Todo | null>(null)`, then `setSelected(todo)`): one more name for the data it is given, like `cond ? a : b`. Every value it gets is seen (`boundValues`): the initial one, what a lazy initializer returns, each call of the setter and what each updater returns (`previous`, the state as it was, adds nothing). Each is null or undefined, an empty list, or data the compiler traces; the setter is only called, never handed on. A read through it is selected whatever its conditions (late): the state may hold an object of an earlier render's result, fetched under that render's conditions. Undefined for anything else, which stays the diagnostic of state that keeps data across renders. */
+  /** The state of a `useState` set and read in one component (`const [selected, setSelected] = useState<Todo | null>(null)`, then `setSelected(todo)`): one more name for the data it is given, like `cond ? a : b`. Every value it gets is seen (`boundValues`): the initial one, what a lazy initializer returns, each call of the setter and what each updater returns (`previous`, the state as it was, adds nothing). Each is null or undefined, an empty list, or data the compiler traces; the setter is only called, never handed on. A read through it is selected whatever its conditions (late): the state may hold an object of an earlier render's result, fetched under that render's conditions. Undefined for anything else, which stays the diagnostic of state that keeps data across renders (in `BindingWrites`). */
   protected abstract heldState(element: Ast.BindingElement): Value | undefined;
   /** A call of a function declared outside the project's own code (a library, a `.d.ts`). */
   protected abstract isExternalCall(call: Ast.CallExpression): boolean;
-  /** Whether values of a type are records keyed by strings or numbers (`Record<string, Todo[]>`), not lists, collections or schema objects. */
+  /** Whether values of a type are records keyed by strings or numbers (`Record<string, Todo[]>`), not lists, collections or schema objects (in `BindingWrites`). */
   protected abstract isRecordType(type: Sync.Type): boolean;
   /** An identifier that names a value where it stands: not a property name, a key or a label. */
   protected abstract isValueReference(node: Ast.Node): boolean;
@@ -48,7 +48,7 @@ export abstract class Provenance extends ArgumentSites {
   protected abstract lostAt(node: Ast.Node): Lost;
   /** Analyses the module once: what it reads, the operations and fragments it makes, and the checks on them. */
   abstract run(): this;
-  /** The state whose setter a function is handed to as an update (`setSelected((previous) => ...)`): the element that declares it, for its first parameter. Undefined otherwise. */
+  /** The state whose setter a function is handed to as an update (`setSelected((previous) => ...)`): the element that declares it, for its first parameter. Undefined otherwise (in `BindingWrites`). */
   protected abstract updatedState(fn: FnNode): Ast.BindingElement | undefined;
 
   // ---------------------------------------------------------------------------

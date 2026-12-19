@@ -57,6 +57,7 @@ const OWN_FRAME: Readonly<Record<string, string>> = {
   'analyze.ts': "a ModuleAnalysis's own, under its frame: its ways in from outside are framed (analysis-frames.ts)",
   'ambient-values.ts': 'a section of ModuleAnalysis',
   'argument-sites.ts': 'a section of ModuleAnalysis',
+  'binding-writes.ts': 'a section of ModuleAnalysis',
   'checker-access.ts': 'a section of ModuleAnalysis',
   'context-data.ts': 'a section of ModuleAnalysis',
   'fragment-arguments.ts': 'a section of ModuleAnalysis',
