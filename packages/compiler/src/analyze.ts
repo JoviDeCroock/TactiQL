@@ -25596,6 +25596,23 @@ export class ModuleAnalysis extends Operations {
   plainReadsIn(start: number, end: number): { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] {
     const k = this.kind;
     const out: { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] = [];
+    // The destructured names' types and properties in a few round trips, not two per name.
+    const named: { element: Ast.BindingElement; field: string }[] = [];
+    const collect = (node: Ast.Node): void => {
+      if (node.end < start || node.getStart(this.sourceFile) > end) return;
+      if (node.kind === k.BindingElement && node.parent.kind === k.ObjectBindingPattern && !this.provenance.has(keyOf(node))) {
+        const element = node as Ast.BindingElement;
+        const key: Ast.Node | undefined = element.propertyName ?? element.name;
+        const field = element.dotDotDotToken || !key ? undefined : this.nameOfProperty(key);
+        if (field !== undefined && key!.getStart(this.sourceFile) >= start && key!.getStart(this.sourceFile) <= end) named.push({ element, field });
+      }
+      node.forEachChild(collect);
+    };
+    collect(this.sourceFile);
+    if (named.length > 1) {
+      this.prefetchTypes(named.map(({ element }) => element.parent));
+      this.facts.prefetchProperties(named.map(({ element, field }) => ({ type: this.typeAt(element.parent), name: field })));
+    }
     const visit = (node: Ast.Node): void => {
       if (node.end < start || node.getStart(this.sourceFile) > end) return;
       if (node.kind === k.PropertyAccessExpression && !this.provenance.has(keyOf(node))) {
@@ -25612,7 +25629,7 @@ export class ModuleAnalysis extends Operations {
         const field = element.dotDotDotToken || !key ? undefined : this.nameOfProperty(key);
         const at = key ? key.getStart(this.sourceFile) : -1;
         if (field !== undefined && at >= start && at <= end) {
-          const symbol = this.facts.propertySymbol(this.checker.getNonNullableType(this.typeAt(element.parent)), field);
+          const symbol = this.facts.propertySymbol(this.facts.nonNullable(this.typeAt(element.parent)), field);
           if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Property) {
             out.push({ start: node.getStart(this.sourceFile), end: node.end, at, callEnd: undefined, field, declarations: declarationKeys(symbol) });
           }

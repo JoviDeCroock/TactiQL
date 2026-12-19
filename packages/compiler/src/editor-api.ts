@@ -23,8 +23,8 @@ export const EDITOR_API: readonly EditorCall[] = [
   {
     name: 'hoverAt',
     shows: "a hover: the read's field, where it lands, each operation that fetches it with its condition and list bound; for a read the compiler does not follow, the error",
-    positions: '(file, offset) on a read in a module of the app',
-    wholeCheck: "the operations of a read in a fragment's module: a walk up its importers, a whole check when the walk cannot be complete",
+    positions: "(file, offset) on a read in a module of the app; `{ operations: 'known' }` for the first stage alone",
+    wholeCheck: "the operations of a read in a fragment's module: a walk up its importers (a whole check when it cannot be complete), then the link of each operation that includes it, which analyses every module it spreads (on a large app, most of a check); after a whole check of the snapshot, a lookup. With `operations: 'known'`: none, the read's module only; the operations where the snapshot holds them, else `pending` (ask again without it)",
   },
   {
     name: 'readsAt',

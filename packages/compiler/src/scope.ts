@@ -411,6 +411,14 @@ export function operationsIncluding(compiler: Compiler, fragments: readonly { na
   const state = stateOf(compiler);
   if (!fragments.length) return [];
   if (state.project) return compiler.check().operations;
+  // After a whole check of this snapshot every operation is linked, and says which modules' fragments it is made of:
+  // no walk (which asks each module it reaches the names its functions are written under), a filter of those.
+  const whole = compiler.checkedWhole();
+  if (whole) {
+    const files = new Set(fragments.map((fragment) => fragment.file));
+    return inProjectOrder(compiler, whole.operations.filter((operation) => !operation.derived &&
+      (files.has(operation.file) || operation.dependencies.some((file) => files.has(file)) || operation.fragments.some((fragment) => files.has(fragment.file)))));
+  }
   const key = fragments.map(keyOf).sort().join('\u0001');
   const known = state.including.get(key);
   if (known) return known;

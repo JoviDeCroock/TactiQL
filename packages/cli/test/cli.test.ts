@@ -109,11 +109,11 @@ function tactiqlProcess(...args: string[]) {
 
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
-// The first test analyses the whole fixture app (7 s alone, minutes beside other full runs);
-// the others answer from the compiler it left, in about a second each, under the shared limit
-// (vitest.shared.ts).
+// The first test analyses the whole fixture app (13 s alone: 9 to 10 s of this process's CPU and 2.6 s of the checker's,
+// whose requests it waits for; minutes beside other full runs); the others answer from the compiler it left, in about a
+// second each, under the shared limit (vitest.shared.ts).
 describe('tactiql CLI', () => {
-  it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', { timeout: compileLimit(7) }, async () => {
+  it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', { timeout: compileLimit(13) }, async () => {
     const { status, json } = await tactiql('check', '--json');
     expect(status).toBe(1);
     expect(json).toMatchObject({ version: 1, ok: false, durationMs: expect.any(Number) });
@@ -931,11 +931,14 @@ describe('tactiql CLI', () => {
     expect(unknown.json.nearest).toEqual(['User.name']);
   });
 
-  it('every command what it prints names is written as the project runs it, never bare and never plain npx', { timeout: compileLimit(10) }, async () => {
+  // Alone it makes the whole check the file shares (13 s), and 3 s more.
+  it('every command what it prints names is written as the project runs it, never bare and never plain npx', { timeout: compileLimit(16) }, async () => {
     // The fixture is in this repository, a pnpm workspace: its form is `pnpm exec tactiql`.
     const bare = /(?<![\w@/.-]|exec |yarn |-- |install )(?:npx )?tactiql (?:init|codegen|diff|check|print|why|transform|persist|agents|explain|<command>)(?![\w-])(?! (?:against|stopped) )/;
+    // `print` of two modules, not of the whole app (10 MB, 17 s of CPU after the check): its lines that name a command,
+    // "why each field" under a request and "to ask fewer" under a mutation, are the whole app's, for other names.
     const runs: string[][] = [
-      ['--help'], ['print', '--help'], ['check', '--json'], ['check'], ['print'], ['print', 'NoSuchOperationName'],
+      ['--help'], ['print', '--help'], ['check', '--json'], ['check'], ['print', 'src/mutations.tsx', 'src/TodoList.tsx'], ['print', 'NoSuchOperationName'],
       ['why', 'src/errors.ts:1'], ['explain'], ...Object.keys(registry).map((code) => ['explain', code]),
       ['agents'], ['agents', '--all'], ['agents', '--topics'], ['agents', 'no such topic'], ...TOPIC_NAMES.map((topic) => ['agents', topic]),
     ];
@@ -1041,8 +1044,15 @@ describe('tactiql CLI', () => {
     expect(missing.stdout).toBe('');
     expect(missing.status).toBe(2);
     expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });
-    // A module that declares globals is seen without an import: the walk up from it cannot be complete.
-    expect((await tactiql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
+    // A module that declares globals is seen without an import: the walk up from it cannot be complete. (In a small
+    // project of its own: the compiler these tests share holds a whole check, which answers which operations include a
+    // fragment without a walk, and costs the question nothing.)
+    const globals = join(scratch, 'scope-globals');
+    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), globals, { recursive: true });
+    writeFileSync(join(globals, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', snapshot: false }));
+    writeFileSync(join(globals, 'src', 'globalImpl.ts'), "// A script, not a module: a global any module may call without importing it.\nfunction tactiqlPassGlobal(t: import('./graphql').Todo) {\n  return t;\n}\n");
+    writeFileSync(join(globals, 'src', 'declared.ts'), "import { startQuery } from './graphql';\n\nexport function DeclaredGlobal() {\n  const t = startQuery().todos[0]!;\n  return tactiqlPassGlobal(t).text;\n}\n");
+    expect(answer(['--json'], await runHere(globals, ['print', 'src/globalImpl.ts', '--json'])).json.scope).toBe('project');
   });
 
   it('has help with an example for each command', async () => {
