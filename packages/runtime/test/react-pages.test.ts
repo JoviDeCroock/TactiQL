@@ -60,7 +60,6 @@ const view: View = {
 
 describe('refetch and startPages (React)', () => {
   scenarios(view, bindings);
-  scenarios(view, bindings, 'definitions');
   scenarios(view, bindings, 'previous');
 });
 

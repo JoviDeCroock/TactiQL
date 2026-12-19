@@ -14,13 +14,14 @@ afterAll(() => rmSync(outDir, { recursive: true, force: true }));
 
 /**
  * Builds the app through the Vite plugin in development (the runtime guard on: a read of
- * a field that is not in a response throws) and runs it in happy-dom, in a fresh process,
- * against the recorded responses.
+ * a field that is not in a response throws), once for both caches.
  */
-async function interact(cache: 'document' | 'graphcache'): Promise<Record<string, any>> {
+let built: Promise<unknown> | undefined;
+function buildOnce(): Promise<unknown> {
+  if (built) return built;
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = 'development';
-  await build({
+  return (built = build({
     root,
     mode: 'development',
     configFile: false,
@@ -29,7 +30,12 @@ async function interact(cache: 'document' | 'graphcache'): Promise<Record<string
     build: { ssr: true, outDir, emptyOutDir: true, rollupOptions: { input: { interact: join(root, 'test/interact.tsx') } } },
   }).finally(() => {
     process.env.NODE_ENV = previous;
-  });
+  }));
+}
+
+/** Runs the built app in happy-dom, in a fresh process, against the recorded responses. */
+async function interact(cache: 'document' | 'graphcache'): Promise<Record<string, any>> {
+  await buildOnce();
   const script = `
     const { Window } = await import('happy-dom');
     const window = new Window({ url: 'http://localhost/' });

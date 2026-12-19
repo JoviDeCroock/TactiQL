@@ -30,6 +30,7 @@ const view: View = {
   h: createElement as never,
   Suspense,
   StrictMode,
+  react: true,
   transition: startTransition,
   Boundary,
   render(tree) {

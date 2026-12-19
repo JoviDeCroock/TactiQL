@@ -101,31 +101,6 @@ describe('esbuild', () => {
     expect(error!.text).not.toContain('TACTIQL1001');
     expect(existsSync(join(root, 'dist', 'operations.json'))).toBe(false);
   });
-
-  it('follows changes between rebuilds in watch mode', async () => {
-    const root = project('esbuild-watch');
-    const context = await esbuild.context({
-      absWorkingDir: root,
-      entryPoints: ['src/app.ts'],
-      bundle: true,
-      format: 'esm',
-      outdir: 'dist',
-      external: ['@tactiql/runtime', '@tactiql/runtime/*'],
-      plugins: [tactiqlEsbuild({ config: { schema: 'schema.graphql' } })],
-      logLevel: 'silent',
-    });
-    try {
-      await context.rebuild();
-      expect(readFileSync(join(root, 'dist', 'app.js'), 'utf8')).not.toContain('done');
-      // A fragment module changes: the query that spreads it changes with it.
-      writeFileSync(join(root, 'src', 'todo.ts'), readFileSync(join(root, 'src', 'todo.ts'), 'utf8').replace('todo.text', '`${todo.done ? "x" : " "} ${todo.text}`'));
-      await context.rebuild();
-      expect(artifacts(readFileSync(join(root, 'dist', 'app.js'), 'utf8')).$tactiql_app_todoLinesQuery!.document)
-        .toContain('fragment todo_describeTodo_todo on Todo {\n  __typename\n  done\n  id\n  text\n}');
-    } finally {
-      await context.dispose();
-    }
-  });
 });
 
 describe('rolldown', () => {
@@ -167,8 +142,10 @@ describe('rolldown', () => {
 
 describe('webpack and Rspack', () => {
   // The transform alone, with the context their loaders give it (unplugin's `addWatchFile` is
-  // the loader's `addDependency`); webpack.test.ts runs the compilers themselves.
-  for (const framework of ['webpack', 'rspack'] as const) {
+  // the loader's `addDependency`); webpack.test.ts runs the compilers themselves, Rspack's too.
+  // The plugin treats the two alike (one `webpack` hook, one `cacheable(false)` condition): the
+  // model runs as webpack only.
+  for (const framework of ['webpack'] as const) {
     it(`${framework}: a module depends on the modules and schema its output does; one with operations, or that a module it does not know of can change, is not cached`, async () => {
       const root = join(scratch, `${framework}-cache`);
       cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });

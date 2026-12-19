@@ -61,6 +61,33 @@ in a method that already has a row, changes the table's counts and needs a fixtu
   `TACTIQL_TEST_WORKERS=2`; never raise it above the default on a shared machine. On macOS wrap
   long runs in `caffeinate -i -s`: a sleep fails tests.
 
+## Writing tests
+
+Every test runs on every merge, on a shared machine. A test that cannot catch a bug no other test
+catches costs CPU on each run and gives no extra safety, so do not add it.
+
+- **No tautologies.** A test must be able to fail for some change to the code it covers. Do not
+  assert what the test set up (a mock's return value, a fixture echoed back, a constant), do not
+  compute the expected value with the code under test, and do not test test helpers. The
+  exceptions are checks that prove a check can fail, like the oracle recorder or a snippet error
+  sample.
+- **No duplicates.** Before adding a test, find the tests that already cover the path: grep for
+  the scenario, and run `pnpm test:changed --list` on the module you're changing. If another test
+  covers the same path and assertion, extend that test or add nothing.
+- **Run an axis only where it changes the outcome.** Use both checker backends where the
+  checker's answers matter (analysis, incremental compiles), not for printing, the CLI or bundler
+  glue. Use both React and Preact where the binding is what's tested, and every bundler where the
+  bundler's own glue is. When you cut a cross product, say why in a comment at the
+  `describe.each`.
+- **Compile once.** Share a compiler or a compiled project across a file's tests (`beforeAll`, a
+  module-level memo) unless a test edits it. Point a written project at the runtime stub
+  (`runtimeStub` in `packages/compiler/test/projectRuntime.ts`), not the runtime's sources. Run
+  the CLI in process (`packages/cli/test/in-process.ts`) unless the process boundary is under
+  test. Keep generated projects as small as the behaviour needs.
+- **Deleting a redundant test is a good change.** Name what still covers it in the commit
+  message. Never delete the only test that catches an untracked read, and never delete a
+  soundness fixture.
+
 ## Docs are tests
 
 - Every `ts`/`tsx` block in `README.md`, `docs/guide/*.md`, `packages/cli/agents.md` and

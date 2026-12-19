@@ -3,15 +3,13 @@
  * of an insert is checked against what the list's items read on the type it says it is, as
  * for a list of a union, whether the list is a field read with arguments or a feed's pages.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/backend.ts';
 import { Compiler, resolveConfig, type Diagnostic } from '../src/index.ts';
-
-const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runtime', 'src');
+import { runtimeStub } from './projectRuntime.ts';
 
 const SDL = `
 type Query { ticket(id: ID!): Ticket feedPages(first: Int!, after: String): ActivityConnection! }
@@ -83,10 +81,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a connection 
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
       compilerOptions: {
         target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-        paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
       },
       include: ['src'],
     }));
+    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
     compiler = await Compiler.create(config);
