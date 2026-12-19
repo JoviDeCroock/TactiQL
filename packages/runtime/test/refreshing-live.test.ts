@@ -47,7 +47,7 @@ function watchTicket(client: Parameters<typeof connect>[0], artifact: OperationA
 describe.each([
   ['the document cache', () => [cacheExchange, afterCacheExchange()]],
   ['Graphcache', () => [graphcache(), afterCacheExchange()]],
-] as const)('isRefreshing of a live query (%s)', (_name, exchanges) => {
+] as const)('isRefreshing of a live query (%s)', (name, exchanges) => {
   it('is true while a mutation asks it again, and refetch() too, until the answer is in', async () => {
     const server = helpdeskServer();
     const client = server.client(exchanges());
@@ -70,7 +70,8 @@ describe.each([
     reader.stop();
   });
 
-  it('is never true on the first load, nor while keepPrevious shows an earlier argument\'s data (isStale)', async () => {
+  // Under the document cache only: no request of it is a refresh, whatever the cache (a mutation's ask, above, is the cache's).
+  if (name === 'the document cache') it('is never true on the first load, nor while keepPrevious shows an earlier argument\'s data (isStale)', async () => {
     const server = helpdeskServer();
     const client = server.client(exchanges());
     const held = gate();

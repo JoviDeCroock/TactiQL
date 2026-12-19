@@ -1,8 +1,9 @@
 /**
  * `isRefreshing(feed)`: a request of a page the feed shows on its way, asked again (a
  * mutation's ask, `refetch(feed)`), not a poll's. The page `loadMore()` asks for is
- * `feed.loading`, never `isRefreshing`. The same scenarios run in React and Preact
- * (`react-refreshing.test.ts`, `preact-refreshing.test.ts`), under urql's document cache and Graphcache.
+ * `feed.loading`, never `isRefreshing`. The scenarios run in React (`react-refreshing.test.ts`),
+ * under urql's document cache and Graphcache; Preact (`preact-refreshing.test.ts`) runs those
+ * where its binding is what is tested (see `ledger`; the other cases of a table run in React).
  */
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import type { Client } from '@urql/core';
@@ -94,8 +95,12 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
     ['the document cache', true],
     ['Graphcache', graphcache()],
   ] as const;
+  // Which page request counts as a refresh, by cache, is the ledger's (reasons.ts): the same code
+  // under React's binding and Preact's. Those cases run once, with React. Preact runs the feed's
+  // render as a refresh starts and ends (refetch(feed), loadMore(), a poll) under the document cache.
+  const ledger = view.react ? it : Object.assign(() => {}, { each: () => () => {} }) as unknown as typeof it;
 
-  it.each(caches)('is true while refetch(feed) asks its pages again, and loadMore() is feed.loading, never isRefreshing (%s)', async (_name, cache) => {
+  it.each(view.react ? caches : caches.slice(0, 1))('is true while refetch(feed) asks its pages again, and loadMore() is feed.loading, never isRefreshing (%s)', async (_name, cache) => {
     const server = createServer(5);
     const hold = holding(server);
     start(server.client(cache === true ? true : graphcache()));
@@ -116,7 +121,7 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
     await until(() => expect(view.text()).toBe('list: one,t2,t3,t4;'));
   });
 
-  it('is true while a mutation asks the pages again by the type the result has (the document cache)', async () => {
+  ledger('is true while a mutation asks the pages again by the type the result has (the document cache)', async () => {
     const server = createServer(5);
     const hold = holding(server);
     const log = start(server.client(true));
@@ -132,7 +137,7 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
     expect(renders.at(-1)).toBe(false);
   });
 
-  it('is never true where Graphcache patches the pages and asks nothing', async () => {
+  ledger('is never true where Graphcache patches the pages and asks nothing', async () => {
     const server = createServer(5);
     start(server.client(graphcache()));
     await shown('list: t1,t2;');
@@ -144,7 +149,7 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
     expect(renders.filter(Boolean)).toEqual([]);
   });
 
-  it.each(caches)('is never true for a poll of the feed (%s)', async (_name, cache) => {
+  it.each(view.react ? caches : caches.slice(0, 1))('is never true for a poll of the feed (%s)', async (_name, cache) => {
     const server = createServer(5);
     const hold = holding(server);
     start(server.client(cache === true ? true : graphcache()), { pollInterval: 30 });

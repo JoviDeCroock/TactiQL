@@ -884,6 +884,7 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
     own.cause = { name: 'restored' };
     own.detail = 'restored';
     if (prior) own.after = prior.id;
+    if (prior?.page) (own as { page?: boolean }).page = true;
     // Its reader left already (a render that suspended and started over): urql lets go of it,
     // and the next reader asks (see `Tagging.owed`).
     if (state.reading.get(operation.key)) state.refreshing.add(operation.key);
@@ -970,6 +971,16 @@ const polls = (operation: Operation) => {
 export function refreshing(client: Client, key: number): boolean {
   const state = tagging.get(client);
   return !!state && state.ledger.requests(key).some((operation) => !polls(operation));
+}
+
+/**
+ * Whether a result is data restored from the server's HTML (urql's `ssrExchange` with
+ * `staleWhileRevalidate`, see `Tagging.restored`): `stale` only because its refresh is on its
+ * way. A feed's first page takes it, as urql's hook hands it to a query's call site.
+ */
+export function restoredBySsr(client: Client, result: OperationResult): boolean {
+  return !!result.stale && result.data != null && !result.error && !result.hasNext &&
+    result.operation.context.requestPolicy !== 'network-only' && !!tagging.get(client)?.restored.has(result.operation.key);
 }
 
 /** Tells `told` a microtask after what `refreshing(client, key)` looks at changed; returns what stops it. */
@@ -1100,7 +1111,8 @@ function reads(state: Tagging, operation: Operation): void {
     const reader = tagOf(operation);
     const refresh = makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' });
     state.refreshing.add(key);
-    state.reexecute(tag(state, refresh, { reason: 'stale', cause: { name: 'restored' }, detail: 'restored', ...(reader ? { after: reader.id } : {}) }));
+    // A feed's page is listed as one (`page`), as its reader is.
+    state.reexecute(tag(state, refresh, { reason: 'stale', cause: { name: 'restored' }, detail: 'restored', ...(reader ? { after: reader.id, page: reader.page } : {}) }));
   });
 }
 
