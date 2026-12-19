@@ -30,6 +30,7 @@ export default withTactiql(
     ...(process.env.TACTIQL_E2E === '1' ? { watchOptions: { pollIntervalMs: 500 } } : {}),
   },
   // The end-to-end tests add routes of their own: their operations stay out of the committed
-  // snapshot (tactiql.operations.graphql), which next dev keeps current otherwise.
-  { snapshot: process.env.TACTIQL_E2E !== '1' },
+  // snapshot (tactiql.operations.graphql), which next dev keeps current otherwise; a test that
+  // compares the snapshots of two runs turns it on (TACTIQL_E2E_SNAPSHOT) and puts the file back.
+  { snapshot: process.env.TACTIQL_E2E !== '1' || process.env.TACTIQL_E2E_SNAPSHOT === '1' },
 );

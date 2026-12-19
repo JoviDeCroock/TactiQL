@@ -102,6 +102,9 @@ each cause; `tactiql check --json` names the one that fits (`recipe.id`).
 | TACTIQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
 | TACTIQL1260 | An import names a file in other case (`./todorow` for `TodoRow.tsx`) | Write the file's name as it is on disk |
 | TACTIQL1261 | Graphcache with `persisted.stripDocuments` | Keep the documents (`stripDocuments: false`) and send ids with `@urql/exchange-persisted` (`generateHash: persistedHash`) |
+| TACTIQL1262 | One file is in the program under two names, through a folder linked into the project twice | Link the folder once, or leave the second link out of the tsconfig's `include` |
+| TACTIQL1263 | An import in a linked folder climbs out of it (`../format`), and the type checker and the bundler resolve it to two files | Import it by a path both resolve alike, such as an alias of the tsconfig's `paths` |
+| TACTIQL1265 | A module the bundler compiles is not in the TypeScript program, and imports a name from TactiQL that runs only compiled (`startQuery`, `defineQuery`, `connect(…).query`) or `mock` | Add it to the tsconfig's `include`, or set the config's `tsconfig` to one that includes the app and the module |
 | TACTIQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
 | TACTIQL1320 | A test reads a field of an app operation's data that the app does not fetch (a test cannot add to what the app fetches) | Start a query in the test, whose document is the test's own, or read the field in the app where that data is shown |
 | TACTIQL1340 | The operations snapshot is not what the operations are (`tactiql check` of the whole project) | Run `tactiql codegen` and commit the snapshot with the change, or set `snapshot: false` |
