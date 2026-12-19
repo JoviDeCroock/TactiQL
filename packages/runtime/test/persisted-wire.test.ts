@@ -7,7 +7,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { persistedExchange } from '@urql/exchange-persisted';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, sentOperations, type LinkedOperation } from '../../compiler/src/index.ts';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 import { persistedHash, toDocument } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -74,6 +74,7 @@ async function send(operation: WireOperation, preferGetMethod: boolean, cache: C
 describe.each(Object.entries(PROJECTS))('persisted operations on the wire for %s', (project, { root, keyFields }) => {
   const operations = new Map<string, WireOperation>();
   for (const backend of ['typescript', 'tsrs'] as const) {
+    // A fresh compiler's first whole check: for the soundness project, what MEASURES.soundnessSites times.
     beforeAll(async () => {
       const compiler = await Compiler.create(resolveConfig({ root, optimizeQueries: project === 'examples/todos optimized', schema: 'schema.graphql', backend, ...(keyFields === undefined ? {} : { keyFields }) }));
       try {
@@ -90,7 +91,7 @@ describe.each(Object.entries(PROJECTS))('persisted operations on the wire for %s
       } finally {
         compiler.close();
       }
-    }, compileLimit(10));
+    }, compileLimit(project === 'the soundness fixtures' ? MEASURES.soundnessSites.cpu : 10));
   }
 
   it.each(SETUPS)('sends the manifest text of every operation, which hashes to its id (%s, GET: %s)', async (cache, preferGetMethod) => {
