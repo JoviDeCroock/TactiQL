@@ -122,8 +122,11 @@ function checkStage(c: Compiler, job: Job, projectChanged: boolean, started: num
 }
 
 
-/** Said after a hover whose operations are not computed yet: the save's whole check computes them. */
-export const PENDING_NOTE = 'Saving the file computes them.';
+/**
+ * Said after a pending hover, which ends with what is not computed yet (the operations, or whether a plain read's value
+ * is schema data): the save's whole check computes it.
+ */
+export const PENDING_NOTE = 'Saving the file computes this.';
 
 /** Whether the text the editor has of a file starts with a byte order mark: its buffer's, else the file's. */
 function markedOf(c: Compiler): (file: string) => boolean {
