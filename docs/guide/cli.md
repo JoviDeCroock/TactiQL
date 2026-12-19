@@ -38,6 +38,8 @@ tactiql impact <next schema>       what a proposed schema change does to the app
 tactiql persist [file]             write the persisted operations manifest
 tactiql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 tactiql explain [code]             explain a diagnostic and how to fix it
+tactiql lsp --stdio                the language server for an editor: diagnostics of unsaved edits as you type,
+                                 each diagnostic's fix as a quick fix; writes nothing into the project
 tactiql agents [topic]             print the guide for coding agents, or one topic (--topics, --all)
 ```
 
@@ -281,6 +283,95 @@ empty and the exit code 0; a type or field the schema does not have exits 2 and 
 
 `console.log(todo)` prints what the query fetched: the fields the code reads by name, not every field of the type. To see
 where a read lands, ask `tactiql why`; handing the data whole to `JSON.stringify()` or `Object.keys()` is an error (TACTIQL1351).
+
+### In your editor
+
+`tactiql lsp --stdio` is a language server. An editor that runs it for TypeScript and TSX files,
+beside its own TypeScript server, shows TactiQL's diagnostics while you type, in files you have not
+saved, and offers each diagnostic's fix (what `check --fix` applies) as a quick fix. It checks in
+three steps: after each change, what the module you edit reads (a field with arguments read without
+calling it, data cast to `any`); when you stop typing, what the queries of every open file fetch,
+with the queries of other modules their reads are part of, so that an edit in one file shows and
+clears problems in another, open or not; on save, the whole project, as `tactiql check` reports it
+(an operations snapshot that is not what codegen would write is a problem of its file, whose quick
+fix, also from the problems list, writes it again; opening the snapshot alone, with none of the
+project's modules open, checks the whole project for it, and on each save of it, which takes as long
+as `tactiql check`). The whole project is also checked again after a
+change on disk that can move problems into files you have not opened: a module of the project
+created, changed or deleted, the snapshot written, or the config, the schema or a tsconfig changed.
+A step shows only what it can know: a problem only a later step sees stays until that step runs,
+so a snapshot that your edits make out of date shows when you save them. A step that a change makes
+out of date stops before the next module it would check, shows nothing, and runs again on the new
+text, so what you type is checked next: within about 0.1 seconds during a save's whole check of a
+test app of 340 modules, and within 1 to 1.5 seconds while that app's queries are checked again
+after an edit, the time one module takes. A file that does not parse
+keeps the diagnostics it had until it parses again, where `tactiql check` reports the parse error
+(TACTIQL2008) that your editor's TypeScript already shows. A diagnostic kept that way follows the
+text it points at, and goes away as soon as you edit a line it covers (one only a save finds: the
+text it covers); the step that found it shows it again if it is still true.
+
+A quick fix for a file you have open is an edit of the version that was checked, which the editor
+refuses once you have changed the text. A fix that writes a file you have not opened (the snapshot,
+another module), or any fix in an editor that cannot apply an edit to a given version, runs on the
+server when you choose it: the server makes the edit only if the files are still the text it
+checked, and otherwise says so and leaves them alone; ask for the fix again once the file is
+checked. An editor that can do neither is offered no quick fix for such a diagnostic. A file open
+under two paths, through a symbolic link, is checked as the text of the path you opened or changed
+last; the other path shows the same diagnostics while its text is the same, and none while it
+differs, rather than ones found in other text.
+
+Hovering a read shows what it fetches: the field, the fragment or operation it lands in, each
+operation that fetches it with the condition it is fetched under and how many objects at most
+(`up to 50 todos · up to 5 comments each · at most 250`), and the schema's reason when the field is
+deprecated. Elsewhere the editor's own hover shows. A hover answers for the text you see: asked
+while a change is not checked yet, it waits for the server to have that text, and a hover of a
+version you have since changed shows nothing. It lists the operations once the project's whole
+check holds them, after a save (or a find references, which runs it); until then it shows the
+field, where it lands and any deprecation, and says that the operations are not computed yet and
+that saving the file computes them. A hover costs about as much as checking the module you edit,
+whatever the size of the app: on a test app of 340 modules, 30 to 90 milliseconds before the whole
+check and under 5 after it.
+
+Find references on a read, or on a field's member in the generated module (`readonly title:
+string`), lists every read of that field in the project, the list `tactiql why Todo.title` gives,
+with the member itself when the editor asks for the declaration too. Reads through an interface
+count: a type's field also lists the reads of it on an interface the type implements, and an
+interface's field lists its reads on every type that implements it. Each place is where your
+buffer has it: the list is made once the server has the text of every document you changed and
+has checked the whole project for those texts, and a document you change before the answer comes
+makes the server ask once more, in the new text. When you have typed since the last whole check,
+find references costs that check first, the one a save runs, whose diagnostics it shows too: on
+the same test app, about 17 seconds, and about 2 seconds once the check is held.
+
+The server answers one hover or find references at a time, between its checks: one asked while a
+check runs waits for it (on the same test app, about 5 seconds during the first whole check after
+the server starts, about a second at most during a later one). What you type is
+checked before a question that waits, a question about a version you have since changed is
+answered with nothing without being asked, a newer hover (or find references) of the same file
+replaces one that waits, and one the editor cancels before it is asked is never asked. A question
+the server has started runs to its end, and the checks of what you type meanwhile wait for it.
+
+Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
+when its first file opens and stopped 30 seconds after its last one closes. The server loads the
+config as the CLI and the plugins do, running a `tactiql.config.ts` as code: start it for projects
+you would run. The server writes nothing into the project: when the schema module on disk is
+missing or out of date, it checks against the one `tactiql codegen` would write, from memory, and
+warns as it starts, since your editor's TypeScript reads the file on disk: the warning names the
+file and the codegen command to run. A change of the config, the schema or a tsconfig starts the
+project's checker again. For a tsconfig extended from outside the workspace, the server asks the
+editor to watch that file; an editor that cannot watch files outside its workspace does not tell
+it, so restart the server after changing one.
+
+There is no editor extension yet. To start it by hand, give your editor's language client the
+command, run in the package that depends on `@tactiql/cli`. In Neovim (0.10 or later):
+
+```lua
+vim.lsp.start({
+  name = 'tactiql',
+  cmd = { 'npx', '--no', '--', 'tactiql', 'lsp', '--stdio' },
+  root_dir = vim.fs.root(0, { 'tactiql.config.ts', 'tactiql.config.json' }),
+})
+```
 
 ### Can this field go? `tactiql usage`
 
