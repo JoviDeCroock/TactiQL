@@ -71,7 +71,11 @@ it('renders a live query in a Preact component, again on each change, optimistic
   await act(() => done as Promise<never>);
   await until(() => expect(server.answered).toBe(1));
   expect(root.textContent).toBe('t1:o t2:x t3:o');
-  expect(server.requests.filter((request) => request.operation === 'state_todosQuery').length).toBe(2);
+  // Asked for each limit, and once more by the document cache once the mutation answered (its
+  // result has a Todo), a microtask or more after that answer: none for the optimistic value.
+  const asked = () => server.requests.filter((request) => request.operation === 'state_todosQuery').map(({ variables, after }) => ({ ...variables, after }));
+  await until(() => expect(asked()).toEqual([{ limit: 2, after: 0 }, { limit: 3, after: 0 }, { limit: 3, after: 1 }]));
+  await until(() => expect(root.textContent).toBe('t1:o t2:x t3:o'));
   expect(renders).toBeLessThan(12);
   await act(() => render(null, root as never));
 });
