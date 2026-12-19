@@ -1,7 +1,7 @@
 /**
  * The test pattern of "Testing" in the guide: a fixture field that returns a promise is a
  * request in flight, so a test holds the answer of a refetch, sees `isRefreshing` true, lets it
- * go, and sees it false. React and Preact, on `mockClient()`.
+ * go, and sees it false, on `mockClient()`.
  */
 import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -16,8 +16,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
-const preact = await import('preact');
-const preactCompat = await import('preact/compat');
+const bindings = await import('../src/react.ts');
 
 const table: SchemaTable = { roots: { query: 'Query' }, types: { Query: { todos: '[Todo!]!' }, Todo: { id: 'ID!', text: 'String!' } }, possibleTypes: {} };
 
@@ -41,11 +40,11 @@ afterEach(() => {
   for (const cleanup of clear.splice(0)) cleanup();
 });
 
-describe.each(['react', 'preact'] as const)('isRefreshing on mockClient() (%s)', (framework) => {
+// React only: what is tested is the mock client's request in flight going through the ledger,
+// the same under Preact's binding (preact-refreshing.test.ts renders a refresh there).
+describe('isRefreshing on mockClient()', () => {
   it('a fixture holding its answer shows the refresh until the test lets it go', async () => {
-    const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
-    const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
-    const Suspense = framework === 'react' ? react.Suspense : preactCompat.Suspense;
+    const jsx = react.createElement as (...args: any[]) => any;
     const todos = [{ id: 't1', text: 'Write' }];
     let held = false;
     let answer = () => {};
@@ -60,15 +59,10 @@ describe.each(['react', 'preact'] as const)('isRefreshing on mockClient() (%s)',
     }
     const container = document.createElement('div');
     document.body.appendChild(container);
-    const tree = jsx(bindings.Provider, { value: client }, jsx(Suspense, { fallback: 'Loading' }, jsx(OpenTodos, null)));
-    if (framework === 'react') {
-      const root = reactDOM.createRoot(container as unknown as Element);
-      root.render(tree);
-      clear.push(() => root.unmount());
-    } else {
-      preact.render(tree, container as never);
-      clear.push(() => preact.render(null, container as never));
-    }
+    const tree = jsx(bindings.Provider, { value: client }, jsx(react.Suspense, { fallback: 'Loading' }, jsx(OpenTodos, null)));
+    const root = reactDOM.createRoot(container as unknown as Element);
+    root.render(tree);
+    clear.push(() => root.unmount());
     clear.push(() => container.remove());
     await until(() => expect(container.textContent).toBe('Write'));
     held = true;

@@ -84,6 +84,7 @@ function hydrate(framework: Framework, text: string, tree: unknown) {
   return { container, errors };
 }
 
+// React and Preact throughout this file: hydration, and how a server render is told apart, are each binding's own.
 describe.each(['react', 'preact'] as const)('isRefreshing over restored data (%s)', (framework) => {
   const bindings = () => (framework === 'react' ? import('../src/react.ts') : import('../src/preact.ts'));
   const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
