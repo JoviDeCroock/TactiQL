@@ -182,23 +182,9 @@ const TOUCHED = ['src', 'tsconfig.json', 'tactiql.operations.graphql'];
 const status = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', ...TOUCHED], { cwd: root, encoding: 'utf8' });
 const statusBefore = status();
 
-// Next adds its build directory's types to tsconfig.json; the test's builds leave it as it was.
-journal('tsconfig.json');
-const tsconfig = readFileSync(join(root, 'tsconfig.json'), 'utf8');
-const restoreTsconfig = () => writeFileSync(join(root, 'tsconfig.json'), tsconfig);
-/**
- * Next.js adds its build directory's types to tsconfig.json when `next dev` starts, and
- * webpack's `next dev` can miss a route directory created while it does (404 until a restart,
- * with or without tactiql: see the Next.js section of docs/guide/setup.md). Written before it starts, there is
- * nothing to add.
- */
-function includeTypesOf(distDir: string): void {
-  const config = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { include: string[] };
-  const missing = [`${distDir}/types/**/*.ts`, `${distDir}/dev/types/**/*.ts`].filter((entry) => !config.include.includes(entry));
-  if (!missing.length) return;
-  config.include.push(...missing);
-  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify(config, null, 2) + '\n');
-}
+// Next.js adds its build directory's types to the tsconfig it reads: each build directory of the
+// tests reads one of its own, which next.config.ts writes (git ignores it), and tsconfig.json stays
+// as committed (TOUCHED).
 
 interface Logged {
   operation: string;
@@ -1946,7 +1932,6 @@ function build(bundler: Bundler, distDir: string, extra: Record<string, string> 
     child.stdout.on('data', (chunk) => (output += chunk));
     child.stderr.on('data', (chunk) => (output += chunk));
     child.on('close', (code) => {
-      restoreTsconfig();
       timings.push(`${testName()}next build (${bundler}, ${distDir}): ${Date.now() - started}ms`);
       code === 0 ? resolve(output) : reject(new Error(`next build exited with ${code}:\n${output}`));
     });
@@ -1993,9 +1978,8 @@ async function toggleBack(server: Server, before: ServerState): Promise<void> {
 /**
  * Starts `next start` or `next dev` on a free port; stops only that process. Webpack's `next
  * dev` can miss a route directory created in the first seconds after it says it is ready (404
- * until a restart, with or without tactiql; more often on a loaded machine, and while Next.js
- * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
- * before it starts the server, and changes them after.
+ * until a restart, with or without tactiql; more often on a loaded machine): a test writes the
+ * routes it requests first before it starts the server, and changes them after.
  */
 /**
  * A dev server's persistent cache (Turbopack's `<distDir>/dev/cache`), dropped when next.config.ts
@@ -2023,7 +2007,6 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
   if (command === 'dev') {
-    includeTypesOf(distDir);
     if (!options.keepCache) freshCacheOf(distDir);
   }
   const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir, options) });
@@ -2054,7 +2037,6 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
         } catch {}
       }
       rmSync(pidFile, { force: true });
-      restoreTsconfig();
     },
   };
   running.add(server);
@@ -3663,8 +3645,6 @@ afterEach(async () => {
 afterAll(async () => {
   for (const server of [...running]) await server.stop();
   for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
-  restoreTsconfig();
-  unjournal('tsconfig.json');
   console.log(timings.join('\n'));
   // Everything the run touched is as it found it: git says the same of those files.
   expect(status()).toBe(statusBefore);
@@ -3823,7 +3803,6 @@ describe('the shared compiler of a Turbopack build', () => {
           process.kill(pid, 'SIGKILL');
         } catch {}
       }
-      restoreTsconfig();
       rmSync(temporary, { recursive: true, force: true });
       rmSync(join(root, distDir), { recursive: true, force: true });
     }
