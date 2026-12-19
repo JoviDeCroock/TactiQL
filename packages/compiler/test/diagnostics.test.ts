@@ -5,13 +5,23 @@ import { fileURLToPath } from 'node:url';
 import { Kind, parse, visit } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, codes, formatDiagnostic, registry, resolveConfig, undocumentedCodes } from '../src/index.ts';
+import { Compiler, codes, formatDiagnostic, registry, resolveConfig, undocumentedCodes, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
 /** The optimistic values' own fixtures, in a project of their own (see lists.test.ts). */
 const small = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'optimistic');
+
+/** One compiler of the fixture app per backend, for every describe below that transforms its modules. */
+const appCompilers = new Map<BackendName, Promise<Compiler>>();
+const appCompiler = (backend: BackendName) => {
+  if (!appCompilers.has(backend)) appCompilers.set(backend, Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend })));
+  return appCompilers.get(backend)!;
+};
+afterAll(async () => {
+  for (const compiler of appCompilers.values()) (await compiler).close();
+});
 
 describe('diagnostics registry', () => {
   it('documents every code', () => {
@@ -28,9 +38,8 @@ describe('diagnostics registry', () => {
 describe('diagnostics', () => {
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+    compiler = await appCompiler('typescript');
   });
-  afterAll(() => compiler.close());
 
   it('carry a title and the recipe, and a fix where it is certain', () => {
     const [note, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
@@ -99,9 +108,8 @@ describe('diagnostics', () => {
 describe('one mistake, one diagnostic', () => {
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+    compiler = await appCompiler('typescript');
   });
-  afterAll(() => compiler.close());
 
   it('says a call in an argument is not moved to the query start, without an invalid document after it', () => {
     const diagnostics = compiler.transform(file('cascade/numberArgument.tsx'))!.diagnostics;
@@ -151,9 +159,8 @@ describe('one mistake, one diagnostic', () => {
 describe.each(['typescript', 'tsrs'] as const)('one mistake, one diagnostic, at the mistake, on %s', (backend) => {
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    compiler = await appCompiler(backend);
   });
-  afterAll(() => compiler.close());
 
   const mistakes: [string, string][] = [
     ['OpaqueCall', 'TACTIQL1001'], ['UnknownCallbackSource', 'TACTIQL1001'], ['NullableMethodPlain', 'TACTIQL1002'], ['RequiredMethodPlain', 'TACTIQL1002'],
@@ -190,9 +197,8 @@ describe.each(['typescript', 'tsrs'] as const)('one mistake, one diagnostic, at 
 describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, one diagnostic, on %s', (backend) => {
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    compiler = await appCompiler(backend);
   });
-  afterAll(() => compiler.close());
 
   const options: [string, string, string][] = [
     ['01', 'TACTIQL1070', 'object }'], // optimistic in a variable
@@ -370,7 +376,10 @@ const inlineFields = (document: string, field: string) => {
   return found;
 };
 
-describe.each(['typescript', 'tsrs'] as const)('abstract payloads on %s', (backend) => {
+// Which fields a payload selects is decided where operations are linked, from the schema: on one backend (the analysis
+// of the app's modules is run on both by the tests above and by compiler.test.ts).
+describe('abstract payloads', () => {
+  const backend = 'typescript';
   let project: string;
   beforeAll(() => {
     project = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-abstract-')));

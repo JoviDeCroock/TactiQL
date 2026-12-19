@@ -103,7 +103,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
     expect(code.match(/\$tactiql=\{\{"avatar_8958ccf1":"avatar_[0-9a-f]{8}"\}\}/g)).toHaveLength(3);
   });
 
-  it('leaves $tactiql out of the types: props, satisfies, declarations; a test renders the component alone, the dev check on', async () => {
+  // The types are the sources' and the generated schema module's, the same on either backend: checked once.
+  it.runIf(backend === 'typescript')('leaves $tactiql out of the types: props, satisfies, declarations', () => {
     const dist = join(import.meta.dirname, '..', 'dist');
     writeFileSync(join(compiled.root, 'tsconfig.check.json'), JSON.stringify({
       extends: './tsconfig.json',
@@ -119,6 +120,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
     const faces = readFileSync(join(declarations, 'faces.d.ts'), 'utf8');
     expect(faces).toContain('export declare function Face({ user, size }: {');
     expect(faces).not.toContain('tactiql');
+  });
+
+  it('a test renders the component alone, the dev check on', async () => {
     // A field function gets the arguments from the development check, which a production build leaves out.
     const development = await compiled.build({ verify: true }).load<{ run(): string; plain(): string }>('faces.test.tsx');
     expect(development.run()).toBe('<i>5:own-5</i>');

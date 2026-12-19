@@ -1,3 +1,4 @@
+import { cpSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
@@ -84,19 +85,28 @@ it('renders two readers of one query on the server with one request', { timeout:
 });
 
 /**
- * The compiler, on its own test fixtures, shared by the tests of this file: its cold start
- * (the backend's process, the analysis of the whole project) takes seconds alone and much
- * longer while the rest of the suite runs in parallel. Made once, under a limit that only
- * catches a hang, so no test's time depends on how busy the machine is.
+ * The compiler, on the modules of its test app this file takes artifacts from (with what they import, the schema and
+ * the app's declarations), shared by the tests of this file. Without the app's other thousand operations, which a
+ * mutation's document reads beside its own, the project analyses in a second; the documents keep every shape these
+ * tests send (inline fragments, defaults, the subscriptions' variables). The whole app's documents go through urql's
+ * caches in persisted-wire.test.ts. Made once, under a limit that only catches a hang.
  */
 const COLD_START = compileLimit(6);
-const fixtures = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/app');
+const app = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/app');
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), '.scratch', `preact-${process.pid}`);
+const MODULES = ['abstract.ts', 'policy.tsx', 'mutations.tsx', 'TodoList.tsx', 'subscriptions.tsx', 'TodoItem.tsx'];
 let compiler: Compiler;
 beforeAll(async () => {
+  rmSync(fixtures, { recursive: true, force: true });
+  for (const file of ['schema.graphql', 'tsconfig.json']) cpSync(join(app, file), join(fixtures, file));
+  for (const file of [...MODULES, ...readdirSync(join(app, 'src')).filter((name) => name.endsWith('.d.ts'))]) cpSync(join(app, 'src', file), join(fixtures, 'src', file));
   compiler = await Compiler.create(resolveConfig({ root: fixtures, schema: 'schema.graphql', backend: 'typescript' }));
   compiler.transform(join(fixtures, 'src', 'mutations.tsx'));
 }, COLD_START);
-afterAll(() => compiler.close());
+afterAll(() => {
+  compiler.close();
+  rmSync(fixtures, { recursive: true, force: true });
+});
 
 it("sends the compiler's documents unchanged: urql's formatting adds nothing", async () => {
   let inline = 0;

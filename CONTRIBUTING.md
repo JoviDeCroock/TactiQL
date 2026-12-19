@@ -31,6 +31,16 @@ Vitest defaults to four workers or half the available cores, whichever is smalle
 
 Timeouts allow ten times a test's quiet run time, with a one-minute minimum. Scaling tests count checker requests or CPU time. On macOS, use `caffeinate -i -s pnpm test` to keep the machine awake.
 
+## Writing tests
+
+Every test runs on every merge, so each one has to catch something no other test catches.
+
+- A test must be able to fail for some change to the code it covers. Don't assert what the test set up (a mock's return value, a fixture echoed back, a constant), and don't compute the expected value with the code under test.
+- Before adding a test, look for one that covers the same path. Grep for the scenario, or run `pnpm test:changed --list` on the module. Extend that test rather than writing a twin.
+- Run a test on both checker backends only where the checker's answers change the result: analysis and incremental compiles, not printing, the CLI or bundler glue. Run it on both React and Preact only where the binding is what's tested. Say why in a comment at the `describe.each`.
+- Compile once per file unless a test edits the project. Point written projects at the runtime stub (`runtimeStub` in `packages/compiler/test/projectRuntime.ts`), and run the CLI in process (`packages/cli/test/in-process.ts`) unless the process boundary is under test.
+- Removing a redundant test is welcome: name what still covers it in the commit message. Never remove the only test that catches an untracked read, and never remove a soundness fixture.
+
 ## Compiler boundaries
 
 When adding a data-flow rule, keep the syntax walk in [ModuleAnalysis](packages/compiler/src/analyze.ts).
