@@ -129,6 +129,29 @@ describe('the shared compiler of a build', { timeout: compileLimit(4) }, () => {
     expect(existsSync(dir)).toBe(false);
   });
 
+  it("the owner's parent killed (next dev's supervisor, which leaves its server running): once no request came for a while, the compiler process ends, and takes its checker, socket and directory with it", async () => {
+    const dir = privateDir();
+    // A supervisor that starts the owner, as `next dev` starts its server, and says its id.
+    const supervisor = spawn(process.execPath, ['-e', "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1e9);"], { stdio: ['ignore', 'pipe', 'ignore'] });
+    owners.add(supervisor);
+    const ownerPid = await new Promise<number>((resolve) => supervisor.stdout!.once('data', (data: Buffer) => resolve(Number(String(data).trim()))));
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', dir);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(ownerPid));
+    // How long the compiler process waits for a request once the supervisor is gone (a minute by default).
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_ORPHAN_IDLE', '500');
+    try {
+      expect((await (await worker())(join(root, 'src', 'plain.ts'))).error).toBeUndefined();
+      const [call] = calls();
+      expect(call!.pid).not.toBe(process.pid);
+      supervisor.kill('SIGKILL');
+      await until(() => !alive(call!.pid) && !alive(call!.checker!), 'the compiler process and its checker ended');
+      expect(alive(ownerPid), 'the owner, which the supervisor left running').toBe(true);
+      expect(existsSync(dir)).toBe(false);
+    } finally {
+      process.kill(ownerPid, 'SIGKILL');
+    }
+  });
+
   it('two owners (two builds of the project at once): a compiler process each', async () => {
     const dir = privateDir();
     const servers: number[] = [];
