@@ -5,6 +5,10 @@ import { Context, useQuery } from 'urql';
 import { boundaryRetried, createBindings } from './bindings.ts';
 import { noClient } from './index.ts';
 import { laterStatus, onPartsChange, partsSettled, retryParts, type LaterPart } from './parts.ts';
+// `@tactiql/next` puts Next.js's `useServerInsertedHTML` here (see `insert-html.ts`).
+import { useInsertHTML } from '@tactiql/runtime/insert-html';
+import { HtmlStreamContext } from './html-stream-context.ts';
+import { serverClient } from './html-stream.ts';
 
 export { Provider } from 'urql';
 export { verifyArguments, verifyHeld } from './guard.ts';
@@ -14,7 +18,8 @@ export { FeedError, QueryError } from './errors.ts';
 export type { FeedFailure } from './errors.ts';
 export { isTemporaryKey } from './again.ts';
 import { againTarget, createAgain } from './again.ts';
-export { HydrateNow as Hydrate, type HydrateProps } from './hydrate.ts';
+export type { HydrateProps } from './hydrate.ts';
+export { Hydrate, hydrationStream, type HydrationStream, type HydrationStreamOptions, type PipeDestination } from './html-stream.ts';
 export type {
   AcceptOptions,
   Api,
@@ -68,10 +73,17 @@ const subscribeNever = () => () => {};
 const notHydrating = () => false;
 const hydratingHTML = () => true;
 
-/** The client of the Provider above, or a tactiql error naming the fix (urql's own `useClient` throws only in development, and says less). */
+/**
+ * The client of the Provider above, or a tactiql error naming the fix (urql's own `useClient`
+ * throws only in development, and says less). On a server, a client serves one request's
+ * render through `hydrationStream()` only (see `serverClient`).
+ */
 function useClient(entry: string): Client {
   const client = React.useContext(Context) as Client | undefined;
+  const scope = React.useContext(HtmlStreamContext);
+  const insert = useInsertHTML();
   if (typeof client?.executeRequestOperation !== 'function') throw noClient(entry, 'react');
+  if (typeof window === 'undefined') serverClient(client, scope, insert, entry);
   return client;
 }
 

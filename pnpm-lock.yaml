@@ -360,15 +360,15 @@ importers:
 
   examples/next:
     dependencies:
+      '@preact/signals-core':
+        specifier: ^1.14.5
+        version: 1.14.5
       '@tactiql/next':
         specifier: workspace:*
         version: link:../../packages/next
       '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
-      '@preact/signals-core':
-        specifier: ^1.14.5
-        version: 1.14.5
       '@urql/core':
         specifier: ^6.0.4
         version: 6.0.4(graphql@17.1.0)
@@ -492,6 +492,9 @@ importers:
         specifier: ^11.3.0
         version: 11.3.0(preact-render-to-string@6.8.3)
     devDependencies:
+      '@preact/preset-vite':
+        specifier: ^2.10.0
+        version: 2.10.6(@babel/core@7.29.17(supports-color@8.1.1))(preact@11.3.0)(rollup@4.69.2)(supports-color@8.1.1)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
       '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
@@ -501,9 +504,6 @@ importers:
       '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
-      '@preact/preset-vite':
-        specifier: ^2.10.0
-        version: 2.10.6(@babel/core@7.29.17(supports-color@8.1.1))(preact@11.3.0)(rollup@4.69.2)(supports-color@8.1.1)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
       happy-dom:
         specifier: ^20.14.6
         version: 20.14.6
@@ -516,12 +516,12 @@ importers:
 
   examples/rick-and-morty:
     dependencies:
-      '@tactiql/runtime':
-        specifier: workspace:*
-        version: link:../../packages/runtime
       '@preact/signals':
         specifier: ^2.0.0
         version: 2.11.4(preact@11.3.0)
+      '@tactiql/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
       '@urql/core':
         specifier: ^6.0.4
         version: 6.0.4(graphql@17.1.0)
@@ -535,6 +535,9 @@ importers:
         specifier: ^11.3.0
         version: 11.3.0(preact-render-to-string@6.8.3)
     devDependencies:
+      '@preact/preset-vite':
+        specifier: ^2.10.0
+        version: 2.10.6(@babel/core@7.29.17(supports-color@8.1.1))(preact@11.3.0)(rollup@4.69.2)(supports-color@8.1.1)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
       '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
@@ -544,9 +547,6 @@ importers:
       '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
-      '@preact/preset-vite':
-        specifier: ^2.10.0
-        version: 2.10.6(@babel/core@7.29.17(supports-color@8.1.1))(preact@11.3.0)(rollup@4.69.2)(supports-color@8.1.1)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
       happy-dom:
         specifier: ^20.14.6
         version: 20.14.6
@@ -562,12 +562,12 @@ importers:
 
   examples/session:
     dependencies:
-      '@tactiql/runtime':
-        specifier: workspace:*
-        version: link:../../packages/runtime
       '@preact/signals':
         specifier: ^2.0.0
         version: 2.11.4(preact@11.3.0)
+      '@tactiql/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
       '@urql/core':
         specifier: ^6.0.4
         version: 6.0.4(graphql@17.1.0)
@@ -581,6 +581,9 @@ importers:
         specifier: ^11.3.0
         version: 11.3.0(preact-render-to-string@6.8.3)
     devDependencies:
+      '@preact/preset-vite':
+        specifier: ^2.10.0
+        version: 2.10.6(@babel/core@7.29.17(supports-color@8.1.1))(preact@11.3.0)(rollup@4.69.2)(supports-color@8.1.1)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
       '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
@@ -590,9 +593,6 @@ importers:
       '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
-      '@preact/preset-vite':
-        specifier: ^2.10.0
-        version: 2.10.6(@babel/core@7.29.17(supports-color@8.1.1))(preact@11.3.0)(rollup@4.69.2)(supports-color@8.1.1)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
       happy-dom:
         specifier: ^20.14.6
         version: 20.14.6
@@ -605,6 +605,58 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@22.20.7)(happy-dom@20.14.6)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
+
+  examples/ssr:
+    dependencies:
+      '@tactiql/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      '@urql/core':
+        specifier: ^6.0.4
+        version: 6.0.4(graphql@17.1.0)
+      graphql:
+        specifier: ^17.1.0
+        version: 17.1.0
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+      urql:
+        specifier: ^5.0.5
+        version: 5.0.5(@urql/core@6.0.4(graphql@17.1.0))(react@19.3.1)
+    devDependencies:
+      '@tactiql/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@tactiql/compiler':
+        specifier: workspace:*
+        version: link:../../packages/compiler
+      '@tactiql/vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.7
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.3.0(@types/react@19.3.3)
+      '@vitejs/plugin-react':
+        specifier: ^6.3.1
+        version: 6.3.1(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
+      happy-dom:
+        specifier: ^20.14.6
+        version: 20.14.6
+      typescript:
+        specifier: 7.1.1-rc
+        version: 7.1.1-rc
+      vite:
+        specifier: ^8.4.1
+        version: 8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4)
 
   examples/todos:
     dependencies:

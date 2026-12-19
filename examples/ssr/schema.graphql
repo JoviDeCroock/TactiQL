@@ -1,0 +1,54 @@
+"""The server answers `@defer` in parts: a `<Later>` part comes after the rest of its query."""
+directive @defer(label: String, if: Boolean! = true) on FRAGMENT_SPREAD | INLINE_FRAGMENT
+
+type Query {
+  """The visitor signed in by the `user` cookie; null for a visitor who is not."""
+  viewer: User
+  """The latest todos, newest first."""
+  todos(limit: Int): [Todo!]!
+  """Every todo, a page at a time: `first` after the cursor `after`."""
+  todoPages(first: Int!, after: String): TodoConnection!
+}
+
+type User {
+  id: ID!
+  name: String!
+}
+
+type Todo {
+  id: ID!
+  text: String!
+  status: Status!
+  """Slow to answer: a `<Later>` part streams after the rest of the page."""
+  comments(first: Int): [Comment!]!
+}
+
+type Comment {
+  id: ID!
+  body: String!
+}
+
+type TodoConnection {
+  edges: [TodoEdge!]!
+  pageInfo: PageInfo!
+}
+
+type TodoEdge {
+  cursor: String!
+  node: Todo!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+enum Status {
+  OPEN
+  DONE
+}
+
+type Mutation {
+  """Marks an open todo done, or a done one open again."""
+  toggleTodo(id: ID!): Todo!
+}
