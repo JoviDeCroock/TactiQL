@@ -16,7 +16,7 @@ const cmp = (a: Todo, b: Todo): number => a.text.localeCompare(b.text);
 const red = (acc: string, t: Todo): string => acc + t.text;
 const flat = (t: Todo): string[] => [t.text];
 const each = (t: Todo): void => { console.info(t.text); };
-const row = (t: Todo): JSX.Element => <li>{t.text}</li>;
+const row = (t: Todo): React.JSX.Element => <li>{t.text}</li>;
 const helpers = { key, cmp };
 
 export function MapByName() {

@@ -31,6 +31,7 @@ describe('isRefreshing: a request asking again for what is on screen (React)', (
     {
       h: createElement as never,
       Suspense,
+      react: true,
       StrictMode,
       Boundary,
       effects: { useLayoutEffect: useLayoutEffect as never, useEffect: useEffect as never },
@@ -56,6 +57,7 @@ describe('isRefreshing of a feed: a page asked again (React)', () => {
     {
       h: createElement as never,
       Suspense,
+      react: true,
       StrictMode,
       Boundary,
       effects: { useLayoutEffect: useLayoutEffect as never, useEffect: useEffect as never },

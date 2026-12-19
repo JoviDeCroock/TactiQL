@@ -37,6 +37,7 @@ const EXPORTS: Readonly<Record<string, string>> = {
   useAction: 'none: a function of the app, which the compiler follows where it is written',
   Provider: 'none: the client, for urql',
   Hydrate: "none: the request's api, an endpoint and children",
+  hydrationStream: "none: options (a nonce); it sends what the render's clients fetched, never reading a result's fields",
   QueryBoundary: 'none: children and what to show while they load or fail',
   Later: 'none: children and what to show while they load or fail',
   QueryError: 'none: an error class',

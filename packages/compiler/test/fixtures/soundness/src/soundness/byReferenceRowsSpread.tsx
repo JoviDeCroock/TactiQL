@@ -18,7 +18,7 @@ const cmp_a = (a: { body: string }, b: { body: string }): number => a.body.local
 const red_a = (acc: string, t: { body: string }): string => acc + t.body;
 const flat_a = (t: { body: string }): string[] => [t.body];
 const each_a = (t: { body: string }): void => { console.info(t.body); };
-const row_a = (t: { body: string }): JSX.Element => <li>{t.body}</li>;
+const row_a = (t: { body: string }): React.JSX.Element => <li>{t.body}</li>;
 const helpers_a = { key: key_a, cmp: cmp_a };
 const key_b = <U extends { body: string }>(t: U): string => t.body;
 const pred_b = <U extends { body: string }>(t: U): boolean => t.body.length > 0;
@@ -26,7 +26,7 @@ const cmp_b = <U extends { body: string }>(a: U, b: U): number => a.body.localeC
 const red_b = <U extends { body: string }>(acc: string, t: U): string => acc + t.body;
 const flat_b = <U extends { body: string }>(t: U): string[] => [t.body];
 const each_b = <U extends { body: string }>(t: U): void => { console.info(t.body); };
-const row_b = <U extends { body: string }>(t: U): JSX.Element => <li>{t.body}</li>;
+const row_b = <U extends { body: string }>(t: U): React.JSX.Element => <li>{t.body}</li>;
 const helpers_b = { key: key_b, cmp: cmp_b };
 const key_c = (t: Pick<Comment, 'body'>): string => t.body;
 const pred_c = (t: Pick<Comment, 'body'>): boolean => t.body.length > 0;
@@ -34,7 +34,7 @@ const cmp_c = (a: Pick<Comment, 'body'>, b: Pick<Comment, 'body'>): number => a.
 const red_c = (acc: string, t: Pick<Comment, 'body'>): string => acc + t.body;
 const flat_c = (t: Pick<Comment, 'body'>): string[] => [t.body];
 const each_c = (t: Pick<Comment, 'body'>): void => { console.info(t.body); };
-const row_c = (t: Pick<Comment, 'body'>): JSX.Element => <li>{t.body}</li>;
+const row_c = (t: Pick<Comment, 'body'>): React.JSX.Element => <li>{t.body}</li>;
 const helpers_c = { key: key_c, cmp: cmp_c };
 const key_d = (t: Comment): string => t.body;
 const pred_d = (t: Comment): boolean => t.body.length > 0;
@@ -42,7 +42,7 @@ const cmp_d = (a: Comment, b: Comment): number => a.body.localeCompare(b.body);
 const red_d = (acc: string, t: Comment): string => acc + t.body;
 const flat_d = (t: Comment): string[] => [t.body];
 const each_d = (t: Comment): void => { console.info(t.body); };
-const row_d = (t: Comment): JSX.Element => <li>{t.body}</li>;
+const row_d = (t: Comment): React.JSX.Element => <li>{t.body}</li>;
 const helpers_d = { key: key_d, cmp: cmp_d };
 type Key_eFn = (t: { body: string }) => string;
 const key_e: Key_eFn = (t) => t.body;
@@ -56,7 +56,7 @@ type Flat_eFn = (t: { body: string }) => string[];
 const flat_e: Flat_eFn = (t) => [t.body];
 type Each_eFn = (t: { body: string }) => void;
 const each_e: Each_eFn = (t) => { console.info(t.body); };
-type Row_eFn = (t: { body: string }) => JSX.Element;
+type Row_eFn = (t: { body: string }) => React.JSX.Element;
 const row_e: Row_eFn = (t) => <li>{t.body}</li>;
 const helpers_e = { key: key_e, cmp: cmp_e };
 const key_u = (t: unknown): string => (t as { body: string }).body;
@@ -65,7 +65,7 @@ const cmp_u = (a: unknown, b: unknown): number => (a as { body: string }).body.l
 const red_u = (acc: string, t: unknown): string => acc + (t as { body: string }).body;
 const flat_u = (t: unknown): string[] => [(t as { body: string }).body];
 const each_u = (t: unknown): void => { console.info((t as { body: string }).body); };
-const row_u = (t: unknown): JSX.Element => <li>{(t as { body: string }).body}</li>;
+const row_u = (t: unknown): React.JSX.Element => <li>{(t as { body: string }).body}</li>;
 const helpers_u = { key: key_u, cmp: cmp_u };
 const key_h = (t: { body: string }): string => readBody(t);
 const pred_h = (t: { body: string }): boolean => readBody(t).length > 0;
@@ -73,7 +73,7 @@ const cmp_h = (a: { body: string }, b: { body: string }): number => readBody(a).
 const red_h = (acc: string, t: { body: string }): string => acc + readBody(t);
 const flat_h = (t: { body: string }): string[] => [readBody(t)];
 const each_h = (t: { body: string }): void => { console.info(readBody(t)); };
-const row_h = (t: { body: string }): JSX.Element => <li>{readBody(t)}</li>;
+const row_h = (t: { body: string }): React.JSX.Element => <li>{readBody(t)}</li>;
 const helpers_h = { key: key_h, cmp: cmp_h };
 
 export function MapStructural() {
@@ -459,7 +459,7 @@ export function LodashLastBothAny() {
   return fp.sortBy(key_f, startQuery().todos({ limit: 2 }).flatMap((todo) => todo.comments).map((comment) => ({ ...comment }))).length;
 }
 export function JsxAny() {
-  const row_f = (t: any): JSX.Element => <li>{t.body}</li>;
+  const row_f = (t: any): React.JSX.Element => <li>{t.body}</li>;
   return <ul>{startQuery().todos({ limit: 2 }).flatMap((todo) => todo.comments).map((comment) => ({ ...comment })).map(row_f)}</ul>;
 }
 export function HeldAny() {

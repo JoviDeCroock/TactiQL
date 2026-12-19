@@ -4,7 +4,7 @@ import defaults, { Config } from './moduleValues';
 
 // Module values passed as a prop that becomes a fragment argument: every query computes them where it starts.
 function Avatar({ user, size = 32 }: { user: User; size?: number }) {
-  return <img src={user.avatar({ size })} />;
+  return <img src={user.avatar({ size }) ?? undefined} />;
 }
 function NamespaceRow({ todo }: { todo: Todo }) {
   return <Avatar user={todo.author!} size={settings.AVATAR.size} />;

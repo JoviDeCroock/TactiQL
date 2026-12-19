@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, type ReactNode, useContext } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
 // A provider an interface method places between where the query starts and the reader (m9):
@@ -18,12 +18,12 @@ function MethodRow({ todo }: { todo: Todo }) {
   return <b>{String(pickRenderer().renderByMethod(todo))}</b>;
 }
 class MethodLayout {
-  wrap(children: unknown) {
+  wrap(children: ReactNode) {
     return <MethodDensity value="compact">{children}</MethodDensity>;
   }
 }
 interface MethodWrapper {
-  wrap(children: unknown): unknown;
+  wrap(children: ReactNode): unknown;
 }
 const methodLayout = (): MethodWrapper => new MethodLayout();
 export function WrappedByMethod() {

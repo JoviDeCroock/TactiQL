@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createElement, documentsOf, judge, pathKey, ProgramLoader, Recorder, render, selects, type Marked, type Said, type Verdict } from './oracleRecorder.ts';
+import { createElement, documentsOf, judge, pathKey, ProgramLoader, Recorder, render, selects, type Marked, type Read, type Said, type Verdict } from './oracleRecorder.ts';
 
 // The second oracle can fail: a read the documents do not select is `unselected`, an error elsewhere does not excuse it,
 // and only an error on the read or on the value's way does. The oracle matrix relies on each of these.
@@ -188,6 +188,31 @@ export function Cell() {
 }
 `;
     expect(await readsOf(`copy-${name}.tsx`, source)).toEqual(['query/Query.todos @6', ...reads, 'query/Query.todos/Todo.text @3']);
+  });
+
+  it('stands for a response when told what the documents select: a field they leave out is missing, values are their address\'s, and the data can be frozen', () => {
+    const parsed = documentsOf(['query Q { todos(limit: 1) { id text author { name } } }']);
+    const selected = (at: string, path: Read['path']) => selects(schema, parsed, { root: at, path, whole: false, stack: [], passed: false }) !== false;
+    const first = (recorder: Recorder) => ((recorder.api().startQuery as () => Record<string, (args: object) => Record<string, unknown>[]>)()).todos!({ limit: 1 })[0]!;
+    const strict = new Recorder(schema, 0, { selected, strict: true, stable: true });
+    const todo = first(strict);
+    // Missing as in a response, and its read recorded: the run's render can be judged and its reads too.
+    expect(todo.done).toBeUndefined();
+    expect(strict.reads.some((read) => pathKey(read) === 'query/Query.todos/Todo.done')).toBe(true);
+    expect(Object.keys(todo).sort()).toEqual(['__typename', 'author', 'id', 'text']);
+    // The same value at the same address in every run, with every field there or not.
+    const full = first(new Recorder(schema, 0, { selected, stable: true }));
+    expect(full.text).toBe(todo.text);
+    expect(full.done).not.toBeUndefined();
+    // Frozen by a package (recharts' store): what is listed keeps its value, nothing is read by the freezing.
+    const reads = strict.reads.length;
+    Object.freeze(todo);
+    expect(Object.isFrozen(todo)).toBe(true);
+    expect(strict.reads.length).toBe(reads);
+    expect(todo.text).toBe(full.text);
+    // Without options, as before: each scalar a value of its own, every field there.
+    const plain = first(new Recorder(schema, 0));
+    expect(Object.keys(plain)).toContain('done');
   });
 
   it('records the fields of a copy given as spread props where the component reads them', async () => {

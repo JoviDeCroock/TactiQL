@@ -455,17 +455,17 @@ Against schema.graphql: 1 change breaks this app, 1 changes what it gets, 1 depr
 Breaking
   Comment.body removed (Comment.text added, String!: a rename?) · 3 reads, 3 requests
     src/TodoDetails.tsx:18:41  comment.body  -> details_todoDetailsQuery data.todo_ddac779b.comments_6b375b7f.body
-    src/TodoList.tsx:57:53  comment.body  -> TodoListQuery data.todos_10fafee0.comments_f42f3e5c.body when $showComments
+    src/TodoList.tsx:59:53  comment.body  -> TodoListQuery data.todos_10fafee0.comments_f42f3e5c.body when $showComments
     src/TodoPage.tsx:21:71  comment.body  -> pageQueries_todoCommentsQuery data.todo_ddac779b.comments_eff763b6.body
 
 Changes what it gets
   Comment.author: User! → User, may be null · 1 read; TypeScript reports the code that does not handle it once the schema module is generated
-    src/TodoList.tsx:57:30  comment.author  -> TodoListQuery data.todos_10fafee0.comments_f42f3e5c.author when $showComments
+    src/TodoList.tsx:59:30  comment.author  -> TodoListQuery data.todos_10fafee0.comments_f42f3e5c.author when $showComments
 
 Deprecated and read
   Query.openCount deprecated: Count todos(status: OPEN) instead. · 2 reads
     src/TodoList.tsx:41:72  query.openCount  -> TodoListQuery data.openCount
-    src/TodoList.tsx:77:57  query.openCount  -> TodoListQuery data.openCount
+    src/TodoList.tsx:79:57  query.openCount  -> TodoListQuery data.openCount
 
 Safe: 1 added.
 

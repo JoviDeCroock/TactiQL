@@ -16,7 +16,7 @@ const cmp = <U extends { text: string }>(a: U, b: U): number => a.text.localeCom
 const red = <U extends { text: string }>(acc: string, t: U): string => acc + t.text;
 const flat = <U extends { text: string }>(t: U): string[] => [t.text];
 const each = <U extends { text: string }>(t: U): void => { console.info(t.text); };
-const row = <U extends { text: string }>(t: U): JSX.Element => <li>{t.text}</li>;
+const row = <U extends { text: string }>(t: U): React.JSX.Element => <li>{t.text}</li>;
 const helpers = { key, cmp };
 
 export function MapByName() {

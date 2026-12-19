@@ -182,6 +182,57 @@ it('shows each comment as it is added, and asks nothing', async () => {
 });
 ```
 
+A fixture field that returns a promise is a request in flight until it settles, so a test can
+hold the answer of a refresh: `isRefreshing` is `true` until the test lets it go.
+
+```tsx
+// src/OpenTodos.tsx
+import { isRefreshing, refetch, startQuery } from './graphql';
+
+export function OpenTodos() {
+  const query = startQuery();
+  const todos = query.todos({ limit: 5 });
+  return (
+    <section style={{ opacity: isRefreshing(query) ? 0.6 : 1 }}>
+      <button onClick={() => void refetch(query)}>Refresh</button>
+      <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+    </section>
+  );
+}
+
+// src/OpenTodos.test.tsx
+import { Provider } from '@tactiql/runtime/react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { defineFixture, mockClient } from './graphql.testing';
+import { OpenTodos } from './OpenTodos';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const todos = [{ id: 't1', text: 'Write' }];
+let hold = false;
+let answer = () => {};
+const fixture = defineFixture({
+  // While `hold` is set, the answer waits for the test.
+  query: { todos: () => (hold ? new Promise<typeof todos>((resolve) => (answer = () => resolve(todos))) : todos) },
+});
+
+it('dims the list while it is asked again, until the answer is in', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => root.render(<Provider value={mockClient(fixture)}><OpenTodos /></Provider>));
+  await vi.waitFor(() => expect(container.textContent).toBe('RefreshWrite'));
+  const list = () => container.querySelector('section')!;
+  hold = true;
+  await act(async () => container.querySelector('button')!.click());
+  await vi.waitFor(() => expect(list().style.opacity).toBe('0.6'));
+  await act(async () => answer());
+  await vi.waitFor(() => expect(list().style.opacity).toBe('1'));
+  await act(async () => root.unmount());
+});
+```
+
 A server component that awaits `getApi().fetch(definition, arg)`, or a server action that
 sends a mutation through it, is tested with `getApi()` handing out `connect(mockClient(...))`.
 With Vitest, mock the module that exports it:

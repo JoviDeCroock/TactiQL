@@ -150,16 +150,16 @@ arguments (TACTIQL1032); a scalar result with none of `optimistic`, `remove`, `r
 
 ```tsx
 // src/Inbox.tsx
-import { refetch, startQuery } from './graphql';
+import { isRefreshing, refetch, startQuery } from './graphql';
 export function Inbox() {
   const query = startQuery();
   const todos = query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>);
-  return <div><button onClick={() => refetch(query)}>Refresh</button><ul>{todos}</ul></div>;
+  return <div><button disabled={isRefreshing(query)} onClick={() => refetch(query)}>Refresh</button><ul>{todos}</ul></div>;
 }
 ```
 
 `refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh` prop), keeps the
-data on screen and resolves when fresh data is in, or rejects (the data stays). A first load with any error,
+data on screen and resolves when fresh data is in, or rejects (the data stays); `isRefreshing(query)` is true until then (after a mutation that asks the query again too, not for a poll). A first load with any error,
 partial data too, throws to the nearest `<QueryBoundary pending={…} fallback={(error, retry) => …}>` (generated
 module); `startQuery({ partial: true })` shows partial data, with `errorsOf(query)`. `pollInterval: ms` refetches
 while visible. With every root field under a false condition (`signedIn ? query.viewer : null`) nothing is sent.

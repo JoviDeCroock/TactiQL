@@ -827,6 +827,8 @@ export class Compiler implements AnalysisHost {
   private watchdog: Watchdog | undefined;
   /** The checker's process (see `checkerProcess`). */
   private readonly checkerChild: CheckerProcess | undefined;
+  /** The process id of the type checker this compiler runs on, where its transport says it (a child process). */
+  readonly checkerPid: number | undefined;
   private readonly writeCycles = new FieldWriteCycles();
   private links = new Map<OperationIR, LinkedOperation>();
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
@@ -928,6 +930,7 @@ export class Compiler implements AnalysisHost {
     const transport = transportOf(this.api);
     this.checkerChild = checkerProcessOf(transport);
     const pid = this.checkerChild?.pid;
+    this.checkerPid = pid;
     // (A compile does not fail for want of its watchdog: without a worker thread it goes on unwatched.)
     const watchdog = limits && pid ? startWatchdog(pid, { limits }, () => { if (this.watchdog === watchdog) this.watchdog = undefined; }) : undefined;
     this.watchdog = watchdog;

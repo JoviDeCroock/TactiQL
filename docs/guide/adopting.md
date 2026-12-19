@@ -341,6 +341,7 @@ one), as with Apollo's `useSuspenseQuery`.
 | `fetchPolicy` | `requestPolicy`: `'cache-first'`, `'cache-and-network'` or `'network-only'` ([Request policies](queries.md#request-policies)); `no-cache`, `cache-only` and `standby` have no counterpart |
 | `pollInterval` | `pollInterval` ([Polling](queries.md#polling)) |
 | `refetch()` of `useQuery` | `refetch(query)` ([Refetching](queries.md#refetching)) |
+| `networkStatus === NetworkStatus.refetch` | `isRefreshing(query)`, also after a mutation asks the query again; a poll is not counted ([Keeping data on screen](queries.md#keeping-data-on-screen)) |
 | `refetchQueries` on a mutation | Mostly nothing: the queries that can hold the mutation's type in a list ask again by themselves; `{ refetch: ['Todo'] }` names other types ([the cache](mutations.md#the-cache), [Lists](mutations.md#lists-remove-and-insert)) |
 | `previousData` | `keepPrevious: true` and `isStale(query)` ([Keeping data on screen](queries.md#keeping-data-on-screen)) |
 | `fetchMore` with `relayStylePagination()` or `offsetLimitPagination()` | `startPages()` ([Pagination](pagination.md#pagination)) |

@@ -1153,8 +1153,10 @@ export function createPages(host: PagesHost) {
       return;
     }
     // A page asked again whose response comes in parts shows it once complete: only a page's
-    // first load shows its first payload and each part as it comes.
-    if (result.hasNext && page.good && !page.good.hasNext && !page.given) {
+    // first load shows its first payload and each part as it comes. A page the first render was
+    // given (see `awaitResult`) is that first load, unless it was given restored data (stale: its
+    // refresh is on its way, see `restoredBySsr`), whose refresh is a page asked again.
+    if (result.hasNext && page.good && !page.good.hasNext && (!page.given || !!page.good.stale)) {
       page.running ??= clock;
       return;
     }

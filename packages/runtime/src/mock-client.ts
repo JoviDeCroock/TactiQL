@@ -18,6 +18,7 @@
 import { cacheExchange, makeErrorResult, makeResult, type Client, type Exchange, type Operation, type OperationResult } from '@urql/core';
 import { filter, make, mergeMap, pipe, share, takeUntil } from 'wonka';
 import { createClient } from './hydration.ts';
+import { mockClients } from './mock-mark.ts';
 import type { DirectiveValues } from './directives.ts';
 import type { PartAsked } from './parts.ts';
 
@@ -694,11 +695,13 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
 
   // Made as connect(options) makes its client, the fixture where the network would be: <Hydrate api>
   // sends what connect(mockClient()) fetched, and a mockClient() Provider restores what a server sent.
-  return createClient({
+  const client = createClient({
     url: 'http://tactiql.mock/graphql',
     exchanges: [...(options.exchanges ?? [cacheExchange]), exchange],
     ...(options.requestPolicy ? { requestPolicy: options.requestPolicy } : {}),
     ...(options.session !== undefined ? { session: options.session } : {}),
     ...(options.directives !== undefined ? { directives: options.directives } : {}),
   });
+  mockClients.add(client);
+  return client;
 }

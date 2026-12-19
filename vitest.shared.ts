@@ -26,15 +26,15 @@ export function compileLimit(quietSeconds: number): number {
  * A count may go down. When one goes up for a reason, measure the test alone and record both numbers again.
  */
 export const MEASURES = {
-  soundnessSites: { cpu: 50, requests: 107_907 },
-  scopeSoundness: { cpu: 32, requests: 77_675 },
-  scopeWalksSoundness: { cpu: 31, modules: 495 },
-  scopeReasonsSoundness: { cpu: 45, modules: 495 },
-  namesInCodeSoundness: { cpu: 40, modules: 495 },
-  editMatrixCutSoundness: { cpu: 112, modules: 495 },
-  readsSoundness: { cpu: 12, requests: 9 },
-  textReadsSoundness: { cpu: 27, requests: 79_969 },
-  editRequestsSoundness: { cpu: 117, requests: 389_220 },
+  soundnessSites: { cpu: 50, requests: 132_322 },
+  scopeSoundness: { cpu: 32, requests: 88_913 },
+  scopeWalksSoundness: { cpu: 31, modules: 512 },
+  scopeReasonsSoundness: { cpu: 45, modules: 512 },
+  namesInCodeSoundness: { cpu: 40, modules: 512 },
+  editMatrixCutSoundness: { cpu: 112, modules: 512 },
+  readsSoundness: { cpu: 12, requests: 10 },
+  textReadsSoundness: { cpu: 36, requests: 88_914 },
+  editRequestsSoundness: { cpu: 121, requests: 433_422 },
   editSequenceSeeded: { cpu: 455, modules: 495 },
 } as const satisfies Record<string, { cpu: number; requests: number } | { cpu: number; modules: number }>;
 

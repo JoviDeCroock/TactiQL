@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, type ReactNode, useContext } from 'react';
 import { startMutation, startQuery, useAction, type Todo } from '../graphql';
 import { Remove, TodoActions } from './contextActionsProvider';
 
@@ -8,7 +8,7 @@ import { Remove, TodoActions } from './contextActionsProvider';
 
 // Provider and reader in one module.
 const Local = createContext<(todo: Todo) => Promise<boolean | undefined>>(async () => undefined);
-export function LocalProvider({ children }: { children: unknown }) {
+export function LocalProvider({ children }: { children: ReactNode }) {
   const mutation = startMutation();
   const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
   return <Local value={remove}>{children}</Local>;

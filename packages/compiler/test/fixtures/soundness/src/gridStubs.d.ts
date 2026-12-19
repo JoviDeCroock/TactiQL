@@ -18,7 +18,7 @@ declare module 'antd-like' {
     children?: ColumnType<T>[];
   }
   export type ColumnsType<T> = ColumnType<T>[];
-  export const Table: <RecordType extends object = any>(props: { dataSource?: readonly RecordType[]; columns?: ColumnsType<RecordType>; rowKey?: string }) => JSX.Element;
+  export const Table: <RecordType extends object = any>(props: { dataSource?: readonly RecordType[]; columns?: ColumnsType<RecordType>; rowKey?: string }) => React.JSX.Element;
 }
 
 // Shaped like MUI X's DataGrid: `field` a plain string.
@@ -29,7 +29,7 @@ declare module 'mui-like' {
     width?: number;
     renderCell?: (params: { row: R; value: unknown }) => unknown;
   }
-  export const DataGrid: <R extends object = any>(props: { rows: readonly R[]; columns: readonly GridColDef<R>[] }) => JSX.Element;
+  export const DataGrid: <R extends object = any>(props: { rows: readonly R[]; columns: readonly GridColDef<R>[] }) => React.JSX.Element;
 }
 
 // A table drawn by a call: its column type holds functions the library calls with the rows, typed in place.

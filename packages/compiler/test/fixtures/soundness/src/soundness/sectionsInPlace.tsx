@@ -1,6 +1,6 @@
-import { startQuery, type Todo } from '../graphql';
+import { startQuery, type Todo } from '../graphql'; import type { ReactNode } from 'react';
 
-function Section({ title, children }: { title: string; children?: unknown }) {
+function Section({ title, children }: { title: string; children?: ReactNode }) {
   return <section><h2>{title}</h2>{children}</section>;
 }
 // Lists in objects written in place, mapped, looped, spread and read through Object.entries, Object.values and a tuple:
