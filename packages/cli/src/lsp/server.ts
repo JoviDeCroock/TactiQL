@@ -21,6 +21,8 @@ import {
   type HoverParams,
   type Location,
   type ReferenceParams,
+  type CodeLens,
+  type CodeLensParams,
   type DidChangeParams,
   type FileEvent,
   type InitializeParams,
@@ -141,6 +143,10 @@ class Server {
           return this.answer(id, (signal) => this.hover(params as HoverParams, signal));
         case 'textDocument/references':
           return this.answer(id, (signal) => this.references(params as ReferenceParams, signal));
+        case 'textDocument/codeLens':
+          return this.answer(id, (signal) => this.codeLenses(params as CodeLensParams, signal));
+        case 'codeLens/resolve':
+          return this.answer(id, (signal) => this.resolveCodeLens(params as CodeLens, signal));
         case 'workspace/executeCommand':
           return this.connection.reply(id, this.executeCommand(params as { command: string; arguments?: unknown[] }));
         case 'tactiql/status':
@@ -178,6 +184,7 @@ class Server {
         codeActionProvider: { codeActionKinds: ['quickfix'] },
         hoverProvider: true,
         referencesProvider: true,
+        codeLensProvider: { resolveProvider: true },
         executeCommandProvider: { commands: [FIX_COMMAND] },
       },
       serverInfo: { name: 'tactiql', version: this.version },
@@ -387,6 +394,30 @@ class Server {
     const document = this.module(params.textDocument.uri);
     const found = document && (await document.project.ask(document, 'references', { position: params.position, declaration: params.context?.includeDeclaration === true }, signal));
     return found === CANCELLED ? found : found ? found.map((place) => ({ uri: document.project.uriOf(place.file), range: place.range })) : null;
+  }
+
+  /**
+   * The lenses of an open module (`lensesIn`): an operation's title at once; a fragment's and a
+   * mutation's, whose second stage says more, when the editor resolves them (`resolveLens`).
+   */
+  private async codeLenses(params: CodeLensParams, signal: AbortSignal): Promise<CodeLens[] | null | typeof CANCELLED> {
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.lenses(document, signal));
+    if (!found || found === CANCELLED) return found ?? null;
+    return found.map((lens): CodeLens => {
+      if (!lens.resolvable) return { range: lens.range, command: { title: lens.title, command: '' } };
+      return { range: lens.range, data: { kind: 'lens', uri: document.uri, version: document.version, name: lens.name, title: lens.title } };
+    });
+  }
+
+  /** A lens's second stage (`resolveLens`); its first stage's title for a document changed since, or when there is none. */
+  private async resolveCodeLens(lens: CodeLens, signal: AbortSignal): Promise<CodeLens | typeof CANCELLED> {
+    const data = lens.data;
+    if (data?.kind !== 'lens') return lens;
+    const document = this.module(data.uri);
+    const found = document && document.version === data.version ? await document.project.ask(document, 'lens', { name: data.name }, signal) : null;
+    if (found === CANCELLED) return found;
+    return { ...lens, command: { title: found?.title ?? data.title, command: '' } };
   }
 
   /** Runs a fix command: its edit, made against the files' text now, is sent to the editor, or it says why not. */

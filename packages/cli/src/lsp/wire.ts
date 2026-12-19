@@ -87,12 +87,26 @@ export interface Place {
   range: Range;
 }
 
+/** A lens of a module (`lensesIn`), its title as the compiler gives it. */
+export interface WireLens {
+  /** The lens's operation or fragment. */
+  name: string;
+  title: string;
+  range: Range;
+  /** A lens whose second stage says more (a fragment's operations, a mutation's `after`): the editor resolves it. */
+  resolvable: boolean;
+}
+
 /** What an editor asks about an open document, and what the worker answers each (undefined: nothing there). */
 export interface Questions {
   /** `hoverAt`: what the read at the position fetches. */
   hover: { ask: { position: Position }; answer: { markdown: string; range: Range } };
   /** `readsAt`: every read of the field there, the generated members of its fields first with `declaration` (`generatedMember`). */
   references: { ask: { position: Position; declaration: boolean }; answer: Place[] };
+  /** `lensesIn`: each lens's first stage. */
+  lenses: { ask: object; answer: WireLens[] };
+  /** `resolveLens`: one lens's second stage. */
+  lens: { ask: { name: string }; answer: WireLens };
 }
 
 export type QuestionKind = keyof Questions;

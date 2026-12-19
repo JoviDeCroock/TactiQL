@@ -125,6 +125,26 @@ export interface ReferenceParams {
   context: { includeDeclaration: boolean };
 }
 
+export interface CodeLensParams {
+  textDocument: { uri: string };
+}
+
+/** What a lens carries for its resolve: the document and version it was made for, its name, and its first stage's title. */
+export interface LensData {
+  kind: 'lens';
+  uri: string;
+  version: number;
+  name: string;
+  title: string;
+}
+
+export interface CodeLens {
+  range: Range;
+  /** A lens's title (no command to run: `''`). */
+  command?: { title: string; command: string };
+  data?: LensData;
+}
+
 export interface FileEvent {
   uri: string;
   type: number;

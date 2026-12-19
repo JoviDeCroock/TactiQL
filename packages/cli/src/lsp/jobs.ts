@@ -3,11 +3,11 @@
  * the stage's check, its diagnostics with ranges in the text checked and the kind of each (see
  * stages.ts). Runs in the project's worker thread.
  */
-import { CheckCancelled, generatedMember, hasByteOrderMark, hoverAt, readsAt, sourceText, type CheckOptions, type Compiler, type Diagnostic } from '@tactiql/compiler';
+import { CheckCancelled, generatedMember, hasByteOrderMark, hoverAt, lensesIn, readsAt, resolveLens, sourceText, type CheckOptions, type Compiler, type Diagnostic, type Lens } from '@tactiql/compiler';
 import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
 import { LineIndex, type Position } from './text.ts';
-import { markedOnDisk, placesOf, wireOf, type Job, type JobResult, type QuestionAnswer, type QuestionAsk, type WireDiagnostic } from './wire.ts';
+import { markedOnDisk, placesOf, wireOf, type Job, type JobResult, type QuestionAnswer, type QuestionAsk, type WireDiagnostic, type WireLens } from './wire.ts';
 
 /** Of each compiler, the files it has as buffers, and whether each began with a byte order mark (which the checker drops). */
 const buffers = new WeakMap<Compiler, Map<string, boolean>>();
@@ -146,6 +146,7 @@ export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
   const offset = (position: Position) => Math.max(0, index.offset(position) - shift);
   const range = (start: number, end: number) => index.range(start + shift, end + shift);
   const places = () => placesOf((file) => c.sourceTextOf(file), markedOf(c));
+  const lens = (found: Lens): WireLens => ({ name: found.name, title: found.title, range: range(found.start, found.end), resolvable: found.kind === 'fragment' || found.operationKind === 'mutation' });
   switch (ask.kind) {
     case 'hover': {
       // The read's module, and the operations only where the last whole check holds them: it never links the
@@ -159,6 +160,14 @@ export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
       const members = ask.declaration ? found.fields.flatMap((field) => generatedMember(c, field) ?? []) : [];
       const at = places();
       return answer([...members, ...found.reads].map((place) => ({ file: place.file, range: at.range(place.file, place.start, place.end) })));
+    }
+    case 'lenses': {
+      const found = lensesIn(c, ask.file);
+      return answer(found?.map(lens));
+    }
+    case 'lens': {
+      const found = resolveLens(c, ask.file, ask.name);
+      return answer(found && lens(found));
     }
   }
 }

@@ -11,7 +11,7 @@ import { FileChangeType, type CodeAction, type LspDiagnostic, type Range, type W
 import { PublishedFiles } from './published.ts';
 import { Schedule } from './schedule.ts';
 import { readText, type Edit } from './text.ts';
-import type { FromWorker, JobResult, QuestionKind, Questions, Ready } from './wire.ts';
+import type { FromWorker, JobResult, QuestionKind, Questions, Ready, WireLens } from './wire.ts';
 
 /** The files `runner` reads the project's package manager from. */
 const RUNNER_FILES = new Set(['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']);
@@ -33,7 +33,7 @@ export const CANCELLED = Symbol('cancelled');
 
 /** An editor's question about a version of a document, waiting for the worker to have its texts (see `Project.ask`). */
 interface PendingQuestion {
-  /** Of one kind and document, at most one question waits: a newer one replaces it. */
+  /** Of one kind and document (and lens), at most one question waits: a newer one replaces it. */
   key: string;
   document: Document;
   version: number;
@@ -415,7 +415,8 @@ export class Project {
     if (this.closed || (this.generated.has(document.path) && kind !== 'references')) return Promise.resolve(null);
     if (signal?.aborted) return Promise.resolve(CANCELLED);
     const everyText = kind === 'references';
-    const key = `${kind} ${document.uri}`;
+    // Lenses resolved are of one lens each: only a newer ask of the same lens replaces one.
+    const key = `${kind} ${document.uri} ${kind === 'lens' ? (question as Questions['lens']['ask']).name : ''}`;
     return new Promise((resolve) => {
       let again = everyText;
       const pending: PendingQuestion = {
@@ -459,6 +460,11 @@ export class Project {
       this.schedule.hurry();
       this.pump();
     });
+  }
+
+  /** The lenses of an open module (`lensesIn`), each one's first stage. */
+  lenses(document: Document, signal?: AbortSignal): Promise<WireLens[] | null | typeof CANCELLED> {
+    return this.ask(document, 'lenses', {}, signal);
   }
 
   /** The URI a file is published under (its open document's, else its own). */
