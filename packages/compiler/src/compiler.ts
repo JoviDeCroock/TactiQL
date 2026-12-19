@@ -4442,6 +4442,11 @@ export class Compiler implements AnalysisHost {
     return (fragment, field) => asked.get(`${fragment}.${field}`);
   }
 
+  /** @internal An operation's link if one was made (`link`), without making it: what an editor may answer from. */
+  heldLink(operation: OperationIR): LinkedOperation | undefined {
+    return this.links.get(operation);
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     // Under the frame of its module's links: what linking reads of other files is recorded in `linkUses`.

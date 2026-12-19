@@ -12,7 +12,7 @@
  * editor shows the first and completes it with the second. A read of a value typed like `{ name: string }` is selected
  * where callers hand schema data in: it is found only with `operations`.
  */
-import { isInterfaceType, isObjectType, isUnionType } from 'graphql';
+import { getNullableType, isInterfaceType, isListType, isObjectType, isUnionType } from 'graphql';
 import type { ReadProvenance, StructuralSelection } from './analysis-results.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
@@ -771,6 +771,21 @@ export interface ListHint {
   /** Each operation's bound in the hover's words, a line each: `ListQuery: up to 50 todos · up to 5 comments each · at most 250`. */
   tooltip: string;
   operations: { name: string; bound: string }[];
+  /**
+   * Asked with `operations: 'known'`: a read of a list of objects whose hint takes what is not held yet (empty `label`,
+   * `tooltip` and `operations`; show nothing, ask again without it when the editor has time). It may have none.
+   */
+  pending?: true;
+}
+
+export interface ListHintOptions {
+  /**
+   * `known`: never a check, never a link, nothing asked of the checker but the module's own analysis (inlay hints are
+   * asked on every scroll): the hints of reads that land only in operations the module starts and that are linked
+   * already (as its lenses link them), and hints made before in this snapshot; a whole check held, every hint. Else
+   * `pending`.
+   */
+  operations?: 'all' | 'known';
 }
 
 /**
@@ -781,38 +796,76 @@ export interface ListHint {
  * importers in a fragment's module, which is a whole check when it cannot be complete (once per snapshot). Ask it for
  * the range the editor shows.
  */
-export function listHintsIn(compiler: Compiler, file: string, start: number, end: number): ListHint[] {
+export function listHintsIn(compiler: Compiler, file: string, start: number, end: number, options: ListHintOptions = {}): ListHint[] {
   const frame = compiler.questionFrame();
   const run = () => {
+    if (options.operations === 'known' && !compiler.checkedWhole()) return knownHints(compiler, file, start, end);
+    const held = heldHints(compiler);
     const hints: ListHint[] = [];
     for (const read of readsIn(compiler, file, start, end, { operations: true })) {
-      if (read.kind !== 'read') continue;
-      // A list of objects: one of scalars is left bare, as in the snapshot (nothing is fetched per item of it).
-      if (!ownCoordinates(read).some((coordinate) => {
-        const field = compiler.schema.field(coordinate.type, coordinate.field);
-        return !!field && compiler.schema.compositeFieldType(field) !== undefined;
-      })) continue;
-      // The read is the list itself (its own step is the last), under at least one more.
-      const nested = (read.operations ?? []).filter((operation) => {
-        const steps = operation.bound?.steps;
-        return !!steps && steps.length >= 2 && steps.at(-1)!.path.join('.') === operation.path.join('.');
-      });
-      if (!nested.length) continue;
-      // The worst first: a list with no limit on the way, then one a variable limits, then the most objects.
-      const rank = (bound: ListBound) => bound.steps.some((step) => step.by === 'unbounded') ? Infinity
-        : bound.steps.some((step) => step.by === 'variable') ? Number.MAX_SAFE_INTEGER : bound.atMost ?? 0;
-      const bounds = nested.map((operation) => ({ name: operation.name, bound: operation.bound! })).sort((a, b) => rank(b.bound) - rank(a.bound));
-      const worst = bounds[0]!.bound;
-      // One sign throughout (`×$limit×5`): the snapshot's `·` separates steps.
-      const label = worst.steps.some((step) => step.by === 'unbounded')
-        ? '×unbounded'
-        : worst.atMost === undefined
-          ? `×${worst.steps.map((step) => (step.by === 'variable' ? `$${step.variable}` : String(step.limit))).join('×')}`
-          : `×${worst.atMost}`;
-      const operations = [...new Map(bounds.map(({ name, bound }) => [`${name} ${boundLine(bound)}`, { name, bound: boundLine(bound) }])).values()];
-      hints.push({ at: read.end, start: read.start, end: read.end, label, tooltip: operations.map((each) => `${each.name}: ${each.bound}`).join('\n'), operations });
+      const hint = hintOf(compiler, read);
+      held.set(hoverKey(read), hint ?? null);
+      if (hint) hints.push(hint);
     }
     return hints;
   };
   return frame ? within(frame, run) : run();
+}
+
+/** The hints made in this snapshot, by read; `null` where a read has none. */
+const heldHints = (compiler: Compiler) => compiler.perSnapshot('listHints', () => new Map<string, ListHint | null>());
+
+/** `listHintsIn` with `operations: 'known'` and no whole check held (see `ListHintOptions`). */
+function knownHints(compiler: Compiler, file: string, start: number, end: number): ListHint[] {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return [];
+  const held = heldHints(compiler);
+  const own = new Map(analysis.operations.filter((operation) => !operation.derived).map((operation) => [operation.name, operation]));
+  const hints: ListHint[] = [];
+  for (const read of readsIn(compiler, file, start, end)) {
+    if (read.kind !== 'read' || !listOfObjects(compiler, read)) continue;
+    const key = hoverKey(read);
+    let hint = held.get(key);
+    // Landing only in requests the module starts, linked already: their documents say it, with no link and no walk.
+    if (hint === undefined && read.roots.length && read.roots.every((root) => root.kind === 'operation' && root.file === analysis.file && !!own.get(root.name) && !!compiler.heldLink(own.get(root.name)!))) {
+      const full = readAt(compiler, file, read.at, { operations: true });
+      hint = (full && hintOf(compiler, full)) ?? null;
+      held.set(key, hint);
+    }
+    if (hint) hints.push(hint);
+    else if (hint === undefined) hints.push({ at: read.end, start: read.start, end: read.end, label: '', tooltip: '', operations: [], pending: true });
+  }
+  return hints;
+}
+
+/** Whether a read selects a list of objects (one of scalars is left bare, as in the snapshot: nothing is fetched per item of it). */
+function listOfObjects(compiler: Compiler, read: ReadAt): boolean {
+  return ownCoordinates(read).some((coordinate) => {
+    const field = compiler.schema.field(coordinate.type, coordinate.field);
+    return !!field && compiler.schema.compositeFieldType(field) !== undefined && isListType(getNullableType(field.type));
+  });
+}
+
+/** The hint of a read with its operations (`readAt` with `operations`): undefined unless a list it reads is under another in one. */
+function hintOf(compiler: Compiler, read: ReadAt): ListHint | undefined {
+  if (read.kind !== 'read' || !listOfObjects(compiler, read)) return undefined;
+  // The read is the list itself (its own step is the last), under at least one more.
+  const nested = (read.operations ?? []).filter((operation) => {
+    const steps = operation.bound?.steps;
+    return !!steps && steps.length >= 2 && steps.at(-1)!.path.join('.') === operation.path.join('.');
+  });
+  if (!nested.length) return undefined;
+  // The worst first: a list with no limit on the way, then one a variable limits, then the most objects.
+  const rank = (bound: ListBound) => bound.steps.some((step) => step.by === 'unbounded') ? Infinity
+    : bound.steps.some((step) => step.by === 'variable') ? Number.MAX_SAFE_INTEGER : bound.atMost ?? 0;
+  const bounds = nested.map((operation) => ({ name: operation.name, bound: operation.bound! })).sort((a, b) => rank(b.bound) - rank(a.bound));
+  const worst = bounds[0]!.bound;
+  // One sign throughout (`×$limit×5`): the snapshot's `·` separates steps.
+  const label = worst.steps.some((step) => step.by === 'unbounded')
+    ? '×unbounded'
+    : worst.atMost === undefined
+      ? `×${worst.steps.map((step) => (step.by === 'variable' ? `$${step.variable}` : String(step.limit))).join('×')}`
+      : `×${worst.atMost}`;
+  const operations = [...new Map(bounds.map(({ name, bound }) => [`${name} ${boundLine(bound)}`, { name, bound: boundLine(bound) }])).values()];
+  return { at: read.end, start: read.start, end: read.end, label, tooltip: operations.map((each) => `${each.name}: ${each.bound}`).join('\n'), operations };
 }

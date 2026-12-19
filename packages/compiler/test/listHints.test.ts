@@ -8,7 +8,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, listHintsIn, parseSnapshot, renderSnapshot, resolveConfig, snapshotOf, writeSchemaModule, type BackendName } from '../src/index.ts';
+import { Compiler, lensesIn, listHintsIn, parseSnapshot, renderSnapshot, resolveConfig, snapshotOf, writeSchemaModule, type BackendName } from '../src/index.ts';
+import { countRequests } from '../bench/app.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -81,6 +82,40 @@ describe.each<BackendName>(['typescript'])('list hints on %s', (backend) => {
   afterAll(() => {
     compiler?.close();
     if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  // First, while the compiler holds no whole check.
+  it('asked for what is known, never checks or links: hints from operations the module starts, linked already, and hints made before; pending otherwise', () => {
+    const known = (name: string) => listHintsIn(compiler, file(name), 0, FILES[name]!.length, { operations: 'known' })
+      .map((hint) => hint.pending ? { read: FILES[name]!.slice(hint.start, hint.end), pending: true } : { read: FILES[name]!.slice(hint.start, hint.end), label: hint.label });
+    for (const name of ['Row.tsx', 'Fifty.tsx']) compiler.analyze(file(name));
+    const requests = countRequests(compiler);
+    const links = (compiler as unknown as { links: Map<unknown, unknown> }).links;
+    const made = { checks: 0, links: 0 };
+    const { check } = compiler;
+    const set = links.set;
+    compiler.check = () => {
+      throw new Error('a hint asked for what is known checked the project');
+    };
+    links.set = (...args) => (made.links++, set.apply(links, args));
+    const counted = () => ({ ...made, requests: [...requests.values()].reduce((sum, count) => sum + count, 0) });
+    try {
+      // A fragment's module: which operations spread it takes the modules above it.
+      expect(known('Row.tsx')).toEqual([{ read: 'todo.comments({ first: 5 })', pending: true }]);
+      // The module's own request, not linked yet: every list of objects pending; nothing asked of the checker or linked.
+      expect(known('Fifty.tsx')).toEqual([{ read: 'startQuery().todos({ limit: 50 })', pending: true }, { read: 'todo.comments({ first: 5 })', pending: true }]);
+      expect(counted()).toEqual({ checks: 0, links: 0, requests: 0 });
+    } finally {
+      compiler.check = check;
+      links.set = set;
+    }
+    // Linked (as its lens does when the module opens), the module's own request answers, the list under none without a hint.
+    lensesIn(compiler, file('Fifty.tsx'));
+    expect(known('Fifty.tsx')).toEqual([{ read: 'todo.comments({ first: 5 })', label: '×250' }]);
+    // A hint made in full before, kept for the snapshot.
+    expect(hints('Row.tsx')).toHaveLength(1);
+    expect(known('Row.tsx')).toEqual([{ read: 'todo.comments({ first: 5 })', label: '×unbounded' }]);
+    expect(compiler.checkedWhole()).toBeUndefined();
   });
 
   it('puts after a list read inside a list the most objects it is fetched for, as the snapshot notes it', () => {
