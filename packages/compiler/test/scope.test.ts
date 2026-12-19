@@ -133,6 +133,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       expect(fromProject).toEqual(root === app ? ['src/soundness/declaredGlobalImpl.ts'] : []);
     });
 
+    if (root === app) {
+      it('says the same scope, and finds the same operations, once the compiler holds a whole check', async () => {
+        // The check answers which operations include a fragment without a walk; the scope is the walk's all the same.
+        const compiler = await fresh();
+        compiler.check();
+        const { differ, fromProject } = includesByWalking(whole, project.operations, compiler, root);
+        expect(differ).toEqual([]);
+        expect(fromProject).toEqual(['src/soundness/declaredGlobalImpl.ts']);
+      }, compileLimit(12)); // 12 s alone: 9 s of this process's CPU (8.6 of them the check), about 3 s of the checker's
+    }
+
     it('looks for each fragment in the modules that can name its function', async () => {
       expect(functionsMissed(whole, await fresh())).toEqual([]);
     });

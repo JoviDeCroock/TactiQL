@@ -1044,15 +1044,10 @@ describe('tactiql CLI', () => {
     expect(missing.stdout).toBe('');
     expect(missing.status).toBe(2);
     expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });
-    // A module that declares globals is seen without an import: the walk up from it cannot be complete. (In a small
-    // project of its own: the compiler these tests share holds a whole check, which answers which operations include a
-    // fragment without a walk, and costs the question nothing.)
-    const globals = join(scratch, 'scope-globals');
-    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), globals, { recursive: true });
-    writeFileSync(join(globals, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', snapshot: false }));
-    writeFileSync(join(globals, 'src', 'globalImpl.ts'), "// A script, not a module: a global any module may call without importing it.\nfunction tactiqlPassGlobal(t: import('./graphql').Todo) {\n  return t;\n}\n");
-    writeFileSync(join(globals, 'src', 'declared.ts'), "import { startQuery } from './graphql';\n\nexport function DeclaredGlobal() {\n  const t = startQuery().todos[0]!;\n  return tactiqlPassGlobal(t).text;\n}\n");
-    expect(answer(['--json'], await runHere(globals, ['print', 'src/globalImpl.ts', '--json'])).json.scope).toBe('project');
+    // A module that declares globals is seen without an import: the walk up from it cannot be complete. The compiler
+    // these tests share holds a whole check, which answers which operations include a fragment without a walk: the
+    // scope says what the code needs all the same, as a fresh process does.
+    expect((await tactiql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
   });
 
   it('has help with an example for each command', async () => {
