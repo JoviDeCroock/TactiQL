@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": [
+    "src",
+    "../../../../compiler/test/fixtures/libraries/src/runtime.d.ts"
+  ],
+  "exclude": [
+    "src/graphql.testing.ts"
+  ]
+}

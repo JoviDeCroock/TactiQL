@@ -104,6 +104,20 @@ function programStack(): Place[] {
   return stack;
 }
 
+/**
+ * How a run's data stands for a response (all optional; without them every field is there, each scalar a new value):
+ * - `selected`: whether the documents of the run select a field at a path. Enumerating the data, or freezing it, sees
+ *   only those below the first three levels (the schema is cyclic, and a package that walks or freezes the data whole,
+ *   recharts' store, would not end); in a `strict` run, only those at any level.
+ * - `strict`: a field not `selected` is missing (undefined), as in a real response; reading it is recorded all the same.
+ * - `stable`: a scalar's value is its path's, the same in every run, so that two runs' renders can be compared.
+ */
+export interface RecorderOptions {
+  selected?: (root: string, path: Read['path']) => boolean;
+  strict?: boolean;
+  stable?: boolean;
+}
+
 /** Data that records every field read: one per run of a program. */
 export class Recorder {
   readonly reads: Read[] = [];
@@ -112,20 +126,24 @@ export class Recorder {
   private next = 1;
   readonly schema: GraphQLSchema;
   readonly variant: number;
+  readonly options: RecorderOptions;
 
-  constructor(schema: GraphQLSchema, variant: number) {
+  constructor(schema: GraphQLSchema, variant: number, options: RecorderOptions = {}) {
     this.schema = schema;
     this.variant = variant;
+    this.options = options;
   }
 
   private record(root: string, path: Read['path'], whole: boolean): void {
     this.reads.push({ root, path, whole, stack: programStack(), passed: passing > 0 });
   }
 
-  /** A scalar of its own: no read can hide behind a value another read gave. */
-  private scalar(type: GraphQLOutputType, field: string): unknown {
+  /** A scalar of its own: no read can hide behind a value another read gave (`stable`: one of its address's). */
+  private scalar(type: GraphQLOutputType, field: string, address: string): unknown {
     const named = getNamedType(type);
-    const n = this.next++;
+    let n = 7;
+    if (this.options.stable) for (const char of address) n = (n * 31 + char.charCodeAt(0)) % 100003;
+    else n = this.next++;
     if (isEnumType(named)) return named.getValues()[n % named.getValues().length]!.value;
     if (isScalarType(named)) {
       if (named.name === 'Int') return n;
@@ -138,25 +156,37 @@ export class Recorder {
   }
 
   /** The value of a field of the given output type at `path`: a list of two, an object, or a scalar. */
-  private valueOf(type: GraphQLOutputType, root: string, path: Read['path'], field: string, index = 0): unknown {
+  private valueOf(type: GraphQLOutputType, root: string, path: Read['path'], field: string, index = 0, address = ''): unknown {
     const nullable = getNullableType(type) as GraphQLOutputType;
-    if (isListType(nullable)) return [0, 1].map((at) => this.valueOf(nullable.ofType as GraphQLOutputType, root, path, field, at));
+    if (isListType(nullable)) return [0, 1].map((at) => this.valueOf(nullable.ofType as GraphQLOutputType, root, path, field, at, `${address}[${at}]`));
     const named = getNamedType(nullable);
-    if (isObjectType(named)) return this.object(named, root, path);
+    if (isObjectType(named)) return this.object(named, root, path, address);
     if (isAbstractType(named)) {
       const members = this.schema.getPossibleTypes(named);
-      return this.object(members[(this.variant + index) % members.length]!, root, path);
+      return this.object(members[(this.variant + index) % members.length]!, root, path, address);
     }
-    return this.scalar(nullable, field);
+    return this.scalar(nullable, field, `${root}/${address}`);
   }
 
   /** An object of `type` whose every field read is recorded under `root` and `path`. */
-  object(type: GraphQLObjectType | string, root: string, path: Read['path'] = []): object {
+  object(type: GraphQLObjectType | string, root: string, path: Read['path'] = [], address = ''): object {
     const object = typeof type === 'string' ? this.schema.getType(type) as GraphQLObjectType : type;
     const fields = object.getFields();
     const values = new Map<string, unknown>();
     const recorder = this;
+    const { selected, strict } = this.options;
     let enumerating = 0;
+    const held = (key: string) => !selected || selected(root, [...path, { type: object.name, field: key }]);
+    // What enumerating and freezing see (see `RecorderOptions`).
+    const listed = (key: string) => !selected || (!strict && path.length < 3) || held(key);
+    const valueAt = (key: string, at: Read['path']) => {
+      if (!values.has(key)) {
+        const field = fields[key]!;
+        const value = recorder.valueOf(field.type, root, at, key, 0, `${address}.${key}`);
+        values.set(key, field.args.length ? callable(value) : value);
+      }
+      return values.get(key);
+    };
     const target: Record<string, unknown> = {};
     const proxy: object = new Proxy(target, {
       get(_target, key) {
@@ -164,27 +194,46 @@ export class Recorder {
         if (key === '__typename') return object.name;
         const field = fields[key];
         if (!field) return undefined;
-        const listed = enumerating > 0;
-        if (listed) enumerating--;
-        // Listed by enumerating this object, or a copy of it (see `copyOf`).
-        const whole = listed || copyListing > 0;
         const at = [...path, { type: object.name, field: key }];
-        recorder.record(root, at, whole);
-        if (!values.has(key)) {
-          const value = recorder.valueOf(field.type, root, at, key);
-          values.set(key, field.args.length ? callable(value) : value);
+        // A field the documents do not select is missing, as in a response.
+        if (strict && !held(key)) {
+          recorder.record(root, at, false);
+          return undefined;
         }
-        return values.get(key);
+        const listing = enumerating > 0;
+        if (listing) enumerating--;
+        // Listed by enumerating this object, or a copy of it (see `copyOf`).
+        const whole = listing || copyListing > 0;
+        recorder.record(root, at, whole);
+        return valueAt(key, at);
       },
       has(_target, key) {
-        return typeof key === 'string' && (key === '__typename' || key in fields);
+        return typeof key === 'string' && (key === '__typename' || (key in fields && listed(key)));
       },
-      ownKeys() {
-        enumerating = Object.keys(fields).length;
-        return ['__typename', ...Object.keys(fields)];
+      // A package that freezes the data (recharts' store): an object of each listed field's value, which reads nothing.
+      preventExtensions(frozen) {
+        if (!Object.isExtensible(frozen)) return true;
+        frozen.__typename = object.name;
+        for (const [key, field] of Object.entries(fields)) {
+          if (!listed(key)) continue;
+          // (The schema is cyclic: below three levels a frozen object's object fields are null.)
+          const leaf = isScalarType(getNamedType(field.type)) || isEnumType(getNamedType(field.type));
+          frozen[key] = !leaf && path.length >= 3 && !values.has(key) ? null : valueAt(key, [...path, { type: object.name, field: key }]);
+        }
+        return Reflect.preventExtensions(frozen);
       },
-      getOwnPropertyDescriptor(_target, key) {
-        if (typeof key !== 'string' || (key !== '__typename' && !(key in fields))) return undefined;
+      defineProperty(frozen, key, descriptor) {
+        return Object.isExtensible(frozen) ? true : Reflect.defineProperty(frozen, key, descriptor);
+      },
+      ownKeys(frozen) {
+        if (!Object.isExtensible(frozen)) return Reflect.ownKeys(frozen);
+        const own = Object.keys(fields).filter(listed);
+        enumerating = own.length;
+        return ['__typename', ...own];
+      },
+      getOwnPropertyDescriptor(frozen, key) {
+        if (!Object.isExtensible(frozen)) return Reflect.getOwnPropertyDescriptor(frozen, key);
+        if (typeof key !== 'string' || (key !== '__typename' && (!(key in fields) || !listed(key)))) return undefined;
         // The value is read by the [[Get]] that follows (a spread, `Object.values`), which records it.
         return { configurable: true, enumerable: true, writable: false, value: undefined };
       },
