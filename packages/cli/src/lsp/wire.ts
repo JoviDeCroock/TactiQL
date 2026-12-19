@@ -97,6 +97,13 @@ export interface WireLens {
   resolvable: boolean;
 }
 
+/** An inlay hint after a list read (`listHintsIn`), its label and tooltip as the compiler gives them. */
+export interface WireHint {
+  position: Position;
+  label: string;
+  tooltip: string;
+}
+
 /** What an editor asks about an open document, and what the worker answers each (undefined: nothing there). */
 export interface Questions {
   /** `hoverAt`: what the read at the position fetches. */
@@ -109,6 +116,8 @@ export interface Questions {
   lens: { ask: { name: string }; answer: WireLens };
   /** `schemaAt`: the line of the schema file that defines the field there; none for a schema read from an introspection result. */
   definition: { ask: { position: Position }; answer: Place[] };
+  /** `listHintsIn`, for a range of the document. */
+  hints: { ask: { range: Range }; answer: WireHint[] };
 }
 
 export type QuestionKind = keyof Questions;

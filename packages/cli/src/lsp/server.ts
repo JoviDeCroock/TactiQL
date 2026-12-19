@@ -24,6 +24,8 @@ import {
   type CodeLens,
   type CodeLensParams,
   type DefinitionParams,
+  type InlayHint,
+  type InlayHintParams,
   type DidChangeParams,
   type FileEvent,
   type InitializeParams,
@@ -150,6 +152,8 @@ class Server {
           return this.answer(id, (signal) => this.resolveCodeLens(params as CodeLens, signal));
         case 'textDocument/definition':
           return this.answer(id, (signal) => this.definition(params as DefinitionParams, signal));
+        case 'textDocument/inlayHint':
+          return this.answer(id, (signal) => this.inlayHints(params as InlayHintParams, signal));
         case 'workspace/executeCommand':
           return this.connection.reply(id, this.executeCommand(params as { command: string; arguments?: unknown[] }));
         case 'tactiql/status':
@@ -189,6 +193,7 @@ class Server {
         referencesProvider: true,
         codeLensProvider: { resolveProvider: true },
         definitionProvider: true,
+        inlayHintProvider: true,
         executeCommandProvider: { commands: [FIX_COMMAND] },
       },
       serverInfo: { name: 'tactiql', version: this.version },
@@ -429,6 +434,13 @@ class Server {
     const found = document && document.version === data.version ? await document.project.ask(document, 'lens', { name: data.name }, signal) : null;
     if (found === CANCELLED) return found;
     return { ...lens, command: { title: found?.title ?? data.title, command: '' } };
+  }
+
+  /** The inlay hints of a range of an open module (`listHintsIn`): the most objects a list read inside a list is fetched for. */
+  private async inlayHints(params: InlayHintParams, signal: AbortSignal): Promise<InlayHint[] | null | typeof CANCELLED> {
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.ask(document, 'hints', { range: params.range }, signal));
+    return found === CANCELLED ? found : found ? found.map((hint) => ({ position: hint.position, label: hint.label, tooltip: hint.tooltip, paddingLeft: true })) : null;
   }
 
   /** Runs a fix command: its edit, made against the files' text now, is sent to the editor, or it says why not. */

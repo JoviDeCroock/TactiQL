@@ -150,6 +150,18 @@ export interface CodeLens {
   data?: LensData;
 }
 
+export interface InlayHintParams {
+  textDocument: { uri: string };
+  range: Range;
+}
+
+export interface InlayHint {
+  position: Position;
+  label: string;
+  tooltip: string;
+  paddingLeft: boolean;
+}
+
 export interface FileEvent {
   uri: string;
   type: number;

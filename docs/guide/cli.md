@@ -344,13 +344,13 @@ find references costs that check first, the one a save runs, whose diagnostics i
 the same test app, about 17 seconds, and about 2 seconds once the check is held.
 
 The server answers one question at a time (a hover, find references, go to definition, the code
-lenses of a file), between its checks: one asked while a check runs waits for it (on the same test
-app, about 5 seconds during the first whole check after the server starts, about a second at most
-during a later one). What you type is checked before a question that waits, a question about a
-version you have since changed is answered with nothing without being asked, a newer question of
-the same kind about the same file replaces one that waits, and one the editor cancels before it is
-asked is never asked. A question the server has started runs to its end, and the checks of what you
-type meanwhile wait for it.
+lenses or inlay hints of a file), between its checks: one asked while a check runs waits for it (on
+the same test app, about 5 seconds during the first whole check after the server starts, about a
+second at most during a later one). What you type is checked before a question that waits, a
+question about a version you have since changed is answered with nothing without being asked, a
+newer question of the same kind about the same file replaces one that waits, and one the editor
+cancels before it is asked is never asked. A question the server has started runs to its end, and
+the checks of what you type meanwhile wait for it.
 
 Go to definition on a read, or on a field's member in the generated module, opens the schema file
 at the field (the file of the `extend type` that adds it, for one added that way); your editor's
@@ -362,8 +362,10 @@ the operation, how many fields it selects and how many objects each list fetches
 (`ListQuery · query · 11 fields · unbounded search; up to 50 todos · up to 5 comments each · at most
 250`), or the fragment and the operations it is part of, and for a mutation what each query does
 after it. A fragment's and a mutation's lens is filled in when the editor shows it, which once
-after an edit can take as long as checking the project. Neovim shows code lenses after
-`vim.lsp.codelens.refresh()`.
+after an edit can take as long as checking the project. After a read of a list inside a list, an
+inlay hint gives the most objects it is fetched for (`×250`), the worst of the operations it is in;
+its tooltip has each operation's. Neovim shows code lenses after `vim.lsp.codelens.refresh()` and
+inlay hints after `vim.lsp.inlay_hint.enable()`.
 
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server loads the
