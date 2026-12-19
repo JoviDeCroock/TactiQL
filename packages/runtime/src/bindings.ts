@@ -235,7 +235,10 @@ interface Awaited {
   stop?: () => void;
   /** When its failure was first handed out here, if it failed: it is held from then (see `moment`). */
   failed?: Moment;
-  /** What the cache kept of a response in parts left midway: handed out until the new response's first part (see `awaitResult`). */
+  /**
+   * What the cache kept of a response in parts left midway, or a feed's restored first page: handed
+   * out until the request's answer is the entry's result (see `awaitResult`).
+   */
   kept?: OperationResult;
 }
 
@@ -758,9 +761,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const asked = kept
         ? because({ reason: 'stale', cause: { name: 'parts' } }, () => firstPart(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only', later))
         : parts
-          ? firstPart(client.query(query, variables, context), policy, later)
+          ? firstPart(client.query(query, variables, context), policy, later, undefined, restored ? (result) => restoredBySsr(client, result) : undefined)
           : { promise: completeResult(client.query(query, variables, context), policy, undefined, restored ? (result) => restoredBySsr(client, result) : undefined), stop: undefined };
       started.stop = asked.stop;
+      // Restored data answers as the request is subscribed to: the render shows it without suspending
+      // (the hydrating render matches the server's HTML), and every render after it until the
+      // answer is the entry's result.
+      if (restored && 'now' in asked && asked.now) started.kept = asked.now;
       // The query's answer: not a cache's partial result (see `cachePartial`).
       started.promise = asked.promise
         .then(async (result: OperationResult | undefined) => {

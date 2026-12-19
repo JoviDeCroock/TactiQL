@@ -14,6 +14,8 @@ import { toDocument, type OperationArtifact } from '../src/index.ts';
 import { gate } from './optimistic.ts';
 import { createServer, until } from './scenarios.ts';
 import { texts, todos } from './session.ts';
+import { createDeferServer, gate as deferGate } from './incremental.ts';
+import { todoFeed, todoPage } from './later.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -227,5 +229,112 @@ describe('isRefreshing of a feed while hydrating (react)', () => {
     await again;
     await until(() => expect(container.textContent).toBe('list: t1,t2;'));
     expect(errors).toEqual([]);
+  });
+});
+
+/**
+ * A query and a feed whose operation has a part (`@defer`, a `<Later>`), restored from what the
+ * server rendered: the server's response complete, its part in. The hydrating render shows the
+ * restored data and the part's children (nothing waits for the refresh), the refresh's first
+ * part leaves the part on screen, and the call site is refreshing until the refresh's last part.
+ */
+describe.each(['react', 'preact'] as const)('a part over restored data (%s)', (framework) => {
+  const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
+  const Suspense = framework === 'react' ? react.Suspense : preactCompat.Suspense;
+  /** urql asks a restored key again once per module: each framework restores todos of its own. */
+  const todo = framework === 'react' ? { id: 't1', offset: 0, text: 'first', comments: 'hello' } : { id: 't2', offset: 1, text: 'second', comments: 'hi,yo' };
+
+  async function restoredInParts(artifact: OperationArtifact, variables: Record<string, unknown>) {
+    const server = createDeferServer();
+    const make = (ssr: ReturnType<typeof ssrExchange>) =>
+      new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, ssr, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+    const rendering = ssrExchange({ isClient: false });
+    // The server's render waits for the whole response (it streams nothing): what it restores is complete.
+    await new Promise<void>((resolve) => {
+      const reader = make(rendering).query(toDocument(artifact), variables).subscribe((result) => result.data && !result.hasNext && (resolve(), queueMicrotask(() => reader.unsubscribe())));
+    });
+    const client = make(ssrExchange({ isClient: true, initialState: rendering.extractData(), staleWhileRevalidate: true }));
+    // The refresh's part is held: its first part comes, its comments do not until released.
+    const held = deferGate();
+    server.hold = (request) => (request === 1 ? held.promise : undefined);
+    return { server, client, log: requestLog(client), held };
+  }
+
+  /** The server's HTML: the row's text, then the `<Later>`'s children in their Suspense boundary. */
+  const html = (text: string, comments: string) =>
+    framework === 'react'
+      ? renderToString(react.createElement(react.Suspense, { fallback: 'Loading' }, react.createElement('p', null, text, react.createElement(react.Suspense, { fallback: 'comments…' }, comments))))
+      : preactRender(preact.h(preactCompat.Suspense as never, { fallback: 'Loading' }, preact.h('p', null, text, preact.h(preactCompat.Suspense as never, { fallback: 'comments…' }, comments))));
+
+  async function check(artifact: OperationArtifact, read: (bindings: any) => { rows: { id: string; text: string }[]; refreshing: boolean }, line: RegExp) {
+    const bindings: any = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
+    const variables = artifact === todoFeed ? { offset: todo.offset, limit: 1 } : { id: todo.id };
+    const { client, log, held, server } = await restoredInParts(artifact, variables);
+    const renders: string[] = [];
+    let pending = 0;
+    function Pending() {
+      pending++;
+      return 'comments…';
+    }
+    function Comments({ row }: { row: { comments: { body: string }[] } }) {
+      const text = `comments: ${row.comments.map((comment) => comment.body).join(',')}`;
+      renders.push(text);
+      return text;
+    }
+    let attempts = 0;
+    let shownAt = 0;
+    function Page() {
+      attempts++;
+      const { rows, refreshing } = read(bindings);
+      shownAt ||= attempts;
+      const text = `list: ${rows.map((row) => row.text).join(',')}${refreshing ? ' [refreshing]' : ''}; `;
+      renders.push(text);
+      const parts = rows.map((row) => ({ label: artifact.parts![0]!.label, of: row, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }));
+      return jsx('p', null, text, jsx(bindings.Later, { pending: jsx(Pending, null), fallback: (error: Error) => `failed: ${error.message}`, $parts: parts }, ...rows.map((row) => jsx(Comments, { key: row.id, row }))));
+    }
+    const shown = `list: ${todo.text}; `;
+    const container = document.createElement('div');
+    container.innerHTML = html(shown, `comments: ${todo.comments}`);
+    document.body.appendChild(container);
+    const errors: unknown[] = [];
+    const tree = jsx(bindings.Provider, { value: client }, jsx(Suspense, { fallback: 'Loading' }, jsx(Page, null)));
+    if (framework === 'react') {
+      const root = reactDOM.hydrateRoot(container as unknown as Element, tree as never, { onRecoverableError: (error) => void errors.push(error) });
+      clear.push(() => root.unmount());
+    } else {
+      preact.hydrate(tree as never, container as never);
+      clear.push(() => preact.render(null, container as never));
+    }
+    clear.push(() => container.remove(), () => held.release());
+    // Nothing waits for the refresh: the first render shows the restored data (it did not suspend), its part in.
+    // React's hydrating render says no refresh, as the HTML does; Preact cannot tell that render from a later
+    // one, and a feed's refresh is on its way as its first page is read (a query's goes out once it mounts).
+    await until(() => expect(renders[0]).toBe(framework === 'preact' && artifact === todoFeed ? `list: ${todo.text} [refreshing]; ` : shown));
+    expect(shownAt).toBe(1);
+    await until(() => expect(container.textContent).toBe(`list: ${todo.text} [refreshing]; comments: ${todo.comments}`));
+    // The refresh's first part (no comments yet) leaves the part on screen.
+    await until(() => expect(server.payloads[1]?.length).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(container.textContent).toBe(`list: ${todo.text} [refreshing]; comments: ${todo.comments}`);
+    held.release();
+    await until(() => expect(container.textContent).toBe(`list: ${todo.text}; comments: ${todo.comments}`));
+    expect(pending).toBe(0);
+    expect(container.textContent).not.toContain('Loading');
+    expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(line)]);
+    expect(errors).toEqual([]);
+  }
+
+  it('a query: shows the restored data and its part as it hydrates, asks again once, and is refreshing until the last part', async () => {
+    await check(todoPage, (bindings) => {
+      const data = bindings.startQuery(todoPage, { id: todo.id });
+      return { rows: [data.todo], refreshing: bindings.isRefreshing(data) };
+    }, /^query TodoPageQuery \(stale: restored\)/);
+  });
+
+  it('a feed: shows the restored page and its part as it hydrates, asks again once, and is refreshing until the last part', async () => {
+    await check(todoFeed, (bindings) => {
+      const feed = bindings.startPages(todoFeed, (offset = todo.offset) => [{ offset, limit: 1 }, offset], (query: { todoList: unknown[] }) => query.todoList, () => undefined);
+      return { rows: feed.pages.flat(), refreshing: bindings.isRefreshing(feed) };
+    }, /^page TodoFeed_todoListPagesQuery \(stale: restored\)/);
   });
 });

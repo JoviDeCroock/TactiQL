@@ -428,17 +428,22 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
   it('a poll in the window: its answer shows complete, the rest (older) takes nothing back, and only polls were asked', async () => {
     reading.options = { pollInterval: 40 };
     try {
-      const { server, container, restCame, loaded } = await hydrateShell();
+      const { server, log, container, restCame, loaded } = await hydrateShell();
       server.todos[0]!.text = 'polled';
       await until(() => expect(container.textContent).toBe('polled;viewer me;hello'));
-      const polls = server.requests.length;
+      const sent = log.sent.length;
       const from = seen.texts.length;
+      const opened = performance.now();
       await restCame();
       await loaded();
       await quiet(100);
       expect({ text: container.textContent, first: seen.texts.slice(from).filter((text) => text.startsWith('first')), said: 0 }).toEqual({ text: 'polled;viewer me;hello', first: [], said: 0 });
-      // The rest asked nothing by itself: what came since are polls, at most one per interval.
-      expect(server.requests.length - polls).toBeLessThanOrEqual(4);
+      // The rest asked nothing by itself: the request log says why each request since was sent, and
+      // every one is a poll, at most one per interval of the time the window took (a slow machine
+      // stretches it, and polls with it).
+      const since = log.sent.slice(sent);
+      expect(since.filter((line) => line !== 'query TodoPageQuery (refetch: poll)')).toEqual([]);
+      expect(since.length).toBeLessThanOrEqual(Math.floor((performance.now() - opened) / 40) + 1);
       expect(new Set(sentTo(server))).toEqual(new Set(['TodoPageQuery {"id":"t1"}']));
     } finally {
       reading.options = undefined;

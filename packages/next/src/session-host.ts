@@ -229,6 +229,11 @@ export interface TracedCall {
    * test counts the checkers a build ran by the ids they had, never by process name.
    */
   checker?: number;
+  /**
+   * What the call answered, as a hash of its text (the module's code, or its error), when it
+   * answered either: how a test compares the modules of two runs without keeping them.
+   */
+  output?: string;
 }
 
 /** `next dev`'s write of the operations snapshot once compiles settled: whether it changed the file. */
@@ -259,7 +264,8 @@ export function wroteAfterScheduling(lines: Traced[]): boolean {
  * snapshot: how a test of `next dev` sees every call of Turbopack's workers, the stale ones
  * included. The snapshot's delayed write adds one (`TracedSnapshot`) when it ran.
  */
-function trace(request: CompileRequest, scheduled: boolean, checker?: number): void {
+function trace(request: CompileRequest, scheduled: boolean, checker?: number, reply?: CompileReply): void {
+  const answered = reply?.code ?? reply?.error?.message;
   const call: TracedCall = {
     pid: process.pid,
     file: request.file,
@@ -268,6 +274,7 @@ function trace(request: CompileRequest, scheduled: boolean, checker?: number): v
     current: request.current,
     scheduled,
     ...(checker !== undefined ? { checker } : {}),
+    ...(answered !== undefined ? { output: createHash('sha256').update(answered).digest('hex').slice(0, 16) } : {}),
   };
   traceLine(call);
 }
@@ -359,6 +366,6 @@ export async function compileModule(request: CompileRequest, { projectOnly = fal
       reply.filesVersion = running.filesVersion;
       if (request.filesVersion !== running.filesVersion) reply.files = [...running.times.keys()];
     }
-    trace(request, scheduled, session.compiler?.checkerPid);
+    trace(request, scheduled, session.compiler?.checkerPid, reply);
   }
 }
