@@ -187,6 +187,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads an editor asks about i
         error: { code: 'TACTIQL1001', message: 'Cannot tell where "todo" comes from: "todo" is assigned at line 8 in a way the compiler cannot follow; assign it with "todo = value" instead.' },
         markdown: expect.stringMatching(/^\*\*Todo\.text\*\*\n\nNot fetched: TACTIQL1001 Cannot tell where "todo" comes from/),
       });
+      // A read only `why` finds, of a value typed structurally that callers hand schema data to (`user: { name: string }`):
+      // its module cannot tell, so asked for what is known the hover says it is not computed yet, over the same range.
+      // Once a hover in full has found it, that hover.
+      const sinks = join(app, 'src', 'sinks.tsx');
+      const structural = offsetOf(sinks, 'user.name', 'user.'.length);
+      const pending = hoverAt(own, sinks, structural, { operations: 'known' });
+      const full = hoverAt(own, sinks, structural)!;
+      expect(full).toMatchObject({ fields: ['User.name'], operations: [{ name: 'sinks_StructuralQuery', kind: 'query' }] });
+      expect(pending).toEqual({
+        start: full.start, end: full.end, fields: [], operations: [], pending: true, markdown: '**schema data**\n\nOperations: not computed yet.',
+      });
+      expect(hoverAt(own, sinks, structural, { operations: 'known' })).toBe(full);
+      expect(hoverAt(own, sinks, offsetOf(sinks, 'extra: 1'), { operations: 'known' })).toBeUndefined();
     } finally {
       own.close();
     }

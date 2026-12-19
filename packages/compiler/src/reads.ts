@@ -21,7 +21,7 @@ import type { RootIR, SelectionSet } from './ir.ts';
 import { within } from './text-reads.ts';
 import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from './nearest-names.ts';
-import { formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
+import { formatConditions, plainSchemaReadAt, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
 export interface FieldCoordinate {
@@ -165,7 +165,8 @@ export interface ReadHover {
   error?: { code: string; message: string };
   /**
    * Asked with `operations: 'known'` where the snapshot does not hold them yet: `operations` is empty and the Markdown says
-   * they are not computed yet; `hoverAt` without it computes them.
+   * they are not computed yet; `hoverAt` without it computes them. Also a plain read of a field the schema has, which
+   * `why` finds a read when a caller hands schema data to its value (then `fields` is empty): it may be none.
    */
   pending?: true;
   /** The hover's Markdown, made from the fields above. */
@@ -198,8 +199,18 @@ export function hoverAt(compiler: Compiler, file: string, offset: number, option
   const held = compiler.perSnapshot('hovers', () => new Map<string, ReadHover>());
   if (options.operations === 'known') {
     const read = readAt(compiler, file, offset);
-    // (A read only `why` finds, of a value typed structurally that callers hand schema data to, needs the callers.)
-    if (!read) return compiler.checkedWhole() ? hoverAt(compiler, file, offset) : undefined;
+    if (!read) {
+      if (compiler.checkedWhole()) return hoverAt(compiler, file, offset);
+      // A read only `why` finds (of a value typed structurally that callers hand schema data to) needs the callers: a
+      // plain read of a field the schema has may be one, not computed yet.
+      const analysis = compiler.analyze(file);
+      const plain = analysis && plainSchemaReadAt(compiler, analysis, offset);
+      if (!plain) return undefined;
+      const known = held.get(hoverKey({ file, ...plain }));
+      if (known) return known;
+      const hover: Omit<ReadHover, 'markdown'> = { start: plain.start, end: plain.end, fields: [], operations: [], pending: true };
+      return { ...hover, markdown: hoverMarkdown(hover) };
+    }
     const known = held.get(hoverKey(read));
     if (known) return known;
     if (read.kind === 'untraced') return hoverOf(read, read.diagnostics);
@@ -212,7 +223,8 @@ export function hoverAt(compiler: Compiler, file: string, offset: number, option
   return hover;
 }
 
-const hoverKey = (read: ReadAt) => `${read.file}\u0000${read.start}\u0000${read.end}\u0000${read.kind}`;
+/** One read starts and ends at a range of a module, in a snapshot. */
+const hoverKey = (read: { file: string; start: number; end: number }) => `${read.file}\u0000${read.start}\u0000${read.end}`;
 
 /** A hover of a read: with `diagnostics` and its operations, or without (`pending`, see `HoverOptions`). */
 function hoverOf(read: ReadAt, diagnostics: readonly ReadDiagnostic[] | undefined): ReadHover {
