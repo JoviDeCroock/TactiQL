@@ -12,7 +12,7 @@
  * editor shows the first and completes it with the second. A read of a value typed like `{ name: string }` is selected
  * where callers hand schema data in: it is found only with `operations`.
  */
-import { isInterfaceType, isObjectType, isUnionType } from 'graphql';
+import { getNullableType, isInterfaceType, isListType, isObjectType, isUnionType } from 'graphql';
 import type { ReadProvenance, StructuralSelection } from './analysis-results.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
@@ -21,7 +21,7 @@ import type { RootIR, SelectionSet } from './ir.ts';
 import { within } from './text-reads.ts';
 import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from './nearest-names.ts';
-import { formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
+import { formatConditions, plainSchemaReadAt, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
 export interface FieldCoordinate {
@@ -163,8 +163,27 @@ export interface ReadHover {
   operations: { name: string; kind: string; when?: string; limits?: string }[];
   /** A read the compiler does not follow: the error's code and first sentence, in place of operations. */
   error?: { code: string; message: string };
+  /**
+   * Asked with `operations: 'known'` where the snapshot does not hold them yet: `operations` is empty and the Markdown says
+   * they are not computed yet; `hoverAt` without it computes them. Also a plain read of a field the schema has, which
+   * `why` finds a read when a caller hands schema data to its value: it may be none. Then `fields` is empty, and the
+   * Markdown names the types that have the field and says that whether the value is schema data is not computed yet.
+   */
+  pending?: true;
   /** The hover's Markdown, made from the fields above. */
   markdown: string;
+}
+
+export interface HoverOptions {
+  /**
+   * `all` (the default): with the operations, whatever they cost; in a snapshot with no whole check, the first hover of a
+   * read in a fragment links every operation that includes it, which analyses every module those operations spread (on a
+   * large project, most of a check). `known`: what the read's module gives (its analysis: the field, the fragment, a
+   * deprecation, an untraced read's error), with the operations only where the snapshot holds them: a hover of this read
+   * made before, or a whole check (then they cost a lookup). Otherwise `pending`, for the editor to show at once and ask
+   * again without `known` when it has time.
+   */
+  operations?: 'all' | 'known';
 }
 
 /** The most operations a hover lists; the rest are counted. */
@@ -174,11 +193,58 @@ const HOVER_OPERATIONS = 6;
  * What an editor's hover says of the read at an offset: its field, the fragment it lands in, the operations that fetch it
  * because of it with their conditions and bounds (`up to 50 todos · up to 5 comments each · at most 250`); for a read
  * the compiler does not follow, the error instead. Undefined where nothing is read (the editor's own hover then).
- * The same `why` as `readAt` with `operations`: what the last check kept is reused, no other check is made.
+ * The same `why` as `readAt` with `operations`: what the last check kept is reused, no other check is made. With
+ * `operations: 'known'`, only what the module and the snapshot already hold (see `HoverOptions`).
  */
-export function hoverAt(compiler: Compiler, file: string, offset: number): ReadHover | undefined {
+export function hoverAt(compiler: Compiler, file: string, offset: number, options: HoverOptions = {}): ReadHover | undefined {
+  const held = compiler.perSnapshot('hovers', () => new Map<string, ReadHover>());
+  if (options.operations === 'known') {
+    const read = readAt(compiler, file, offset);
+    if (!read) {
+      if (compiler.checkedWhole()) return hoverAt(compiler, file, offset);
+      // A read only `why` finds (of a value typed structurally that callers hand schema data to) needs the callers: a
+      // plain read of a field the schema has may be one, not computed yet.
+      const analysis = compiler.analyze(file);
+      const plain = analysis && plainSchemaReadAt(compiler, analysis, offset);
+      if (!plain) return undefined;
+      const known = held.get(hoverKey({ file, ...plain }));
+      if (known) return known;
+      // Whether the value is schema data is what is not known: the hover says only which types have the field.
+      const markdown = plainMarkdown(compiler, plain.field);
+      return markdown ? { start: plain.start, end: plain.end, fields: [], operations: [], pending: true, markdown } : undefined;
+    }
+    const known = held.get(hoverKey(read));
+    if (known) return known;
+    if (read.kind === 'untraced') return hoverOf(read, read.diagnostics);
+    if (!compiler.checkedWhole()) return hoverOf(read, undefined);
+  }
   const read = readAt(compiler, file, offset, { operations: true });
   if (!read) return undefined;
+  const hover = hoverOf(read, read.diagnostics);
+  held.set(hoverKey(read), hover);
+  return hover;
+}
+
+/**
+ * The pending hover of a plain read of a name the schema has: the types that have it (three, then a count), and no more.
+ * Undefined when only input types have it: what a query returns is never of those.
+ */
+function plainMarkdown(compiler: Compiler, field: string): string | undefined {
+  const types = Object.values(compiler.schema.schema.getTypeMap())
+    .filter((type) => (isObjectType(type) || isInterfaceType(type)) && !type.name.startsWith('__') && field in type.getFields())
+    .map((type) => `\`${type.name}\``)
+    .sort();
+  if (!types.length) return undefined;
+  const named = types.length > 3 ? [...types.slice(0, 3), `${types.length - 3} more`] : types;
+  const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0];
+  return `\`${field}\` is a field of ${list}. Whether this value is schema data is not computed yet.`;
+}
+
+/** One read starts and ends at a range of a module, in a snapshot. */
+const hoverKey = (read: { file: string; start: number; end: number }) => `${read.file}\u0000${read.start}\u0000${read.end}`;
+
+/** A hover of a read: with `diagnostics` and its operations, or without (`pending`, see `HoverOptions`). */
+function hoverOf(read: ReadAt, diagnostics: readonly ReadDiagnostic[] | undefined): ReadHover {
   const selected = ownCoordinates(read);
   const fields = selected.map((coordinate) => `${coordinate.type}.${coordinate.field}`);
   const root = read.roots[0];
@@ -191,10 +257,12 @@ export function hoverAt(compiler: Compiler, file: string, offset: number): ReadH
       : deprecated.map((coordinate) => `${coordinate.type}.${coordinate.field}: ${coordinate.deprecated}`).join('; ');
   }
   if (read.kind === 'untraced') {
-    const diagnostic = read.diagnostics.find((each) => each.severity === 'error') ?? read.diagnostics[0];
+    const diagnostic = diagnostics?.find((each) => each.severity === 'error') ?? diagnostics?.[0];
     hover.error = diagnostic
       ? { code: diagnostic.code, message: firstSentence(diagnostic.message) }
       : { code: '', message: `The compiler cannot follow "${read.untraced?.text ?? read.text}" back to a query or a parameter.` };
+  } else if (!diagnostics) {
+    hover.pending = true;
   } else {
     const seen = new Set<string>();
     for (const operation of read.operations ?? []) {
@@ -223,6 +291,7 @@ function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>): string {
   const head = `**${hover.fields.join(' | ') || 'schema data'}**${hover.landsIn ? ` · in ${hover.landsIn.kind} \`${hover.landsIn.name}\`` : ''}` +
     (hover.deprecated !== undefined ? `\n\nDeprecated: ${hover.deprecated}` : '');
   if (hover.error) return `${head}\n\nNot fetched: ${hover.error.code ? `${hover.error.code} ` : ''}${hover.error.message}`;
+  if (hover.pending) return `${head}\n\nOperations: not computed yet.`;
   if (!hover.operations.length) return `${head}\n\nNo operation fetches it yet: nothing renders this with query data.`;
   const lines = hover.operations.slice(0, HOVER_OPERATIONS).map((operation) =>
     `- \`${operation.name}\`${operation.kind === 'query' ? '' : ` (${operation.kind})`}${operation.when ? ` · when \`${operation.when}\`` : ''}${operation.limits ? ` · ${operation.limits}` : ''}`);
@@ -702,6 +771,21 @@ export interface ListHint {
   /** Each operation's bound in the hover's words, a line each: `ListQuery: up to 50 todos · up to 5 comments each · at most 250`. */
   tooltip: string;
   operations: { name: string; bound: string }[];
+  /**
+   * Asked with `operations: 'known'`: a read of a list of objects whose hint takes what is not held yet (empty `label`,
+   * `tooltip` and `operations`; show nothing, ask again without it when the editor has time). It may have none.
+   */
+  pending?: true;
+}
+
+export interface ListHintOptions {
+  /**
+   * `known`: never a check, never a link, nothing asked of the checker but the module's own analysis (inlay hints are
+   * asked on every scroll): the hints of reads that land only in operations the module starts and that are linked
+   * already (as its lenses link them), and hints made before in this snapshot; a whole check held, every hint. Else
+   * `pending`.
+   */
+  operations?: 'all' | 'known';
 }
 
 /**
@@ -712,38 +796,76 @@ export interface ListHint {
  * importers in a fragment's module, which is a whole check when it cannot be complete (once per snapshot). Ask it for
  * the range the editor shows.
  */
-export function listHintsIn(compiler: Compiler, file: string, start: number, end: number): ListHint[] {
+export function listHintsIn(compiler: Compiler, file: string, start: number, end: number, options: ListHintOptions = {}): ListHint[] {
   const frame = compiler.questionFrame();
   const run = () => {
+    if (options.operations === 'known' && !compiler.checkedWhole()) return knownHints(compiler, file, start, end);
+    const held = heldHints(compiler);
     const hints: ListHint[] = [];
     for (const read of readsIn(compiler, file, start, end, { operations: true })) {
-      if (read.kind !== 'read') continue;
-      // A list of objects: one of scalars is left bare, as in the snapshot (nothing is fetched per item of it).
-      if (!ownCoordinates(read).some((coordinate) => {
-        const field = compiler.schema.field(coordinate.type, coordinate.field);
-        return !!field && compiler.schema.compositeFieldType(field) !== undefined;
-      })) continue;
-      // The read is the list itself (its own step is the last), under at least one more.
-      const nested = (read.operations ?? []).filter((operation) => {
-        const steps = operation.bound?.steps;
-        return !!steps && steps.length >= 2 && steps.at(-1)!.path.join('.') === operation.path.join('.');
-      });
-      if (!nested.length) continue;
-      // The worst first: a list with no limit on the way, then one a variable limits, then the most objects.
-      const rank = (bound: ListBound) => bound.steps.some((step) => step.by === 'unbounded') ? Infinity
-        : bound.steps.some((step) => step.by === 'variable') ? Number.MAX_SAFE_INTEGER : bound.atMost ?? 0;
-      const bounds = nested.map((operation) => ({ name: operation.name, bound: operation.bound! })).sort((a, b) => rank(b.bound) - rank(a.bound));
-      const worst = bounds[0]!.bound;
-      // One sign throughout (`×$limit×5`): the snapshot's `·` separates steps.
-      const label = worst.steps.some((step) => step.by === 'unbounded')
-        ? '×unbounded'
-        : worst.atMost === undefined
-          ? `×${worst.steps.map((step) => (step.by === 'variable' ? `$${step.variable}` : String(step.limit))).join('×')}`
-          : `×${worst.atMost}`;
-      const operations = [...new Map(bounds.map(({ name, bound }) => [`${name} ${boundLine(bound)}`, { name, bound: boundLine(bound) }])).values()];
-      hints.push({ at: read.end, start: read.start, end: read.end, label, tooltip: operations.map((each) => `${each.name}: ${each.bound}`).join('\n'), operations });
+      const hint = hintOf(compiler, read);
+      held.set(hoverKey(read), hint ?? null);
+      if (hint) hints.push(hint);
     }
     return hints;
   };
   return frame ? within(frame, run) : run();
+}
+
+/** The hints made in this snapshot, by read; `null` where a read has none. */
+const heldHints = (compiler: Compiler) => compiler.perSnapshot('listHints', () => new Map<string, ListHint | null>());
+
+/** `listHintsIn` with `operations: 'known'` and no whole check held (see `ListHintOptions`). */
+function knownHints(compiler: Compiler, file: string, start: number, end: number): ListHint[] {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return [];
+  const held = heldHints(compiler);
+  const own = new Map(analysis.operations.filter((operation) => !operation.derived).map((operation) => [operation.name, operation]));
+  const hints: ListHint[] = [];
+  for (const read of readsIn(compiler, file, start, end)) {
+    if (read.kind !== 'read' || !listOfObjects(compiler, read)) continue;
+    const key = hoverKey(read);
+    let hint = held.get(key);
+    // Landing only in requests the module starts, linked already: their documents say it, with no link and no walk.
+    if (hint === undefined && read.roots.length && read.roots.every((root) => root.kind === 'operation' && root.file === analysis.file && !!own.get(root.name) && !!compiler.heldLink(own.get(root.name)!))) {
+      const full = readAt(compiler, file, read.at, { operations: true });
+      hint = (full && hintOf(compiler, full)) ?? null;
+      held.set(key, hint);
+    }
+    if (hint) hints.push(hint);
+    else if (hint === undefined) hints.push({ at: read.end, start: read.start, end: read.end, label: '', tooltip: '', operations: [], pending: true });
+  }
+  return hints;
+}
+
+/** Whether a read selects a list of objects (one of scalars is left bare, as in the snapshot: nothing is fetched per item of it). */
+function listOfObjects(compiler: Compiler, read: ReadAt): boolean {
+  return ownCoordinates(read).some((coordinate) => {
+    const field = compiler.schema.field(coordinate.type, coordinate.field);
+    return !!field && compiler.schema.compositeFieldType(field) !== undefined && isListType(getNullableType(field.type));
+  });
+}
+
+/** The hint of a read with its operations (`readAt` with `operations`): undefined unless a list it reads is under another in one. */
+function hintOf(compiler: Compiler, read: ReadAt): ListHint | undefined {
+  if (read.kind !== 'read' || !listOfObjects(compiler, read)) return undefined;
+  // The read is the list itself (its own step is the last), under at least one more.
+  const nested = (read.operations ?? []).filter((operation) => {
+    const steps = operation.bound?.steps;
+    return !!steps && steps.length >= 2 && steps.at(-1)!.path.join('.') === operation.path.join('.');
+  });
+  if (!nested.length) return undefined;
+  // The worst first: a list with no limit on the way, then one a variable limits, then the most objects.
+  const rank = (bound: ListBound) => bound.steps.some((step) => step.by === 'unbounded') ? Infinity
+    : bound.steps.some((step) => step.by === 'variable') ? Number.MAX_SAFE_INTEGER : bound.atMost ?? 0;
+  const bounds = nested.map((operation) => ({ name: operation.name, bound: operation.bound! })).sort((a, b) => rank(b.bound) - rank(a.bound));
+  const worst = bounds[0]!.bound;
+  // One sign throughout (`×$limit×5`): the snapshot's `·` separates steps.
+  const label = worst.steps.some((step) => step.by === 'unbounded')
+    ? '×unbounded'
+    : worst.atMost === undefined
+      ? `×${worst.steps.map((step) => (step.by === 'variable' ? `$${step.variable}` : String(step.limit))).join('×')}`
+      : `×${worst.atMost}`;
+  const operations = [...new Map(bounds.map(({ name, bound }) => [`${name} ${boundLine(bound)}`, { name, bound: boundLine(bound) }])).values()];
+  return { at: read.end, start: read.start, end: read.end, label, tooltip: operations.map((each) => `${each.name}: ${each.bound}`).join('\n'), operations };
 }

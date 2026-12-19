@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isInterfaceType, isObjectType } from 'graphql';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   answerFromProject,
   Compiler,
+  fieldReads,
   loadConfig,
   mayNameOperation,
   modulesNamingFunction,
@@ -29,6 +31,8 @@ import { checkReasons } from './reasons.ts';
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
 const soundness = join(here, 'fixtures', 'soundness');
+/** The app's module that declares globals: a walk up from it cannot be complete. */
+const DECLARES_GLOBALS = 'src/soundness/declaredGlobalImpl.ts';
 const examples = join(here, '..', '..', '..', 'examples');
 
 /** The texts a name is looked up by: itself, and parts of it that start or end inside a piece. */
@@ -140,12 +144,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       expect(modules).toBeGreaterThan(minModules);
       expect(differ).toEqual([]);
       // A module declaring globals can be used without an import.
-      expect(fromProject).toEqual(root === app ? ['src/soundness/declaredGlobalImpl.ts'] : []);
+      expect(fromProject).toEqual(root === app ? [DECLARES_GLOBALS] : []);
     }, compileLimit(MEASURES.scopeWalksSoundness.cpu)); // the app's are fewer
 
     it('looks for each fragment in the modules that can name its function', async () => {
       expect(functionsMissed(whole, await textAndWalks())).toEqual([]);
     });
+
+    // One backend: what is tested is how the compiler answers from a check it holds, over analyses the tests above
+    // compare on both.
+    if (root === app && backend === 'typescript') {
+      it('says the same scope, finds the same operations and the same reads of every field once the compiler holds a whole check', async () => {
+        // The check answers which operations include a fragment without a walk; the scope is the walk's all the same. The
+        // compiler is the one the searches and walks above used, last: an editor's that walked, then checked the project.
+        const compiler = await textAndWalks();
+        compiler.check();
+        const { differ, fromProject } = includesByWalking(whole, project.operations, compiler, root);
+        expect(differ).toEqual([]);
+        expect(fromProject).toEqual([DECLARES_GLOBALS]);
+        // An editor's "find reads" (`readsAt`) of every field, each read with its operations, as the whole project says them.
+        const types = Object.values(whole.schema.schema.getTypeMap()).filter((type) => (isObjectType(type) || isInterfaceType(type)) && !type.name.startsWith('__'));
+        const coordinates = types.flatMap((type) => Object.keys((type as { getFields(): object }).getFields()).map((field) => `${type.name}.${field}`));
+        const reads = (each: Compiler) => coordinates.map((coordinate) => `${coordinate} ${JSON.stringify(fieldReads(each, coordinate))}`);
+        const expected = reads(whole);
+        expect(expected.join('\n').length).toBeGreaterThan(100_000);
+        expect(reads(compiler)).toEqual(expected);
+      }, compileLimit(16)); // 16 s alone, after the walks above: the check, then every field's reads of both compilers
+    }
 
     // print --fields over the whole project, asked as the CLI asks it: of a compiler that answers from the modules each
     // question is about. (The app's, with every kind of reason, is fields.test.ts's.)

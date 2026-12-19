@@ -32,7 +32,7 @@ export function viewerName() {
   return (JSON.parse(JSON.stringify(viewer)) as User).name;
 }
 
-// Code that names a field without a request: an optimistic value, an insert value, a patch.
+// Code that names a field without a request: an optimistic value (one of a scalar mutation too), an insert value, a patch.
 export async function renameTodo(id: string, text: string) {
   await startMutation().rename({ id, text }, { optimistic: { id, text, note: 'renamed' } });
 }
@@ -49,4 +49,8 @@ export async function archiveAll(ids: string[]) {
 
 export async function close(id: string) {
   await startMutation().setStatus({ id, status: 'DONE' });
+}
+
+export async function retire(id: string) {
+  await startMutation().archive({ id }, { optimistic: { __typename: 'Todo', id, legacy: null } });
 }

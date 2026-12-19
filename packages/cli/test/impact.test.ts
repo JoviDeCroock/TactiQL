@@ -3,7 +3,9 @@
  * (`fixtures/impact`) reads, writes and sends what `next.graphql` changes, one change per row: each row's text is exact.
  * Its reads are the lines `tactiql why Type.field` prints. A place the compiler cannot follow (TACTIQL1001, TACTIQL1352)
  * that carries a type whose field is removed makes that removal "may break", never safe. A manifest is read without a
- * config and without TypeScript.
+ * config and without TypeScript, in a Node process of its own that fails if TypeScript loads; every other command runs in
+ * this process, on one compiler per project. Each limit is the step's CPU alone: the fixture checks in under a second, so
+ * every one is compileLimit's floor.
  */
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { runCli, shareCompilers } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'tactiql.js');
@@ -20,7 +23,9 @@ const app = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app');
 const scratchRoot = join(here, '.scratch');
 mkdirSync(scratchRoot, { recursive: true });
 const roots: string[] = [];
+const compilers = shareCompilers();
 afterAll(() => {
+  compilers.close();
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
@@ -39,7 +44,13 @@ function project(backend: string, dir = realpathSync(mkdtempSync(join(scratchRoo
   return dir;
 }
 
-function tactiql(cwd: string, args: readonly string[], node: readonly string[] = []) {
+async function tactiql(cwd: string, args: readonly string[]) {
+  const result = await runCli(cwd, [...args]);
+  return { ...result, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
+}
+
+/** `tactiql ...args` in a Node process of its own, started with `node` (a hook that watches what it loads). */
+function tactiqlInNode(cwd: string, args: readonly string[], node: readonly string[]) {
   const result = spawnSync(process.execPath, [...node, bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
 }
@@ -97,7 +108,8 @@ const ROWS: Record<string, string> = {
     '  TodoInput.priority added, required (Int!) · 1 request; TypeScript reports the code that does not handle it once the schema module is generated',
     '    reads_addTodo_addTodoMutation data.addTodo  (src/reads.ts:43:9)  Expected value of type "TodoInput" to include required field "priority", found: { text: $text }.',
   ].join('\n'),
-  // Fields named without a request path: an optimistic value (its mutation selects the field), an insert value, a patch.
+  // Fields named without a request path: an optimistic value (its mutation selects the field), an insert value, a patch,
+  // and the optimistic value of a mutation that returns a scalar.
   'Todo.note removed': [
     '  Todo.note removed · 1 request',
     '    reads_renameTodo_renameMutation data.rename.note  (src/reads.ts:37:9)  Cannot query field "note" on type "Todo".',
@@ -109,6 +121,11 @@ const ROWS: Record<string, string> = {
   'Todo.archived removed': [
     '  Todo.archived removed · 1 write',
     '    src/reads.ts:47:9  the patch of reads_archiveAll_markDoneMutation writes Todo.archived',
+  ].join('\n'),
+  // A mutation that returns a scalar selects nothing for its optimistic value: what it writes is said all the same.
+  'Todo.legacy removed': [
+    '  Todo.legacy removed · 1 write',
+    '    src/reads.ts:55:9  the optimistic value of reads_retire_archiveMutation writes Todo.legacy',
   ].join('\n'),
   // May break: nothing reads the field, but a place the compiler cannot follow carries its type.
   'Gadget.secret removed': [
@@ -149,18 +166,20 @@ const ROWS: Record<string, string> = {
   ].join('\n'),
 };
 
-const HEADLINE = 'Against schema.graphql: 10 changes break this app, 2 may break it, 4 change what it gets, 1 deprecates what it reads, 4 are safe.';
-const SAFE = 'Safe: 2 removed that no request fetches (Book.blurb, Todo.legacy); 2 added.';
+const HEADLINE = 'Against schema.graphql: 11 changes break this app, 2 may break it, 4 change what it gets, 1 deprecates what it reads, 3 are safe.';
+const SAFE = 'Safe: 1 removed that no request fetches (Book.blurb); 2 added.';
 
-describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
+// One backend: impact compares two schemas over the reads, writes and requests the analysis gives, and prints them; that
+// analysis, the places it cannot follow included, is compared on both backends by the compiler's tests.
+describe.each(['typescript'])('tactiql impact on %s', (backend) => {
   let root = '';
-  let text: ReturnType<typeof tactiql>;
-  let json: ReturnType<typeof tactiql>;
-  beforeAll(() => {
+  let text: Awaited<ReturnType<typeof tactiql>>;
+  let json: Awaited<ReturnType<typeof tactiql>>;
+  beforeAll(async () => {
     root = project(backend);
-    text = tactiql(root, ['impact', 'next.graphql']);
-    json = tactiql(root, ['impact', 'next.graphql', '--json']);
-  }, compileLimit(6));
+    text = await tactiql(root, ['impact', 'next.graphql']);
+    json = await tactiql(root, ['impact', 'next.graphql', '--json']);
+  }, compileLimit(1.5));
 
   it('says each change with what depends on it, in groups by what it does to the app', () => {
     expect(text.stderr).toBe('');
@@ -168,7 +187,7 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     const lines = text.stdout.trimEnd().split('\n');
     expect(lines[0]).toBe(HEADLINE);
     expect(lines.filter((line) => /^\S/.test(line)).slice(1)).toEqual([
-      'Breaking', 'May break: read where the compiler cannot follow the data', 'Changes what it gets', 'Deprecated and read', SAFE, 'Exit 1: --fail-on breaking.',
+      'Breaking', 'May break: read or written where the compiler cannot follow the data', 'Changes what it gets', 'Deprecated and read', SAFE, 'Exit 1: --fail-on breaking.',
     ]);
     // Every change line is one of the rows below.
     expect(lines.filter((line) => /^ {2}\S/.test(line)).length).toBe(Object.keys(ROWS).length);
@@ -182,18 +201,19 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     expect(json.status).toBe(1);
     const report = json.json;
     expect(Object.keys(report)).toEqual(['version', 'ok', 'diagnostics', 'against', 'projects', 'failOn', 'requests', 'counts', 'changes', 'safe', 'current', 'notKnown', 'incomplete', 'durationMs']);
-    expect(report).toMatchObject({ ok: false, against: ['schema.graphql'], projects: [{ config: 'tactiql.config.json', schema: ['schema.graphql'] }], failOn: 'breaking', requests: 11, current: [], incomplete: true });
-    expect(report.counts).toEqual({ breaking: 10, unknown: 2, meaning: 4, deprecated: 1, safe: 4 });
-    expect(report.safe).toEqual({ removedUnread: ['Book.blurb', 'Todo.legacy'], added: 2, other: 0 });
+    expect(report).toMatchObject({ ok: false, against: ['schema.graphql'], projects: [{ config: 'tactiql.config.json', schema: ['schema.graphql'] }], failOn: 'breaking', requests: 12, current: [], incomplete: true });
+    expect(report.counts).toEqual({ breaking: 11, unknown: 2, meaning: 4, deprecated: 1, safe: 3 });
+    expect(report.safe).toEqual({ removedUnread: ['Book.blurb'], added: 2, other: 0 });
     const byCoordinate = Object.fromEntries(report.changes.map((change: { kind: string; coordinate: string; severity: string }) => [`${change.kind} ${change.coordinate}`, change.severity]));
     expect(byCoordinate).toEqual({
       'field-removed Book.isbn': 'breaking', 'argument-added Query.search(first:)': 'breaking', 'argument-removed Query.todos(status:)': 'breaking',
       'member-removed SearchResult': 'breaking', 'enum-value-removed Status.DONE': 'breaking', 'field-removed Todo.archived': 'breaking',
-      'field-removed Todo.note': 'breaking', 'field-removed Todo.tags': 'breaking', 'field-removed Todo.text': 'breaking', 'input-field-added TodoInput.priority': 'breaking',
+      'field-removed Todo.legacy': 'breaking', 'field-removed Todo.note': 'breaking', 'field-removed Todo.tags': 'breaking', 'field-removed Todo.text': 'breaking',
+      'input-field-added TodoInput.priority': 'breaking',
       'field-removed Gadget.secret': 'unknown', 'field-removed User.bio': 'unknown',
       'argument-default Query.todos(limit:)': 'meaning', 'enum-value-added Status.ARCHIVED': 'meaning', 'field-nullable Todo.author': 'meaning', 'field-type User.name': 'meaning',
       'field-deprecated Query.openCount': 'deprecated',
-      'field-removed Book.blurb': 'safe', 'field-removed Todo.legacy': 'safe', 'field-added Todo.title': 'safe', 'field-added User.avatar': 'safe',
+      'field-removed Book.blurb': 'safe', 'field-added Todo.title': 'safe', 'field-added User.avatar': 'safe',
     });
     const text = report.changes.find((change: { coordinate: string }) => change.coordinate === 'Todo.text');
     expect(text).toMatchObject({ kind: 'field-removed', type: 'Todo', field: 'text', change: 'Todo.text removed (Todo.title added, String!: a rename?)', note: '1 read, 2 requests, 1 write' });
@@ -206,7 +226,7 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     expect(secret.notKnown).toEqual([expect.objectContaining({ file: 'src/reads.ts', line: 26, column: 9, code: 'TACTIQL1352', types: ['Gadget'] })]);
   });
 
-  it('prints each read as tactiql why Type.field prints it', () => {
+  it('prints each read as tactiql why Type.field prints it', async () => {
     // For each change whose reads it lists: the field asked about (an enum's or a member's: the field each read is of).
     const report = json.json;
     const asked = new Map<string, Set<string>>();
@@ -217,42 +237,43 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
       }
     }
     const readLines = text.stdout.split('\n').filter((line) => line.startsWith('    src/') && line.includes('  -> ')).map((line) => line.slice(4));
-    const why = new Map([...asked.keys()].map((coordinate) => [coordinate, tactiql(root, ['why', coordinate]).stdout.split('\n')]));
+    const why = new Map<string, string[]>();
+    for (const coordinate of asked.keys()) why.set(coordinate, (await tactiql(root, ['why', coordinate])).stdout.split('\n'));
     expect(readLines.length).toBe(16);
     for (const line of readLines) {
       const coordinates = [...asked].filter(([, places]) => [...places].some((place) => line.startsWith(place))).map(([coordinate]) => coordinate);
       expect(coordinates.some((coordinate) => why.get(coordinate)!.includes(line)), line).toBe(true);
     }
-  }, compileLimit(10));
+  }, compileLimit(4.9));
 
-  it('exits 1 at the --fail-on level or worse, 0 below it, 2 for a schema it cannot read or a level it does not know', () => {
+  it('exits 1 at the --fail-on level or worse, 0 below it, 2 for a schema it cannot read or a level it does not know', async () => {
     // A change that only makes a field nullable and one that deprecates: what the app gets, and what it reads.
     writeFileSync(join(root, 'meaning.graphql'), SCHEMA.replace('  author: User!\n', '  author: User\n').replace('  openCount: Int!\n', '  openCount: Int! @deprecated(reason: "Gone soon.")\n'));
     writeFileSync(join(root, 'deprecated.graphql'), SCHEMA.replace('  openCount: Int!\n', '  openCount: Int! @deprecated(reason: "Gone soon.")\n'));
-    const meaning = tactiql(root, ['impact', 'meaning.graphql']);
+    const meaning = await tactiql(root, ['impact', 'meaning.graphql']);
     expect(meaning.status).toBe(0);
     expect(meaning.stdout.split('\n')[0]).toBe('Against schema.graphql: 0 changes break this app, 1 changes what it gets, 1 deprecates what it reads, 0 are safe.');
-    expect(tactiql(root, ['impact', 'meaning.graphql', '--fail-on', 'meaning']).status).toBe(1);
-    expect(tactiql(root, ['impact', 'deprecated.graphql', '--fail-on', 'meaning']).status).toBe(0);
-    expect(tactiql(root, ['impact', 'deprecated.graphql', '--fail-on', 'deprecated']).status).toBe(1);
-    const same = tactiql(root, ['impact', 'schema.graphql']);
+    expect((await tactiql(root, ['impact', 'meaning.graphql', '--fail-on', 'meaning'])).status).toBe(1);
+    expect((await tactiql(root, ['impact', 'deprecated.graphql', '--fail-on', 'meaning'])).status).toBe(0);
+    expect((await tactiql(root, ['impact', 'deprecated.graphql', '--fail-on', 'deprecated'])).status).toBe(1);
+    const same = await tactiql(root, ['impact', 'schema.graphql']);
     expect([same.status, same.stdout]).toEqual([0, 'Against schema.graphql: 0 changes break this app, 0 change what it gets, 0 are safe.\n']);
-    const level = tactiql(root, ['impact', 'next.graphql', '--fail-on', 'risky']);
+    const level = await tactiql(root, ['impact', 'next.graphql', '--fail-on', 'risky']);
     expect([level.status, level.stderr]).toEqual([2, expect.stringContaining('--fail-on risky: give one of breaking, meaning, deprecated')]);
-    const missing = tactiql(root, ['impact', 'nowhere.graphql']);
+    const missing = await tactiql(root, ['impact', 'nowhere.graphql']);
     expect([missing.status, missing.stderr]).toEqual([2, expect.stringContaining('cannot read the schema file nowhere.graphql: no such file')]);
-    expect(tactiql(root, ['impact']).status).toBe(2);
-  }, compileLimit(12));
+    expect((await tactiql(root, ['impact'])).status).toBe(2);
+  }, compileLimit(4.3));
 
-  it('makes one report of several projects on one schema, each line naming its project, and says when their schemas differ', () => {
+  it('makes one report of several projects on one schema, each line naming its project, and says when their schemas differ', async () => {
     const parent = realpathSync(mkdtempSync(join(scratchRoot, 'impact-mono-')));
     roots.push(parent);
     project(backend, join(parent, 'web'));
     project(backend, join(parent, 'admin'));
     copyFileSync(join(fixture, 'next.graphql'), join(parent, 'next.graphql'));
-    const both = tactiql(parent, ['impact', 'next.graphql', '--project', 'web/tactiql.config.json', '--project', 'admin/tactiql.config.json']);
+    const both = await tactiql(parent, ['impact', 'next.graphql', '--project', 'web/tactiql.config.json', '--project', 'admin/tactiql.config.json']);
     expect(both.status).toBe(1);
-    expect(both.stdout.split('\n')[0]).toBe('Against web/schema.graphql, admin/schema.graphql (web, admin): 10 changes break these apps, 2 may break them, 4 change what they get, 1 deprecates what they read, 4 are safe.');
+    expect(both.stdout.split('\n')[0]).toBe('Against web/schema.graphql, admin/schema.graphql (web, admin): 11 changes break these apps, 2 may break them, 4 change what they get, 1 deprecates what they read, 3 are safe.');
     expect(block(both.stdout, 'Todo.tags removed')).toBe([
       '  Todo.tags removed · web: 1 write; admin: 1 write',
       '    web: src/reads.ts:43:86  the insert value of reads_addTodo_addTodoMutation writes Todo.tags',
@@ -260,27 +281,51 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     ].join('\n'));
     // The admin app's schema has a field the web app's has not: each is compared against its own.
     writeFileSync(join(parent, 'admin', 'schema.graphql'), SCHEMA.replace('  legacy: String\n', '  legacy: String\n  audit: String\n'));
-    const differ = tactiql(parent, ['impact', 'next.graphql', '--project', 'web/tactiql.config.json', '--project', 'admin/tactiql.config.json', '--json']);
+    // The compilers this file keeps hold the schema they read: the next command reads it again.
+    compilers.close();
+    const differ = await tactiql(parent, ['impact', 'next.graphql', '--project', 'web/tactiql.config.json', '--project', 'admin/tactiql.config.json', '--json']);
     expect(differ.json.schemasDiffer).toEqual(['web', 'admin']);
     const audit = differ.json.changes.find((change: { coordinate: string }) => change.coordinate === 'Todo.audit');
     expect(audit).toMatchObject({ kind: 'field-removed', severity: 'safe' });
-    const text = tactiql(parent, ['impact', 'next.graphql', '--project', 'web/tactiql.config.json', '--project', 'admin/tactiql.config.json']);
+    const text = await tactiql(parent, ['impact', 'next.graphql', '--project', 'web/tactiql.config.json', '--project', 'admin/tactiql.config.json']);
     expect(text.stdout.split('\n')[1]).toBe('The projects read different schemas: each is compared against its own (web, admin).');
-  }, compileLimit(12));
+  }, compileLimit(3.1));
+
+  it('calls a removal "may break", never safe, where an optimistic value the compiler refused may write it', async () => {
+    // A spread hides which fields the object gets (TACTIQL1070): it may be any type's, as its __typename may be.
+    const refused = project(backend);
+    writeFileSync(join(refused, 'src', 'refused.ts'), [
+      "import { startMutation } from './graphql';",
+      '',
+      'export async function restore(id: string, rest: { legacy: string | null }) {',
+      "  await startMutation().archive({ id }, { optimistic: { __typename: 'Todo', id, ...rest } });",
+      '}',
+      '',
+    ].join('\n'));
+    const result = await tactiql(refused, ['impact', 'next.graphql', '--json']);
+    const blurb = result.json.changes.find((change: { coordinate: string }) => change.coordinate === 'Book.blurb');
+    expect(blurb).toMatchObject({ severity: 'unknown', note: 'may be written at 1 place the compiler cannot follow' });
+    expect(blurb.notKnown).toEqual([{
+      file: 'src/refused.ts', line: 4, column: 55, text: "{ __typename: 'Todo', id, ...rest }", code: 'TACTIQL1070', writes: true,
+      message: expect.stringMatching(/^the optimistic value of refused_restore_archiveMutation, refused: Write the fields of the Todo in the optimistic value of archive\(\) one by one instead of spreading "rest"/),
+      types: ['Book', 'Gadget', 'Query', 'Todo', 'User'],
+    }]);
+    expect(result.json.safe.removedUnread).toEqual([]);
+  }, compileLimit(0.7));
 });
 
 describe('tactiql impact --manifest', () => {
   let dir = '';
   let manifest = '';
-  beforeAll(() => {
+  beforeAll(async () => {
     // The fixture has errors on purpose (the places the compiler cannot follow), which `tactiql persist` refuses: the
     // manifest is what it would write, { id: document }, from `print --json`.
     const root = project('typescript');
-    const printed = tactiql(root, ['print', '--json']).json as { operations: { id: string; document: string }[] };
+    const printed = (await tactiql(root, ['print', '--json'])).json as { operations: { id: string; document: string }[] };
     manifest = JSON.stringify(Object.fromEntries(printed.operations.map((operation) => [operation.id, operation.document])), null, 2);
     dir = realpathSync(mkdtempSync(join(scratchRoot, 'impact-manifest-')));
     roots.push(dir);
-  }, compileLimit(4));
+  }, compileLimit(0.6));
 
   /** A hook that fails the run when anything loads TypeScript (or tsrs). */
   const noTypeScript = () => {
@@ -298,7 +343,7 @@ register('data:text/javascript,' + encodeURIComponent('export async function res
     copyFileSync(join(fixture, 'schema.graphql'), join(only, 'current.graphql'));
     copyFileSync(join(fixture, 'next.graphql'), join(only, 'next.graphql'));
     writeFileSync(join(only, 'persisted-operations.json'), manifest);
-    const result = tactiql(only, ['impact', 'next.graphql', '--manifest', 'persisted-operations.json', '--schema', 'current.graphql'], noTypeScript());
+    const result = tactiqlInNode(only, ['impact', 'next.graphql', '--manifest', 'persisted-operations.json', '--schema', 'current.graphql'], noTypeScript());
     expect(result.stderr).toBe('');
     expect(result.status).toBe(1);
     const lines = result.stdout.split('\n');
@@ -328,7 +373,7 @@ register('data:text/javascript,' + encodeURIComponent('export async function res
       b2: '{ viewer { id bio } }',
       c3: 'query Broken { todos { id gone } }',
     }));
-    const result = tactiql(old, ['impact', 'next.graphql', '--manifest', 'old.json', '--schema', 'current.graphql', '--json'], noTypeScript());
+    const result = tactiqlInNode(old, ['impact', 'next.graphql', '--manifest', 'old.json', '--schema', 'current.graphql', '--json'], noTypeScript());
     expect(result.status).toBe(1);
     const requests = (coordinate: string) => result.json.changes.find((change: { coordinate: string }) => change.coordinate === coordinate)?.requests;
     expect(requests('Todo.text')).toEqual([{ operation: 'OldList', path: ['todos', 'text'], message: 'Cannot query field "text" on type "Todo".', id: 'a1' }]);
@@ -343,27 +388,27 @@ register('data:text/javascript,' + encodeURIComponent('export async function res
     expect(JSON.stringify(result.json.changes)).not.toContain('"gone"');
   });
 
-  it('beside the source: says the requests deployed builds still send that the code no longer does', () => {
+  it('beside the source: says the requests deployed builds still send that the code no longer does', async () => {
     const root = project('typescript');
     writeFileSync(join(root, 'old.json'), JSON.stringify({ a1: 'query OldList { todos(limit: 5) { id note } }' }));
-    const result = tactiql(root, ['impact', 'next.graphql', '--manifest', 'old.json']);
+    const result = await tactiql(root, ['impact', 'next.graphql', '--manifest', 'old.json']);
     expect(block(result.stdout, 'Todo.note removed')).toBe([
       '  Todo.note removed · .: 1 request; old.json: 1 request',
       '    .: reads_renameTodo_renameMutation data.rename.note  (src/reads.ts:37:9)  Cannot query field "note" on type "Todo".',
       '    old.json: OldList data.todos.note  (id a1, deployed only)  Cannot query field "note" on type "Todo".',
     ].join('\n'));
-  }, compileLimit(4));
+  }, compileLimit(0.9));
 
-  it('says what it needs when the manifest is not one', () => {
+  it('says what it needs when the manifest is not one', async () => {
     writeFileSync(join(dir, 'bad.json'), '[1, 2]');
     copyFileSync(join(fixture, 'schema.graphql'), join(dir, 'current.graphql'));
     copyFileSync(join(fixture, 'next.graphql'), join(dir, 'next.graphql'));
-    const result = tactiql(dir, ['impact', 'next.graphql', '--manifest', 'bad.json', '--schema', 'current.graphql']);
+    const result = await tactiql(dir, ['impact', 'next.graphql', '--manifest', 'bad.json', '--schema', 'current.graphql']);
     expect([result.status, result.stderr]).toEqual([2, expect.stringContaining('--manifest bad.json is not a manifest: it maps ids to documents')]);
   });
 });
 
-it("the CLI guide's tactiql impact sample is what the command prints in the todos example", () => {
+it("the CLI guide's tactiql impact sample is what the command prints in the todos example", async () => {
   const repo = join(here, '..', '..', '..');
   const todos = join(repo, 'examples', 'todos');
   const guide = readFileSync(join(repo, 'docs', 'guide', 'cli.md'), 'utf8');
@@ -378,8 +423,8 @@ it("the CLI guide's tactiql impact sample is what the command prints in the todo
   const dir = realpathSync(mkdtempSync(join(scratchRoot, 'impact-guide-')));
   roots.push(dir);
   writeFileSync(join(dir, 'next.graphql'), next);
-  const result = tactiql(todos, ['impact', join(dir, 'next.graphql')]);
+  const result = await tactiql(todos, ['impact', join(dir, 'next.graphql')]);
   expect(result.stderr).toBe('');
   expect(result.status).toBe(1);
   expect(result.stdout).toBe(sample![1]);
-}, compileLimit(8));
+}, compileLimit(2.6));

@@ -30,6 +30,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   outputUses: 'the records themselves',
   links: 'a link is a frame (`link`), which the frame asking enters',
   unattributed: 'the reads with no frame, emptied with the snapshot',
+  programNames: "the program's file names, which only `update` reads, before any frame runs",
   serverGraph: 'its reads go to its own frame (`ServerGraph.frame`); whoever takes it owes every file (`WHOLE_PROJECT`)',
   planReads: 'file names from analyses, recorded as used analyses on every hit (`recordKeyPlan`)',
   testFiles: 'whether only tests import a file: from the import index, by file name',
@@ -91,7 +92,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     notesOf: 'keyed by a linked operation, which its taker had from `link`',
   },
   'facts.ts': Object.fromEntries(['declaredSignatures', 'propertyTypes', 'propertySymbols', 'callSignatures', 'argumentsByType', 'childrenByType', 'objectNames',
-    'carriedNames', 'held', 'executorKinds', 'arrays', 'symbolTypes', 'parameterTypes', 'aliases', 'ownNames', 'deepNamesOf', 'definitions', 'apis']
+    'carriedNames', 'held', 'executorKinds', 'arrays', 'symbolTypes', 'parameterTypes', 'aliases', 'ownNames', 'deepNamesOf', 'definitions', 'apis', 'nonNullables']
     .map((name) => [name, 'types, symbols and names of the checker: no node (a declaration is a handle, recorded where it resolves)']).concat(
     [['referencesByFile', 'handles: `referencesInFile` records the file for every frame that asks, the first and each later one'],
       ['directNames', "types, symbols and names of the checker; a copy's object literal is resolved for its spread (`copyOf`), a node of the file the type comes from, which is in the import closure of every module the type reaches (`depends.files`)"]])),
@@ -127,6 +128,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'scope.ts': Object.fromEntries(['states', 'computedNames', 'executorFields'].map((name) => [name, 'CLI questions after a check (`tactiql scope`): nothing kept'])),
   'text-reads.ts': { strays: 'the records', traced: 'the records', watched: 'the API modules watched', entries: "a ReadingCache's own entries, with what computing each read" },
   'node-keys.ts': { fileIds: 'ids of file names', fileIdOf: 'ids of file names' },
+  'file-identity.ts': { comparesWithoutCase: 'whether a directory finds a name in any case, asked of the file system, not of any text' },
   'link-functions.ts': { lackingBySchema: 'the schema' },
   'fields.ts': { branchOf: 'a flag of a guard its asker holds' },
 };

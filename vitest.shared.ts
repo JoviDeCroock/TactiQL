@@ -32,7 +32,7 @@ export const MEASURES = {
   scopeReasonsSoundness: { cpu: 45, modules: 511 },
   namesInCodeSoundness: { cpu: 40, modules: 511 },
   editMatrixCutSoundness: { cpu: 112, modules: 511 },
-  readsSoundness: { cpu: 5, requests: 10 },
+  readsSoundness: { cpu: 12, requests: 10 },
   textReadsSoundness: { cpu: 36, requests: 79_428 },
   editRequestsSoundness: { cpu: 121, requests: 386_164 },
   editSequenceSeeded: { cpu: 455, modules: 495 },

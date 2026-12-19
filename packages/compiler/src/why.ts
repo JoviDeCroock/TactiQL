@@ -694,15 +694,7 @@ class Why {
   private selections(read: PlainRead): StructuralSelection[] {
     const compiler = this.compiler;
     // A structural type selects only what the schema has: a property no type has a field of is never selected.
-    let fields = schemaFieldNames.get(compiler);
-    if (!fields) {
-      const names = new Set<string>(['__typename']);
-      for (const type of Object.values(compiler.schema.schema.getTypeMap())) {
-        if ('getFields' in type && !type.name.startsWith('__')) for (const name of Object.keys((type as { getFields(): Record<string, unknown> }).getFields())) names.add(name);
-      }
-      schemaFieldNames.set(compiler, (fields = names));
-    }
-    if (!fields.has(read.field)) return [];
+    if (!schemaFieldsOf(compiler).has(read.field)) return [];
     const modules = this.declaringModules(read.declarations);
     const key = modules ? modules.join('\n') : '';
     let selections = this.structural.get(key);
@@ -1327,6 +1319,31 @@ class Why {
  */
 function rootPath(root: RootIR, set: SelectionSet): string[] | undefined {
   return pathTo(root.set, set) ?? (root.kind === 'operation' && root.derived ? pathTo(root.derived.entity, set) : undefined);
+}
+
+/** Every field name of the schema's types, and `__typename`. */
+function schemaFieldsOf(compiler: Compiler): ReadonlySet<string> {
+  let fields = schemaFieldNames.get(compiler);
+  if (!fields) {
+    const names = new Set<string>(['__typename']);
+    for (const type of Object.values(compiler.schema.schema.getTypeMap())) {
+      if ('getFields' in type && !type.name.startsWith('__')) for (const name of Object.keys((type as { getFields(): Record<string, unknown> }).getFields())) names.add(name);
+    }
+    schemaFieldNames.set(compiler, (fields = names));
+  }
+  return fields;
+}
+
+/**
+ * The plain read at an offset of a field the schema has, from the module alone: `why` finds it a structural read when
+ * a caller hands schema data to its value, which takes the callers to tell (`hoverAt` with `operations: 'known'`).
+ */
+export function plainSchemaReadAt(compiler: Compiler, analysis: ModuleAnalysis, offset: number): { start: number; end: number; field: string } | undefined {
+  const text = analysis.sourceText;
+  const start = text.lastIndexOf('\n', offset - 1) + 1;
+  const newline = text.indexOf('\n', offset);
+  const fields = schemaFieldsOf(compiler);
+  return innermost(analysis.plainReadsIn(start, newline < 0 ? text.length : newline).filter((read) => fields.has(read.field)), offset);
 }
 
 /** The smallest of some ranges around an offset; a called read also covers its argument list. */

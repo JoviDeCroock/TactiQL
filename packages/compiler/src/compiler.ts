@@ -8,6 +8,7 @@ import { getNamedType, getNullableType, isCompositeType, isListType, isObjectTyp
 import { printArguments, printValue, type KeyFragment } from './print.ts';
 import MagicString, { SourceMap as SourceMapOf, type SourceMap } from 'magic-string';
 import { hasByteOrderMark, readSourceText, sourceText } from './source-text.ts';
+import { programNamesOf, sameFile, type ProgramNames } from './file-identity.ts';
 import {
   MAX_CALLBACK_HOPS,
   ModuleAnalysis,
@@ -338,7 +339,7 @@ export interface ModuleDependencies {
  * keeps the rest by, and what tests hold it to.
  */
 export interface EditEffect {
-  /** The files the update named as changed or overlaid. */
+  /** The files the update named as changed or overlaid, by the names the program knows them by (see `Compiler.update`). */
   readonly changed: readonly string[];
   /**
    * Those whose declarations changed (`getDeclarationEmit`, compared before and after), that now have a syntax error
@@ -408,6 +409,9 @@ export interface TextReads {
  * Reads of the generated schema module, which changes only with the schema or the config: a
  * change of either binds a new snapshot and drops everything kept.
  */
+/** The key of `checkedWhole` in the snapshot's data, which `bind` clears. */
+const WHOLE_CHECK = 'wholeCheck';
+
 const SCHEMA_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
 /** The frame of an analysis (`id` its module) or a link (`link:` and its module), recording into its uses. */
@@ -604,7 +608,7 @@ function filesOf(plan: ReturnType<typeof codegenPlan>, schema: SchemaModel): { p
 }
 
 /** The files `tactiql codegen` writes for a config (see `codegenPlan`). */
-export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
+export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later, config.root)): { path: string; code: string }[] {
   checkKeys(config, schema);
   return filesOf(codegenPlan(config), schema);
 }
@@ -618,7 +622,7 @@ function checkKeys(config: ResolvedConfig, schema: SchemaModel): void {
 }
 
 /** The generated files whose contents on disk differ from what codegen writes (`tactiql codegen --check`): always generated and compared. */
-export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files = generatedFiles(config, schema)): string[] {
+export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later, config.root), files = generatedFiles(config, schema)): string[] {
   return files
     .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
     .map(({ path }) => path);
@@ -630,7 +634,7 @@ export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel
  * it wrote them (see `generatedUpToDate`), generates nothing. `files`: already generated for this
  * config and schema (`tactiql codegen`), written as they are.
  */
-export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files?: readonly { path: string; code: string }[]): boolean {
+export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later, config.root), files?: readonly { path: string; code: string }[]): boolean {
   checkKeys(config, schema);
   const plan = codegenPlan(config);
   const inputs = schema.sdl === undefined ? undefined : generatedInputs(schema.sdl, plan);
@@ -745,6 +749,8 @@ export class Compiler implements AnalysisHost {
   private snapshot: Sync.Snapshot;
   private program!: Sync.Program;
   private filesInSnapshot: readonly string[] | undefined;
+  /** The program's files, and by the letters of their names in lower case: for `knownName`. */
+  private programNames: ProgramNames | undefined;
   /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
   private snapshotData = new Map<string, unknown>();
   /**
@@ -964,7 +970,7 @@ export class Compiler implements AnalysisHost {
   /** `schema`: already built from this config's schema files (`tactiql codegen` builds it once). */
   static async create(config: ResolvedConfig, schema?: SchemaModel): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
-    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later));
+    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later, config.root));
   }
 
   /**
@@ -977,7 +983,7 @@ export class Compiler implements AnalysisHost {
       throw new Error(`tactiql: the config's backend changed to "${config.backend}": restart to use it.`);
     }
     try {
-      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later));
+      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later, config.root));
     } catch (error) {
       // It may have written its schema module: this compiler's is the one in use.
       this.writeSchemaModule();
@@ -998,6 +1004,7 @@ export class Compiler implements AnalysisHost {
     // What a walk up from a fragment found (scope.ts) is of the program before.
     forgetWalks(this);
     this.filesInSnapshot = undefined;
+    this.programNames = undefined;
     this.snapshotData.clear();
     this.questions.texts.clear();
     this.questions.entered.clear();
@@ -2306,36 +2313,56 @@ export class Compiler implements AnalysisHost {
    * Brings the compiler up to date with file changes. Invalidates all analyses. A text given (an
    * overlay, a file read again) is taken without its byte order mark, as the checker reads a file
    * (see source-text.ts): offsets are in the text without it, whichever way it came.
+   *
+   * A file named otherwise than the program knows it by (another case, a symlinked directory: see file-identity.ts) is
+   * taken under the program's name, so the overlay holds one key per file. An update that throws leaves the compiler
+   * on the snapshot and overlay it had before: the next update does not meet what made it throw.
    */
   update(options: UpdateOptions = {}): void {
-    for (const [file, text] of Object.entries(options.overlay ?? {})) this.overlay.set(file, sourceText(text));
+    const overlayBefore = new Map(this.overlay);
+    const changed = (options.changed ?? []).map((file) => this.knownName(file));
+    const deleted = (options.deleted ?? []).map((file) => this.knownName(file));
+    const created = options.created ?? [];
+    const overlaid = Object.entries(options.overlay ?? {}).map(([file, text]) => this.setOverlay(file, sourceText(text)));
     // Snapshots keep earlier overlays, so a file that changed on disk has to be
     // overlaid again with what is there now.
-    for (const file of options.deleted ?? []) this.overlay.delete(file);
-    for (const file of options.changed ?? []) {
-      if (!this.overlay.has(file)) continue;
-      if (existsSync(file)) this.overlay.set(file, readSourceText(file));
-      else this.overlay.delete(file);
+    for (const file of deleted) this.setOverlay(file, undefined);
+    for (const file of changed) {
+      if (this.overlayKeyOf(file) === undefined) continue;
+      this.setOverlay(file, existsSync(file) ? readSourceText(file) : undefined);
     }
-    const edited = [...(options.changed ?? []), ...Object.keys(options.overlay ?? {})];
+    const edited = [...changed, ...overlaid];
     const pending = within(EDIT_READS, () => this.editBefore(edited, options));
-    const local = edited.length > 0 && !options.created?.length && !options.deleted?.length && edited.every((file) => this.isProjectSource(file));
+    const local = edited.length > 0 && !created.length && !deleted.length && edited.every((file) => this.isProjectSource(file));
     const changes = local ? edited : [];
     // Both sides of an import edit count: a caller may stop reading one module and start reading another.
     this.invalidateFieldContributions(changes);
     const previousFiles = this.queryFields.initialized ? this.programFiles() : undefined;
     const previous = this.snapshot;
-    this.snapshot = previous.update({
-      fileNotifications:
-        options.changed?.length || options.created?.length || options.deleted?.length
-          ? { changed: [...(options.changed ?? [])], created: [...(options.created ?? [])], deleted: [...(options.deleted ?? [])] }
-          : undefined,
-      fileSystem: this.overlay.size ? this.backend.fs.createFileSystemLayer([...this.overlay]) : undefined,
-      ensurePrograms: true,
-    });
+    try {
+      this.snapshot = previous.update({
+        fileNotifications: changed.length || created.length || deleted.length ? { changed, created: [...created], deleted } : undefined,
+        fileSystem: this.overlay.size ? this.backend.fs.createFileSystemLayer([...this.overlay]) : undefined,
+        ensurePrograms: true,
+      });
+      if (!local) this.callers.resetResolutions();
+      this.bind();
+    } catch (error) {
+      // The checker refused the update (two spellings of one file, a path it cannot take) or took it and has no
+      // project after it: back to the snapshot and overlay before, which the next update builds on.
+      this.overlay = overlayBefore;
+      this.edit = undefined;
+      if (this.snapshot !== previous) {
+        const failed = this.snapshot;
+        this.snapshot = previous;
+        if (!(error instanceof CheckerEnded)) {
+          failed.dispose();
+          this.bind();
+        }
+      }
+      throw error;
+    }
     previous.dispose();
-    if (!local) this.callers.resetResolutions();
-    this.bind();
     if (previousFiles) {
       const next = this.programFiles();
       if (previousFiles.length !== next.length || previousFiles.some((file, i) => file !== next[i])) {
@@ -2351,6 +2378,39 @@ export class Compiler implements AnalysisHost {
       this.callerNames.clear();
       this.watchesImporters.clear();
     }
+  }
+
+  /**
+   * The name to take a file by that `path` names, as an update gives it: the name the program knows the file by when
+   * `path` spells one of its files otherwise (see file-identity.ts), else `path`. Candidates share the name's letters;
+   * the file system decides whether one is the file.
+   */
+  private knownName(path: string): string {
+    const known = this.programNames ??= programNamesOf(this.programFiles());
+    if (known.files.has(path)) return path;
+    const candidates = known.byLetters.get(basename(path).toLowerCase());
+    return candidates?.find((file) => sameFile(file, path)) ?? path;
+  }
+
+  /** The overlay's key for the file `name` names, under whichever spelling it was overlaid. */
+  private overlayKeyOf(name: string): string | undefined {
+    if (this.overlay.has(name)) return name;
+    const letters = basename(name).toLowerCase();
+    for (const key of this.overlay.keys()) if (basename(key).toLowerCase() === letters && sameFile(key, name)) return key;
+    return undefined;
+  }
+
+  /**
+   * Overlays a file (or drops its overlay, for undefined) under `knownName`, dropping an overlay of the file under
+   * another spelling (one set while the program knew the file by another name): two spellings of one file in one
+   * request are a request the checker refuses. Returns the name taken.
+   */
+  private setOverlay(path: string, text: string | undefined): string {
+    const name = this.knownName(path);
+    const key = this.overlayKeyOf(name);
+    if (key !== undefined) this.overlay.delete(key);
+    if (text !== undefined) this.overlay.set(name, text);
+    return name;
   }
 
   private edit: EditEffect | undefined;
@@ -2460,7 +2520,7 @@ export class Compiler implements AnalysisHost {
 
   /** Re-reads the schema and regenerates the schema module. */
   reloadSchema(): void {
-    this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later);
+    this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later, this.config.root);
     this.writeSchemaModule();
     // The companions (graphql.cache.ts) change with the schema too.
     this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
@@ -4382,6 +4442,11 @@ export class Compiler implements AnalysisHost {
     return (fragment, field) => asked.get(`${fragment}.${field}`);
   }
 
+  /** @internal An operation's link if one was made (`link`), without making it: what an editor may answer from. */
+  heldLink(operation: OperationIR): LinkedOperation | undefined {
+    return this.links.get(operation);
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     // Under the frame of its module's links: what linking reads of other files is recorded in `linkUses`.
@@ -5435,7 +5500,15 @@ export class Compiler implements AnalysisHost {
       name: stub.name, kind: 'query', file: stub.file, variables: stub.variables, feed: stub.feed!,
       sentBy: [...new Set(operations.flatMap((operation) => (operation.routes ?? []).filter((route) => route.feed === stub.name).map((route) => route.pages.name)))].sort(),
     }));
-    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
+    const result: CheckResult = { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
+    // Kept for the snapshot: which operations include a fragment is then a filter of these (`operationsIncluding`).
+    if (!files) this.snapshotData.set(WHOLE_CHECK, result);
+    return result;
+  }
+
+  /** @internal The whole check made of this snapshot, if one was: every operation of the project, linked. */
+  checkedWhole(): CheckResult | undefined {
+    return this.snapshotData.get(WHOLE_CHECK) as CheckResult | undefined;
   }
 
   /** The operation each linked query was linked from, for its notes. */
