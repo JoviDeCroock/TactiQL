@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
 import HistoryItemList from 'happy-dom/lib/history/HistoryItemList.js';
-import { wroteAfterScheduling, type Traced, type TracedCall } from '@tactiql/next/loader';
+import { isCall, wroteAfterScheduling, type Traced, type TracedCall } from '@tactiql/next/loader';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared';
 import { GENERATED } from './generated';
@@ -3774,7 +3774,16 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   let browser: Browser;
 
   it('builds, with the operations of server and client components in the manifest', async () => {
-    await build(bundler, distDir);
+    const trace = join(JOURNAL, `build-trace-${bundler}.jsonl`);
+    rmSync(trace, { force: true });
+    await build(bundler, distDir, { TACTIQL_NEXT_LOADER_TRACE: trace });
+    if (bundler === 'turbopack') {
+      // Turbopack runs the loader in a worker process per core: they all ask one compiler, so the
+      // build runs one type checker (counted by the ids the loader's trace gives, never by name).
+      const calls = traced(trace).filter(isCall);
+      expect(calls.length).toBeGreaterThan(0);
+      expect([...new Set(calls.map((call) => call.checker))], 'the checkers of the build').toHaveLength(1);
+    }
     const written = readFileSync(join(root, 'persisted-operations.json'), 'utf8');
     // The same file as tactiql persist writes, byte for byte, and the build's own copy (process.env.TACTIQL_MANIFEST).
     const persist = spawnSync(process.execPath, [tactiqlBin, 'persist', join(root, distDir, 'persist.json')], { cwd: root, encoding: 'utf8' });

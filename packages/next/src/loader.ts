@@ -181,6 +181,11 @@ export interface TracedCall {
    * none.
    */
   scheduled: boolean;
+  /**
+   * The process id of the type checker of the session that ran the call, when it started: how a
+   * test counts the checkers a build ran by the ids they had, never by process name.
+   */
+  checker?: number;
 }
 
 /** `next dev`'s write of the operations snapshot once compiles settled: whether it changed the file. */
@@ -211,8 +216,8 @@ export function wroteAfterScheduling(lines: Traced[]): boolean {
  * snapshot: how a test of `next dev` sees every call of Turbopack's workers, the stale ones
  * included. The snapshot's delayed write adds one (`TracedSnapshot`) when it ran.
  */
-function trace(file: string, given: LoaderOptions, { options, current }: { options: LoaderOptions; current: boolean }, scheduled: boolean): void {
-  const call: TracedCall = { pid: process.pid, file, given: given.snapshot ?? true, used: options.snapshot ?? true, current, scheduled };
+function trace(file: string, given: LoaderOptions, { options, current }: { options: LoaderOptions; current: boolean }, scheduled: boolean, checker?: number): void {
+  const call: TracedCall = { pid: process.pid, file, given: given.snapshot ?? true, used: options.snapshot ?? true, current, scheduled, ...(checker !== undefined ? { checker } : {}) };
   traceLine(call);
 }
 
@@ -265,7 +270,7 @@ export default function tactiqlLoader(this: LoaderContext, code: string): void {
         if (result.code === undefined) return callback(null, code);
         callback(null, result.code, result.map ? JSON.stringify(result.map) : undefined);
       } finally {
-        trace(this.resourcePath, given, resolved, scheduled);
+        trace(this.resourcePath, given, resolved, scheduled, running.session.compiler?.checkerPid);
       }
     },
     (error: Error) => {
