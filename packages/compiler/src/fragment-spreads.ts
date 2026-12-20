@@ -2443,6 +2443,7 @@ export abstract class FragmentSpreads extends Callbacks {
     this.passCallbacks(node, inputs, receiver);
     this.bindCallbacks(node, inputs);
     this.returnedToAnything(node, inputs);
+    if (node.kind === this.kind.CallExpression) this.followCalledGeneric(node as Ast.CallExpression);
     if (node.kind === this.kind.CallExpression) this.formReturned(node as Ast.CallExpression, inputs);
     if (node.kind === this.kind.CallExpression && receiver) this.genericItemCallbacks(node as Ast.CallExpression, receiver);
     if (node.kind === this.kind.CallExpression) this.unreadArguments(node as Ast.CallExpression);

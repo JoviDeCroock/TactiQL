@@ -23,6 +23,13 @@ export interface Flow {
 }
 
 /**
+ * Where data comes into a function as what a function it is given returns (`make: () => T`, see `calledFlow`): where it
+ * calls that function (`make()`), or awaits the call (`await make()` of `make: () => Promise<T>`); after a dot, the member of
+ * the parameter that is the function (`call.make`: `source.make()` of `source: { make: () => T }`).
+ */
+export type Called = 'call' | 'await' | `${'call' | 'await'}.${string}`;
+
+/**
  * One step of a read: the literal names it can be, the key a parameter of the function is given, or what a function
  * it is given returns (`item[pick()]`).
  */

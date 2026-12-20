@@ -14,7 +14,7 @@ import type { Ast, Sync } from './backend.ts';
 import { BindingWrites } from './binding-writes.ts';
 import { isExternalPath, isPackagePath } from './builtins.ts';
 import { codes } from './diagnostics.ts';
-import type { Effects, Unresolved } from './generic-effects.ts';
+import type { Called, Effects, Unresolved } from './generic-effects.ts';
 import { createSelectionSet, type FragmentIR, type SelectionSet } from './ir.ts';
 import { graphqlName } from './module-names.ts';
 import { MANIFESTS } from './own-packages.ts';
@@ -42,7 +42,7 @@ export abstract class ReturnSummaries extends BindingWrites {
   /** Whether a node is a call, with no arguments, of a parameter of `fn` that it never assigns (`make()`) (in `PackageForms`). */
   protected abstract calledParameter(node: Ast.Node, fn: FnNode): boolean;
   /** What a function of this module does with data at parameter `index` of a type parameter (`items` true: a list of it), as `checkBody` finds it, symbolic in the keys its other parameters are given. Kept per function: each call binds it (in `PackageForms`). */
-  abstract genericEffects(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined;
+  abstract genericEffects(fn: FnNode, index: number, items: boolean, depth: number, called?: Called): Effects | undefined;
   /** Where a function of the project takes data at a position of one of its own type parameters: as the value (`row: T`) or as the items of a list (`items: readonly T[]`). Undefined anywhere else, where its parameter's type says what it reads (in `PackageForms`). */
   protected abstract genericFlow(fn: FnNode, index: number, rest?: boolean): { index: number; items: boolean } | undefined;
   /** What a call of a generic function of the project returns where its summary loses the data (`groupBy(todos, key)` returning a `Record` it fills, `keyBy`): when its body confirms that each value it returns is an item it was given, a list or a container of them that it made and put nothing else into (see `checkBody`), the result holds the items of what the call passes there, and nothing else. Undefined when any use of the data in the body is not accounted for, or a value it returns is not one of those (in `PackageForms`). */
