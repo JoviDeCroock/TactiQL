@@ -3985,9 +3985,10 @@ describe('the shared compiler of a Turbopack build', () => {
       try {
         await settled('started', ['/todos/t1'], "/todos/t1's document", (documents) => documents['/todos/t1'] !== undefined);
         addRoute();
-        await settled('a route added', ['/todos/t1', '/added'], `/added's document with ${AVATAR_48}`, (documents) => !!documents['/added']?.includes(AVATAR_48));
+        // Both routes fetch todoById: each sends the new document (Turbopack compiles a route's modules again when it is asked for).
+        await settled('a route added', ['/todos/t1', '/added'], `/added's and /todos/t1's documents the same, with ${AVATAR_48}`, (documents) => !!documents['/added']?.includes(AVATAR_48) && documents['/todos/t1'] === documents['/added']);
         writeFileSync(reader, readFileSync(reader, 'utf8').replace('size: 48', 'size: 96'));
-        await settled('its reader edited', ['/todos/t1', '/added'], `/added's document with ${EDITED} and without ${AVATAR_48}`, (documents) => !!documents['/added']?.includes(EDITED) && !documents['/added'].includes(AVATAR_48));
+        await settled('its reader edited', ['/todos/t1', '/added'], `/added's and /todos/t1's documents the same, with ${EDITED} and without ${AVATAR_48}`, (documents) => !!documents['/added']?.includes(EDITED) && !documents['/added'].includes(AVATAR_48) && documents['/todos/t1'] === documents['/added']);
         route.remove();
         await settled('its reader removed', ['/todos/t1'], `/todos/t1's document without ${EDITED}`, (documents) => !documents['/todos/t1']?.includes(EDITED));
         expect(server.output()).not.toMatch(/TACTIQL\d+/);
