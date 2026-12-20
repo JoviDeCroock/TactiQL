@@ -269,7 +269,9 @@ A temporary directory open to others (mode 0777) is fine: the directory `withTac
 is yours alone. The output is the same in every case; compiling on its own costs each worker a
 type checker of its own, so the build uses more memory. `TACTIQL_NEXT_SHARED_COMPILER=0` turns the
 shared compiler off: every worker compiles on its
-own, and the build says nothing of it. Both bundlers write the persisted
+own, and the build says nothing of it. A `next dev` killed so that its server goes on running
+(a `SIGKILL` of `next dev` itself) leaves the compiler process to that server for a while: it
+ends, with its type checker, after a minute in which no worker asked it anything. Both bundlers write the persisted
 manifest, with the operations of both graphs: `next build` to `persisted.manifest` and to
 `<distDir>/tactiql/persisted-operations.json`, `next dev` to the second only (its path is
 `process.env.TACTIQL_MANIFEST`, see [Persisted operations](#persisted-operations)).
