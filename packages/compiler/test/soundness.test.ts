@@ -4142,6 +4142,67 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // The oracle: each renders with what its query fetched, and a read the query does not fetch throws.
     for (const fn of rendered) expect([fn, (await runProgram('pickedPropsPassedOn.tsx', 'pickedPropsPassedOn.tsx', fn)).value]).toEqual([fn, 'todo 1user 1']);
   });
+  it("refuses a prop typed with some of a schema type's fields where its object field is reached by code the compiler does not follow", () => {
+    // Found by QA20a. Was, since such a prop's object field got a fragment: each compiled with `author { __typename }` and
+    // nothing said, author.name not fetched (the comparator's author.id neither). Before that, refused as now. A library
+    // given the prop and a path (a string, an array, after omit, under memo, through a chain after the props are spread),
+    // a table's column (a key that is a path, a cell reading the row through a library, an accessor that does): the
+    // prop gets no fragment, said where the data is passed (TACTIQL1007). Memo's comparator: its reads (TACTIQL1001); the
+    // row it compares keeps its fragment. A class component's field spreading this.props: TACTIQL1001 there. A class
+    // component handing the prop from this.props to a component that reads it out of sight: TACTIQL1001 in the class (was
+    // nothing, `author { __typename }`, once the prop had no fragment there). A class component handing this.props' data to
+    // a library with a path, or to a table whose column key is one: TACTIQL1001 where it is handed (was nothing since such a
+    // prop got a fragment, and never refused before: this.props' data typed with some of Todo's fields held no schema data).
+    expect(errors('pickedPropsUnfollowed.tsx')).toEqual([
+      '81:10 TACTIQL1001', '81:39 TACTIQL1001',
+      '17:29 TACTIQL1007', '23:28 TACTIQL1007', '29:30 TACTIQL1007', '35:30 TACTIQL1007', '40:26 TACTIQL1007', '55:25 TACTIQL1007', '65:30 TACTIQL1007', '76:30 TACTIQL1007',
+      '93:40 TACTIQL1001', '109:30 TACTIQL1001', '124:34 TACTIQL1001', '138:32 TACTIQL1001', '151:42 TACTIQL1001',
+    ]);
+    expect(flat(reportedDocuments('pickedPropsUnfollowed.tsx').pickedPropsUnfollowed_PickedComparatorQuery!)).toMatch(/fragment pickedPropsUnfollowed_ComparedRow_todo_author on User \{ __typename name \}/);
+  });
+  it("refuses memo's comparator reading schema data, and a memo component renamed by a const given a prop it reads out of sight", () => {
+    // The comparator, inline, with typed parameters or named, also of memo called by another name: each read (TACTIQL1001),
+    // with what to compare instead; one that compares by identity reads nothing. The renamed component: said where the data is passed (TACTIQL1007), naming
+    // the call that takes the prop, as for the component by its own name; also where a component hands its own such prop on
+    // to it, spread or by name. A class component handing this.props on to a renamed component: TACTIQL1001 in the class.
+    // (The last four compiled with nothing said, the renamed component's fragment without author's fields.)
+    const diagnostics = compile('memoComparedAliased.tsx').diagnostics.filter((d) => d.severity === 'error');
+    expect(diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '12:23 TACTIQL1001[compare-a-prop]', '12:50 TACTIQL1001[compare-a-prop]', '20:37 TACTIQL1001[compare-a-prop]', '20:58 TACTIQL1001[compare-a-prop]',
+      '27:10 TACTIQL1001[compare-a-prop]', '27:37 TACTIQL1001[compare-a-prop]', '104:23 TACTIQL1001[compare-a-prop]', '104:50 TACTIQL1001[compare-a-prop]',
+      '52:28 TACTIQL1007[read-in-component]', '60:35 TACTIQL1007[read-in-component]', '68:26 TACTIQL1007[read-in-component]', '71:28 TACTIQL1007[read-in-component]', '83:31 TACTIQL1001[function-component]', '91:30 TACTIQL1001[function-component]',
+    ]);
+    expect(diagnostics[4]!.message).toMatch(/"sameAuthorId" is memo's comparator, which React calls with the props of "ComparedNamedRow"/);
+    expect(diagnostics[8]!.message).toMatch(/"AliasedGet" hands "todo" to get\(\) \(memoComparedAliased\.tsx:48:74\), which the compiler does not follow/);
+    expect(flat(reportedDocuments('memoComparedAliased.tsx').memoComparedAliased_ComparatorByIdentityQuery!)).toMatch(/fragment memoComparedAliased_ComparedSameRow_todo on Todo \{ __typename text \}/);
+  });
+  it("follows or refuses a prop typed with some of a schema type's fields inside a package's type, a declaration file's, a container's or a library's", async () => {
+    // Fixtures for a check that skips the types of libraries, which cannot hold the app's data: each of these holds it,
+    // and a check that took one of them for a library's would leave author.name out of the query and say nothing.
+    // Followed: a props type of a workspace package linked into node_modules and read through its declarations, an
+    // installed package's generic given the app's type, the app's own declaration file.
+    expect(errors('pickedPropsInTypes.tsx')).toEqual([]);
+    const followed = ['Workspace', 'Installed', 'Declared'];
+    expect(exported('pickedPropsInTypes.tsx')).toEqual(followed);
+    for (const fn of followed) expect([fn, (await runProgram('pickedPropsInTypes.tsx', 'pickedPropsInTypes.tsx', fn)).value]).toEqual([fn, 'todo 1user 1']);
+    // Refused, at the read and where the data is passed (a class component's, at the read): a list, a tuple, a map or a
+    // promise of it, a class component's props, props with a library's HTMLAttributes (an interface that extends them,
+    // an intersection with them), which have more members than are looked into.
+    expect(errors('pickedPropsInTypesRefused.tsx')).toEqual([
+      '12:67 TACTIQL1001', '20:29 TACTIQL1001', '29:27 TACTIQL1001', '38:30 TACTIQL1001', '48:28 TACTIQL1001', '60:36 TACTIQL1001', '68:36 TACTIQL1001',
+      '16:29 TACTIQL1007', '24:25 TACTIQL1007', '33:29 TACTIQL1007', '42:29 TACTIQL1007', '64:30 TACTIQL1007', '72:32 TACTIQL1007',
+    ]);
+    // The workspace package with symlinks kept, so that its declarations' path is under node_modules (tsconfig.symlinks.json).
+    const kept = await Compiler.create(resolveConfig({ root: own, schema: 'schema.graphql', tsconfig: 'tsconfig.symlinks.json', backend, keyFields: false }));
+    try {
+      const result = kept.transform(file('pickedPropsInTypes.tsx'))!;
+      expect(failures(result.diagnostics)).toEqual([]);
+      const workspace = flat(result.operations.find((operation) => operation.name === 'pickedPropsInTypes_WorkspaceQuery')!.document);
+      expect(workspace).toMatch(/author \{ __typename \.\.\.pickedPropsInTypes_WorkspaceCard_todo_author \}.*fragment pickedPropsInTypes_WorkspaceCard_todo_author on User \{ __typename name \}/);
+    } finally {
+      kept.close();
+    }
+  });
   it('says of union or interface data handed to code out of sight which types it can be, and follows the two ways out it gives', () => {
     // Was: "the Todo data" (the union's first type) and "the Comment data" (the interface's), each with a Pick of that one
     // type as the fix, which the data is not.

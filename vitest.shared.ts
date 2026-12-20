@@ -9,9 +9,10 @@ export function testWorkers(env = process.env.TACTIQL_TEST_WORKERS, cores = avai
   return Math.min(4, limit);
 }
 
-// Timeouts catch hangs. Scaling tests measure CPU time and checker requests separately.
-export function compileLimit(quietSeconds: number): number {
-  return Math.max(60, Math.ceil(quietSeconds * 10)) * 1000;
+// Timeouts catch hangs. Scaling tests measure CPU time and checker requests separately. `times`: a test that does the
+// measured work more than once over (oracleGenerated.test.ts given more seeds than the 400 measured) gets that many.
+export function compileLimit(quietSeconds: number, times = 1): number {
+  return Math.max(60, Math.ceil(quietSeconds * times * 10)) * 1000;
 }
 
 /**
@@ -43,16 +44,17 @@ export async function lookUntil<T>(look: () => T | Promise<T>, done: (seen: T) =
  * A count may go down. When one goes up for a reason, measure the test alone and record both numbers again.
  */
 export const MEASURES = {
-  soundnessSites: { cpu: 50, requests: 132_322 },
-  scopeSoundness: { cpu: 32, requests: 88_913 },
-  scopeWalksSoundness: { cpu: 31, modules: 512 },
-  scopeReasonsSoundness: { cpu: 45, modules: 512 },
-  namesInCodeSoundness: { cpu: 40, modules: 512 },
-  editMatrixCutSoundness: { cpu: 112, modules: 512 },
+  soundnessSites: { cpu: 50, requests: 138_071 },
+  scopeSoundness: { cpu: 32, requests: 96_537 },
+  scopeWalksSoundness: { cpu: 31, modules: 519 },
+  scopeReasonsSoundness: { cpu: 45, modules: 519 },
+  namesInCodeSoundness: { cpu: 40, modules: 519 },
+  editMatrixCutSoundness: { cpu: 112, modules: 519 },
   readsSoundness: { cpu: 12, requests: 10 },
-  textReadsSoundness: { cpu: 36, requests: 88_914 },
-  editRequestsSoundness: { cpu: 121, requests: 433_422 },
+  textReadsSoundness: { cpu: 36, requests: 96_538 },
+  editRequestsSoundness: { cpu: 121, requests: 471_450 },
   editSequenceSeeded: { cpu: 455, modules: 495 },
+  oracleGenerated: { cpu: 12, requests: 49_237 },
 } as const satisfies Record<string, { cpu: number; requests: number } | { cpu: number; modules: number }>;
 
 const defaultLimit = compileLimit(24);

@@ -1,0 +1,5 @@
+{
+  "name": "acme-cards",
+  "private": true,
+  "types": "./types/index.d.ts"
+}

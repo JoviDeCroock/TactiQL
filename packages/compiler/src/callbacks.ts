@@ -1005,9 +1005,28 @@ export abstract class Callbacks extends PackageForms {
       if (!call) {
         // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
         for (const input of this.callInputs(site).inputs) {
-          if (input.spread || !this.carriedAt(input.expression).length) continue;
+          if (input.spread) {
+            this.spreadEachSpread(site, fn, entry, input);
+            continue;
+          }
+          const carried = this.carriedAt(input.expression).length > 0;
           const declared = this.expectedAt({ node: site, fn, entry }, input.index, input.name, input.expression);
-          if (declared) this.sink(input.expression, this.constraintOf(declared), undefined);
+          if (!declared) continue;
+          // A prop typed with some of a schema type's fields that has no slot of the component's (it reads the prop where the
+          // compiler does not follow it, see `projectionHeld`): what it reads of a whole schema object it holds is said where
+          // the data is passed, as when the component is called by its own name (`sinkInput`). Also where what is passed is the
+          // caller's own prop of such a type (`<Step todo={props.todo} />`), which carries no schema type of its own.
+          const slotted = entry?.slots.some((slot) => slot.index === input.index && slot.path[0] === input.name);
+          const projected = !slotted && this.projectionHoldsWhole(declared);
+          // One with slots that nothing the compiler can trace is passed for (`<Step todo={todo} />` of `this.props` in a class
+          // component): said as for a prop that is the schema type itself (see `untracedProjection`).
+          if (slotted && !carried && this.untracedProjection(input.expression)) {
+            this.untraceable(input.expression, undefined);
+            continue;
+          }
+          if (!carried && !projected) continue;
+          const unseen = projected ? this.unseen({ node: site, fn, entry }, { index: input.index, name: input.name }) : undefined;
+          this.sink(input.expression, this.constraintOf(declared), unseen);
         }
         continue;
       }
@@ -1030,6 +1049,48 @@ export abstract class Callbacks extends PackageForms {
           this.sink(arg, declared, undefined);
         }
       }
+    }
+  }
+
+  /**
+   * A spread on an element whose tag is one of several components or a name the compiler resolves through a value
+   * (`<Step {...props} />` of `const Step = StepWrapped`): each member it passes, as `spreadPassThrough` does for a tag
+   * called by its own name. The slots' fragments are spread above (`spreadEach`); here, a member with a slot that nothing
+   * traceable is passed for (`{...this.props}` in a class component), and a member typed with some of a schema type's
+   * fields the component has no slot for (it reads it out of sight, see `projectionHeld`), are said where they are passed.
+   */
+  private spreadEachSpread(site: CallLike, fn: FnNode, entry: Entry | undefined, input: Input): void {
+    const context: SinkContext = { node: site, fn, entry };
+    const expected = this.expectedAt(context, input.index, undefined, input.expression);
+    const wanted = expected && !this.isLoose(expected) ? this.withoutNullish(this.constraintOf(expected)) : undefined;
+    if (!wanted) return;
+    const given = this.withoutNullish(this.typeAt(input.expression));
+    let value: Value | undefined;
+    for (const property of this.checker.getPropertiesOfType(given)) {
+      const name = property.name;
+      const want = this.facts.propertyType(wanted, name);
+      if (!want) continue;
+      const type = this.facts.propertyType(given, name);
+      const carried = type ? this.facts.carried(type) : [];
+      const slotted = !!entry?.slots.some((slot) => slot.index === input.index && slot.path[0] === name);
+      const projected = !slotted && this.projectionHoldsWhole(want);
+      if (!projected && !(slotted && (carried.length || this.projectionHoldsWhole(want)))) continue;
+      value ??= this.resolve(input.expression);
+      let member: Value;
+      if (value.param && !value.members?.has(name)) {
+        const path: ParamPath = { ...value.param, path: [...value.param.path, name] };
+        member = carried.length ? { targets: this.slotTarget(path) } : { targets: EMPTY.targets, param: path };
+      } else {
+        member = this.memberOf(value, name, input.expression, undefined);
+      }
+      if (slotted) {
+        if (member.targets.length || member.param || member.members || member.lazy || member.why === REPORTED || this.madeHere(input.expression)) continue;
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `Cannot see what "${this.text(input.expression)}" passes as "${name}" here, so the fields read from it cannot be added to the query` +
+          `${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly after the spread.`, { recipe: 'pass-explicitly' });
+        continue;
+      }
+      this.sinkValue(member, want, input.expression, this.unseen(context, { index: input.index, name }));
     }
   }
 
@@ -3169,9 +3230,19 @@ export abstract class Callbacks extends PackageForms {
         const held = member.param && !member.targets.length
           ? { targets: this.slotTarget({ ...member.param, path: [...member.param.path, inner] }) }
           : this.memberOf(member, inner, input.expression, undefined);
-        if (held.targets.length) this.addSpread(held.targets, slotBelow, entry!, input.expression, node);
+        if (held.targets.length) {
+          this.addSpread(held.targets, slotBelow, entry!, input.expression, node);
+          continue;
+        }
+        // Nothing the compiler can trace is passed there (`<Show {...this.props} />` in a class component): said as for a
+        // prop that is the schema type itself, above.
+        if (member.targets.length || member.param || member.members || member.lazy || member.why === REPORTED) continue;
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `Cannot see what "${this.text(input.expression)}" passes as "${name}" here, so the fields read from its "${inner}" cannot be added to ` +
+          `the query${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly${input.spread ? ' after the spread' : ''}.`, { recipe: 'pass-explicitly' });
+        break;
       }
-      this.sinkValue(member, want, input.expression, deeper.length ? undefined : this.unseen(context));
+      this.sinkValue(member, want, input.expression, deeper.length ? undefined : this.unseen(context, { index: input.index, name }));
     }
   }
 
@@ -3442,10 +3513,47 @@ export abstract class Callbacks extends PackageForms {
     return constraint && constraint.id !== type.id ? constraint : type;
   }
 
+  /**
+   * Why a prop typed with some of a schema type's fields gets no slots one member down (see `projectionHeld`): the use of it
+   * the compiler does not follow, by where it is. Ends with what to do, so it is the whole message.
+   */
+  private projectionBlocked(context: SinkContext, index: number, name: string | undefined): string | undefined {
+    const { fn, node } = context;
+    const k = this.kind;
+    if (!fn?.body || name === undefined) return undefined;
+    const parameter = fn.parameters[index];
+    if (!parameter || parameter.dotDotDotToken || !this.projectedSlots(this.typeAt(parameter)).some((slot) => slot.path[0] === name)) return undefined;
+    const block = this.projectionBlock(fn, parameter, name);
+    if (!block) return undefined;
+    const callee = this.text(this.isCallLike(node) ? node.expression : node.tagName);
+    const at = this.host.position(block);
+    const outer = this.outermost(block);
+    const call = outer.parent?.kind === k.CallExpression && (outer.parent as Ast.CallExpression).arguments.some((argument) => same(argument, outer))
+      ? outer.parent as Ast.CallExpression : undefined;
+    const by = call ? this.shortText((call as Ast.CallExpression).expression) : undefined;
+    // Inside what a call is given (`useReactTable({ data: [row] })`): handed to that call, in that part of its argument.
+    let part: Ast.Node = outer;
+    while (part.parent && [k.ArrayLiteralExpression, k.ObjectLiteralExpression, k.PropertyAssignment, k.ShorthandPropertyAssignment, k.SpreadElement,
+      k.SpreadAssignment, k.ParenthesizedExpression].includes(part.parent.kind)) part = part.parent;
+    const holder = !call && part !== outer && part.parent?.kind === k.CallExpression &&
+      (part.parent as Ast.CallExpression).arguments.some((argument) => same(argument, part)) ? part.parent as Ast.CallExpression : undefined;
+    const within = holder ? (outer.parent?.parent?.kind === k.PropertyAssignment ? outer.parent.parent : outer.parent!) : undefined;
+    const use = block.kind === k.Parameter ? `takes "${name}" in a parameter it does not name (${at})`
+      : call && !same(call.arguments[0], outer) && !same(this.declarationOf(block), parameter) && !this.within(block, fn)
+        ? `is handed to ${by}() after its first argument (${at}), which calls it with "${name}" out of the compiler's sight`
+        : call ? `hands "${name}" to ${by}() (${at}), which the compiler does not follow`
+          : holder ? `hands "${name}" to ${this.shortText(holder.expression)}() in "${this.shortText(within!)}" (${at}), which the compiler does not follow`
+            : `uses "${name}" in "${this.shortText(outer.parent ?? outer)}" (${at}), which the compiler does not follow`;
+    return `"${callee}" ${use}, so what is read there of the schema objects "${name}" holds cannot be added to the query. Hand the fields ` +
+      `it reads to "${callee}" as props of their own, or read them in "${callee}" itself, where the compiler follows each read.`;
+  }
+
   /** Why the reads at a call cannot be seen, for errors. */
-  private unseen(context: SinkContext): string {
+  private unseen(context: SinkContext, prop?: { index: number; name: string | undefined }): string {
     const { node, fn } = context;
     const k = this.kind;
+    const blocked = prop ? this.projectionBlocked(context, prop.index, prop.name) : undefined;
+    if (blocked) return blocked;
     const callee = this.text(this.isCallLike(node) ? node.expression : node.tagName);
     if (!this.isCallLike(node)) this.unknownTags.set(node.getStart(this.sourceFile), callee);
     const hoc = this.wrapperOf(this.isCallLike(node) ? node.expression : node.tagName);
@@ -3610,6 +3718,7 @@ export abstract class Callbacks extends PackageForms {
     if (/runs what useAction\(\) is given/.test(reason)) return 'write-out-action';
     if (/runs a useAction\(\) function/.test(reason)) return 'destructure-run';
     if (/as built code/.test(reason)) return 'consume-as-source';
+    if (/where the compiler follows each read\.$/.test(reason)) return 'read-in-component';
     return 'type-with-fields';
   }
 
@@ -4198,6 +4307,14 @@ export abstract class Callbacks extends PackageForms {
     // Handed to a form a package makes of it (react-hook-form's `useForm`, `reset`): see `formInput`.
     if (!context.fn && this.formInput(input, context)) return;
     if (!context.fn) this.filledKeys(input, context);
+    // Data typed with some of a schema type's fields that the compiler cannot trace (`this.props.todo` of a class component
+    // typed `Pick<Todo, 'author'>`), handed to a library: what it reads of a whole schema object the data holds cannot be
+    // selected, as for the schema type itself (see `sinkValue`).
+    const untraced = !context.fn && !carried.length ? this.untracedProjectionIn(input.expression, 0) : undefined;
+    if (untraced) {
+      this.untraceable(untraced, undefined);
+      return;
+    }
     if (!context.fn && this.libraryKeys(input, context)) return;
     // Handed to a library where its type lets it read anything (`data: any[]`, `value: unknown`): see `libraryReadsAnything`.
     if (!context.fn && this.libraryReadsAnything(input, context, expected)) return;
@@ -4227,7 +4344,7 @@ export abstract class Callbacks extends PackageForms {
     // there what it hands on is said (`spreadPassThrough`), so one cause is said once. Not into a component the code is given
     // (`<Inner {...props} />` of a higher-order component), where nothing says it.
     if (input.name !== undefined && context.fn && !this.isCallLike(context.node) && this.spreadsParameter(context.fn, input.index)) return;
-    this.sink(input.expression, expected, this.unseen(context));
+    this.sink(input.expression, expected, this.unseen(context, { index: input.index, name: input.name }));
   }
 
   /**

@@ -1695,6 +1695,9 @@ export abstract class BindingWrites extends Resolution {
   protected resolveParameter(parameter: Ast.ParameterDeclaration): Value {
     const fn = parameter.parent as FnNode;
     if (!this.isFnNode(fn)) return EMPTY;
+    // memo's comparator: React gives it the component's props, which the compiler does not follow there (see `comparatorWhy`).
+    const compared = this.comparatorWhy(fn);
+    if (compared) return { targets: EMPTY.targets, why: compared };
     // A function written where a form, or a method or hook of one, is given it (`handleSubmit((values) => ...)`): what the
     // form gives it (see `formValue`).
     const formSite = this.isFunctionLiteral(fn) || fn.kind === this.kind.FunctionDeclaration ? this.formCallbackSite(fn) : undefined;
