@@ -13,7 +13,7 @@ import * as esbuild from 'esbuild';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { BuildSession } from '@tactiql/compiler';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import { tactiql } from '../src/index.ts';
 import tactiqlRollup from '../src/rollup.ts';
@@ -44,14 +44,9 @@ function edit(root: string, file: string, from: string, to: string): void {
 const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
 const written = (root: string) => statSync(join(root, SNAPSHOT)).mtimeMs;
 
-/** Whether a condition holds within `timeout` ms, looked at every 25 ms. */
+/** Whether a condition holds within `timeout` ms and `timeout / 25` looks, looked at every 25 ms (lookUntil's rule). */
 async function eventually(condition: () => boolean, timeout = 60_000): Promise<boolean> {
-  const deadline = Date.now() + timeout;
-  while (!condition()) {
-    if (Date.now() > deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  return true;
+  return lookUntil(condition, (held) => held, { timeout, every: 25 });
 }
 
 /** Rollup reads neither TypeScript nor imports without extensions. */
