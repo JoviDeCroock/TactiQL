@@ -16,6 +16,7 @@ import { guardSnapshot } from '../src/snapshot.ts';
 import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
 import { createServer } from './scenarios.ts';
+import { untilSteady } from '../../../vitest.shared.ts';
 import { resetHydration } from '../src/testing.ts';
 
 // Each test is a new page for <Hydrate> (see resetHydration).
@@ -268,6 +269,11 @@ describe('the tab client (React)', () => {
   const createElement = (type: unknown, props?: object | null, ...children: unknown[]) =>
     (React.createElement as (...rest: unknown[]) => import('react').ReactElement)(type, props, ...children);
   const act = (callback: () => unknown) => React.act(callback as never);
+  // Work an async act scope queues runs when the scope ends: each look lets React work first.
+  const turn = () => act(async () => new Promise((resolve) => setTimeout(resolve, 2)));
+  /** Looks until `check` passes however long a loaded machine takes, then checks again after a quiet `ms` (untilSteady). */
+  const steady = (check: () => void, ms = 50) =>
+    untilSteady(check, { turn, timeout: 5_000, quiet: () => act(async () => new Promise((resolve) => setTimeout(resolve, ms))) });
 
   const render = async (tree: unknown) => {
     const container = document.createElement('div');
@@ -296,9 +302,10 @@ describe('the tab client (React)', () => {
     expect(requests).toEqual([]);
     // What nothing sent is requested as usual.
     const other = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { results: {}, sentAt: sent!.sentAt, config: sent!.config }, createElement(Texts, { limit: 4 }))));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(other.container.textContent).toBe('t1 t2 t3 t4');
-    expect(requests).toEqual(['queries_todosQuery']);
+    await steady(() => {
+      expect(other.container.textContent).toBe('t1 t2 t3 t4');
+      expect(requests).toEqual(['queries_todosQuery']);
+    });
     act(() => {
       root.unmount();
       again.root.unmount();
@@ -321,9 +328,10 @@ describe('the tab client (React)', () => {
     expect(container.textContent).toBe('t1 t2');
     expect(requests).toEqual([]);
     await act(async () => void feed!.loadMore());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(container.textContent).toBe('t1 t2 / t3 t4');
-    expect(requests).toEqual(['feeds_listPagesQuery']);
+    await steady(() => {
+      expect(container.textContent).toBe('t1 t2 / t3 t4');
+      expect(requests).toEqual(['feeds_listPagesQuery']);
+    });
     act(() => root.unmount());
   });
 
@@ -343,10 +351,11 @@ describe('the tab client (React)', () => {
     expect(feed!.hasPrevious).toBe(true);
     expect(requests).toEqual([]);
     await act(async () => void feed!.loadPrevious());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     // In list order: the page loaded later is the earlier one, so it comes first.
-    expect(container.textContent).toBe('t4 t3 / t2 t1');
-    expect(requests).toEqual(['feeds_tailPagesQuery']);
+    await steady(() => {
+      expect(container.textContent).toBe('t4 t3 / t2 t1');
+      expect(requests).toEqual(['feeds_tailPagesQuery']);
+    });
     act(() => root.unmount());
   });
 
@@ -361,10 +370,11 @@ describe('the tab client (React)', () => {
           createElement(HydrateClient, { results: { [keyOf(2)]: sent!.results[keyOf(2)]! }, sentAt: sent!.sentAt, config: sent!.config },
             createElement(Texts, { limit: 2 }), ' / ', createElement(Texts, { limit: 1 })))),
     );
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(container.textContent).toBe('t1 t2 / t1-fixture');
-    expect(fixtureAsked).toEqual([1]);
-    expect(requests.length).toBe(sentBefore);
+    await steady(() => {
+      expect(container.textContent).toBe('t1 t2 / t1-fixture');
+      expect(fixtureAsked).toEqual([1]);
+      expect(requests.length).toBe(sentBefore);
+    });
     act(() => root.unmount());
   });
 
@@ -386,15 +396,17 @@ describe('the tab client (React)', () => {
     const sentNow = payload({ [keyOf(2)]: todosOf('t1', 't2'), [keyOf(3)]: todosOf('t1', 't2', 't3') }, config);
     const children = [createElement(Texts, { key: 2, limit: 2 }), ' | ', createElement(Texts, { key: 3, limit: 3 })];
     const first = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { ...sentNow, children })));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(first.container.textContent).toBe('t1 t2 | t1 t2 t3');
-    expect(requests.length).toBe(before);
+    await steady(() => {
+      expect(first.container.textContent).toBe('t1 t2 | t1 t2 t3');
+      expect(requests.length).toBe(before);
+    });
     act(() => first.root.unmount());
     // A later mount follows the policy: it asks the network (twice for network-only's first mount, see "Request policies").
     const second = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { results: {}, sentAt: Date.now(), config, children: createElement(Texts, { limit: 2 }) })));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(requests.slice(before).length).toBeGreaterThan(0);
-    expect(new Set(requests.slice(before))).toEqual(new Set(['queries_todosQuery']));
+    await steady(() => {
+      expect(requests.slice(before).length).toBeGreaterThan(0);
+      expect(new Set(requests.slice(before))).toEqual(new Set(['queries_todosQuery']));
+    });
     act(() => second.root.unmount());
   });
 
@@ -418,9 +430,10 @@ describe('the tab client (React)', () => {
       await act(async () => void (root = ReactDOM.hydrateRoot(container as unknown as Element, tree as never)));
       expect(container.textContent).toBe('t1 t2 | t1 t2');
       await act(async () => loaded());
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-      expect(container.textContent).toBe('t1 t2 | t1 t2');
-      expect(requests.slice(before)).toEqual([]);
+      await steady(() => {
+        expect(container.textContent).toBe('t1 t2 | t1 t2');
+        expect(requests.slice(before)).toEqual([]);
+      });
       act(() => root.unmount());
     },
   );
@@ -454,8 +467,7 @@ describe('the tab client (React)', () => {
   it('accept(result) patches what is on screen with a mutation result the client did not send', async () => {
     const client = server.client();
     const { container, root } = await render(createElement(bindings.Provider, { value: client }, createElement(React.Suspense, { fallback: 'loading' }, createElement(Texts, { limit: 2 }))));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(container.textContent).toBe('t1 t2');
+    await steady(() => expect(container.textContent).toBe('t1 t2'));
     // What a server action returned (a mutation's result, serialized on its way).
     await act(async () => connect(client).accept({ __typename: 'Todo', id: 't2', text: 'renamed' }));
     expect(container.textContent).toBe('t1 renamed');
@@ -548,7 +560,6 @@ describe('the tab client (React)', () => {
     const boundary = (client: unknown, results: HydrationPayload, children: unknown) =>
       createElement(React.StrictMode, null, createElement(bindings.Provider, { value: client as never },
         createElement(HydrateClient, { ...results, children: createElement(React.Suspense, { fallback: 'loading' }, children as never) })));
-    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
 
     it.each(caches)('everything under it follows the new client, and back (%s)', async (_name, cache) => {
       const requests: string[] = [];
@@ -556,17 +567,18 @@ describe('the tab client (React)', () => {
       const bob = await account('Bob', cache, requests);
       const empty: HydrationPayload = { results: {}, sentAt: Date.now(), config };
       const { container, root } = await render(boundary(alice, empty, createElement(Viewer)));
-      await settle();
-      expect(container.textContent).toBe('Alice');
+      await steady(() => expect(container.textContent).toBe('Alice'));
       await act(async () => root.render(boundary(bob, empty, createElement(Viewer)) as never));
-      await settle();
-      expect(container.textContent).toBe('Bob');
-      expect(requests).toEqual(['Alice', 'Bob']);
+      await steady(() => {
+        expect(container.textContent).toBe('Bob');
+        expect(requests).toEqual(['Alice', 'Bob']);
+      });
       // Back to the first client: what it has is in its cache, and Bob's client gets nothing more.
       await act(async () => root.render(boundary(alice, empty, createElement(Viewer)) as never));
-      await settle();
-      expect(container.textContent).toBe('Alice');
-      expect(requests).toEqual(['Alice', 'Bob']);
+      await steady(() => {
+        expect(container.textContent).toBe('Alice');
+        expect(requests).toEqual(['Alice', 'Bob']);
+      });
       act(() => root.unmount());
     });
 
@@ -579,21 +591,22 @@ describe('the tab client (React)', () => {
       expect(container.textContent).toBe('Alice (server)');
       // The Provider switches while the page still has the payload it rendered for Alice.
       await act(async () => root.render(boundary(bob, forAlice, createElement(Viewer)) as never));
-      await settle();
-      expect(container.textContent).toBe('Bob');
-      expect(requests).toEqual(['Bob']);
+      await steady(() => {
+        expect(container.textContent).toBe('Bob');
+        expect(requests).toEqual(['Bob']);
+      });
       // A payload that first arrives now: nothing shows it was rendered for Bob (it may be a
       // navigation Alice started), so Bob's client keeps its own answer. With connect({ session })
       // on both sides it would be restored (see hydrate-late.test.ts).
       await new Promise((resolve) => setTimeout(resolve, 5));
       await act(async () => root.render(boundary(bob, sentFor('Bob (server)'), createElement(Viewer)) as never));
-      await settle();
-      expect(container.textContent).toBe('Bob');
+      await steady(() => expect(container.textContent).toBe('Bob'));
       // Back to Alice: her client has what was restored for her.
       await act(async () => root.render(boundary(alice, forAlice, createElement(Viewer)) as never));
-      await settle();
-      expect(container.textContent).toBe('Alice (server)');
-      expect(requests).toEqual(['Bob']);
+      await steady(() => {
+        expect(container.textContent).toBe('Alice (server)');
+        expect(requests).toEqual(['Bob']);
+      });
       act(() => root.unmount());
     });
 
@@ -608,12 +621,12 @@ describe('the tab client (React)', () => {
         ' / ',
         createElement(HydrateClient, { results: {}, sentAt: Date.now(), config, children: createElement(React.Suspense, { fallback: 'loading' }, createElement(Viewer)) })));
       const { container, root } = await render(tree(alice));
-      await settle();
-      expect(container.textContent).toBe('Alice (server) / Alice (server)');
+      await steady(() => expect(container.textContent).toBe('Alice (server) / Alice (server)'));
       await act(async () => root.render(tree(bob) as never));
-      await settle();
-      expect(container.textContent).toBe('Bob / Bob');
-      expect(requests).toEqual(['Bob']);
+      await steady(() => {
+        expect(container.textContent).toBe('Bob / Bob');
+        expect(requests).toEqual(['Bob']);
+      });
       act(() => root.unmount());
     });
 
@@ -634,12 +647,10 @@ describe('the tab client (React)', () => {
       await act(async () => root.render(signedIn(null, page) as never));
       expect(container.textContent).toBe('Signed out');
       await act(async () => root.render(signedIn(bob, page) as never));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob'] }));
       // Alice again, the same page: her client has what was restored for her.
       await act(async () => root.render(signedIn(alice, page) as never));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob'] }));
       act(() => root.unmount());
     });
 
@@ -653,8 +664,7 @@ describe('the tab client (React)', () => {
       const { container, root } = await render(keyed('alice', alice));
       expect(container.textContent).toBe('Alice (server)');
       await act(async () => root.render(keyed('bob', bob) as never));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob'] }));
       act(() => root.unmount());
     });
 
@@ -677,12 +687,10 @@ describe('the tab client (React)', () => {
       // Another account under the same mounted boundary; then the reader opens (a tab, a dialog).
       await act(async () => root.render(tree(bob, false) as never));
       await act(async () => root.render(tree(bob, true) as never));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob'] }));
       // Back to Alice: what was streamed is hers.
       await act(async () => root.render(tree(alice, true) as never));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob'] }));
       act(() => root.unmount());
     });
 
@@ -693,9 +701,10 @@ describe('the tab client (React)', () => {
       expect(container.textContent).toBe('Alice (server)');
       await new Promise((resolve) => setTimeout(resolve, 5));
       await act(async () => root.render(boundary(alice, sentFor('Alice (renamed)'), createElement(Viewer)) as never));
-      await settle();
-      expect(container.textContent).toBe('Alice (renamed)');
-      expect(requests).toEqual([]);
+      await steady(() => {
+        expect(container.textContent).toBe('Alice (renamed)');
+        expect(requests).toEqual([]);
+      });
       act(() => root.unmount());
     });
   });
@@ -760,7 +769,6 @@ describe('the tab client (React)', () => {
     const page = (client: unknown, chunks: [HydrationPayload, unknown][]) =>
       createElement(React.StrictMode, null, createElement(bindings.Provider, { value: client as never },
         ...chunks.map(([chunk, children], index) => createElement(HydrateClient, { key: index, ...chunk, children: createElement(React.Suspense, { fallback: 'loading' }, children as never) }))));
-    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
     const viewerName = (key: string) => createElement(Name, { key, definition: viewer });
 
     it.each(caches)('a chunk fetched before a mutation and a refetch, delivered after them, does not put the old value back (%s)', async (_name, cache) => {
@@ -774,14 +782,14 @@ describe('the tab client (React)', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       await act(async () => void (await api.mutation(rename, 'renameViewer', { name: 'updated' }, { refetch: false })));
       await act(async () => connect(api.client).fetch(viewer));
-      await settle();
-      expect(container.textContent).toBe('updated');
+      await steady(() => expect(container.textContent).toBe('updated'));
       await new Promise((resolve) => setTimeout(resolve, 5));
       const before = state.requests.length;
       await act(async () => root.render(page(api.client, [[first, viewerName('a')], [held, viewerName('b')]]) as never));
-      await settle();
-      expect(container.textContent).toBe('updatedupdated');
-      expect(state.requests.length).toBe(before);
+      await steady(() => {
+        expect(container.textContent).toBe('updatedupdated');
+        expect(state.requests.length).toBe(before);
+      });
       act(() => root.unmount());
     });
 
@@ -799,15 +807,12 @@ describe('the tab client (React)', () => {
       await act(async () => void (done = api.mutation(rename, 'renameViewer', { name: 'saved' }, { optimistic: { __typename: 'User', id: '1', name: 'optimistic' }, refetch: false })));
       expect(container.textContent).toBe('optimistic');
       await act(async () => root.render(page(api.client, [[first, viewerName('a')], [during, viewerName('b')]]) as never));
-      await settle();
-      expect(container.textContent).toBe('optimisticoptimistic');
+      await steady(() => expect(container.textContent).toBe('optimisticoptimistic'));
       release();
       await act(async () => void (await done));
-      await settle();
-      expect(container.textContent).toBe('savedsaved');
+      await steady(() => expect(container.textContent).toBe('savedsaved'));
       await act(async () => root.render(page(api.client, [[first, viewerName('a')], [during, viewerName('b')], [after, viewerName('c')]]) as never));
-      await settle();
-      expect(container.textContent).toBe('savedsavedsaved');
+      await steady(() => expect(container.textContent).toBe('savedsavedsaved'));
       act(() => root.unmount());
     });
 
@@ -820,13 +825,13 @@ describe('the tab client (React)', () => {
       state.saved = 'refetched';
       await new Promise((resolve) => setTimeout(resolve, 5));
       await act(async () => connect(api.client).fetch(viewer));
-      await settle();
-      expect(container.textContent).toBe('refetched');
+      await steady(() => expect(container.textContent).toBe('refetched'));
       const before = state.requests.length;
       await act(async () => root.render(page(api.client, [[first, viewerName('a')], [late, [viewerName('b'), ' / ', createElement(Name, { key: 'other', definition: other })]]]) as never));
-      await settle();
-      expect(container.textContent).toBe('refetchedrefetched / from the server');
-      expect(state.requests.length).toBe(before);
+      await steady(() => {
+        expect(container.textContent).toBe('refetchedrefetched / from the server');
+        expect(state.requests.length).toBe(before);
+      });
       act(() => root.unmount());
     });
 
@@ -839,9 +844,10 @@ describe('the tab client (React)', () => {
       const [one, two] = reversed ? [later, earlier] : [earlier, later];
       const { container, root } = await render(page(api.client, [[one, viewerName('a')]]));
       await act(async () => root.render(page(api.client, [[one, viewerName('a')], [two, viewerName('b')]]) as never));
-      await settle();
-      expect(container.textContent).toBe('fetched againfetched again');
-      expect(state.requests).toEqual([]);
+      await steady(() => {
+        expect(container.textContent).toBe('fetched againfetched again');
+        expect(state.requests).toEqual([]);
+      });
       act(() => root.unmount());
     });
 
@@ -857,10 +863,7 @@ describe('the tab client (React)', () => {
       await act(async () => api.accept(user('accepted')));
       expect(container.textContent).toBe('accepted');
       await act(async () => root.render(page(api.client, [[first, viewerName('a')], [held, viewerName('b')]]) as never));
-      await settle();
-      expect(container.textContent).toBe('acceptedaccepted');
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-      expect(container.textContent).toBe('acceptedaccepted');
+      await steady(() => expect(container.textContent).toBe('acceptedaccepted'));
       act(() => root.unmount());
     });
 
@@ -870,8 +873,7 @@ describe('the tab client (React)', () => {
       // The page begins to arrive: its first chunk, then the browser fetches the query itself.
       const { container, root } = await render(createElement(React.Suspense, { fallback: 'loading' },
         createElement(HydrateClient, { results: {}, sentAt: Date.now(), request, config: streamConfig }, createElement(Texts, { limit: 2 }))));
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
-      expect(container.textContent).toBe('t1 t2');
+      await steady(() => expect(container.textContent).toBe('t1 t2'), 30);
       // A script of the same request's HTML, sent before the browser's answer, arrives after it.
       const sentAt = Date.now();
       const list = ((globalThis as Record<symbol, unknown[]>)[Symbol.for('tactiql.streamed')] ??= []);
@@ -880,8 +882,7 @@ describe('the tab client (React)', () => {
       let fetched: unknown;
       await act(async () => void (fetched = await connect(tabClient(streamConfig)).fetch(todos, 2)));
       expect(texts(fetched)).toBe('t1 t2');
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
-      expect(container.textContent).toBe('t1 t2');
+      await steady(() => expect(container.textContent).toBe('t1 t2'), 30);
       act(() => root.unmount());
     });
   });
