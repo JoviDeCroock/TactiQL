@@ -17,7 +17,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const MARK = '﻿';
 const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
 /** TodoItem moved: CR LF line ends, a line above, and an astral character before the read of `user.name` on its line. */
-const MOVED = `// a line above\r\n${ITEM.replace('alt={user.name}', 'title="🎉" alt={user.name}').replace(/\r?\n/g, '\r\n')}`;
+const MOVED = `// a line above\r\n${ITEM.replace('alt={user.name}', 'title="🎉" alt={user.name}').replace(/\r?\n/g, '\r\n')}\r\nconst SIZES = { avatar: 24 };\r\nexport const avatarSize = SIZES.avatar;\r\n`;
 
 type Hover = { contents: { kind: string; value: string }; range: Range } | null;
 
@@ -35,7 +35,7 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
    * What `hoverAt` answers on a fresh compiler given `text` for the file, at `delta` into the first `at` of it, in the
    * text without a mark: with `operations: 'known'` (what the server asks), or the whole hover (`all`, what the server
    * shows once the session's whole check holds the operations). The Markdown as the server shows it: a pending one
-   * says that a save computes them.
+   * says that a save computes what it does not say yet.
    */
   const fresh = async (root: string, file: string, text: string, at: string, delta: number, operations: 'known' | 'all' = 'known') => {
     const compiler = await Compiler.create(await loadConfig(root), undefined, { writes: false });
@@ -68,7 +68,7 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
       expect(first).toEqual({ contents: { kind: 'markdown', value: expected.markdown }, range: expect.anything() });
       expect(textAt(ITEM, first!.range)).toBe('user.name');
       expect(first!.contents.value).toContain('**User.name**');
-      // No whole check yet: the operations are not computed, and the hover says a save computes them.
+      // No whole check yet: the operations are not computed, and the hover says a save computes them (PENDING_NOTE).
       expect(expected.pending).toBe(true);
       expect(first!.contents.value).toContain(PENDING_NOTE);
 
@@ -81,6 +81,10 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
       // Where nothing is read: nothing (the editor's own hover).
       expect(await hover(client, item, MOVED, 'a line above', 2)).toBeNull();
       expect(await fresh(root, item, MOVED, 'a line above', 2)).toBeUndefined();
+      // A plain read of a name the schema has, on an ordinary object: which types have the field, and the note.
+      const plain = await hover(client, item, MOVED, 'SIZES.avatar', 'SIZES.'.length);
+      expect(plain?.contents.value).toBe((await fresh(root, item, MOVED, 'SIZES.avatar', 'SIZES.'.length))!.markdown);
+      expect(plain?.contents.value).toBe(`\`avatar\` is a field of \`User\`. Whether this value is schema data is not computed yet. ${PENDING_NOTE}`);
 
       // Saved: the whole check runs, and the same hover shows the operations, as the whole hover on a fresh compiler.
       writeFileSync(item, MOVED);
@@ -90,6 +94,8 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
       const whole = (await fresh(root, item, MOVED, 'user.name', 'user.'.length, 'all'))!;
       expect(whole.pending).toBeUndefined();
       expect((await hover(client, item, MOVED, 'user.name', 'user.'.length))?.contents.value).toBe(whole.markdown);
+      // The whole check finds no schema data in it: the editor's own hover.
+      expect(await hover(client, item, MOVED, 'SIZES.avatar', 'SIZES.'.length)).toBeNull();
     } finally {
       expect(await client.stop()).toBe(0);
     }

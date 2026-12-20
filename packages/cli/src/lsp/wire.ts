@@ -81,57 +81,81 @@ export interface Ready {
   snapshot: string | undefined;
 }
 
-/**
- * A hover asked of the worker, at a position of an open document's `text` (as the editor has it: a
- * byte order mark, CR LF line ends): answered only while the compiler holds that text.
- */
-export interface HoverAsk {
-  type: 'hover';
-  id: number;
+/** A place in a file, as a range in its text as the editor has it. */
+export interface Place {
   file: string;
-  text: string;
-  position: Position;
-}
-
-export interface HoverAnswer {
-  type: 'hover';
-  id: number;
-  /** What `hoverAt` says, its range in the text asked about; undefined: nothing read there, or the compiler holds other text. */
-  hover: { markdown: string; range: Range } | undefined;
-  ms: number;
+  range: Range;
 }
 
 /**
- * Find references asked of the worker, at a position of an open document's `text` (as for a hover):
- * the reads `readsAt` lists, and the generated members of their fields too with `declaration`.
+ * A lens of a module: one of `lensesIn` (`lens`, its title as the compiler gives it), or after it on its line, what an
+ * edit of the module costs an operation there (`editCost`): one of its first two change lines (`cost`), how many more
+ * (`more`), or what the first stage does not count yet (`note`). A cost's `lines` are all its entry says, unshortened.
  */
-export interface ReferencesAsk {
-  type: 'references';
-  id: number;
-  file: string;
-  text: string;
-  position: Position;
-  declaration: boolean;
+export interface WireLens {
+  kind: 'lens' | 'cost' | 'more' | 'note';
+  /** The lens's operation or fragment; a cost's operation. */
+  name: string;
+  title: string;
+  range: Range;
+  /** A lens whose second stage says more (a fragment's operations, a mutation's `after`): the editor resolves it. */
+  resolvable: boolean;
+  lines?: string[];
 }
 
-export interface ReferencesAnswer {
-  type: 'references';
+/** An inlay hint after a list read (`listHintsIn`), its label and tooltip as the compiler gives them. */
+export interface WireHint {
+  position: Position;
+  label: string;
+  tooltip: string;
+}
+
+/** What an editor asks about an open document, and what the worker answers each (undefined: nothing there). */
+export interface Questions {
+  /** `hoverAt`: what the read at the position fetches. */
+  hover: { ask: { position: Position }; answer: { markdown: string; range: Range } };
+  /** `readsAt`: every read of the field there, the generated members of its fields first with `declaration` (`generatedMember`). */
+  references: { ask: { position: Position; declaration: boolean }; answer: Place[] };
+  /**
+   * `lensesIn`, the first stage; with `cost`, after each lens the costs of its operations against the base's snapshot
+   * text (`editCost`): the first stage, or the second while the compiler holds its whole check.
+   */
+  lenses: { ask: { cost?: { base: string } }; answer: WireLens[] };
+  /** `resolveLens`: one lens's second stage. */
+  lens: { ask: { name: string }; answer: WireLens };
+  /** `schemaAt`: the line of the schema file that defines the field there; none for a schema read from an introspection result. */
+  definition: { ask: { position: Position }; answer: Place[] };
+  /** `listHintsIn`, for a range of the document. */
+  hints: { ask: { range: Range }; answer: WireHint[] };
+}
+
+export type QuestionKind = keyof Questions;
+
+/**
+ * A question asked of the worker about an open document's `text` (as the editor has it: a byte
+ * order mark, CR LF line ends): answered only while the compiler holds that text.
+ */
+export type QuestionAsk = {
+  [K in QuestionKind]: { type: 'question'; id: number; kind: K; file: string; text: string } & Questions[K]['ask'];
+}[QuestionKind];
+
+export interface QuestionAnswer {
+  type: 'answer';
   id: number;
-  /** Each place, as a range in its file's text as the editor has it; undefined: no read of a field there, or the compiler holds other text. */
-  locations: { file: string; range: Range }[] | undefined;
+  /** Undefined: nothing there, or the compiler holds other text. */
+  answer: Questions[QuestionKind]['answer'] | undefined;
   ms: number;
 }
 
 export type FromWorker =
   | Ready
   | JobResult
-  | HoverAnswer
-  | ReferencesAnswer
+  | QuestionAnswer
   | { type: 'failed'; message: string }
   | { type: 'error'; message: string; generation: number; stage: Stage; ended: boolean }
   | { type: 'closed'; watchdogs: number; timers: number };
 
-export type ToWorker = Job | HoverAsk | ReferencesAsk | { type: 'close' };
+export type ToWorker = Job | QuestionAsk | { type: 'close' };
 
 /**
  * Places in the text the editor has, of offsets the compiler gives, each file's text read once (the
