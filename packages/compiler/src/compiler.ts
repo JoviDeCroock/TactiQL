@@ -4302,7 +4302,9 @@ export class Compiler implements AnalysisHost {
 
   /**
    * The source files the tsconfig names now, against those of the program: files created
-   * or deleted since (or renamed: both), which nothing may have reported.
+   * or deleted since (or renamed: both), which nothing may have reported. A file the compiler
+   * has as an overlay (an editor's buffer of a file not on disk) or from memory (a generated
+   * file without writes) is not deleted.
    */
   membership(): { created: string[]; deleted: string[] } {
     const parsed = this.api.parseConfigFile(this.config.tsconfig);
@@ -4310,7 +4312,7 @@ export class Compiler implements AnalysisHost {
     const before = new Set(this.program.getRootFileNames().filter((file) => !file.includes('/node_modules/')));
     return {
       created: [...now].filter((file) => !before.has(file)),
-      deleted: [...before].filter((file) => !now.has(file) && !existsSync(file)),
+      deleted: [...before].filter((file) => !now.has(file) && !existsSync(file) && this.overlayKeyOf(file) === undefined && !this.generatedInMemory.has(file)),
     };
   }
 

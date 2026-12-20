@@ -52,8 +52,14 @@ export function runJob(c: Compiler, job: Job, cancelled?: () => boolean): JobRes
   if (!marks) buffers.set(c, (marks = new Map()));
   for (const [file, text] of Object.entries(job.overlay)) marks.set(file, hasByteOrderMark(text));
   for (const file of job.restored) marks.delete(file);
+  // The whole check answers what tactiql check answers, whether or not a watcher said what changed: the files the
+  // tsconfig names now (one request to the checker, which lists the directories it includes), against the program's.
+  const told = new Set([...job.created, ...job.deleted]);
+  const found = job.stage === 'full' ? c.membership() : { created: [], deleted: [] };
+  const created = [...job.created, ...found.created.filter((file) => !told.has(file))];
+  const deleted = [...job.deleted, ...found.deleted.filter((file) => !told.has(file))];
   // A file renamed in another case is deleted and created.
-  if (job.created.length || job.deleted.length) serverNames.delete(c);
+  if (created.length || deleted.length) serverNames.delete(c);
   // A document the checker reads as the file, whose file it last read with other text: read again.
   const changed = [...job.changed];
   for (const [file, text] of Object.entries(job.asOnDisk)) {
@@ -63,8 +69,8 @@ export function runJob(c: Compiler, job: Job, cancelled?: () => boolean): JobRes
   // A watched change of a module of the project, before or after it (a file created, deleted).
   const onDisk = [...job.changed, ...job.created, ...job.deleted];
   const modulesBefore = onDisk.length ? new Set(c.sourceFiles()) : undefined;
-  if (Object.keys(job.overlay).length || job.restored.length || changed.length || job.created.length || job.deleted.length) {
-    c.update({ overlay: job.overlay, restored: job.restored, changed, created: job.created, deleted: job.deleted });
+  if (Object.keys(job.overlay).length || job.restored.length || changed.length || created.length || deleted.length) {
+    c.update({ overlay: job.overlay, restored: job.restored, changed, created, deleted });
   }
   const modulesAfter = modulesBefore && new Set(c.sourceFiles());
   const projectChanged = onDisk.some((file) => modulesBefore!.has(file) || modulesAfter!.has(file));
