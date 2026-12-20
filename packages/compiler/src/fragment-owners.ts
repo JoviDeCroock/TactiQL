@@ -632,11 +632,11 @@ export abstract class FragmentOwners extends Provenance {
     const k = this.kind;
     const memoCall = (call: Ast.Node | undefined, argument: Ast.Node): Ast.CallExpression | undefined => {
       if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[1], argument)) return undefined;
-      const callee = this.skipOuter((call as Ast.CallExpression).expression);
-      const name = callee.kind === k.Identifier ? (callee as Ast.Identifier).text : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : '';
-      if (name !== 'memo') return undefined;
+      // A package's memo, by the function the call runs, whatever name it is called by (`memo`, `React.memo`, `const wrap = memo`).
       const declaration = this.signatureOf(call as Ast.CallExpression).declaration;
-      return declaration && isExternalPath(declaration.path) ? call as Ast.CallExpression : undefined;
+      if (!declaration || !isExternalPath(declaration.path)) return undefined;
+      const declared = declaration.resolve() as Ast.FunctionDeclaration | undefined;
+      return declared?.name?.text === 'memo' ? call as Ast.CallExpression : undefined;
     };
     let argument: Ast.Node = fn;
     while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
