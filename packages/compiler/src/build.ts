@@ -21,7 +21,7 @@ import {
   writeSnapshot as writeSnapshotFile,
 } from './snapshot.ts';
 import { renamedNote } from './snapshot-diff.ts';
-import { within, type ReadFrame } from './text-reads.ts';
+import { ownFrame, within } from './text-reads.ts';
 
 /**
  * What bundler plugins share: `@tactiql/vite-plugin` and `@tactiql/unplugin` (esbuild,
@@ -109,8 +109,6 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
  */
 type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[]; watchesEveryFile?: true };
 
-/** What `BuildSession.account` reads: every file of the project, which it digests to tell later which ones changed. */
-const ACCOUNTING: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
 /** What a module was last compiled to, as the build tool got it. */
 interface Handed {
@@ -699,6 +697,11 @@ export class BuildSession {
     }
     this.compiler?.close();
     this.compiler = undefined;
+    // The tracker holds the compiler it was made with: a host that keeps a closed session (a
+    // listener for the process's end) would keep the compiler, and its whole snapshot, with it.
+    this.snapshotTracker = undefined;
+    this.snapshotChanges.clear();
+    this.snapshotReached.clear();
   }
 
   /** Compiles a module without handing it out. */
@@ -778,7 +781,8 @@ export class BuildSession {
   private account(compiler: Compiler): void {
     // Under a frame of its own, which owes every file of the project: a digest of each, kept only to
     // tell later which files changed (`accounted`), which nothing the compiler keeps is made of.
-    within(ACCOUNTING, () => this.accountAll(compiler));
+    // What it reads (every file of the project, digested to tell later which ones changed) is owed by no frame.
+    within(ownFrame(), () => this.accountAll(compiler));
   }
 
   private accountAll(compiler: Compiler): void {

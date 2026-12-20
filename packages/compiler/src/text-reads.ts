@@ -87,6 +87,16 @@ export function within<T>(frame: ReadFrame, run: () => T): T {
   }
 }
 
+/**
+ * A frame that owes what runs in it to no frame around it (`barrier`), made anew for each run. Never keep one in a
+ * module: a frame keeps the checker client of its first read (`client`, which `readText` sets once), so one shared by
+ * every compiler of a process kept the first compiler, with its whole snapshot, for as long as the process ran, and
+ * handed that client the stray reads of every later one.
+ */
+export function ownFrame(): ReadFrame {
+  return { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
+}
+
 /** The frame running now, if any. */
 export function currentFrame(): ReadFrame | undefined {
   return top;
