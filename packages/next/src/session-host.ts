@@ -99,6 +99,8 @@ interface Running {
   /** Changes when a file joins or leaves `times`: the version of the list a reply sends. */
   filesVersion: number;
   manifest: string | undefined;
+  /** Closes the session and takes its listener off the process's end, which would keep a replaced session for good. */
+  close(): void;
 }
 
 /** One session per project and mode in this process, with the options it was made with. */
@@ -119,7 +121,7 @@ export async function closeSessions(): Promise<void> {
   sessions.clear();
   for (const { running } of all) {
     try {
-      (await running).session.close({ manifest: false });
+      (await running).close();
     } catch {}
   }
 }
@@ -143,7 +145,7 @@ async function runningFor({ options, current }: { options: LoaderOptions; curren
   const key = JSON.stringify(options);
   const known = sessions.get(id);
   if (known && (known.options === key || !current)) return known.running;
-  if (known) void known.running.then(({ session }) => session.close({ manifest: false }), () => {});
+  if (known) void known.running.then((replaced) => replaced.close(), () => {});
   {
     const running = (async () => {
       const session = new BuildSession({
@@ -155,11 +157,16 @@ async function runningFor({ options, current }: { options: LoaderOptions; curren
       });
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
-      process.once('exit', () => session.close({ manifest: false }));
+      const atExit = () => session.close({ manifest: false });
+      process.once('exit', atExit);
+      const close = () => {
+        process.off('exit', atExit);
+        atExit();
+      };
       const times = new Map<string, number | undefined>();
       for (const file of session.compiler!.sourceFiles()) times.set(file, mtime(file));
       for (const file of session.schemaFiles) times.set(file, mtime(file));
-      return { session, times, filesVersion: 0, manifest: undefined };
+      return { session, times, filesVersion: 0, manifest: undefined, close };
     })();
     sessions.set(id, { options: key, running });
     return running;

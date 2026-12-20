@@ -85,7 +85,7 @@ import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
 import './analysis-frames.ts';
-import { assertWatched, currentFrame, entered, ReadingCache, readText, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
+import { assertWatched, currentFrame, entered, ownFrame, ReadingCache, readText, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 /** The packages a module may import a react-hook-form form from (see `Compiler.formPackages`). */
@@ -386,8 +386,6 @@ interface PendingEdit {
   readonly ms: number;
 }
 
-/** What the edit record reads (the declarations of the changed files, before and after): its own, owed by no frame. */
-const EDIT_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
 /** A file whose declarations are its text: a declaration file, or one the checker emits none for (JSON). */
 const declaresItsText = (file: string) => /\.d\.[cm]?ts$/.test(file) || !/\.[cm]?[jt]sx?$/.test(file);
@@ -438,14 +436,13 @@ const fieldsOn = (type: string) => `${FIELDS_ON}${type}`;
  * What the index of reads by type (`SharedFields`) asks to answer for a type: the analysis of every module, in a frame
  * of its own, so the frame that asked owes `fieldsOn(type)` for them and not each module's analysis.
  */
-const indexReads = <T>(run: () => T): T => within({ id: '', file: '', texts: new Set(), entered: new Set(), barrier: true }, run);
+const indexReads = <T>(run: () => T): T => within(ownFrame(), run);
 /**
  * An `entered` id for what a mutation's result carries for the project's queries under urql's document cache
  * (`carriedBy`): a frame that entered it falls when that answer changes (`Compiler.carriedInSnapshot`).
  */
 const CARRIED = 'carried';
 
-const SCHEMA_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
 /** The frame of an analysis (`id` its module) or a link (`link:` and its module), recording into its uses. */
 function frameOf(uses: Uses, id: string, file: string): ReadFrame {
@@ -1047,7 +1044,7 @@ export class Compiler implements AnalysisHost {
    */
   private checkRuntime(): void {
     const k = this.backend.ast.SyntaxKind;
-    const generated = within(SCHEMA_READS, () => this.program.getSourceFile(this.config.output)!);
+    const generated = within(ownFrame(), () => this.program.getSourceFile(this.config.output)!);
     const missing = new Set<string>();
     for (const statement of generated.statements) {
       // Imports, and re-exports (`export { QueryBoundary } from ...`).
@@ -1142,7 +1139,7 @@ export class Compiler implements AnalysisHost {
     this.formMakers.clear();
     this.checker = project.checker;
     this.languageService = project.languageService;
-    const generated = within(SCHEMA_READS, () => this.program.getSourceFile(config.output));
+    const generated = within(ownFrame(), () => this.program.getSourceFile(config.output));
     if (!generated) {
       throw new Error(`tactiql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
     }
@@ -2501,7 +2498,8 @@ export class Compiler implements AnalysisHost {
       deleted.push(...gone);
     }
     const edited = [...changed, ...overlaid, ...once.keys()];
-    const pending = within(EDIT_READS, () => this.editBefore(edited, { ...options, created, deleted }));
+    // What the edit record reads (the declarations of the changed files, before and after) is its own, owed by no frame.
+    const pending = within(ownFrame(), () => this.editBefore(edited, { ...options, created, deleted }));
     const local = edited.length > 0 && !created.length && !deleted.length && edited.every((file) => this.isProjectSource(file));
     const changes = local ? edited : [];
     // Both sides of an import edit count: a caller may stop reading one module and start reading another.
@@ -2548,7 +2546,7 @@ export class Compiler implements AnalysisHost {
       else this.invalidateFieldContributions(changes);
     }
     this.editRest = undefined;
-    this.edit = pending && within(EDIT_READS, () => this.editAfter(pending));
+    this.edit = pending && within(ownFrame(), () => this.editAfter(pending));
     if (!this.queryFields.initialized) {
       this.projectWideLookup = false;
       this.searchedMembers.clear();
@@ -2597,7 +2595,7 @@ export class Compiler implements AnalysisHost {
     // What modules read by type is compared when asked, not in `update`: it analyses the modules that fell.
     const rest = this.editRest;
     this.editRest = undefined;
-    if (rest) within(EDIT_READS, rest);
+    if (rest) within(ownFrame(), rest);
     return this.edit;
   }
 
@@ -3798,7 +3796,7 @@ export class Compiler implements AnalysisHost {
   private callerIndex(): CallerIndex {
     if (!this.indexFresh) {
       // It reads every file; what it answers is recorded as names and importers, so the reads stay with it.
-      within({ id: '', file: '', texts: new Set(), entered: new Set(), barrier: true }, () => this.callers.refresh(this.program, this.api));
+      within(ownFrame(), () => this.callers.refresh(this.program, this.api));
       this.indexFresh = true;
     }
     return this.callers;

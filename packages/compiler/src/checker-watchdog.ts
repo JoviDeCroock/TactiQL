@@ -260,14 +260,19 @@ export class Watchdog {
     this.worker.unref();
     live++;
     this.worker.once('exit', () => this.release());
-    // (Without a listener, a worker's error is thrown in the compiler's process.)
+    // (Without a listener, a worker's error is thrown in the compiler's process.) The listener reads `onError` from the
+    // watchdog, which `close()` clears: the worker and its listeners outlive `close()` until its thread is gone (seen when
+    // the event loop runs), and `onError` holds what made the watchdog (a compiler).
+    this.onError = options.onError;
     this.worker.on('error', (error) => {
       if (this.failed) return;
       this.failed = true;
       this.release();
-      options.onError?.(error);
+      this.onError?.(error);
     });
   }
+
+  private onError: ((error: Error) => void) | undefined;
 
   private failed = false;
 
@@ -326,6 +331,7 @@ export class Watchdog {
   /** Ends the worker; the same promise each time, settled once its thread is gone. */
   close(): Promise<number> {
     if (this.closing) return this.closing;
+    this.onError = undefined;
     Atomics.store(this.slots, RUN, 2);
     Atomics.add(this.slots, TICK, 1);
     Atomics.notify(this.slots, TICK);
