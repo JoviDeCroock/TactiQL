@@ -111,6 +111,8 @@ interface Command {
   summary: string;
   details?: string;
   example: string;
+  /** Its own options block, for a command that takes none of the common options (`lsp`). */
+  options?: string;
 }
 
 const COMMANDS: Record<string, Command> = {
@@ -341,6 +343,9 @@ const COMMANDS: Record<string, Command> = {
       'nothing: the schema module, when the one on disk is out of date, is generated in memory. --stdio is the only\n' +
       'transport.',
     example: 'tactiql lsp --stdio',
+    options: `Options:
+  --stdio           Speak the protocol on stdin and stdout (required: the only transport)
+  -h, --help        Show help`,
   },
   explain: {
     usage: 'tactiql explain [code]',
@@ -349,27 +354,72 @@ const COMMANDS: Record<string, Command> = {
   },
 };
 
+/** What `tactiql lsp` takes besides `--help`: it reads no config and prints no JSON of its own. */
+const LSP_OPTIONS = ['--stdio'];
+
+/** The options every command but `lsp` is parsed with (`parseArgs`). */
+const PARSED = {
+  config: { type: 'string' },
+  cwd: { type: 'string' },
+  json: { type: 'boolean' },
+  agents: { type: 'boolean' },
+  'dry-run': { type: 'boolean' },
+  schema: { type: 'string' },
+  header: { type: 'string', multiple: true },
+  brief: { type: 'boolean' },
+  reads: { type: 'boolean' },
+  resolve: { type: 'boolean' },
+  unused: { type: 'boolean' },
+  deprecated: { type: 'boolean' },
+  fields: { type: 'boolean' },
+  opportunities: { type: 'boolean' },
+  'out-dir': { type: 'string' },
+  stdout: { type: 'boolean' },
+  verify: { type: 'boolean' },
+  watch: { type: 'boolean' },
+  poll: { type: 'string' },
+  fixture: { type: 'string' },
+  type: { type: 'string' },
+  check: { type: 'boolean' },
+  fix: { type: 'boolean' },
+  topics: { type: 'boolean' },
+  all: { type: 'boolean' },
+  snapshot: { type: 'boolean' },
+  base: { type: 'string' },
+  markdown: { type: 'boolean' },
+  'fail-on': { type: 'string' },
+  manifest: { type: 'string', multiple: true },
+  project: { type: 'string', multiple: true },
+  help: { type: 'boolean', short: 'h' },
+} as const;
+
+/** The options a command takes, as its help would name them: what its parser accepts. */
+export function optionsTaken(command: string): string[] {
+  if (command === 'lsp') return [...LSP_OPTIONS, '--help', '-h'];
+  return [...Object.keys(PARSED).map((name) => `--${name}`), '-h'];
+}
+
 const OPTIONS = `Options:
   --json            Print one JSON object on stdout ({ "version": ${JSON_VERSION}, "ok": ..., "diagnostics": [...] }),
                     also when the command cannot run (a usage or config problem, exit code 2)
   --config <file>   Config file (default: tactiql.config.{ts,mts,mjs,js,json} in the directory). Relative paths
                     in it (schema, output, tsconfig, manifest) resolve against the config file's directory
   --cwd <dir>       Directory to run in
-  -h, --help        Show help
+  -h, --help        Show help`;
 
-Run tactiql in the package that has the config and depends on @tactiql/cli: npx --no -- tactiql, pnpm exec tactiql, yarn tactiql
+const RUNNERS = `Run tactiql in the package that has the config and depends on @tactiql/cli: npx --no -- tactiql, pnpm exec tactiql, yarn tactiql
 or bunx --no-install tactiql. Never plain npx tactiql: where @tactiql/cli is not installed, it downloads and runs an unrelated
 package of that name.`;
 
 function help(command?: string): string {
   const entry = command ? COMMANDS[command] : undefined;
   if (entry) {
-    return `${entry.usage}\n\n${entry.summary}.\n${entry.details ? `\n${entry.details}\n` : ''}\nExample:\n  ${entry.example}\n\n${OPTIONS}\n`;
+    return `${entry.usage}\n\n${entry.summary}.\n${entry.details ? `\n${entry.details}\n` : ''}\nExample:\n  ${entry.example}\n\n${entry.options ?? OPTIONS}\n\n${RUNNERS}\n`;
   }
   const name = (usage: string) => usage.slice('tactiql '.length);
   const width = Math.max(...Object.values(COMMANDS).map((value) => name(value.usage).length));
   const lines = Object.values(COMMANDS).map((value) => `  ${name(value.usage).padEnd(width)}  ${value.summary}`);
-  return `tactiql <command> [options]\n\nCommands:\n${lines.join('\n')}\n\n${OPTIONS}\n\nRun "tactiql <command> --help" for an example.\n`;
+  return `tactiql <command> [options]\n\nCommands:\n${lines.join('\n')}\n\n${OPTIONS}\n\n${RUNNERS}\n\nRun "tactiql <command> --help" for an example.\n`;
 }
 
 
@@ -681,7 +731,7 @@ export async function main(argv: string[]): Promise<void> {
 
 /** `tactiql lsp --stdio`: serves until the client says exit; the exit code is 0 after a shutdown request. */
 async function lsp(args: readonly string[]): Promise<number> {
-  if (!args.includes('--stdio') || args.some((arg) => arg !== '--stdio')) {
+  if (!args.includes('--stdio') || args.some((arg) => !LSP_OPTIONS.includes(arg))) {
     console.error(`tactiql lsp takes --stdio, the only transport (got ${args.length ? args.join(' ') : 'nothing'}).\n\n${help('lsp')}`);
     return 2;
   }
@@ -699,40 +749,7 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
       // A bare `--poll` (no number after it) looks every second.
       args: argv.map((arg, index) => (arg === '--poll' && !/^\d+$/.test(argv[index + 1] ?? '') ? '--poll=1000' : arg)),
       allowPositionals: true,
-      options: {
-        config: { type: 'string' },
-        cwd: { type: 'string' },
-        json: { type: 'boolean' },
-        agents: { type: 'boolean' },
-        'dry-run': { type: 'boolean' },
-        schema: { type: 'string' },
-        header: { type: 'string', multiple: true },
-        brief: { type: 'boolean' },
-        reads: { type: 'boolean' },
-        resolve: { type: 'boolean' },
-        unused: { type: 'boolean' },
-        deprecated: { type: 'boolean' },
-        fields: { type: 'boolean' },
-        opportunities: { type: 'boolean' },
-        'out-dir': { type: 'string' },
-        stdout: { type: 'boolean' },
-        verify: { type: 'boolean' },
-        watch: { type: 'boolean' },
-        poll: { type: 'string' },
-        fixture: { type: 'string' },
-        type: { type: 'string' },
-        check: { type: 'boolean' },
-        fix: { type: 'boolean' },
-        topics: { type: 'boolean' },
-        all: { type: 'boolean' },
-        snapshot: { type: 'boolean' },
-        base: { type: 'string' },
-        markdown: { type: 'boolean' },
-        'fail-on': { type: 'string' },
-        manifest: { type: 'string', multiple: true },
-        project: { type: 'string', multiple: true },
-        help: { type: 'boolean', short: 'h' },
-      },
+      options: PARSED,
     });
     const [command, ...rest] = positionals;
     runsIn(resolve(values.cwd ?? process.cwd()));
