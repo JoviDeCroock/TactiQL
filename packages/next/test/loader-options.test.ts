@@ -101,6 +101,7 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     await compile(root, ruleOptions(root, { snapshot: false }));
     await settle();
     expect(snapshot(root)).toBeUndefined();
+    const exits = process.listenerCount('exit');
     // next dev again after the config changed (here, in the same process): the cached tasks
     // still carry the old options.
     const before = ruleOptions(root, { snapshot: false });
@@ -112,6 +113,8 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     const deadline = Date.now() + 30_000;
     while (snapshot(root) === undefined && Date.now() < deadline) await settle();
     expect(snapshot(root)).toContain('# queries_viewerQuery · query');
+    // The replaced session is closed and nothing of the process holds it: its listener for the process's end is gone.
+    expect(process.listenerCount('exit')).toBe(exits);
   });
 
   it('without withTactiql, keeps the session of the first options it was called with', async () => {

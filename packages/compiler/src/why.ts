@@ -16,7 +16,7 @@ import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { ambientKey, passedValueKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from './ir.ts';
 import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';
-import { frameMethods, within, type ReadFrame } from './text-reads.ts';
+import { frameMethods, ownFrame, within } from './text-reads.ts';
 import { getNamedType, getNullableType, isLeafType, isListType, Kind, parse, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
@@ -629,11 +629,6 @@ export interface WhyOptions {
   operations?: readonly LinkedOperation[];
 }
 
-/**
- * The program's path of each module, which `declaringModules` takes from its source file: a function of its file name,
- * so no text a kept result depends on (each snapshot binds the program anew). Not owed by whoever asks `why`.
- */
-const MODULE_PATHS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
 /** Per compiler: the field names of the schema. */
 const schemaFieldNames = new WeakMap<Compiler, ReadonlySet<string>>();
@@ -735,7 +730,9 @@ class Why {
       for (const file of compiler.sourceFiles()) {
         built.exact.set(file, file);
         built.folded.set(file.toLowerCase(), file);
-        const path = within(MODULE_PATHS, () => compiler.sourceFileOf(file)?.path);
+        // A module's path is a function of its file name, so no text a kept result depends on (each snapshot binds
+        // the program anew): not owed by whoever asks `why`.
+        const path = within(ownFrame(), () => compiler.sourceFileOf(file)?.path);
         if (path) built.exact.set(path, file);
       }
       return built;
