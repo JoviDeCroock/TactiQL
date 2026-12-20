@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { BuildSession } from '@tactiql/compiler';
 import { withTactiql } from '../src/index.ts';
 import tactiqlLoader, { isCall, optionsVariable, sessionCount, wroteAfterScheduling, type LoaderOptions, type Traced } from '../src/loader.ts';
@@ -42,6 +42,9 @@ function project(name: string): string {
 }
 
 const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
+// For a snapshot that must not be written: the session writes 300 ms after its last compile (scheduleSnapshot's
+// delay), so 800 ms covers the timer and the write on a quiet machine; a stall only delays a write, so it can make
+// such a check pass, never fail a right answer. A write that must come is looked for with lookUntil instead.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
 
 /** The loader of a `next dev` worker, called for every module of the project with `options` (or for `files`). */
@@ -110,8 +113,7 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     await compile(root, before);
     expect(start).toHaveBeenCalledTimes(2);
     expect(sessionCount(root)).toBe(1);
-    const deadline = Date.now() + 30_000;
-    while (snapshot(root) === undefined && Date.now() < deadline) await settle();
+    await lookUntil(() => snapshot(root), (written) => written !== undefined, { timeout: 30_000, every: 100 });
     expect(snapshot(root)).toContain('# queries_viewerQuery · query');
     // The replaced session is closed and nothing of the process holds it: its listener for the process's end is gone.
     expect(process.listenerCount('exit')).toBe(exits);
@@ -145,8 +147,7 @@ describe("the loader's trace of next dev's snapshot writes", { timeout: compileL
     const calls = lines(traced).filter(isCall);
     expect(calls.filter((call) => call.file === outside).map((call) => call.scheduled)).toEqual([false]);
     expect(calls.filter((call) => call.file !== outside).every((call) => call.scheduled)).toBe(true);
-    const deadline = Date.now() + 30_000;
-    while (!wroteAfterScheduling(lines(traced)) && Date.now() < deadline) await settle();
+    await lookUntil(() => wroteAfterScheduling(lines(traced)), (wrote) => wrote, { timeout: 30_000, every: 100 });
     expect(wroteAfterScheduling(lines(traced))).toBe(true);
   });
 
