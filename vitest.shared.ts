@@ -15,6 +15,23 @@ export function compileLimit(quietSeconds: number): number {
 }
 
 /**
+ * Looks with `look` every `every` ms until `done` holds of what it saw, and returns the last thing
+ * it saw. It gives up only once `timeout` ms have passed and it has looked `timeout / every` times:
+ * a stall of the whole process (a machine under load stops it for seconds) does not use up the wait
+ * while what it waits for has had no turn to run. A wait that never ends still ends, after at least
+ * `timeout` ms, later only when the timers run late.
+ */
+export async function lookUntil<T>(look: () => T | Promise<T>, done: (seen: T) => boolean, { timeout, every }: { timeout: number; every: number }): Promise<T> {
+  const started = Date.now();
+  for (let looks = 1; ; looks++) {
+    const looked = look();
+    const seen = looked instanceof Promise ? await looked : looked;
+    if (done(seen) || (looks >= timeout / every && Date.now() - started > timeout)) return seen;
+    await new Promise((resolve) => setTimeout(resolve, every));
+  }
+}
+
+/**
  * What each test that compiles the soundness project measured alone, on the first whole check of a fresh compiler (never
  * a warm one, which asks the checker less):
  * - `cpu`: its CPU seconds (user + sys from `time`, the larger of the two backends). Its limit is ten times that,

@@ -36,7 +36,7 @@ export abstract class WriteRuleAnalysis extends Places {
 
 
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
-  /** The item types of a list, also one intersected with a function (a list field with optional arguments) or with more (`ColumnDef<TData>[] & [...TColumns]` of TanStack Table 9): those of each list in it. */
+  /** The item types of a list, also one intersected with a function (a list field with optional arguments) or with more (`ColumnDef<TData>[] & [...TColumns]` of TanStack Table 9): those of each list in it (in `PackageForms`). */
   protected abstract listItemTypes(type: Sync.Type): Sync.Type[];
 
   // ---------------------------------------------------------------------------

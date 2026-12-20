@@ -8,7 +8,7 @@ import { getNamedType, getNullableType, isCompositeType, isListType, isObjectTyp
 import { printArguments, printValue, type KeyFragment } from './print.ts';
 import MagicString, { SourceMap as SourceMapOf, type SourceMap } from 'magic-string';
 import { hasByteOrderMark, readSourceText, sourceText } from './source-text.ts';
-import { programNamesOf, sameFile, type ProgramNames } from './file-identity.ts';
+import { ProgramLinks, programNamesOf, sameFile, type ProgramNames } from './file-identity.ts';
 import {
   MAX_CALLBACK_HOPS,
   ModuleAnalysis,
@@ -44,6 +44,7 @@ import { during } from './doing.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
+import { compiledEntryImports } from './compiled-entries.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
@@ -785,6 +786,13 @@ export class Compiler implements AnalysisHost {
   private filesInSnapshot: readonly string[] | undefined;
   /** The program's files, and by the letters of their names in lower case: for `knownName`. */
   private programNames: ProgramNames | undefined;
+  /** Where the project's files are on disk, through folders linked into it: for `linkDiagnostics`. */
+  private onDiskLinks: ProgramLinks | undefined;
+  /**
+   * Each module's own diagnostics (`ownDiagnostics`) in this snapshot, by its file and how documents are stripped: computed
+   * once, under the module's output frame, which records what they read.
+   */
+  private ownInSnapshot = new Map<string, readonly Diagnostic[]>();
   /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
   private snapshotData = new Map<string, unknown>();
   /**
@@ -1080,7 +1088,9 @@ export class Compiler implements AnalysisHost {
     forgetWalks(this);
     this.filesInSnapshot = undefined;
     this.programNames = undefined;
+    this.onDiskLinks = undefined;
     this.snapshotData.clear();
+    this.ownInSnapshot.clear();
     this.questions.texts.clear();
     this.questions.entered.clear();
     this.sourcesInSnapshot = undefined;
@@ -5045,16 +5055,21 @@ export class Compiler implements AnalysisHost {
     // A bundler may give the module with its byte order mark (Vite does to a plugin that runs first): it is compiled
     // without it, as the checker reads it, and its map points into the text given (see `compileModule`).
     const code = given === undefined ? undefined : sourceText(given);
+    // A bundler may hand the module over by another name than the program's: its real path, where the program knows it
+    // through a symlinked folder the tsconfig's `include` walks into (see file-identity.ts). Served as written, it would
+    // pass its children no response keys, and they would read another site's.
+    let known = file;
     let analysis = this.analyze(file);
-    if (!analysis && code !== undefined && this.isProjectSource(file) && existsSync(file)) {
+    if (!analysis && (known = this.knownName(file)) !== file) analysis = this.analyze(known);
+    if (!analysis && code !== undefined && this.isProjectSource(known) && existsSync(known)) {
       // A file the checker has not heard of yet, typically one that was just created.
-      this.update({ created: [file] });
-      analysis = this.analyze(file);
+      this.update({ created: [known] });
+      analysis = this.analyze(known);
     }
-    if (!analysis) return undefined;
+    if (!analysis) return code !== undefined && this.isProjectSource(file) ? this.outsideProgram(file, code) : undefined;
     if (code !== undefined && code !== analysis.sourceText) {
       this.update({ overlay: { [analysis.file]: code } });
-      analysis = this.analyze(file);
+      analysis = this.analyze(analysis.file);
       if (!analysis) return undefined;
     }
     const analysed = analysis;
@@ -5075,7 +5090,8 @@ export class Compiler implements AnalysisHost {
     // Computed when the module is done: rewriting it can still ask about other modules.
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     const done = <T extends { code: string | undefined }>(result: T, written: ReadonlySet<string> = new Set()) => {
-      const depends = this.dependencyOf(file);
+      // By the program's name: the uses are recorded under it, whatever name the tool handed the module over by.
+      const depends = this.dependencyOf(analysis.file);
       // A tool that only knows files is given every file a dispatched call's next implementation may be written in.
       const dependencies = depends.dispatched ? [...new Set([...depends.files, ...this.callerIndex().projectFiles()])].filter((other) => other !== analysis.file).sort() : depends.files;
       const names = new Set([...written].map((other) => this.baseNameKey(other)));
@@ -5464,14 +5480,20 @@ export class Compiler implements AnalysisHost {
    * module's output frame.
    */
   private ownDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]> | undefined, stripDocuments: boolean | 'production'): Diagnostic[] {
-    return within(this.outputFrame(analysis.file), () => {
+    // Once per snapshot: a whole check gives `parsed`, a module's own check asks for the same parse errors itself.
+    const key = `${analysis.file}\0${stripDocuments}`;
+    const known = this.ownInSnapshot.get(key);
+    if (known) return [...known];
+    const computed = within(this.outputFrame(analysis.file), () => {
       // `analysis.diagnostics` is what the analysis computed: owed as its frame owes it.
       entered(analysis.file);
       return [
         ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
-        ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
+        ...this.casingDiagnostics(analysis), ...this.linkDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
       ];
     });
+    this.ownInSnapshot.set(key, computed);
+    return [...computed];
   }
 
   private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
@@ -5502,6 +5524,70 @@ export class Compiler implements AnalysisHost {
     // Kept when the import is fixed: the checker knows the file by that name still.
     if (named.length) this.miscased.set(analysis.file, [...new Set([...(this.miscased.get(analysis.file) ?? []), ...named])]);
     return out;
+  }
+
+  /**
+   * TACTIQL1262: a module the program holds under more than one name, through a folder linked into the project twice (or
+   * linked and included as well), at the start of each. TACTIQL1263: in a module of a linked folder, a relative import
+   * the checker resolves from the link's path to another file than a bundler does from the real path, at the import.
+   */
+  private linkDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
+    const links = this.onDiskLinks ??= new ProgramLinks(this.projectFiles());
+    const file = analysis.file;
+    const named = (path: string) => relative(this.config.root, path);
+    const out: Diagnostic[] = [];
+    const twins = links.twinsOf(file);
+    if (twins.length) {
+      const names = [file, ...twins].map(named).sort();
+      out.push(analysis.diagnostic('error', codes.fileTwoNames, 0, 0,
+        `The program holds ${named(links.onDisk(file))} under ${names.length} names, ${names.slice(0, -1).join(', ')} and ${names.at(-1)}, through folders linked to it: ` +
+        'each is analyzed on its own, and a bundler, which takes the module by its real path, runs one of them. Link the folder into the project once.'));
+    }
+    const directory = dirname(file);
+    const real = links.realDirectory(directory);
+    if (real === directory) return out;
+    for (const node of this.sourceFileOf(file)?.imports ?? []) {
+      const specifier = (node as Ast.StringLiteral).text;
+      if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue;
+      const checked = importedFile(directory, specifier);
+      const bundled = checked && importedFile(real, specifier);
+      if (!checked || !bundled || sameFile(checked, bundled)) continue;
+      out.push(analysis.diagnostic('error', codes.importLeavesLink, node.end - specifier.length - 2, node.end,
+        `The import "${specifier}" leaves a linked folder: the type checker, which knows this module as ${named(file)}, takes it as ${named(checked)}, and a bundler, ` +
+        `which takes the module by its real path (${named(links.onDisk(file))}), as ${named(bundled)}. Import it by a path both resolve alike, such as an alias of the tsconfig's "paths".`));
+    }
+    return out;
+  }
+
+  /**
+   * TACTIQL1265, for a module a bundler hands over that the program does not hold: an error at each name it imports from
+   * TactiQL's runtime or the generated schema module that it must be compiled to use (see compiled-entries.ts), and
+   * otherwise nothing to compile (it runs as written).
+   */
+  private outsideProgram(file: string, code: string): TransformResult | undefined {
+    const output = this.config.output;
+    const generated = [output, companionPath(output, 'cache'), companionPath(output, 'testing')];
+    const stem = (path: string) => basename(path).replace(/\.[cm]?[jt]sx?$/, '');
+    const fromTactiql = (specifier: string) => specifier.startsWith('.')
+      ? generated.some((path) => { const found = importedFile(dirname(file), specifier); return found !== undefined && sameFile(found, path); })
+      : specifier === '@tactiql/runtime' || specifier.startsWith('@tactiql/runtime/') ||
+        // An alias of the generated module (`~/graphql`): not a package, which is a bare name or a scope's.
+        (specifier.includes('/') && !/^@[\w-]/.test(specifier) && generated.some((path) => stem(specifier) === stem(path)));
+    const imports = compiledEntryImports(code, fromTactiql, /\.[cm]?[jt]sx$/.test(file), this.backend);
+    if (!imports.length) return undefined;
+    const tsconfig = relative(this.config.root, this.config.tsconfig);
+    const diagnostics = imports.map(({ name, entry, specifier, start, end }) => {
+      const before = code.slice(0, start).split('\n');
+      const use = name === 'mock' ? 'mock(), whose fixtures the compiler checks against what the components read' : `${entry}(), which runs only compiled`;
+      return enrich({
+        severity: 'error', code: codes.outsideProgram, file, start, end, line: before.length, column: before.at(-1)!.length + 1,
+        message: `${relative(this.config.root, file)} imports ${name} from "${specifier}" for ${use}, and the program of ${tsconfig} does not hold it: ` +
+          `the compiler cannot compile it or follow its reads. Add it to the "include" of ${tsconfig}. If it belongs to another tsconfig (a test's), ` +
+          `set the tactiql config's "tsconfig" to one whose "include" holds both the app and this file.`,
+      });
+    });
+    const depends: ModuleDependencies = { files: [], importersOf: [], anything: false, names: [], baseNames: [], dispatched: false };
+    return { code: undefined, map: undefined, operations: [], dependencies: [], depends, namesInCode: [], diagnostics };
   }
 
   /**
@@ -5597,7 +5683,16 @@ export class Compiler implements AnalysisHost {
   }
 
   check(files?: readonly string[], options: CheckOptions = {}): CheckResult {
-    return this.cancellable(options.cancelled, () => this.checkFiles(files));
+    // The same question of the same snapshot is a lookup: what it answered, by the files it was given (none: the whole
+    // project), in arrays of its own for a caller that changes them. A check that is cancelled throws before it answers,
+    // so it leaves nothing here; `cancelled` does not change an answer, so it is not part of the key.
+    const asked = `check:${files ? JSON.stringify(files) : ''}`;
+    let answered = this.snapshotData.get(asked) as CheckResult | undefined;
+    if (!answered) {
+      answered = this.cancellable(options.cancelled, () => this.checkFiles(files));
+      this.snapshotData.set(asked, answered);
+    }
+    return copyCheck(answered);
   }
 
   /** Runs `run` with `cancelled` asked (see `CheckOptions`), as well as what an enclosing call asks. */
@@ -5889,6 +5984,11 @@ export class Compiler implements AnalysisHost {
     }
     return [...out];
   }
+}
+
+/** A check's result in arrays (and a manifest) of its own: the operations and diagnostics are shared. */
+function copyCheck(result: CheckResult): CheckResult {
+  return { diagnostics: [...result.diagnostics], operations: [...result.operations], fed: [...result.fed], manifest: { ...result.manifest }, unsent: [...result.unsent] };
 }
 
 /**

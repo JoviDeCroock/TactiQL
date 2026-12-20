@@ -52,31 +52,31 @@ export abstract class Operations extends Hoisting {
 
 
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
-  /** The `useAction(fn)` call a function literal is given to. */
+  /** The `useAction(fn)` call a function literal is given to (in `FragmentSpreads`). */
   protected abstract actionCall(fn: FnNode): Ast.CallExpression | undefined;
-  /** Spreads a fragment where data is passed in. */
+  /** Spreads a fragment where data is passed in (in `FragmentSpreads`). */
   protected abstract addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge?: boolean, component?: string): void;
   /** The binding compiled code declares for an operation's artifact. */
   abstract artifactBinding(operation: OperationIR): string;
-  /** The targets whose type may be one of `typenames`. */
+  /** The targets whose type may be one of `typenames` (in `Resolution`). */
   protected abstract compatible(targets: readonly Target[], typenames: readonly string[]): readonly Target[];
-  /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal. */
+  /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal (in `ArgumentSites`). */
   protected abstract constantValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
-  /** Where the feed an expression holds comes from: the `startPages()` calls it is what was returned by, or the parameter of the function it is in that it is handed in as. */
+  /** Where the feed an expression holds comes from: the `startPages()` calls it is what was returned by, or the parameter of the function it is in that it is handed in as (in `Callbacks`). */
   abstract feedOriginOf(node: Ast.Node): FeedOrigin;
-  /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order. */
+  /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order (in `ContextData`). */
   protected abstract fieldArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): Argument[] | undefined;
-  /** The first call, `new` or tagged template in an expression, outside the functions in it and other than a signal read. */
+  /** The first call, `new` or tagged template in an expression, outside the functions in it and other than a signal read (in `BindingWrites`). */
   protected abstract firstCall(expression: Ast.Node): Ast.Node | undefined;
-  /** Arithmetic and string concatenation over literals and constants (`PAGE + 1`, `` `%${PREFIX}%` ``), printed as the literal it always evaluates to. */
+  /** Arithmetic and string concatenation over literals and constants (`PAGE + 1`, `` `%${PREFIX}%` ``), printed as the literal it always evaluates to (in `ArgumentSites`). */
   protected abstract foldedValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
-  /** The named function a node is in, or the module. */
+  /** The named function a node is in, or the module (in `FragmentOwners`). */
   protected abstract ownerName(node: Ast.Node): string | undefined;
   /** Collects what `run` works through and creates operations in source order, so that their names do not depend on which module asks for something first. */
   protected abstract prepare(): NonNullable<ModuleAnalysis['collected']>;
-  /** Selects field `fieldName` (with the arguments of its call or of `known`) in each target that may be one of `typenames`, and gives the targets below it. */
+  /** Selects field `fieldName` (with the arguments of its call or of `known`) in each target that may be one of `typenames`, and gives the targets below it (in `Selections`). */
   protected abstract selectField(targets: readonly Target[], typenames: readonly string[], fieldName: string, access: Ast.Node, known?: { readonly args: readonly Argument[]; readonly key: string }, structural?: Sync.Symbol): readonly Target[];
-  /** The references to a binding in its module, but its declaration. */
+  /** The references to a binding in its module, but its declaration (in `ArgumentSites`). */
   protected abstract usesOf(name: Ast.Identifier): Ast.Node[];
 
   // ---------------------------------------------------------------------------

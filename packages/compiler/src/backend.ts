@@ -1,17 +1,18 @@
 /**
  * The compiler runs on top of the TypeScript 7 native checker API. Both `typescript`
  * (tsgo) and `tsrs` (the Rust port) ship the same JavaScript API surface, so the
- * backend is just a package whose `sync`, `ast` and `fs` entries are loaded at runtime.
+ * backend is just a package whose `sync`, `ast`, `fs` and `ast/scanner` entries are loaded at runtime.
  */
 import type * as Sync from 'typescript/sync';
 import type * as Ast from 'typescript/ast';
 import type * as Fs from 'typescript/fs';
+import type * as Scanner from 'typescript/ast/scanner';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { watchTextReads } from './text-reads.ts';
 
-export type { Sync, Ast };
+export type { Sync, Ast, Scanner };
 
 export type BackendName = 'typescript' | 'tsrs';
 
@@ -20,6 +21,8 @@ export interface Backend {
   readonly sync: typeof Sync;
   readonly ast: typeof Ast;
   readonly fs: typeof Fs;
+  /** Its scanner: tokens of a module the program does not hold (compiled-entries.ts). */
+  readonly scanner: typeof Scanner;
 }
 
 /** The checker's process: its pid, and a promise that settles once it has ended. */
@@ -58,7 +61,7 @@ interface Found {
   load: (() => Promise<Backend>) | undefined;
 }
 
-const ENTRIES = ['sync', 'ast', 'fs'] as const;
+const ENTRIES = ['sync', 'ast', 'fs', 'ast/scanner'] as const;
 
 /** A checker package as `from` resolves it: the project's root (pnpm's strict layout finds it too), or this package. */
 function find(name: BackendName, from: string): Found | undefined {
@@ -78,10 +81,10 @@ function find(name: BackendName, from: string): Found | undefined {
   return {
     version,
     load: async () => {
-      const [sync, ast, fs] = await Promise.all(paths.map((path) => import(pathToFileURL(path).href)));
+      const [sync, ast, fs, scanner] = await Promise.all(paths.map((path) => import(pathToFileURL(path).href)));
       // Every node and source file the checker hands out is a read of that file's text (see text-reads.ts).
       watchTextReads(sync);
-      return { name, sync, ast, fs };
+      return { name, sync, ast, fs, scanner };
     },
   };
 }

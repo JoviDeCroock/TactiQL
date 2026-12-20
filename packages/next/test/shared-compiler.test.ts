@@ -230,7 +230,9 @@ describe('where the socket goes', { timeout: compileLimit(4) }, () => {
     mkdirSync(temporary, { mode: 0o700 });
     vi.stubEnv('TMPDIR', temporary);
     const { buildDir } = await import('../src/shared-compiler.ts');
-    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', buildDir());
+    const made = buildDir();
+    if (!('dir' in made)) throw new Error(made.refused);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', made.dir);
     const owner = newOwner();
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(owner.pid));
     const result = await (await worker())(join(root, 'src', 'plain.ts'));
@@ -276,6 +278,61 @@ describe('where the socket goes', { timeout: compileLimit(4) }, () => {
     expect(warnings[0]).toContain(`the socket's path ${dir}/`);
     expect(warnings[0]).toMatch(/\.sock is 1\d\d bytes, more than the 103 a socket takes, and /);
     expect(warnings[0]).toContain(`${refused} is open to other users (mode 755)`);
+    expect(checkers().size, 'the checkers of two workers').toBe(2);
+  });
+
+  /** A temporary directory this user cannot write in (a read-only TMPDIR). */
+  function readOnlyDir(): string {
+    const dir = privateDir();
+    chmodSync(dir, 0o500);
+    return dir;
+  }
+  /** withTactiql as next.config.ts calls it, in a fresh import: what it says, and the directory of the sockets it leaves to the workers. */
+  async function configure(): Promise<{ warned: string[]; dir: string | undefined }> {
+    vi.resetModules();
+    const { withTactiql } = await import('../src/index.ts');
+    const warned: string[] = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation((message: string) => void warned.push(message));
+    try {
+      withTactiql({}, { root, config: options.config });
+    } finally {
+      warn.mockRestore();
+    }
+    return { warned, dir: process.env.TACTIQL_NEXT_COMPILER_DIR || undefined };
+  }
+
+  it("withTactiql in a temporary directory this user cannot write in: its directory goes to /tmp instead, and the workers share one compiler process", async () => {
+    const temporary = readOnlyDir();
+    const short = privateDir();
+    vi.stubEnv('TMPDIR', temporary);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_SHORT_DIR', short);
+    const { warned, dir } = await configure();
+    expect(warned).toEqual([]);
+    expect(dir).toMatch(new RegExp(`^${short}/tactiql-`));
+    const owner = newOwner();
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(owner.pid));
+    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'viewer.ts'))];
+    expect(results.flatMap((result) => result.warnings)).toEqual([]);
+    expect(checkers().size, 'the checkers of two workers').toBe(1);
+    expect(sockets(dir!)).toHaveLength(1);
+    owner.kill('SIGKILL');
+  });
+
+  it('withTactiql where neither the temporary directory nor /tmp can be written in: it says once why, and each worker compiles on its own without a word', async () => {
+    const temporary = readOnlyDir();
+    const short = readOnlyDir();
+    vi.stubEnv('TMPDIR', temporary);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_SHORT_DIR', short);
+    const { warned, dir } = await configure();
+    expect(dir).toBeUndefined();
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toMatch(/^tactiql: the shared compiler of this build cannot start \(.*\); each worker compiles with a type checker of its own, and the build uses more memory\.$/);
+    expect(warned[0]).toContain(temporary);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(newOwner().pid));
+    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'viewer.ts'))];
+    expect(results.map((result) => result.error)).toEqual([undefined, undefined]);
+    expect(results.flatMap((result) => result.warnings)).toEqual([]);
+    expect(new Set(calls().map((call) => call.pid))).toEqual(new Set([process.pid]));
     expect(checkers().size, 'the checkers of two workers').toBe(2);
   });
 
