@@ -321,14 +321,17 @@ last; the other path shows the same diagnostics while its text is the same, and 
 differs, rather than ones found in other text.
 
 Hovering a read shows what it fetches: the field, the fragment or operation it lands in, each
-operation that fetches it with the condition it is fetched under and how many objects at most
-(`up to 50 todos · up to 5 comments each · at most 250`), and the schema's reason when the field is
+operation that fetches it with the condition it is fetched under and how many objects at most (`up
+to 50 todos · up to 5 comments each · at most 250`), and the schema's reason when the field is
 deprecated. Elsewhere the editor's own hover shows. A hover answers for the text you see: asked
 while a change is not checked yet, it waits for the server to have that text, and a hover of a
-version you have since changed shows nothing. It lists the operations once the project's whole
-check holds them, after a save (or a find references, which runs it); until then it shows the
-field, where it lands and any deprecation, and says that the operations are not computed yet and
-that saving the file computes them. A hover costs about as much as checking the module you edit,
+version you have since changed shows nothing. It lists the operations once the project's whole check
+holds them, after a save (or a find references, which runs it); until then it shows the field, where
+it lands and any deprecation, and says that the operations are not computed yet and that saving the
+file computes them. On a property of an object of your own whose name the schema also has
+(`SIZES.avatar`), it says until then which types have that field and that whether the value is
+schema data is not computed yet; after the save it shows the read's hover when the value is schema
+data, and nothing when it is not. A hover costs about as much as checking the module you edit,
 whatever the size of the app: on a test app of 340 modules, 30 to 90 milliseconds before the whole
 check and under 5 after it.
 
@@ -343,13 +346,44 @@ makes the server ask once more, in the new text. When you have typed since the l
 find references costs that check first, the one a save runs, whose diagnostics it shows too: on
 the same test app, about 17 seconds, and about 2 seconds once the check is held.
 
-The server answers one hover or find references at a time, between its checks: one asked while a
-check runs waits for it (on the same test app, about 5 seconds during the first whole check after
-the server starts, about a second at most during a later one). What you type is
-checked before a question that waits, a question about a version you have since changed is
-answered with nothing without being asked, a newer hover (or find references) of the same file
-replaces one that waits, and one the editor cancels before it is asked is never asked. A question
-the server has started runs to its end, and the checks of what you type meanwhile wait for it.
+The server answers one question at a time (a hover, find references, go to definition, the code
+lenses or inlay hints of a file), between its checks: one asked while a check runs waits for it (on
+the same test app, about 5 seconds during the first whole check after the server starts, about a
+second at most during a later one). What you type is checked before a question that waits, a
+question about a version you have since changed is answered with nothing without being asked, a
+newer question of the same kind about the same file replaces one that waits, and one the editor
+cancels before it is asked is never asked. A question the server has started runs to its end, and
+the checks of what you type meanwhile wait for it.
+
+Go to definition on a read, or on a field's member in the generated module, opens the schema file
+at the field (the file of the `extend type` that adds it, for one added that way); your editor's
+TypeScript still offers the member itself. A schema read from an introspection result has no line
+of the field: there the server adds nothing, and the definition is the member.
+
+Above each request a module starts and each fragment its reads make, a code lens says what it is:
+the operation, how many fields it selects and how many objects each list fetches at most (`ListQuery
+· query · 11 fields · unbounded search; up to 50 todos · up to 5 comments each · at most 250`), or
+the fragment and the operations it is part of, and for a mutation what each query does after it.
+After a read of a list inside a list, an inlay hint gives the most objects it is fetched for
+(`×250`), the worst of the operations it is in; its tooltip has each operation's. What other modules
+decide (the operations a fragment is part of, what a mutation asks again, the hint of a list read in
+a fragment) needs the whole project checked, which a save does: until then a lens says what its own
+module says and such a read has no hint, and after the save the server asks the editor for the
+lenses and hints again (VS Code asks at once; an editor that does not take that request shows them
+at its next one). Showing lenses or hints never starts a check. Neovim shows code lenses after
+`vim.lsp.codelens.refresh()` and inlay hints after `vim.lsp.inlay_hint.enable()`.
+
+In a git repository with an operations snapshot, the lenses of a module you edit also say what the
+edit costs, against the snapshot at the base branch as `tactiql diff` compares (read again when you
+check out another commit): after an operation's lens, its first two changes and how many more.
+Choosing one shows all of that operation's lines, as a message from the server (VS Code shows a
+notification; Neovim, where `vim.lsp.codelens.run()` chooses one, its message area). Until the
+project is checked whole, on save, what other modules decide (what a mutation asks again, what it
+selects for other queries) is not counted, and a lens on the line says so; after the save they count
+it, with the lenses asked again as above. Costs show only on a line that has a lens already, so the
+text does not move while you type: an operation that includes a fragment of the module shows on that
+fragment's lens once the project is checked whole, and one with no lens to sit on shows nowhere
+(`tactiql diff` lists it).
 
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server loads the

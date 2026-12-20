@@ -54,6 +54,23 @@ export function resolveBase(cwd: string, ref: string | undefined): DiffBase {
   return { ref: name, commit: mergeBase || commit, mergeBase: !!mergeBase };
 }
 
+/**
+ * The operations snapshot at the base, as `tactiql diff` compares with it: `git show` of the file at the merge base
+ * with `ref` (the base branch when none is named); `text` undefined when the base has no snapshot. Throws outside a git
+ * repository, or when no base is found.
+ */
+export function baseSnapshot(root: string, snapshotFile: string, ref?: string): { base: DiffBase; top: string; path: string; text: string | undefined } {
+  const base = resolveBase(root, ref);
+  const top = git(root, 'rev-parse', '--show-toplevel')!.trim();
+  const path = relative(top, snapshotFile).split(sep).join('/');
+  return { base, top, path, text: git(top, 'show', `${base.commit}:${path}`) };
+}
+
+/** The commit checked out in a directory's repository; undefined outside one, or before its first commit. */
+export function headOf(root: string): string | undefined {
+  return git(root, 'rev-parse', '--verify', '--quiet', 'HEAD')?.trim() || undefined;
+}
+
 export function diffCommand(context: Context, compiler: Compiler, options: DiffOptions): number {
   const config = compiler.config;
   if (!config.snapshot) throw new UsageError('The config turns the operations snapshot off (snapshot: false): tactiql diff compares snapshots.');
@@ -62,10 +79,7 @@ export function diffCommand(context: Context, compiler: Compiler, options: DiffO
   if (unknown.length) throw new UsageError(`--fail-on: unknown kind ${unknown.join(', ')}. Kinds: ${CHANGE_KINDS.join(', ')}.`);
   if (options.markdown && context.json) throw new UsageError('--markdown and --json: pick one.');
 
-  const base = resolveBase(config.root, options.base);
-  const top = git(config.root, 'rev-parse', '--show-toplevel')!.trim();
-  const path = relative(top, config.snapshot.file).split(sep).join('/');
-  const text = git(top, 'show', `${base.commit}:${path}`);
+  const { base, top, path, text } = baseSnapshot(config.root, config.snapshot.file, options.base);
   const at = `${base.ref}${base.mergeBase ? ` (merge base ${base.commit.slice(0, 9)})` : ` (${base.commit.slice(0, 9)})`}`;
   if (text === undefined) {
     const note = `The base, ${at}, has no ${path}: there is nothing to compare with. ` +

@@ -12,15 +12,22 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Connection, ErrorCodes, type Id, type Message } from './jsonrpc.ts';
 import { CANCELLED, Project, type Document, type ProjectHost } from './project.ts';
 import {
+  COST_COMMAND,
   FIX_COMMAND,
   MessageType,
   TextDocumentSyncKind,
+  type CostArguments,
   type FixArguments,
   type CodeActionParams,
   type Hover,
   type HoverParams,
   type Location,
   type ReferenceParams,
+  type CodeLens,
+  type CodeLensParams,
+  type DefinitionParams,
+  type InlayHint,
+  type InlayHintParams,
   type DidChangeParams,
   type FileEvent,
   type InitializeParams,
@@ -86,6 +93,10 @@ class Server {
   private documentChanges = false;
   /** Whether the editor applies an edit the server sends (`workspace/applyEdit`), which a fix command needs. */
   private applyEdit = false;
+  /** Whether the editor asks for the lenses again when told to (`workspace/codeLens/refresh`). */
+  private lensRefresh = false;
+  /** Whether the editor asks for the inlay hints again when told to (`workspace/inlayHint/refresh`). */
+  private hintRefresh = false;
   private watchFiles = false;
   /** Whether the editor watches a pattern relative to a directory it names (outside the workspace folders). */
   private relativePatterns = false;
@@ -141,6 +152,14 @@ class Server {
           return this.answer(id, (signal) => this.hover(params as HoverParams, signal));
         case 'textDocument/references':
           return this.answer(id, (signal) => this.references(params as ReferenceParams, signal));
+        case 'textDocument/codeLens':
+          return this.answer(id, (signal) => this.codeLenses(params as CodeLensParams, signal));
+        case 'codeLens/resolve':
+          return this.answer(id, (signal) => this.resolveCodeLens(params as CodeLens, signal));
+        case 'textDocument/definition':
+          return this.answer(id, (signal) => this.definition(params as DefinitionParams, signal));
+        case 'textDocument/inlayHint':
+          return this.answer(id, (signal) => this.inlayHints(params as InlayHintParams, signal));
         case 'workspace/executeCommand':
           return this.connection.reply(id, this.executeCommand(params as { command: string; arguments?: unknown[] }));
         case 'tactiql/status':
@@ -167,6 +186,8 @@ class Server {
     };
     this.documentChanges = params.capabilities?.workspace?.workspaceEdit?.documentChanges === true;
     this.applyEdit = params.capabilities?.workspace?.applyEdit === true;
+    this.lensRefresh = params.capabilities?.workspace?.codeLens?.refreshSupport === true;
+    this.hintRefresh = params.capabilities?.workspace?.inlayHint?.refreshSupport === true;
     this.watchFiles = params.capabilities?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
     this.relativePatterns = params.capabilities?.workspace?.didChangeWatchedFiles?.relativePatternSupport === true;
     const folders = params.workspaceFolders?.map((folder) => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
@@ -178,7 +199,10 @@ class Server {
         codeActionProvider: { codeActionKinds: ['quickfix'] },
         hoverProvider: true,
         referencesProvider: true,
-        executeCommandProvider: { commands: [FIX_COMMAND] },
+        codeLensProvider: { resolveProvider: true },
+        definitionProvider: true,
+        inlayHintProvider: true,
+        executeCommandProvider: { commands: [FIX_COMMAND, COST_COMMAND] },
       },
       serverInfo: { name: 'tactiql', version: this.version },
     };
@@ -312,6 +336,11 @@ class Server {
         return pathToFileURL(path).href;
       },
       watch: (files) => this.watch(files),
+      refreshWhole: () => {
+        if (this.finished) return;
+        if (this.lensRefresh) this.connection.request('workspace/codeLens/refresh', null);
+        if (this.hintRefresh) this.connection.request('workspace/inlayHint/refresh', null);
+      },
       openDocument: (path) => {
         let found: Document | undefined;
         for (const document of this.documents.values()) if (document.path === path) found = document;
@@ -369,23 +398,75 @@ class Server {
     }
   }
 
-  /** What the read at a position of an open document fetches (`Project.hover`); null elsewhere, and for a text that is no longer the document's. */
+  /** The open module of a URI, with its project; none for a document of no project or one kept aside (a .graphql file). */
+  private module(uri: string): (Document & { project: Project }) | undefined {
+    const document = this.document(uri);
+    return document?.project && !document.aside ? (document as Document & { project: Project }) : undefined;
+  }
+
+  /** What the read at a position of an open document fetches (`hoverAt`); null elsewhere, and for a text that is no longer the document's. */
   private async hover(params: HoverParams, signal: AbortSignal): Promise<Hover | null | typeof CANCELLED> {
-    const document = this.document(params.textDocument.uri);
-    if (!document?.project || document.aside) return null;
-    const found = await document.project.hover(document, params.position, signal);
-    return found === CANCELLED ? found : found && { contents: { kind: 'markdown', value: found.markdown }, range: found.range };
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.ask(document, 'hover', { position: params.position }, signal));
+    return found === CANCELLED ? found : found ? { contents: { kind: 'markdown', value: found.markdown }, range: found.range } : null;
   }
 
-  /** Every read of the field read, or declared in the generated module, at a position of an open document (`Project.references`); null elsewhere, as for a hover. */
+  /** Every read of the field read, or declared in the generated module, at a position of an open document (`readsAt`, see `Project.ask`); null elsewhere, as for a hover. */
   private async references(params: ReferenceParams, signal: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
-    const document = this.document(params.textDocument.uri);
-    if (!document?.project || document.aside) return null;
-    return document.project.references(document, params.position, params.context?.includeDeclaration === true, signal);
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.ask(document, 'references', { position: params.position, declaration: params.context?.includeDeclaration === true }, signal));
+    return found === CANCELLED ? found : found ? found.map((place) => ({ uri: document.project.uriOf(place.file), range: place.range })) : null;
   }
 
-  /** Runs a fix command: its edit, made against the files' text now, is sent to the editor, or it says why not. */
+  /** Where the schema file defines the field at a position (`schemaAt`), from a read or from the field's member in the generated module; null elsewhere, and for a schema read from an introspection result. */
+  private async definition(params: DefinitionParams, signal: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.ask(document, 'definition', { position: params.position }, signal));
+    return found === CANCELLED ? found : found ? found.map((place) => ({ uri: document.project.uriOf(place.file), range: place.range })) : null;
+  }
+
+  /**
+   * The lenses of an open module (`lensesIn`): an operation's title at once; a fragment's and a
+   * mutation's, whose second stage says more, when the editor resolves them (`resolveLens`). After
+   * each, on its line, what an edit of the module costs its operations (`Project.lenses`), each
+   * with the command that shows all of that cost's lines.
+   */
+  private async codeLenses(params: CodeLensParams, signal: AbortSignal): Promise<CodeLens[] | null | typeof CANCELLED> {
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.lenses(document, signal));
+    if (!found || found === CANCELLED) return found ?? null;
+    return found.map((lens): CodeLens => {
+      if (lens.kind === 'cost' || lens.kind === 'more') return { range: lens.range, command: { title: lens.title, command: COST_COMMAND, arguments: [{ lines: lens.lines ?? [] }] } };
+      if (!lens.resolvable) return { range: lens.range, command: { title: lens.title, command: '' } };
+      return { range: lens.range, data: { kind: 'lens', uri: document.uri, version: document.version, name: lens.name, title: lens.title } };
+    });
+  }
+
+  /** A lens's second stage (`resolveLens`); its first stage's title for a document changed since, or when there is none. */
+  private async resolveCodeLens(lens: CodeLens, signal: AbortSignal): Promise<CodeLens | typeof CANCELLED> {
+    const data = lens.data;
+    if (data?.kind !== 'lens') return lens;
+    const document = this.module(data.uri);
+    const found = document && document.version === data.version ? await document.project.ask(document, 'lens', { name: data.name }, signal) : null;
+    if (found === CANCELLED) return found;
+    return { ...lens, command: { title: found?.title ?? data.title, command: '' } };
+  }
+
+  /** The inlay hints of a range of an open module (`listHintsIn`): the most objects a list read inside a list is fetched for. */
+  private async inlayHints(params: InlayHintParams, signal: AbortSignal): Promise<InlayHint[] | null | typeof CANCELLED> {
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.ask(document, 'hints', { range: params.range }, signal));
+    return found === CANCELLED ? found : found ? found.map((hint) => ({ position: hint.position, label: hint.label, tooltip: hint.tooltip, paddingLeft: true })) : null;
+  }
+
+  /** Runs a command: a cost lens's shows all of its lines; a fix's edit, made against the files' text now, is sent to the editor, or it says why not. */
   private executeCommand(params: { command: string; arguments?: unknown[] }): null {
+    if (params.command === COST_COMMAND) {
+      const [cost] = (params.arguments ?? []) as CostArguments[];
+      if (!cost || !Array.isArray(cost.lines)) throw new Error(`${COST_COMMAND} takes the lines to show.`);
+      this.connection.notify('window/showMessage', { type: MessageType.Info, message: cost.lines.join('\n') });
+      return null;
+    }
     const [fix] = (params.arguments ?? []) as FixArguments[];
     if (params.command !== FIX_COMMAND || !fix || typeof fix.uri !== 'string' || typeof fix.id !== 'number') {
       throw new Error(`Unknown command ${params.command}.`);
