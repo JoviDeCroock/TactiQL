@@ -1,4 +1,7 @@
 node_modules
+# The soundness project's packages: a workspace package's link and an installed package, fixtures of their own.
+!packages/compiler/test/fixtures/soundness/node_modules/
+packages/compiler/test/fixtures/soundness/node_modules/.cache/
 dist
 *.tsbuildinfo
 .DS_Store

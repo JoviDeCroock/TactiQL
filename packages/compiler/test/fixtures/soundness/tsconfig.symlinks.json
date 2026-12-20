@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "preserveSymlinks": true },
+  "include": [],
+  "files": ["src/runtime.d.ts", "src/signals.d.ts", "src/soundness/pickedPropsInTypes.tsx"]
+}

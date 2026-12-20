@@ -4176,6 +4176,33 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[8]!.message).toMatch(/"AliasedGet" hands "todo" to get\(\) \(memoComparedAliased\.tsx:48:74\), which the compiler does not follow/);
     expect(flat(reportedDocuments('memoComparedAliased.tsx').memoComparedAliased_ComparatorByIdentityQuery!)).toMatch(/fragment memoComparedAliased_ComparedSameRow_todo on Todo \{ __typename text \}/);
   });
+  it("follows or refuses a prop typed with some of a schema type's fields inside a package's type, a declaration file's, a container's or a library's", async () => {
+    // Fixtures for a check that skips the types of libraries, which cannot hold the app's data: each of these holds it,
+    // and a check that took one of them for a library's would leave author.name out of the query and say nothing.
+    // Followed: a props type of a workspace package linked into node_modules and read through its declarations, an
+    // installed package's generic given the app's type, the app's own declaration file.
+    expect(errors('pickedPropsInTypes.tsx')).toEqual([]);
+    const followed = ['Workspace', 'Installed', 'Declared'];
+    expect(exported('pickedPropsInTypes.tsx')).toEqual(followed);
+    for (const fn of followed) expect([fn, (await runProgram('pickedPropsInTypes.tsx', 'pickedPropsInTypes.tsx', fn)).value]).toEqual([fn, 'todo 1user 1']);
+    // Refused, at the read and where the data is passed (a class component's, at the read): a list, a tuple, a map or a
+    // promise of it, a class component's props, props with a library's HTMLAttributes (an interface that extends them,
+    // an intersection with them), which have more members than are looked into.
+    expect(errors('pickedPropsInTypesRefused.tsx')).toEqual([
+      '12:67 TACTIQL1001', '20:29 TACTIQL1001', '29:27 TACTIQL1001', '38:30 TACTIQL1001', '48:28 TACTIQL1001', '60:36 TACTIQL1001', '68:36 TACTIQL1001',
+      '16:29 TACTIQL1007', '24:25 TACTIQL1007', '33:29 TACTIQL1007', '42:29 TACTIQL1007', '64:30 TACTIQL1007', '72:32 TACTIQL1007',
+    ]);
+    // The workspace package with symlinks kept, so that its declarations' path is under node_modules (tsconfig.symlinks.json).
+    const kept = await Compiler.create(resolveConfig({ root: own, schema: 'schema.graphql', tsconfig: 'tsconfig.symlinks.json', backend, keyFields: false }));
+    try {
+      const result = kept.transform(file('pickedPropsInTypes.tsx'))!;
+      expect(failures(result.diagnostics)).toEqual([]);
+      const workspace = flat(result.operations.find((operation) => operation.name === 'pickedPropsInTypes_WorkspaceQuery')!.document);
+      expect(workspace).toMatch(/author \{ __typename \.\.\.pickedPropsInTypes_WorkspaceCard_todo_author \}.*fragment pickedPropsInTypes_WorkspaceCard_todo_author on User \{ __typename name \}/);
+    } finally {
+      kept.close();
+    }
+  });
   it('says of union or interface data handed to code out of sight which types it can be, and follows the two ways out it gives', () => {
     // Was: "the Todo data" (the union's first type) and "the Comment data" (the interface's), each with a Pick of that one
     // type as the fix, which the data is not.
