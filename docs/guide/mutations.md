@@ -1029,11 +1029,12 @@ export function Retitle({ id }: { id: string }) {
 
   | The reader | is asked again | `cause.rule` |
   | --- | --- | --- |
-  | has a list of a type in the result, or a link to it from an object not reached by key | always, even a list that came back empty | `list of Todo`, `link to User from Todo` |
+  | has a list of a type in the result, or a link to it from an object not reached by key | always, even a list that came back empty (a list whose query declares `stableUnder`: below) | `list of Todo`, `link to User from Todo` |
   | has a root field that takes the key and another argument | always: it can stop matching | `todo(status:) may stop matching` |
   | holds an object of the result | when it reads a field the result does not carry, or one with arguments | `reads Todo.comments(first:)` |
   | follows a link the result moves (or sets to null) | unless the result carries every field it reads there, at every level, of the same type (until the answer the screen keeps the former object) | `Todo.author changed` |
   | is a feed (`startPages`) | unless its `stableUnder` names every field the result changes of items it holds, none of which it is paged by | `list of Todo (Todo.text is not in stableUnder)` |
+  | has a list, and declares `stableUnder` where it is written (`startQuery({ stableUnder })`, `defineQuery(fn, { stableUnder })`) | unless its `stableUnder` names every field the result changes of items its list holds, none of which its list's field takes as an argument | `list of Todo (Todo.text is not in stableUnder)`, `list of Todo (Todo t6 is not in the list)`, `list of Todo (the list is filtered by status)` |
   | holds what `remove` hides | always: the server says what it shows now | `Todo removed` |
   | holds the list an `insert` names, or its object the result does not carry | unless the result carries that list whole, as the patch shows it | `inserts into Todo.comments` |
   | holds an object the result returns with only its key (itself, in a list or an unkeyed payload) | when it reads any other field of it: the mutation can have changed it | `reads Todo.status` |
@@ -1101,6 +1102,44 @@ export function Retitle({ id }: { id: string }) {
   nothing either, unless its options say `refetch: ['Todo']`, which refetches on each event: the option given with
   the variables that opened the stream (an event of the previous variables' stream,
   arriving before Preact cleans it up, does not use the new variables' option).
+
+A query with a list declares the same where it is written: `stableUnder` in the options of
+the call that starts it, or as the second argument of its definition. The compiler reads the
+array of field names there and carries it to every reader of the query; a variable, a spread
+or a name its list's items do not have is TACTIQL1373.
+
+```tsx
+// src/AllTexts.tsx
+import { startQuery } from './graphql';
+
+export function AllTexts() {
+  // A rename or a status change moves no todo into, out of or within this list.
+  const query = startQuery({ stableUnder: ['status', 'text'] });
+  return <ul>{query.todos({ limit: 20 }).map((todo) => <li key={todo.id}>{todo.text} ({todo.status})</li>)}</ul>;
+}
+```
+
+```tsx
+// src/todosFrom.tsx
+import { defineQuery, startQuery } from './graphql';
+
+export const todosFrom = defineQuery((query, offset: number) => query.todos({ limit: 10, offset }), { stableUnder: ['status', 'text'] });
+
+export function TodosFrom({ offset }: { offset: number }) {
+  const todos = startQuery(todosFrom, offset);
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text} ({todo.status})</li>)}</ul>;
+}
+```
+
+A mutation that changes only those fields of todos the list holds patches the query and asks
+nothing. `tactiql print <mutation>` says when such a query is asked (`a query whose stableUnder
+does not name author: asked when ...`), and the request log's `cause.rule` names the field when
+it is (`list of Todo (Todo.author is not in stableUnder)`); a field the list's field takes as an
+argument (`todos(status:)`) is never stable (`the list is filtered by status`). In development,
+the list's next answer after a mutation its `stableUnder` left it alone for checks the
+declaration: a list with other items, or in another order, says which field it named that the
+mutation changed, so a wrong declaration is found where it was made.
+
 - **Data cached before a patch is asked for again.** A query or feed that mounts with a
   cached result from before a patch of one of its types (a mutation with
   `refetch: false`, an event) sends one request for it, unless its request policy (the
