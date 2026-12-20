@@ -20,7 +20,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -322,13 +322,32 @@ function userDir(): string | undefined {
   return privateProblem(dir) ? undefined : dir;
 }
 
+/** The marker of a build's one warning (see `firstToSay`): by its owner, as `ps` says when it started, and its mode. */
+function markerName(owner: number, start: string | undefined, production: boolean): string {
+  return `${createHash('sha256').update(JSON.stringify([owner, start, production])).digest('hex').slice(0, 16)}.own`;
+}
+
+/**
+ * Removes the markers of the builds this process runs (as their owner), in either mode: called by
+ * `withTactiql` as the process ends. A marker in withTactiql's directory goes with it; one in this
+ * user's directory stayed when no compiler process started.
+ */
+export function removeOwnMarkers(): void {
+  const start = startOf(process.pid);
+  const dirs = [process.env[DIR_VARIABLE], join(tmpdir(), `tactiql-${process.getuid?.() ?? 'user'}`)];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    for (const production of [true, false]) rmSync(join(dir, markerName(process.pid, start, production)), { force: true });
+  }
+}
+
 /**
  * Whether this worker is the one of its build to say why it compiles on its own: the first to
  * leave a marker for its owner and mode, in withTactiql's directory or else in this user's. Where
  * neither can be used, each worker says it.
  */
 function firstToSay(reason: string, owner: number, production: boolean): boolean {
-  const name = `${createHash('sha256').update(JSON.stringify([owner, startOf(owner), production])).digest('hex').slice(0, 16)}.own`;
+  const name = markerName(owner, startOf(owner), production);
   const fromEnv = process.env[DIR_VARIABLE];
   // This user's directory only where withTactiql's cannot be used: made only then.
   for (const dirOf of [() => (fromEnv && !privateProblem(fromEnv) ? fromEnv : undefined), userDir]) {
