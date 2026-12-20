@@ -95,3 +95,14 @@ export function MemoAliasClassRelayed() {
   const todo = startQuery().todos({ limit: 68 })[0]!;
   return <><ClassRelayNamed todo={todo} /><ClassRelaySpread todo={todo} /></>;
 }
+
+// memo called by another name (`const compareWith = memo`): its comparator is memo's all the same (was nothing said,
+// author not selected).
+const compareWith = memo;
+const ComparedRenamed = compareWith(function ComparedRenamedRow({ todo }: Shown) {
+  return <output>{todo.text}</output>;
+}, (before, after) => before.todo.author?.id === after.todo.author?.id);
+export function ComparatorThroughName() {
+  const todo = startQuery().todos({ limit: 69 })[0]!;
+  return <ComparedRenamed todo={todo} flag />;
+}
