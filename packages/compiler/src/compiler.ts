@@ -51,7 +51,7 @@ import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
 import type { Effects } from './generic-effects.ts';
 import { forgetWalks } from './scope.ts';
 import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
-import { SharedFields } from './shared-fields.ts';
+import { fieldsReadBy, SharedFields, type Fields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
 import { abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, selectedOn, selectionsOn, type AfterMutation, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
@@ -368,6 +368,13 @@ interface PendingEdit {
   /** Each changed file's importers at any depth, itself included, in the program before. */
   readonly importers: ReadonlyMap<string, readonly string[]>;
   readonly digests: ReadonlyMap<string, string>;
+  /**
+   * The analyses of the snapshot before, to compare what a module that fell reads by type (`fieldsReadBy`) when
+   * `lastEdit` is asked. Kept only when a frame entered a type's reads (`fieldsOn`).
+   */
+  readonly analyses?: ReadonlyMap<string, ModuleAnalysis | null>;
+  /** What each frame that entered `CARRIED` carried, in the snapshot before (`carriedInSnapshot`). */
+  readonly carried?: ReadonlyMap<string, readonly Carried[]>;
   readonly ms: number;
 }
 
@@ -412,6 +419,23 @@ export interface TextReads {
  */
 /** The key of `checkedWhole` in the snapshot's data, which `bind` clears. */
 const WHOLE_CHECK = 'wholeCheck';
+
+/**
+ * An `entered` id for what queries and fragments read on a type, across the project (`sharedFields`, `readsOn`,
+ * `argumentsRead`): a frame that entered it falls when an edit changes what a module reads on that type.
+ */
+const FIELDS_ON = 'fields:';
+const fieldsOn = (type: string) => `${FIELDS_ON}${type}`;
+/**
+ * What the index of reads by type (`SharedFields`) asks to answer for a type: the analysis of every module, in a frame
+ * of its own, so the frame that asked owes `fieldsOn(type)` for them and not each module's analysis.
+ */
+const indexReads = <T>(run: () => T): T => within({ id: '', file: '', texts: new Set(), entered: new Set(), barrier: true }, run);
+/**
+ * An `entered` id for what a mutation's result carries for the project's queries under urql's document cache
+ * (`carriedBy`): a frame that entered it falls when that answer changes (`Compiler.carriedInSnapshot`).
+ */
+const CARRIED = 'carried';
 
 const SCHEMA_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
@@ -790,9 +814,14 @@ export class Compiler implements AnalysisHost {
   private onDiskLinks: ProgramLinks | undefined;
   /**
    * Each module's own diagnostics (`ownDiagnostics`) in this snapshot, by its file and how documents are stripped: computed
-   * once, under the module's output frame, which records what they read.
+   * once, under the module's output frame; a hit enters that frame, as computing them did.
    */
-  private ownInSnapshot = new Map<string, readonly Diagnostic[]>();
+  private ownInSnapshot = new ReadingCache<string, readonly Diagnostic[]>();
+  /**
+   * What `check` answered in this snapshot, by the files it was given (none: the whole project): asked again, a lookup
+   * that owes what the answer owed (each module's output and links).
+   */
+  private checksInSnapshot = new ReadingCache<string, CheckResult>();
   /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
   private snapshotData = new Map<string, unknown>();
   /**
@@ -1091,6 +1120,7 @@ export class Compiler implements AnalysisHost {
     this.onDiskLinks = undefined;
     this.snapshotData.clear();
     this.ownInSnapshot.clear();
+    this.checksInSnapshot.clear();
     this.questions.texts.clear();
     this.questions.entered.clear();
     this.sourcesInSnapshot = undefined;
@@ -1137,6 +1167,7 @@ export class Compiler implements AnalysisHost {
     this.reverseImports = undefined;
     this.analysisUses.clear();
     this.linkUses.clear();
+    this.carriedInSnapshot.clear();
     this.outputUses.clear();
     this.unattributed.clear();
     this.indexFresh = false;
@@ -1190,7 +1221,10 @@ export class Compiler implements AnalysisHost {
         sharedFields: (type: string) => this.sharedFields(type),
       } : {}),
       readsOn: (type: string) => this.readsOn(type),
-      argumentsRead: (type: string, entry: string) => (entered(WHOLE_PROJECT), this.queryFields).argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)),
+      argumentsRead: (type: string, entry: string) => {
+        entered(fieldsOn(type));
+        return indexReads(() => this.queryFields.argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)));
+      },
     };
     this.linker = new Linker(host);
     this.appLinker = new Linker({
@@ -1223,10 +1257,10 @@ export class Compiler implements AnalysisHost {
 
   /** The argumentless fields that queries and fragments read, used to fill mutation and subscription results. */
   sharedFields(type: string): readonly string[] {
-    // What every query and fragment of the project reads (see `projectQueries`).
-    entered(WHOLE_PROJECT);
+    // What every query and fragment of the project reads on the type (see `projectQueries`).
+    entered(fieldsOn(type));
     if (this.carrying) return this.carrying.get(type) ?? [];
-    return this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
+    return indexReads(() => this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file)));
   }
 
   /**
@@ -1234,15 +1268,17 @@ export class Compiler implements AnalysisHost {
    * an optimistic value written whole selects below it (see `Linker`'s `optimisticValues`).
    */
   readsOn(type: string): readonly string[] {
-    entered(WHOLE_PROJECT);
-    return this.queryFields.entriesOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
+    entered(fieldsOn(type));
+    return indexReads(() => this.queryFields.entriesOf(type, () => this.sourceFiles(), (file) => this.analyze(file)));
   }
 
   /** While a mutation is linked with urql's document cache: what its result carries for other queries, by type (see `linkCarrying`). */
   private carrying: ReadonlyMap<string, readonly string[]> | undefined;
   /** A mutation linked so: the first document and what it carried, to tell whether a change of another module changes it. */
-  private readonly carried = new WeakMap<LinkedOperation, { readonly first: LinkResult; readonly entities: LinkedOperation['entities']; readonly fields: ReadonlyMap<string, readonly string[]> }>();
-  private lastCarried: { readonly first: LinkResult; readonly entities: LinkedOperation['entities']; readonly fields: ReadonlyMap<string, readonly string[]> } | undefined;
+  private readonly carried = new WeakMap<LinkedOperation, Carried>();
+  private lastCarried: Carried | undefined;
+  /** Per snapshot: what each link frame's mutations carried for other queries (`linkCarrying`), by the frame's id. */
+  private carriedInSnapshot = new Map<string, Carried[]>();
 
   /**
    * Links an operation. With urql's document cache (no Graphcache in the project), a mutation
@@ -1263,9 +1299,17 @@ export class Compiler implements AnalysisHost {
     const first = link(new Map());
     if (first.problems.length) return first;
     const entities = mergeEntities(first.entities, operation.entities);
-    const fields = this.carriedBy(first, entities);
+    // Every query of the project, asked in a frame of its own: the link owes what they carry (`CARRIED`), not every file.
+    entered(CARRIED);
+    const fields = indexReads(() => this.carriedBy(first, entities));
     const result = fields.size ? link(fields) : first;
     this.lastCarried = { first, entities, fields };
+    const frame = currentFrame()?.id;
+    if (frame) {
+      let records = this.carriedInSnapshot.get(frame);
+      if (!records) this.carriedInSnapshot.set(frame, (records = []));
+      records.push(this.lastCarried);
+    }
     return result;
   }
 
@@ -1379,13 +1423,7 @@ export class Compiler implements AnalysisHost {
   sharedReadsChanged(operation: LinkedOperation): boolean {
     const carried = this.carried.get(operation);
     if (carried) {
-      const now = this.carriedBy(carried.first, carried.entities);
-      if (now.size !== carried.fields.size) return true;
-      for (const [type, before] of carried.fields) {
-        const fields = now.get(type);
-        if (!fields || fields.length !== before.length || fields.some((name, i) => name !== before[i])) return true;
-      }
-      return false;
+      return !sameCarried(this.carriedBy(carried.first, carried.entities), carried.fields);
     }
     const reads = this.sharedReads.get(operation);
     if (!reads) return false;
@@ -2481,6 +2519,7 @@ export class Compiler implements AnalysisHost {
       this.shadowed.clear();
       for (const file of shadowedBefore) this.shadowed.add(file);
       this.edit = undefined;
+      this.editRest = undefined;
       if (this.snapshot !== previous) {
         const failed = this.snapshot;
         this.snapshot = previous;
@@ -2500,6 +2539,7 @@ export class Compiler implements AnalysisHost {
       }
       else this.invalidateFieldContributions(changes);
     }
+    this.editRest = undefined;
     this.edit = pending && within(EDIT_READS, () => this.editAfter(pending));
     if (!this.queryFields.initialized) {
       this.projectWideLookup = false;
@@ -2546,8 +2586,15 @@ export class Compiler implements AnalysisHost {
 
   /** What the last `update` makes fall of what the check before it computed; undefined when nothing had been computed. */
   lastEdit(): EditEffect | undefined {
+    // What modules read by type is compared when asked, not in `update`: it analyses the modules that fell.
+    const rest = this.editRest;
+    this.editRest = undefined;
+    if (rest) within(EDIT_READS, rest);
     return this.edit;
   }
+
+  /** What `lastEdit` still owes of the last edit: the frames that fall by what modules read on a type. */
+  private editRest: (() => void) | undefined;
 
   private editBefore(edited: readonly string[], options: UpdateOptions): PendingEdit | undefined {
     if (!this.analysisUses.size && !this.linkUses.size && !this.outputUses.size) return undefined;
@@ -2568,10 +2615,48 @@ export class Compiler implements AnalysisHost {
     if (outside) return { changed, frames, everything: `${outside} is no file of the program`, ...none, ms: performance.now() - start };
     try {
       const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
-      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed).digests, ms: performance.now() - start };
+      const analyses = [...frames.values()].some((frame) => [...frame.entered].some((id) => id.startsWith(FIELDS_ON))) ? new Map(this.analyses) : undefined;
+      const carried = [...frames.values()].some((frame) => frame.entered.has(CARRIED)) ? new Map(this.carriedInSnapshot) : undefined;
+      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed).digests, analyses, carried, ms: performance.now() - start };
     } catch (error) {
       // The record never stops an update: what it could not take makes every frame fall.
       return { changed, frames, everything: this.recordFailed('before', error), ...none, ms: performance.now() - start };
+    }
+  }
+
+  /**
+   * The types on which the modules whose analyses fell read other fields than before (`PendingEdit.analyses`), or true
+   * for all of them: a module not analyzed before, or whose analysis after fails.
+   */
+  private typesReadOtherwise(before: ReadonlyMap<string, ModuleAnalysis | null>, fell: readonly string[]): ReadonlySet<string> | true {
+    const types = new Set<string>();
+    for (const file of fell) {
+      if (!before.has(file)) return true;
+      const was = fieldsReadBy(before.get(file) ?? undefined).fields;
+      let now: Fields;
+      try {
+        now = fieldsReadBy(this.analyze(file)).fields;
+      } catch (error) {
+        if (error instanceof CheckerEnded) throw error;
+        return true;
+      }
+      for (const type of new Set([...was.keys(), ...now.keys()])) {
+        const a = was.get(type);
+        const b = now.get(type);
+        if (a?.size !== b?.size || [...(a ?? [])].some((entry) => !b!.has(entry))) types.add(type);
+      }
+    }
+    return types;
+  }
+
+  /** Whether one of these mutations carries other fields for the project's queries now (`carriedBy`); true for none known. */
+  private carriesOtherwise(records: readonly Carried[] | undefined): boolean {
+    if (!records?.length) return true;
+    try {
+      return records.some(({ first, entities, fields }) => !sameCarried(this.carriedBy(first, entities), fields));
+    } catch (error) {
+      if (error instanceof CheckerEnded) throw error;
+      return true;
     }
   }
 
@@ -2604,15 +2689,42 @@ export class Compiler implements AnalysisHost {
       if (everything || edited.has(frame.file) || reached.has(frame.file) || (edited.size && frame.entered.has(WHOLE_PROJECT)) || [...frame.texts].some((file) => edited.has(file))) falls.add(id);
     }
     // A frame that entered one that fell owes what it owes.
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const [id, frame] of frames) {
-        if (falls.has(id) || ![...frame.entered].some((entered) => falls.has(entered))) continue;
-        falls.add(id);
-        grew = true;
+    const spread = () => {
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const [id, frame] of frames) {
+          if (falls.has(id) || ![...frame.entered].some((entered) => falls.has(entered))) continue;
+          falls.add(id);
+          grew = true;
+        }
       }
-    }
-    return { changed, declarations, ...(everything ? { everything } : {}), falls, ms: pending.ms + performance.now() - start };
+    };
+    spread();
+    // A frame that entered what the project reads on a type (`fieldsOn`) falls when a module whose analysis fell reads
+    // other fields on it than before. An analysis's frame is keyed by its file.
+    const effect = { changed, declarations, ...(everything ? { everything } : {}), falls, ms: pending.ms + performance.now() - start };
+    const { analyses: before, carried } = pending;
+    this.editRest = everything || (!before && !carried) ? undefined : () => {
+      const rest = performance.now();
+      const readsChanged = before ? this.typesReadOtherwise(before, [...falls].filter((id) => frames.get(id)?.file === id)) : new Set<string>();
+      const readsOtherwise = (id: string) => id.startsWith(FIELDS_ON) && (readsChanged === true || readsChanged.has(id.slice(FIELDS_ON.length)));
+      let more = false;
+      for (const [id, frame] of frames) {
+        if (falls.has(id) || ![...frame.entered].some(readsOtherwise)) continue;
+        falls.add(id);
+        more = true;
+      }
+      if (more) spread();
+      // A frame still standing that took what a mutation carries: it falls when that answer is another now.
+      for (const [id, frame] of frames) {
+        if (falls.has(id) || !frame.entered.has(CARRIED) || !this.carriesOtherwise(carried?.get(id))) continue;
+        falls.add(id);
+        more = true;
+      }
+      if (more) spread();
+      effect.ms += performance.now() - rest;
+    };
+    return effect;
   }
 
   /** How many times the edit record failed (a checker request it made threw): each made every frame fall. @internal */
@@ -5481,19 +5593,14 @@ export class Compiler implements AnalysisHost {
    */
   private ownDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]> | undefined, stripDocuments: boolean | 'production'): Diagnostic[] {
     // Once per snapshot: a whole check gives `parsed`, a module's own check asks for the same parse errors itself.
-    const key = `${analysis.file}\0${stripDocuments}`;
-    const known = this.ownInSnapshot.get(key);
-    if (known) return [...known];
-    const computed = within(this.outputFrame(analysis.file), () => {
+    return [...this.ownInSnapshot.get(`${analysis.file}\0${stripDocuments}`, () => within(this.outputFrame(analysis.file), () => {
       // `analysis.diagnostics` is what the analysis computed: owed as its frame owes it.
       entered(analysis.file);
       return [
         ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
         ...this.casingDiagnostics(analysis), ...this.linkDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
       ];
-    });
-    this.ownInSnapshot.set(key, computed);
-    return [...computed];
+    }))];
   }
 
   private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
@@ -5684,15 +5791,9 @@ export class Compiler implements AnalysisHost {
 
   check(files?: readonly string[], options: CheckOptions = {}): CheckResult {
     // The same question of the same snapshot is a lookup: what it answered, by the files it was given (none: the whole
-    // project), in arrays of its own for a caller that changes them. A check that is cancelled throws before it answers,
-    // so it leaves nothing here; `cancelled` does not change an answer, so it is not part of the key.
-    const asked = `check:${files ? JSON.stringify(files) : ''}`;
-    let answered = this.snapshotData.get(asked) as CheckResult | undefined;
-    if (!answered) {
-      answered = this.cancellable(options.cancelled, () => this.checkFiles(files));
-      this.snapshotData.set(asked, answered);
-    }
-    return copyCheck(answered);
+    // project), in arrays of its own for a caller that changes them. A check that throws keeps nothing: one that is
+    // cancelled throws before it answers. `cancelled` does not change an answer, so it is not part of the key.
+    return copyCheck(this.checksInSnapshot.get(files ? JSON.stringify(files) : '', () => this.cancellable(options.cancelled, () => this.checkFiles(files))));
   }
 
   /** Runs `run` with `cancelled` asked (see `CheckOptions`), as well as what an enclosing call asks. */
@@ -5987,6 +6088,23 @@ export class Compiler implements AnalysisHost {
 }
 
 /** A check's result in arrays (and a manifest) of its own: the operations and diagnostics are shared. */
+/** What a mutation linked under urql's document cache carried for other queries (see `Compiler.linkCarrying`). */
+interface Carried {
+  readonly first: LinkResult;
+  readonly entities: LinkedOperation['entities'];
+  readonly fields: ReadonlyMap<string, readonly string[]>;
+}
+
+/** Whether two answers of `carriedBy` are the same: the same fields, sorted, for the same types. */
+function sameCarried(now: ReadonlyMap<string, readonly string[]>, before: ReadonlyMap<string, readonly string[]>): boolean {
+  if (now.size !== before.size) return false;
+  for (const [type, names] of before) {
+    const fields = now.get(type);
+    if (!fields || fields.length !== names.length || fields.some((name, i) => name !== names[i])) return false;
+  }
+  return true;
+}
+
 function copyCheck(result: CheckResult): CheckResult {
   return { diagnostics: [...result.diagnostics], operations: [...result.operations], fed: [...result.fed], manifest: { ...result.manifest }, unsent: [...result.unsent] };
 }

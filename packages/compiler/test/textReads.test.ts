@@ -27,6 +27,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   analyses: 'each analysis is a frame: `analyze` runs it (`run`), which enters it',
   analysisUses: 'the records themselves',
   linkUses: 'the records themselves',
+  carriedInSnapshot: 'records for `lastEdit`: what each link frame carried, which the frame recorded as `CARRIED` when it linked',
   outputUses: 'the records themselves',
   links: 'a link is a frame (`link`), which the frame asking enters',
   unattributed: 'the reads with no frame, emptied with the snapshot',
@@ -49,8 +50,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   manifests: "which files TactiQL's own packages publish: package.json files, read again with each snapshot; a change of one is a change of the options (`manifestFiles`)",
   manifestsInSnapshot: "the package.json files nearest the program's files: the file system, by file name",
   filesInSnapshot: "the program's file names",
-  ownInSnapshot: "each module's own diagnostics, computed under its output frame (`ownDiagnostics`), which records what they read; a hit is asked by `check`, under no frame, or by the module's own compile, under that frame",
-  snapshotData: "plain data built from analyses and links (fieldReads' index, the modules by path why takes declarations to, what `check` answered), no nodes; each analysis and link records its reads in its own frame",
+  snapshotData: "plain data built from analyses and links (fieldReads' index, the modules by path why takes declarations to), no nodes; each analysis and link records its reads in its own frame",
   sourcesInSnapshot: "the program's source file names, by path",
 };
 
@@ -99,7 +99,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     generatedInMemory: 'file names: of generated files the checker has from memory, not a frame',
     miscased: 'file names',
     sharedReads: 'keyed by a linked operation, which its taker had from `link`; made from `projectQueries` (WHOLE_PROJECT)',
-    carried: 'keyed by a linked operation, which its taker had from `link`; made from `projectQueries` (WHOLE_PROJECT)',
+    carried: 'keyed by a linked operation, which its taker had from `link`; made from `projectQueries`, which the link owes as `CARRIED`',
     callerNames: 'names (the `names` dependency)',
     watchesImporters: 'file names (the `importers` dependency)',
     searchedMembers: 'member names (the `names` dependency)',

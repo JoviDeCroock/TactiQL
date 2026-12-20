@@ -2,7 +2,8 @@
  * A check of a snapshot the compiler has checked: an editor asks again after a pause, a dev server after each save of a
  * file that changed nothing. Within one snapshot a module's own diagnostics are computed once, and a check another
  * check of the snapshot covers is a lookup: no module's diagnostics computed again, no real path asked of the file
- * system, no request to the checker. An update binds a new snapshot, which empties both.
+ * system, no request to the checker, and a frame asking owes what the first ask owed. An update binds a new snapshot,
+ * which empties both.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { within, type ReadFrame } from '../src/text-reads.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 // Every real path the compiler asks of the file system, `realpathSync` and `realpathSync.native` alike.
@@ -85,6 +87,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a check of a checked snapsho
     expect(some.added).toEqual({ computations: 0, realpaths: 0, requests: 0 });
     expect(some.result.operations.map((operation) => operation.name)).toEqual(['ListQuery']);
     expect(cost(() => compiler.check([list])).result).toEqual(some.result);
+  });
+
+  it('makes a frame that asks again owe what the first ask owed: the module\'s output and its links', () => {
+    const list = join(root, 'src', 'List.tsx');
+    /** What a frame asking for a check of List.tsx enters. */
+    const asks = (files?: readonly string[]) => {
+      const frame: ReadFrame = { id: 'asker', file: 'asker', texts: new Set(), entered: new Set() };
+      within(frame, () => compiler.check(files));
+      return [...frame.entered].sort();
+    };
+    compiler.check();
+    // Its own diagnostics are a lookup already, its check is not.
+    const first = asks([list]);
+    expect(first).toEqual(expect.arrayContaining([`output:${list}`, `link:${list}`]));
+    expect(asks([list])).toEqual(first);
+    expect(asks()).toEqual(expect.arrayContaining([`output:${list}`, `link:${list}`]));
   });
 
   it('computes again after an update, which binds another snapshot', () => {
