@@ -19,7 +19,7 @@ import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '
 import tactiqlWebpack from '@tactiql/unplugin/webpack';
 import { optionsVariable, type LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
-import { buildDir, DIR_VARIABLE, noBuildDirWarning, removeOwnMarkers, SHARED_VARIABLE } from './shared-compiler.ts';
+import { BUILD_VARIABLE, buildDir, DIR_VARIABLE, noBuildDirWarning, removeOwnMarkers, SHARED_VARIABLE } from './shared-compiler.ts';
 
 /** Whether this process removes, as it ends, the markers of the builds it runs (see `removeOwnMarkers`). */
 let removesMarkers = false;
@@ -155,6 +155,9 @@ export function withTactiql<C extends NextConfigLike>(nextConfig: C = {} as C, o
   // The loader runs with these whatever options a task of Turbopack's persistent cache carries
   // (see `optionsVariable`): Turbopack's workers start from this process's environment.
   process.env[optionsVariable(root, next.distDir)] = JSON.stringify(loader);
+  // This process, for the workers of a build it runs: one that asks once it has ended (a killed
+  // build) compiles nothing, whichever process took the worker in (see `buildEnded`).
+  process.env[BUILD_VARIABLE] = String(process.pid);
   // The private directory of the shared compiler's sockets (see `shared-compiler.ts`): made here,
   // where the config is evaluated first, and nothing started; Turbopack's workers and the
   // processes Next.js starts inherit it. Removed when this process ends. Where it cannot be
