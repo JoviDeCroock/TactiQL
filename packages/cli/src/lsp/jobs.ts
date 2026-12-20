@@ -3,6 +3,7 @@
  * the stage's check, its diagnostics with ranges in the text checked and the kind of each (see
  * stages.ts). Runs in the project's worker thread.
  */
+import { realpathSync } from 'node:fs';
 import { CheckCancelled, editCost, generatedMember, hasByteOrderMark, hoverAt, lensesIn, listHintsIn, readsAt, resolveLens, schemaAt, sourceText, type CheckOptions, type Compiler, type Diagnostic, type Lens } from '@tactiql/compiler';
 import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
@@ -11,6 +12,33 @@ import { markedOnDisk, placesOf, wireOf, type Job, type JobResult, type Question
 
 /** Of each compiler, the files it has as buffers, and whether each began with a byte order mark (which the checker drops). */
 const buffers = new WeakMap<Compiler, Map<string, boolean>>();
+/** Of each compiler, the name the server knows each file of a result by (`serverName`), until a file is created or deleted. */
+const serverNames = new WeakMap<Compiler, Map<string, string>>();
+
+/**
+ * The name the server knows a file by, of the name the program knows it by. The checker names a
+ * module outside `include` that an import names in another case by the import's spelling (on a
+ * volume that ignores case); the server names every file as it is on disk (`realpathSync.native`).
+ * Only a difference of case is taken: the program's names are symbolic links resolved already.
+ */
+function serverNameOf(c: Compiler): (file: string) => string {
+  let names = serverNames.get(c);
+  if (!names) serverNames.set(c, (names = new Map()));
+  const known = names;
+  return (file) => {
+    let name = known.get(file);
+    if (name === undefined) {
+      try {
+        name = realpathSync.native(file);
+      } catch {
+        name = file;
+      }
+      if (name.toLowerCase() !== file.toLowerCase()) name = file;
+      known.set(file, name);
+    }
+    return name;
+  };
+}
 
 /**
  * `cancelled`: asked while the stage's checks run (see `CheckOptions`), true once the server has a
@@ -24,6 +52,8 @@ export function runJob(c: Compiler, job: Job, cancelled?: () => boolean): JobRes
   if (!marks) buffers.set(c, (marks = new Map()));
   for (const [file, text] of Object.entries(job.overlay)) marks.set(file, hasByteOrderMark(text));
   for (const file of job.restored) marks.delete(file);
+  // A file renamed in another case is deleted and created.
+  if (job.created.length || job.deleted.length) serverNames.delete(c);
   // A document the checker reads as the file, whose file it last read with other text: read again.
   const changed = [...job.changed];
   for (const [file, text] of Object.entries(job.asOnDisk)) {
@@ -48,7 +78,15 @@ export function runJob(c: Compiler, job: Job, cancelled?: () => boolean): JobRes
 
 /** The stage's own checks, once the compiler has the job's changes. */
 function checkStage(c: Compiler, job: Job, projectChanged: boolean, started: number, options: CheckOptions): JobResult {
-  const wire = wireOf((file) => c.sourceTextOf(file), markedOf(c));
+  const named = serverNameOf(c);
+  const wired = wireOf((file) => c.sourceTextOf(file), markedOf(c));
+  // Under the server's names (the compiler takes either name of a file).
+  const wire = (found: Diagnostic, kind: Parameters<typeof wired>[1]) => wired({
+    ...found,
+    file: named(found.file),
+    ...(found.related ? { related: found.related.map((each) => ({ ...each, file: named(each.file) })) } : {}),
+    ...(found.fix ? { fix: { ...found.fix, edits: found.fix.edits.map((edit) => ({ ...edit, file: named(edit.file) })) } } : {}),
+  }, kind);
   const covered: string[] = [];
   const outside: string[] = [];
   const scope: string[] = [];
@@ -79,7 +117,7 @@ function checkStage(c: Compiler, job: Job, projectChanged: boolean, started: num
   };
   if (job.stage === 'module') {
     for (const file of modules(job.files)) {
-      covered.push(file);
+      covered.push(named(file));
       for (const diagnostic of c.moduleDiagnostics(file) ?? []) if (diagnostic.file === file) diagnostics.push(wire(diagnostic, 'module'));
     }
   } else if (job.stage === 'file') {
@@ -89,7 +127,7 @@ function checkStage(c: Compiler, job: Job, projectChanged: boolean, started: num
       for (const diagnostic of [...checked.diagnostics, ...c.checkedNotes(checked, files, options)]) {
         diagnostics.push(wire(diagnostic, kindOf(diagnostic, ownOf(diagnostic.file), undefined)));
       }
-      covered.push(...files);
+      covered.push(...files.map(named));
     }
   } else {
     // What tactiql check reports: the operations snapshot's diagnostic too.
@@ -104,7 +142,7 @@ function checkStage(c: Compiler, job: Job, projectChanged: boolean, started: num
       }
       return linked;
     };
-    scope.push(...open.map((file) => c.analyze(file)!.file));
+    scope.push(...open.map((file) => named(c.analyze(file)!.file)));
     const keysOf = new Map<string, Set<string>>();
     const scopedKeys = (file: string) => {
       let keys = keysOf.get(file);
@@ -116,7 +154,7 @@ function checkStage(c: Compiler, job: Job, projectChanged: boolean, started: num
       const kind = kindOf(diagnostic, ownOf(diagnostic.file), scopedKeys(diagnostic.file));
       diagnostics.push(wire(diagnostic, kind === 'project' && linkedKeys().has(keyOf(diagnostic)) ? 'file' : kind));
     }
-    covered.push(...c.sourceFiles());
+    covered.push(...c.sourceFiles().map(named));
   }
   return { type: 'result', stage: job.stage, generation: job.generation, covered, outside, scope, projectChanged, diagnostics, ms: performance.now() - started };
 }
@@ -148,7 +186,12 @@ export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
   const shift = hasByteOrderMark(ask.text) ? 1 : 0;
   const offset = (position: Position) => Math.max(0, index.offset(position) - shift);
   const range = (start: number, end: number) => index.range(start + shift, end + shift);
-  const places = () => placesOf((file) => c.sourceTextOf(file), markedOf(c));
+  // Every place under the server's name of its file (`serverNameOf`), in the text the editor has of it.
+  const places = () => {
+    const at = placesOf((file) => c.sourceTextOf(file), markedOf(c));
+    const named = serverNameOf(c);
+    return (place: { file: string; start: number; end: number }) => ({ file: named(place.file), range: at.range(place.file, place.start, place.end) });
+  };
   const lens = (found: Lens): WireLens => ({ kind: 'lens', name: found.name, title: found.title, range: range(found.start, found.end), resolvable: found.kind === 'fragment' || found.operationKind === 'mutation' });
   switch (ask.kind) {
     case 'hover': {
@@ -161,8 +204,7 @@ export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
       const found = readsAt(c, ask.file, offset(ask.position));
       if (!found) return answer(undefined);
       const members = ask.declaration ? found.fields.flatMap((field) => generatedMember(c, field) ?? []) : [];
-      const at = places();
-      return answer([...members, ...found.reads].map((place) => ({ file: place.file, range: at.range(place.file, place.start, place.end) })));
+      return answer([...members, ...found.reads].map(places()));
     }
     case 'lenses': {
       const found = lensesIn(c, ask.file);
@@ -185,8 +227,7 @@ export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
       // editor's TypeScript already goes to the field's member in the generated module.
       const lines = (schemaAt(c, ask.file, offset(ask.position)) ?? []).flatMap((definition) =>
         definition.start !== undefined && definition.end !== undefined ? [{ file: definition.file, start: definition.start, end: definition.end }] : []);
-      const at = places();
-      return answer(lines.length ? lines.map((place) => ({ file: place.file, range: at.range(place.file, place.start, place.end) })) : undefined);
+      return answer(lines.length ? lines.map(places()) : undefined);
     }
     case 'hints':
       // What is known without a check or a link (hints are asked on every scroll); a read whose hint waits for the whole

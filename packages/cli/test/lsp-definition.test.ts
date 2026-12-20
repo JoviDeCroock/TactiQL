@@ -4,7 +4,7 @@
  * CR LF line ends in the module and in the schema file; nothing for a schema read from an introspection result, whose
  * definition is the editor's own (the generated member). On a copy of the todos example.
  */
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +29,7 @@ describe.each(['typescript', 'tsrs'])('go to definition in tactiql lsp on %s', (
    * The backend each test runs on: one, alternating. The compiler's schemaAt, which finds the field, is tested on both;
    * here the server places it in the texts, the same whatever checker answers.
    */
-  const backendOf = { moves: 'typescript', marks: 'tsrs', introspection: 'typescript' } as const satisfies Record<string, BackendName>;
+  const backendOf = { moves: 'typescript', marks: 'tsrs', introspection: 'typescript', otherCase: 'tsrs' } as const satisfies Record<string, BackendName>;
   const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
   const definition = (client: LspClient, file: string, text: string, offset: number) =>
@@ -59,6 +59,27 @@ describe.each(['typescript', 'tsrs'])('go to definition in tactiql lsp on %s', (
       expect(await definition(client, item, MOVED, read(MOVED))).toEqual(expected);
       // Where nothing is read: nothing (the editor's own definition).
       expect(await definition(client, item, MOVED, MOVED.indexOf('a line above'))).toBeNull();
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('otherCase'))('names the schema file the config spells in another case as it is on disk, the file the editor opens', { timeout: compileLimit(10) }, async () => {
+    const root = project('other-case');
+    const schemaFile = join(root, 'schema.graphql');
+    // Only where the volume ignores case: elsewhere the config names no file.
+    if (!existsSync(join(root, 'Schema.GraphQL'))) return;
+    writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(root, 'tactiql.config.json'), 'utf8')), schema: 'Schema.GraphQL' }));
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const schema = readFileSync(schemaFile, 'utf8');
+    const field = schema.indexOf('name', schema.indexOf('type User '));
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      const mark = client.mark;
+      client.open(item);
+      await client.covered('file', uriOf(item), mark);
+      expect(await definition(client, item, ITEM, read(ITEM))).toEqual([{ uri: uriOf(schemaFile), range: { start: positionAt(schema, field), end: positionAt(schema, field + 'name'.length) } }]);
     } finally {
       expect(await client.stop()).toBe(0);
     }

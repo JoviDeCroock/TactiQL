@@ -6,13 +6,13 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { applyEdits, bin, copyTodos, LspClient, positionAt, running, textAt, todos, uriOf, type Diagnostic } from './lspClient.ts';
+import { applyEdits, bin, copyTodos, LspClient, positionAt, running, textAt, todos, uriOf, type Diagnostic, type Range } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -53,7 +53,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
    * locations, what each stage keeps, dropped results and the checkers' lifetime around the compiler,
    * whose answers the compiler's own tests compare on both backends: one, alternating.
    */
-  const backendOf = { twoStages: 'both', positions: 'tsrs', codeAction: 'typescript', relatedOtherFile: 'tsrs', stagesKeep: 'typescript', followsDisk: 'both', dropsOlder: 'tsrs', perProject: 'typescript', writesNothing: 'tsrs' } as const satisfies Record<string, BackendName | 'both'>;
+  const backendOf = { twoStages: 'both', positions: 'tsrs', codeAction: 'typescript', relatedOtherFile: 'tsrs', stagesKeep: 'typescript', followsDisk: 'both', dropsOlder: 'tsrs', perProject: 'typescript', writesNothing: 'tsrs', otherCase: 'typescript' } as const satisfies Record<string, BackendName | 'both'>;
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
 
@@ -344,6 +344,47 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       watched([renamed, 3]);
       await client.next((message) => (message.method === 'textDocument/publishDiagnostics' && client.published(uriOf(renamed), mark).length ? true : undefined), mark);
       expect(client.last(uriOf(renamed), mark).diagnostics).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('otherCase'))('publishes a module outside `include`, which the program knows by an import that spells it in another case, under the file the editor opened: its diagnostics, the stages that cover it, the reads in it', { timeout: compileLimit(16) }, async () => {
+    const root = project('other-case');
+    // lib/todoitem.tsx, not in `include` (src), imported as '../lib/TodoItem': the program knows it by the import's spelling.
+    const item = join(root, 'lib', 'todoitem.tsx');
+    mkdirSync(join(root, 'lib'));
+    writeFileSync(item, UNCALLED.replace("'./graphql'", "'../src/graphql'").replace("'./viewer'", "'../src/viewer'"));
+    rmSync(join(root, 'src', 'TodoItem.tsx'));
+    for (const name of ['AllTodos.tsx', 'LatestTodo.tsx', 'TodoList.tsx']) {
+      const path = join(root, 'src', name);
+      writeFileSync(path, readFileSync(path, 'utf8').replace("'./TodoItem'", "'../lib/TodoItem'"));
+    }
+    // Only where the volume ignores case: elsewhere the import names no file.
+    if (!existsSync(join(root, 'lib', 'TodoItem.tsx'))) return;
+    const text = readFileSync(item, 'utf8');
+    const uri = uriOf(item);
+    const spelled = uriOf(join(root, 'lib', 'TodoItem.tsx'));
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(item);
+      expect((await client.checked('file', mark)).uris).toEqual([uri]);
+      expect(codes(client.last(uri, mark).diagnostics)).toEqual(['TACTIQL1002']);
+      mark = client.mark;
+      client.notify('textDocument/didSave', { textDocument: { uri } });
+      expect((await client.checked('full', mark)).uris).toContain(uri);
+      expect(codes(client.last(uri, mark).diagnostics)).toEqual(['TACTIQL1002']);
+      // The read of user.name in it, where the editor has the file.
+      const read = text.indexOf('user.name');
+      const found = await client.request<{ uri: string; range: Range }[] | null>('textDocument/references', {
+        textDocument: { uri }, position: positionAt(text, read + 'user.'.length), context: { includeDeclaration: false },
+      });
+      expect(found!.filter((location) => location.uri === uri).map((location) => location.range.start)).toEqual([positionAt(text, read)]);
+      // Nothing under the import's spelling.
+      expect(client.published(spelled)).toEqual([]);
+      expect(found!.map((location) => location.uri)).not.toContain(spelled);
     } finally {
       expect(await client.stop()).toBe(0);
     }
