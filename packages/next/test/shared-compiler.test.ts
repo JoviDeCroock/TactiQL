@@ -40,6 +40,7 @@ beforeEach(() => {
   vi.stubEnv('TACTIQL_NEXT_SHARED_COMPILER', '');
   vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', '');
   vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', '');
+  vi.stubEnv('TACTIQL_NEXT_BUILD_PID', '');
 });
 afterEach(() => vi.unstubAllEnvs());
 afterAll(() => {
@@ -252,6 +253,26 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
     expect(readdirSync(temporary)).toEqual([]);
     expect(calls()).toEqual([]);
     await until(() => !alive(workerPid), 'the worker ended');
+  });
+
+  it("a worker whose build was killed and which another process than the system's first took (a subreaper: systemd --user, tini) starts no compiler process: the process withTactiql ran in has ended", async () => {
+    const dir = privateDir();
+    // The worker's owner as a subreaper leaves it: alive, and not the system's first process.
+    const subreaper = newOwner();
+    // The process withTactiql ran in, which the build's SIGKILL ended.
+    const build = newOwner();
+    const buildPid = build.pid!;
+    build.kill('SIGKILL');
+    await until(() => !alive(buildPid), 'the build ended');
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', dir);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(subreaper.pid));
+    vi.stubEnv('TACTIQL_NEXT_BUILD_PID', String(buildPid));
+    vi.resetModules();
+    const { compileShared } = await import('../src/shared-compiler.ts');
+    const file = join(root, 'src', 'plain.ts');
+    await expect(compileShared({ file, code: readFileSync(file, 'utf8'), given: options, options, current: true, production: true })).rejects.toThrow(`tactiql: the build this worker compiled for has ended (process ${buildPid}); nothing is compiled for it.`);
+    expect(sockets(dir)).toEqual([]);
+    expect(calls()).toEqual([]);
   });
 
   it('a socket that a killed compiler process left behind is replaced', async () => {
