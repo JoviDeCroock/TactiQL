@@ -69,12 +69,23 @@ export interface $QueryDefinition<R, P extends $Params = []> {
 export type QueryDefinition<R, P extends $Params = []> = $QueryDefinition<R, P>;
 
 /**
+ * Where a query is written (`startQuery({ stableUnder })`, `defineQuery(fn, { stableUnder })`): the fields of its
+ * list's items its filter and order do not depend on, `['done']`. After a mutation that changes only these (or what
+ * the list shows with the same value) of items the list holds, the query is patched and not asked again. Without it,
+ * the query is asked again after a mutation that returns one of its items: one request too many, never a stale list.
+ * Written as an array of strings in the call: the compiler carries it to every reader of the query.
+ */
+export interface $ListOptions {
+  stableUnder?: readonly string[];
+}
+
+/**
  * Defines a query at module level: `export const issue = defineQuery((query, number: number) => query.issue({ number }))`.
  * The callback is the body of one operation; its argument (at most one, a value or an
  * object) becomes its variables. Write it inline, reading only the query, the argument
- * and module constants.
+ * and module constants. Its options, `{ stableUnder }`, say what its list does not depend on.
  */
-export const defineQuery: <F extends (query: Query, arg: never) => unknown>(callback: F) => $QueryDefinition<ReturnType<F>, $ParamsOf<F>> = $defineQuery as never;
+export const defineQuery: <F extends (query: Query, arg: never) => unknown>(callback: F, options?: $ListOptions) => $QueryDefinition<ReturnType<F>, $ParamsOf<F>> = $defineQuery as never;
 
 /** The page parameter of a page function, with its default applied. */
 type $PageParam<F> = F extends (query: never, param: infer P, ...rest: never[]) => unknown ? Exclude<P, undefined> : undefined;
@@ -123,7 +134,7 @@ export const definePages: {
  * of its own, sent when the component mounts: what is read from the result is asked there.
  */
 export const startQuery: {
-  (options?: $QueryOptions): Query;
+  (options?: $QueryOptions & $ListOptions): Query;
   <R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $QueryOptions>): R;
   <T extends { readonly __typename: string }>(object: T, options?: $QueryOptions): T;
 } = $startQuery as never;

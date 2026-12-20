@@ -54,7 +54,7 @@ import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, selectedOn, selectionsOn, type AfterMutation, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
+import { rootList, abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, selectedOn, selectionsOn, type AfterMutation, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -211,8 +211,15 @@ export interface LinkedOperation {
   /**
    * A feed's pages operation: its `startPages(..., { stableUnder })` as written, `none` without
    * it; unset where the compiler cannot read it. `tactiql print` asks a feed without it as any list.
+   * A query whose definition declares it (`startQuery({ stableUnder })`, `defineQuery(fn, { stableUnder })`):
+   * the fields, with `listedBy`.
    */
   stableUnder?: readonly string[] | 'none' | undefined;
+  /**
+   * A query (not a feed) with `stableUnder`: the arguments down to its lists, as a feed's
+   * `pagedBy` (see `pagedArguments`), which no `stableUnder` makes stable.
+   */
+  listedBy?: readonly string[] | undefined;
   /**
    * Started in a test module that only tests import (the config's `tests`): compiled as any
    * other, and left out of the persisted manifest, since the app never sends it.
@@ -4815,6 +4822,7 @@ export class Compiler implements AnalysisHost {
           { recipe: 'leave-refetch' }));
       }
     }
+    if (operation.operation === 'query' && operation.stableUnder && !result.problems.length) this.checkStableUnder(operation, result.document, diagnostics);
     // A subscription's events change a list whose count or cursors a page reads beside the rows: an event asks nothing, so
     // the page shows the count from before them, unless its refetch asks the page's query on each event (TACTIQL1364).
     if (operation.operation === 'subscription' && inserted?.counted.size && !result.problems.length) {
@@ -4935,6 +4943,10 @@ export class Compiler implements AnalysisHost {
         : undefined,
       ...(operation.operation === 'query' && owner.isPreviousFeed(operation) ? { direction: 'previous' as const } : {}),
       ...(() => {
+        // A query's own, as its definition writes it, with the arguments down to its lists.
+        if (operation.operation === 'query' && operation.stableUnder && !owner.isFeed(operation) && !result.problems.length) {
+          return { stableUnder: operation.stableUnder.fields, listedBy: pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type))) };
+        }
         const stable = operation.operation === 'query' && owner.isPages(operation) ? owner.stableUnderOf(operation) : undefined;
         return stable === undefined || stable === 'unknown' ? {} : { stableUnder: stable };
       })(),
@@ -4953,6 +4965,46 @@ export class Compiler implements AnalysisHost {
     // What a guard the query cannot keep covers (TACTIQL1342) is made when asked (`notes`), from the linked document.
     if (!rejected && !result.problems.length) this.noted.set(linked, operation);
     return linked;
+  }
+
+  /**
+   * A query's `stableUnder` against its lists (TACTIQL1373): each field it names is one of the
+   * items of a list of objects with key fields the query has, of their type or one it can be
+   * (an error otherwise, a typo would read as stable); one the list does not select is a
+   * warning, as the list then shows nothing of it. A query with no such list has nothing to leave alone.
+   */
+  private checkStableUnder(operation: OperationIR, document: string, diagnostics: Diagnostic[]): void {
+    const analysis = this.analysisOf(operation.file);
+    const declared = operation.stableUnder;
+    if (!analysis || !declared) return;
+    const places = queryPlaces(this.schema, document, (type) => this.identityOf(type), this.config.refetch);
+    const items = [...places.open.keys()].filter((type) => rootList(places, type)).sort();
+    const at = (message: string, recipe: 'field-of-type' | 'leave-out' | 'selected-field', severity: 'error' | 'warning' = 'error') =>
+      diagnostics.push(analysis.diagnostic(severity, codes.stableUnderUnread, declared.start, declared.end, message, { recipe }));
+    if (!items.length) {
+      at(`${operation.name} declares stableUnder, and has no list it can leave alone: a list of objects with key fields at the query's root, ` +
+        'one with arguments, or one under an object without key fields. After a mutation it is asked as the rule says for what it holds, ' +
+        'and stableUnder changes nothing: leave it out, or declare it on the query that shows the list.', 'leave-out');
+      return;
+    }
+    const types = (type: string) => (this.schema.isAbstract(type) ? this.schema.possibleTypes(type) : [type]);
+    const lists = items.join(', ');
+    for (const field of declared.fields) {
+      const owners = items.filter((type) => types(type).some((each) => !!this.schema.field(each, field)));
+      if (!owners.length) {
+        at(`${operation.name} declares stableUnder naming ${field}, which ${items.length > 1 ? 'none of its lists\' items has' : `its list's ${lists} does not have`}: ` +
+          `as written it says nothing of ${lists}, and a change of the field meant would ask the list again. Name a field of ${lists}` +
+          `${this.schema.nearestField(items.flatMap(types), field)}.`, 'field-of-type');
+        continue;
+      }
+      const shown = owners.some((type) => this.identityOf(type).includes(field) ||
+        (selectionsOn(this.schema, document, type, (each) => this.identityOf(each)) ?? []).some((entry) => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)?.[0] === field));
+      if (!shown) {
+        at(`${operation.name} declares stableUnder naming ${owners.join(', ')}.${field}, which its list does not select: a mutation that changes it leaves ` +
+          'the list alone and the screen shows nothing of it. That is right where the list\'s filter and order do not depend on it; check the name ' +
+          'is the one meant, as a typo of a field the list shows would leave that field out of stableUnder.', 'selected-field', 'warning');
+      }
+    }
   }
 
   /** The artifact compiled code holds for an operation (`{ kind, name, id, document, ... }`). */
@@ -5000,6 +5052,11 @@ export class Compiler implements AnalysisHost {
         if (lists.length) artifact.lists = lists;
         // What its membership depends on as far as the compiler can know: never stable at run time (`stableUnder`).
         if (linked.pagedBy?.length) artifact.pagedBy = linked.pagedBy;
+      }
+      // A query's own stableUnder, and what its lists are asked by (see `stays` in the runtime's rule).
+      if (linked.listedBy && Array.isArray(linked.stableUnder)) {
+        artifact.stableUnder = linked.stableUnder;
+        if (linked.listedBy.length) artifact.pagedBy = linked.listedBy;
       }
       if (linked.guards.length) artifact.guards = linked.guards;
       // Its parts (`@defer`): where each arrives, for the runtime to tell a first part from the answer.
