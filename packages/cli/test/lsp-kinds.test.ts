@@ -5,7 +5,7 @@
  * the module's stage cannot find must not be removed by it, and one it finds must not be added
  * twice. Over the shared app fixture (every kind of diagnostic) and the examples, on one backend.
  */
-import { readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -16,7 +16,9 @@ import { keyOf, merged, type Stage } from '../src/lsp/stages.ts';
 import type { JobResult, WireDiagnostic } from '../src/lsp/wire.ts';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const examples = readdirSync(join(repo, 'examples'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+/** The examples the repository tracks (the workspace's packages under examples/), not whatever directory is there. */
+const examples = spawnSync('git', ['ls-files', '--', ':(glob)examples/*/package.json'], { cwd: repo, encoding: 'utf8' }).stdout
+  .split('\n').filter(Boolean).map((path) => path.split('/')[1]!).sort();
 
 const byFile = (result: JobResult) => {
   const out = new Map<string, WireDiagnostic[]>();
