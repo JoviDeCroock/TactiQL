@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,13 +35,10 @@ function watching(name: string, json: boolean, options: readonly string[] = []) 
   const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
   /** Waits until the output has what `found` looks for. */
   const until = async <T>(found: () => T | undefined, timeout = 90_000): Promise<T> => {
-    const deadline = Date.now() + timeout;
-    for (;;) {
-      const value = found();
-      if (value !== undefined) return value;
-      if (Date.now() > deadline) throw new Error(`Timed out.\nstdout:\n${stdout}\nstderr:\n${stderr}`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    // lookUntil's rule: it gives up after `timeout` and as many looks every 100 ms, so a stall does not use the wait up.
+    const value = await lookUntil(found, (seen) => seen !== undefined, { timeout, every: 100 });
+    if (value === undefined) throw new Error(`Timed out.\nstdout:\n${stdout}\nstderr:\n${stderr}`);
+    return value;
   };
   const lines = () => stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown> & { ok: boolean; changed: string[]; diagnostics: { code: string; file: string }[] });
   return { root, child, exited, until, lines, output: () => ({ stdout, stderr }) };
