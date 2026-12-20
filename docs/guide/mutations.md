@@ -1102,43 +1102,8 @@ export function Retitle({ id }: { id: string }) {
   nothing either, unless its options say `refetch: ['Todo']`, which refetches on each event: the option given with
   the variables that opened the stream (an event of the previous variables' stream,
   arriving before Preact cleans it up, does not use the new variables' option).
-
-A query with a list declares the same where it is written: `stableUnder` in the options of
-the call that starts it, or as the second argument of its definition. The compiler reads the
-array of field names there and carries it to every reader of the query; a variable, a spread
-or a name its list's items do not have is TACTIQL1373.
-
-```tsx
-// src/AllTexts.tsx
-import { startQuery } from './graphql';
-
-export function AllTexts() {
-  // A rename or a status change moves no todo into, out of or within this list.
-  const query = startQuery({ stableUnder: ['status', 'text'] });
-  return <ul>{query.todos({ limit: 20 }).map((todo) => <li key={todo.id}>{todo.text} ({todo.status})</li>)}</ul>;
-}
-```
-
-```tsx
-// src/todosFrom.tsx
-import { defineQuery, startQuery } from './graphql';
-
-export const todosFrom = defineQuery((query, offset: number) => query.todos({ limit: 10, offset }), { stableUnder: ['status', 'text'] });
-
-export function TodosFrom({ offset }: { offset: number }) {
-  const todos = startQuery(todosFrom, offset);
-  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text} ({todo.status})</li>)}</ul>;
-}
-```
-
-A mutation that changes only those fields of todos the list holds patches the query and asks
-nothing. `tactiql print <mutation>` says when such a query is asked (`a query whose stableUnder
-does not name author: asked when ...`), and the request log's `cause.rule` names the field when
-it is (`list of Todo (Todo.author is not in stableUnder)`); a field the list's field takes as an
-argument (`todos(status:)`) is never stable (`the list is filtered by status`). In development,
-the list's next answer after a mutation its `stableUnder` left it alone for checks the
-declaration: a list with other items, or in another order, says which field it named that the
-mutation changed, so a wrong declaration is found where it was made.
+  A query with a list declares the same where it is written: [a query's list that a mutation
+  leaves alone](#a-querys-list-that-a-mutation-leaves-alone).
 
 - **Data cached before a patch is asked for again.** A query or feed that mounts with a
   cached result from before a patch of one of its types (a mutation with
@@ -1232,6 +1197,50 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
   resolver on a field `startPages()` reads: it answers each page with every page merged (in
   development, a page that comes back with all of the first page in it is a warning). It is
   a file of its own so a project on the document cache never loads it.
+
+## A query's list that a mutation leaves alone
+
+A feed's `stableUnder` (see "What refetches" [above](#mutations-and-subscriptions)) has the same
+for the list a query holds, declared where the query is written: `stableUnder` in the options of
+the call that starts it, or as the second argument of its definition. The compiler reads the
+array of field names there and carries it to every reader of the query; a variable, a spread
+or a name its list's items do not have is TACTIQL1373.
+
+```tsx
+// src/AllTexts.tsx
+import { startQuery } from './graphql';
+
+export function AllTexts() {
+  // A rename moves no todo into, out of or within this list.
+  const query = startQuery({ stableUnder: ['text'] });
+  return <ul>{query.todos({ limit: 20 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+```
+
+```tsx
+// src/todosFrom.tsx
+import { defineQuery, startQuery } from './graphql';
+
+export const todosFrom = defineQuery((query, offset: number) => query.todos({ limit: 10, offset }), { stableUnder: ['text'] });
+
+export function TodosFrom({ offset }: { offset: number }) {
+  const todos = startQuery(todosFrom, offset);
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+```
+
+A mutation that changes only those fields of todos the list holds patches the query and asks
+nothing. `tactiql print <mutation>` says when such a query is asked, in the words it uses for a
+feed, and the request log's `cause.rule` names the field when it is (`list of Todo (Todo.status
+is not in stableUnder)` after a mutation that returns a todo's status); a field the list's field
+takes as an argument (`todos(status:)`) is never stable (`the list is filtered by status`). In development,
+the list's next answer after a mutation its `stableUnder` left it alone for checks the
+declaration: a list with other items, or in another order, says which field it named that the
+mutation changed, so a wrong declaration is found where it was made.
+
+What lets the list be left alone is a result that carries every field it shows of its items:
+with either sample in a project, every mutation that returns a todo carries its `text` too
+(`toggleTodo(id: $id) { id status text }`), as it does for a feed that declares `stableUnder`.
 
 ## Client state
 
