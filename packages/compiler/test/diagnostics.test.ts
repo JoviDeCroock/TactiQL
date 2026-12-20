@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,28 @@ describe('diagnostics registry', () => {
       expect(Object.values(codes), code).toContain(code);
       expect(info.recipes.length, code).toBeGreaterThan(0);
     }
+  });
+
+  it('has no code in two of the files that hold its entries', async () => {
+    // `entries` spreads the registry-*.ts files into one object: a code in two of them would
+    // not be a type error, and the later file's entry would replace the other without a word.
+    const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+    const files = readdirSync(src).filter((name) => /^registry-\d+\.ts$/.test(name)).sort();
+    const holder = new Map<string, string>();
+    const twice: string[] = [];
+    for (const name of files) {
+      const module = (await import(join(src, name))) as Record<string, Record<string, unknown>>;
+      for (const entries of Object.values(module)) {
+        for (const code of Object.keys(entries)) {
+          const first = holder.get(code);
+          if (first) twice.push(`${code} is in ${first} and ${name}`);
+          else holder.set(code, name);
+        }
+      }
+    }
+    expect(twice).toEqual([]);
+    // Every code of the registry is in one of them: the files read above are all there are.
+    expect([...holder.keys()].sort()).toEqual(Object.keys(registry).sort());
   });
 });
 
