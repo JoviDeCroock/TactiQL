@@ -4070,6 +4070,25 @@ describe('the shared compiler of a Turbopack build', () => {
     }
   });
 
+  it("next build with a compiler in each worker (TACTIQL_NEXT_SHARED_COMPILER=0) writes the persisted manifest whole, though each worker that compiled exits with the build: the same file as tactiql persist writes", { timeout: compileLimit(20) }, async () => {
+    // With the shared compiler, "next build and next start (turbopack)" holds the same. Each worker
+    // writes the whole manifest after a compile that has operations, before it answers: none is
+    // left to the closing of its session as the worker exits.
+    const distDir = '.next-e2e-shared-manifest-0';
+    const manifest = 'persisted-operations.json';
+    rmSync(join(root, manifest), { force: true });
+    try {
+      await build('turbopack', distDir, { TACTIQL_NEXT_SHARED_COMPILER: '0' });
+      const written = readFileSync(join(root, manifest), 'utf8');
+      const persist = spawnSync(process.execPath, [tactiqlBin, 'persist', join(root, distDir, 'persist.json')], { cwd: root, encoding: 'utf8' });
+      expect(persist.status, persist.stderr).toBe(0);
+      expect(written).toBe(readFileSync(join(root, distDir, 'persist.json'), 'utf8'));
+      expect(readFileSync(join(root, distDir, 'tactiql', manifest), 'utf8')).toBe(written);
+    } finally {
+      rmSync(join(root, distDir), { recursive: true, force: true });
+    }
+  });
+
   it("a module's TACTIQL error: next build says it byte for byte as a worker's own session says it", { timeout: compileLimit(40) }, async () => {
     const unchecked = addUnchecked();
     const said: string[] = [];
