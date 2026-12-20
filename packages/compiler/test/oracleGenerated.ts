@@ -142,6 +142,13 @@ const steps: { name: string; callable: boolean; define: (name: string, params: s
   },
 ];
 
+/**
+ * Where the last component takes the data out of what it is given: in its parameter, or from its props object in a
+ * declaration written below a function that reads it (`ahead`; a prop typed with some of a schema type's fields was let
+ * through once its uses above that declaration went unlooked at). Not a class's: its view reads `this.props`.
+ */
+const bindings = ['parameter', 'ahead'] as const;
+
 /** How a component hands the data to the next: as a prop, its props spread, or calling it. */
 const handings: { name: string; params: string; element: (next: string, callable: boolean) => string | undefined }[] = [
   { name: 'prop', params: '{ todo, flag }', element: (next) => `<${next} todo={todo} flag={flag} />` },
@@ -182,6 +189,9 @@ export function generate(seed: number): Generated {
   });
   // The flag that chooses whether the copy or the data travels; the read form's own flag is the other.
   const pathFlag = transform.name !== 'none' && random() < 0.5;
+  // Drawn last, so that a seed's other axes are what they were before it was added.
+  const drawn = pick(bindings);
+  const binding = chain.at(-1)!.name === 'classField' ? 'parameter' : drawn;
 
   const names = chain.map((_, index) => `Step${index + 1}`);
   const definitions: string[] = [];
@@ -191,7 +201,10 @@ export function generate(seed: number): Generated {
   const comparesId = read === 'nested' && receiver.name !== 'structural' && chain.some((step) => step.name === 'memoCompared');
   const compare = comparesId ? 'before.todo.author?.id === after.todo.author?.id' : 'before.todo.text === after.todo.text';
   // The last component reads; it is given `{ todo, flag }` whatever hands it the data.
-  definitions.push(chain.at(-1)!.define(names.at(-1)!, '{ todo, flag }', `${last.element}`, compare));
+  const viewed = binding === 'ahead'
+    ? `(() => {\n    const view = () => ${last.element};\n    const { todo, flag } = props;\n    return view();\n  })()`
+    : last.element;
+  definitions.push(chain.at(-1)!.define(names.at(-1)!, binding === 'ahead' ? 'props' : '{ todo, flag }', viewed, compare));
   for (let index = chain.length - 2; index >= 0; index--) {
     const handing = handed[index]!;
     const element = handing.element(names[index + 1]!, callableIn(index))!;
@@ -225,6 +238,7 @@ export function generate(seed: number): Generated {
       steps: chain.map((step) => step.name).join('>'),
       handings: handed.map((handing) => handing.name).join('>') || '-',
       flags,
+      binding,
     },
   };
 }

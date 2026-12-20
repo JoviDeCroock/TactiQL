@@ -4160,6 +4160,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ]);
     expect(flat(reportedDocuments('pickedPropsUnfollowed.tsx').pickedPropsUnfollowed_PickedComparatorQuery!)).toMatch(/fragment pickedPropsUnfollowed_ComparedRow_todo_author on User \{ __typename name \}/);
   });
+  it("refuses such a prop taken out of the props object below a function written above it that hands it on out of sight", () => {
+    // Found by AN's probes of group C. Was: each compiled clean with `author { __typename }`, author.name not fetched: the
+    // gate looked at a use of the name only once the walk had reached the props taken apart below it.
+    expect(errors('pickedPropsAhead.tsx')).toEqual(['16:37 TACTIQL1007', '28:38 TACTIQL1007', '38:38 TACTIQL1007', '48:41 TACTIQL1007']);
+  });
   it("refuses memo's comparator reading schema data, and a memo component renamed by a const given a prop it reads out of sight", () => {
     // The comparator, inline, with typed parameters or named, also of memo called by another name: each read (TACTIQL1001),
     // with what to compare instead; one that compares by identity reads nothing. The renamed component: said where the data is passed (TACTIQL1007), naming
