@@ -5,7 +5,7 @@
  * read cannot be followed. What it calls further up the chain is declared as abstract members
  * in the layers below, or here when no other layer calls it.
  */
-import { getNamedType, getNullableType, isListType } from 'graphql';
+import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullType } from 'graphql';
 import { basename } from 'node:path';
 import type { Lost } from './analysis-results.ts';
 import type { CallLike, ComputedMember, FnNode, FormKey, KeptHolder, NestedMeta, PagesMeta, ParamPath, Target, Value } from './analysis-types.ts';
@@ -23,6 +23,110 @@ import { tactiqlPackageOf } from './own-packages.ts';
 import type { Lazy } from './text-reads.ts';
 
 export abstract class Resolution extends ContextData {
+  /**
+   * For a fix that hands code out of sight plain data in place of `input`: the paths of the data's fields the code names
+   * around `at`, so the plain object keeps what is read through it. They are the keys written in the call
+   * (`get(todo, 'author.name')`, `['author', 'name']` or a const of them), in the call that made its function
+   * (`fp.get('author.name')(todo)`, `const name = fp.get('author.name')`), and what is read of its result
+   * (`defaultsDeep({}, todo).author.name`, `get(omitBy(todo, f), 'author.name')`). Each path ends where it leaves the
+   * schema, at a list or at a field that takes arguments. Empty where nothing names a field.
+   */
+  protected namedPaths(at: Ast.Node, input: Ast.Node, typenames: readonly string[]): string[] {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const raw: string[][] = [];
+    const inside = (node: Ast.Node) => input.getStart(this.sourceFile) >= node.getStart(this.sourceFile) && input.end <= node.end;
+    const keys = (node: Ast.Node): void => {
+      const value = this.skipOuter(node);
+      if (inside(value)) return;
+      const literal = this.literalKey(value);
+      if (literal !== undefined) {
+        raw.push(literal.split('.'));
+        return;
+      }
+      if (value.kind === k.ArrayLiteralExpression) {
+        const steps = (value as Ast.ArrayLiteralExpression).elements.map((element) => this.literalKey(element));
+        if (steps.length && steps.every((step) => step !== undefined)) raw.push(steps as string[]);
+        return;
+      }
+      const type = this.withoutNullish(this.typeAt(value));
+      if (type.flags & TypeFlags.StringLiteral) raw.push((type as Sync.StringLiteralType).value.split('.'));
+      else if (this.checker.isTupleType(type) && type.isTypeReference()) {
+        const steps = this.checker.getTypeArguments(type).map((step) => step.flags & TypeFlags.StringLiteral ? (step as Sync.StringLiteralType).value : undefined);
+        if (steps.length && steps.every((step) => step !== undefined)) raw.push(steps as string[]);
+      }
+    };
+    if (at.kind === k.CallExpression) {
+      for (const argument of (at as Ast.CallExpression).arguments) keys(argument);
+      // The calls that made the function called: `fp.get('author.name')(todo)`, or one kept in a const and called by its name.
+      let callee: Ast.Node = this.skipOuter((at as Ast.CallExpression).expression);
+      for (let depth = 0; depth < 4; depth++) {
+        if (callee.kind === k.Identifier) {
+          const declaration = this.declarationOf(callee as Ast.Identifier);
+          const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+            ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+          if (!initializer) break;
+          callee = this.skipOuter(initializer);
+        }
+        if (callee.kind !== k.CallExpression) break;
+        for (const argument of (callee as Ast.CallExpression).arguments) keys(argument);
+        callee = this.skipOuter((callee as Ast.CallExpression).expression);
+      }
+    }
+    // What is read of the result: names read off it, or keys of a call it is handed to.
+    let outer: Ast.Node = at;
+    while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+    const read: string[] = [];
+    let access: Ast.Node = outer;
+    while (access.parent?.kind === k.PropertyAccessExpression && same((access.parent as Ast.PropertyAccessExpression).expression, access)) {
+      access = access.parent;
+      read.push((access as Ast.PropertyAccessExpression).name.text);
+      while (access.parent && this.isWrapper(access.parent)) access = access.parent;
+    }
+    if (read.length) raw.push(read);
+    else if (outer.parent?.kind === k.CallExpression && (outer.parent as Ast.CallExpression).arguments.some((argument) => same(argument, outer))) {
+      for (const argument of (outer.parent as Ast.CallExpression).arguments) if (!same(argument, outer)) keys(argument);
+    }
+    const out: string[] = [];
+    for (const steps of raw) {
+      const kept: string[] = [];
+      let types = typenames;
+      for (const step of steps) {
+        const field = types.map((typename) => this.schema.field(typename, step)).find((each) => !!each);
+        if (!field) break;
+        kept.push(step);
+        const nullable = getNullableType(field.type);
+        const named = getNamedType(field.type);
+        if (field.args.length || isListType(nullable) || !isCompositeType(named)) break;
+        types = [named.name];
+      }
+      const path = kept.join('.');
+      if (kept.length && !out.includes(path)) out.push(path);
+    }
+    return out;
+  }
+
+  /**
+   * The properties of a plain object that keeps each of `paths` of data of `typenames` where it is (`author: { name:
+   * todo.author.name }`), so what reads a path of it finds it: one that moved a field (`author: todo.author.name`) would
+   * read undefined there. A field that may be null stays null (`author: todo.author && { name: todo.author.name }`).
+   * `operand` is the data as written in the fix (`todo`, `(row.author ?? {})`).
+   */
+  protected plainFields(typenames: readonly string[], operand: string, paths: readonly string[]): string[] {
+    const build = (types: readonly string[], at: string, of: readonly string[]): string[] => {
+      const firsts = [...new Set(of.map((path) => path.split('.')[0]!))];
+      return firsts.map((first) => {
+        const value = `${operand}${at}.${first}`;
+        const deeper = of.filter((path) => path.startsWith(`${first}.`)).map((path) => path.slice(first.length + 1));
+        const field = types.map((typename) => this.schema.field(typename, first)).find((each) => !!each);
+        if (of.includes(first) || !deeper.length || !field) return `${first}: ${value}`;
+        const inner = `{ ${build([getNamedType(field.type).name], `${at}.${first}`, deeper).join(', ')} }`;
+        return `${first}: ${isNonNullType(field.type) ? inner : `${value} && ${inner}`}`;
+      });
+    };
+    return build(typenames, '', paths);
+  }
+
   /** The paths a library call names of data the compiler cannot trace (`get(row, 'author.name')`), by the data's start: said with its TACTIQL1001, in the plain rows of the fix (`libraryCallbackMessage`). */
   protected readonly untracedNames = new Map<number, readonly string[]>();
 
@@ -893,8 +997,11 @@ export abstract class Resolution extends ContextData {
       return this.impossibleRead(base, access, receiver, name, undefined);
     }
     if (!member.targets.length && !member.param && !member.members && !member.lazy && (name === 'current' || name === 'value')) {
-      // A ref or a store: whatever it holds was put there in some earlier render.
-      if (this.carriedAt(access).length || this.typeHolds(this.typeAt(access))) {
+      // A ref or a store: whatever it holds was put there in some earlier render. (Declared by a library, React's
+      // `RefObject`: a property of that name of the project's own type, `{ value: Todo }`, is no ref.)
+      const symbol = access.kind === this.kind.PropertyAccessExpression ? this.symbolAt((access as Ast.PropertyAccessExpression).name) : undefined;
+      const declared = !symbol || !symbol.declarations.length || symbol.declarations.some((handle) => isExternalPath(handle.path));
+      if (declared && (this.carriedAt(access).length || this.typeHolds(this.typeAt(access)))) {
         // Unless what it is read from cannot be traced for a reason of its own (`set.values().next().value`).
         return { targets: EMPTY.targets, why: member.why ?? base.why ?? this.acrossRenders(`"${this.text(access)}"`) };
       }
@@ -1237,11 +1344,27 @@ export abstract class Resolution extends ContextData {
     }
     if (root.kind !== k.Identifier || same(root, read) || !this.facts.carried(this.typeAt(read)).length || this.facts.carried(this.typeAt(root)).length) return undefined;
     // (A parameter is this module's: a declaration of another file is no parameter of a function read here.)
-    let declaration = this.declarationOf(root);
-    if (!declaration || declaration.getSourceFile().fileName !== this.file) return undefined;
-    while (declaration?.kind === k.BindingElement) declaration = declaration.parent?.parent;
-    if (declaration?.kind !== k.Parameter || !declaration.parent || !this.isFnNode(declaration.parent)) return undefined;
-    const fn = declaration.parent as FnNode;
+    const parameterOf = (name: Ast.Node): FnNode | undefined => {
+      let declaration = this.declarationOf(name);
+      if (!declaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+      while (declaration?.kind === k.BindingElement) declaration = declaration.parent?.parent;
+      return declaration?.kind === k.Parameter && declaration.parent && this.isFnNode(declaration.parent) ? declaration.parent as FnNode : undefined;
+    };
+    let fn = parameterOf(root);
+    if (!fn) return undefined;
+    // An item of a list the parameter holds, read in a function handed to a method of the list (`todo.map((item) =>
+    // item.author)` of `{ todo }: { todo: readonly { author: User | null }[] }`): the list's parameter is the one to type.
+    if (!this.functionName(fn) && this.isFunctionLiteral(fn)) {
+      let argument: Ast.Node = fn;
+      while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
+      const call = argument.parent;
+      const callee = call?.kind === k.CallExpression && (call as Ast.CallExpression).arguments.some((each) => same(each, argument))
+        ? this.skipOuter((call as Ast.CallExpression).expression) : undefined;
+      const list = callee?.kind === k.PropertyAccessExpression ? this.skipOuter((callee as Ast.PropertyAccessExpression).expression) : undefined;
+      const outer = list?.kind === k.Identifier && this.facts.isList(this.withoutNullish(this.typeAt(list))) &&
+        !this.facts.carried(this.typeAt(list)).length ? parameterOf(list) : undefined;
+      if (outer) [root, fn] = [list!, outer];
+    }
     const name = this.functionName(fn);
     if (!name || !fn.body) return undefined;
     const holder = this.text(root);
@@ -1446,7 +1569,11 @@ export abstract class Resolution extends ContextData {
           .filter((location) => location.file !== this.file || !starts.has(location.start)),
       ].filter((location) => location.file !== this.file || !spans.has(`${location.start}:${location.end}`) && !!spans.add(`${location.start}:${location.end}`));
       const count = related.filter((location) => location.message.startsWith('also ')).length;
-      let message = this.keptMessage(holder, types[0] ?? 'schema');
+      // (A function handed to a library: the type of its parameter, the rows, also a part of the data's type, not that of a
+      // field read of it.)
+      const row = holder.kind === 'callback' ? holder.fn?.parameters[0]?.name : undefined;
+      const callbackType = row ? this.rowsTypename(row) : undefined;
+      let message = this.keptMessage(holder, callbackType ?? types[0] ?? 'schema');
       if (count) message += ` It is ${holder.kind === 'store' ? 'used' : holder.kind === 'class' || holder.kind === 'callback' ? 'read' : 'read or set'} in ${count} other place${count > 1 ? 's' : ''} (listed as related), which this fixes too.`;
       const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' || this.dataHandedToHook(holder) ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
       const folded = this.diagnostic('error', codes.untraceable, start, at.end, message, { recipe, related: related.length ? related : undefined });
@@ -1456,6 +1583,17 @@ export abstract class Resolution extends ContextData {
     if (!replaced.size) return;
     const kept = this.diagnostics.flatMap((diagnostic) => replaced.has(diagnostic) ? (replaced.get(diagnostic) ? [replaced.get(diagnostic)!] : []) : [diagnostic]);
     this.diagnostics.splice(0, this.diagnostics.length, ...kept);
+  }
+
+  /**
+   * For a message: the schema type of the rows a library hands a function, by its parameter (`row`): its own type, or the
+   * type some of whose fields it has (`Pick<Repository, 'name' | 'owner'>`, also through an alias, `projectedFrom`). Else a
+   * type the rows hold (one of a field's, `heldTypenames`).
+   */
+  private rowsTypename(row: Ast.Node): string | undefined {
+    const type = this.withoutNullish(this.typeAt(row));
+    return this.facts.direct(type)[0] ?? this.projectedFrom(this.checker.getPropertiesOfType(type)) ??
+      this.heldTypenames(type)[0] ?? this.carriedAt(row)[0];
   }
 
   private keptMessage(holder: KeptHolder, type: string): string {
@@ -1547,19 +1685,11 @@ export abstract class Resolution extends ContextData {
       if (names.length && !paths.includes(names.join('.'))) paths.push(names.join('.'));
     }
     const one = parameter.text;
-    const many = `${type.charAt(0).toLowerCase()}${type.slice(1)}s`;
-    // The plain row keeps each path where it was (`author: { name: todo.author.name }`), so what reads it reads the same
-    // path of the row and finds it: a row that moved a field (`author: todo.author.name`) would read undefined there.
-    const shape = (at: string, of: readonly string[]): string[] => {
-      const firsts = [...new Set(of.map((path) => path.split('.')[0]!))];
-      return firsts.map((first) => {
-        const deeper = of.filter((path) => path.startsWith(`${first}.`)).map((path) => path.slice(first.length + 1));
-        return of.includes(first) || !deeper.length ? `${first}: ${one}${at}.${first}` : `${first}: { ${shape(`${at}.${first}`, deeper).join(', ')} }`;
-      });
-    };
-    const fields = shape('', paths.filter((path) => path !== 'id'));
+    const many = `${type.charAt(0).toLowerCase()}${type.slice(1)}`.replace(/([^aeiou])y$/, '$1ie').replace(/(s|x|ch|sh)$/, '$1e') + 's';
+    // The plain row keeps each path where it was (see `plainFields`).
+    const fields = this.plainFields([type], one, paths.filter((path) => path !== 'id'));
     const reads = paths.length ? paths.map((path) => `"${path}"`).join(', ') : 'fields';
-    return `The function handed to "${holder.name}" reads ${reads} of a ${type}, but the compiler cannot see which query's ${many} the library gives it, ` +
+    return `The function handed to "${holder.name}" reads ${reads} of ${/^[AEIOU]/.test(type) ? 'an' : 'a'} ${type}, but the compiler cannot see which query's ${many} the library gives it, ` +
       'so it cannot add those fields to the query. ' +
       `Give the library plain rows made from the query's data, const rows = ${many}.map((${one}) => ({ id: ${one}.id${fields.length ? `, ${fields.join(', ')}` : ''} })), ` +
       `and type what reads them by that row instead of ${type}.`;
@@ -1771,7 +1901,9 @@ export abstract class Resolution extends ContextData {
     // TACTIQL1018 says how to let the compiler see it.
     if (declaration && !external && !this.inAmbientModule(target)) return undefined;
     const parameter = fn.parameters[0];
-    if (!parameter || parameter.name.kind !== k.Identifier || !this.carriedAt(parameter.name).length) return undefined;
+    // (Typed with the data's type or a part of it, `createColumnHelper<Pick<Repository, 'name' | 'owner'>>()`.)
+    if (!parameter || parameter.name.kind !== k.Identifier || (!this.carriedAt(parameter.name).length &&
+      !this.projectedFrom(this.checker.getPropertiesOfType(this.withoutNullish(this.typeAt(parameter.name)))))) return undefined;
     let kept: Ast.Node | undefined = call;
     while (kept && kept.kind !== k.VariableDeclaration && !this.isFnNode(kept)) kept = kept.parent;
     const at = kept?.kind === k.VariableDeclaration ? kept : call;

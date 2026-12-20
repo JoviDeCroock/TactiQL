@@ -1748,22 +1748,40 @@ export abstract class PackageForms extends ReturnSummaries {
         look(value?.kind === k.JsxExpression ? (value as Ast.JsxExpression).expression : value);
       }
     }
-    const fields = written.size ? [...written] : this.fieldsToShow(carried);
+    // (And the paths the code names around the call, `get(todo, 'author.name')`, kept where they are: see `namedPaths`.)
+    const named = [...new Set([...written, ...this.namedPaths(node, input.expression, carried)])];
+    const fields = named.length ? named : this.fieldsToShow(carried);
     const text = this.shortText(input.expression);
     const item = carried[0]!.charAt(0).toLowerCase() + carried[0]!.slice(1);
     // Data itself, or an object holding it in a property (`{ todo }` kept in a const, a class component's props).
     const itself = this.facts.carried(this.typeAt(input.expression)).length > 0 || !typed.length;
     // (Data cast to a loose type where it is handed, `todos as unknown[]`: the fix starts from what is cast.)
     const base = typed.length ? text : this.shortText(this.skipOuter(input.expression));
-    const fix = !itself
+    // What a library call made of other data (`fp.omitBy(f, todo)` handed to `fp.get`, its result typed by the fields'
+    // types): the plain object goes in where that data does, with the paths named of it, since the paths read of the
+    // result are the data's (`fp.omitBy(f, { author: ... })`).
+    const made = this.skipOuter(input.expression);
+    const source = made.kind === k.CallExpression ? (made as Ast.CallExpression).arguments.find((argument) =>
+      this.isPlainOperand(this.skipOuter(argument)) && this.facts.direct(this.withoutNullish(this.typeAt(argument))).length) : undefined;
+    const sourceNames = source ? this.facts.direct(this.withoutNullish(this.typeAt(source))) : [];
+    const madeText = this.sourceFile.text.slice(made.getStart(this.sourceFile), made.end);
+    const remade = source && !sourceNames.every((name) => carried.includes(name)) && madeText.length <= 160 && !madeText.includes('\n') ? (() => {
+      const paths = this.namedPaths(node, input.expression, sourceNames);
+      const at = source.getStart(this.sourceFile) - made.getStart(this.sourceFile);
+      const operand = this.shortText(source);
+      const object = `{ ${this.plainFields(sourceNames, operand, paths.length ? paths : this.fieldsToShow(sourceNames)).join(', ')} }`;
+      return `${madeText.slice(0, at)}${object}${madeText.slice(at + (source.end - source.getStart(this.sourceFile)))}`;
+    })() : undefined;
+    const fix = remade ?? (!itself
       ? `an object of the fields it needs, read by name from "${text}"`
       : list
-        ? `${base}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
-        : `{ ${fields.map((field) => `${field}: ${this.isPlainOperand(this.skipOuter(input.expression)) ? base : `(${base})`}.${field}`).join(', ')} }`;
+        ? `${base}.map((${item}) => ({ ${this.plainFields(carried, item, fields).join(', ')} }))`
+        : `{ ${this.plainFields(carried, this.isPlainOperand(this.skipOuter(input.expression)) ? base : `(${base})`, fields).join(', ')} }`);
     this.report('error', codes.libraryAny, input.expression,
       `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data ${input.spread ? 'spread into an object ' : ''}handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
         'cannot see which it reads: only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
-        `Hand it the fields it needs as a plain object: ${fix}.`,
+        (remade ? `Hand "${this.shortText(source!)}" in as a plain object of the fields read: ${remade}.`
+          : `Hand it the fields it needs as ${list && itself ? 'plain rows' : 'a plain object'}: ${fix}.`),
       { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
     return true;
   }

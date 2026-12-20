@@ -776,6 +776,7 @@ analysis.
 | `prototypeMethodWhy` | 1 | nodes | a class declaration's methods (a message only) |
 | `keptFunctionWhy` | 1 | own |  |
 | `keptWrapperKeys` | 1 | type | the declaration of each overload of a method called on a library's wrapper kept in a const (lodash's `wrapped.map('text')`), for its declared parameter types: whether a literal there names a field |
+| `namedPaths` | 1 | nodes | a const's initializer, which may be another module's (a curried call kept in a const, `const authorName = fp.get('author.name')`), for the field names its arguments spell (a message only: the fix text's plain object) |
 | `parameterMemberWhy` | 1 | own |  |
 | `restParameterWhy` | 1 | identity |  |
 | `lossInner` | 1 | own |  |
@@ -783,6 +784,7 @@ analysis.
 | `foreignDataIn` | 1 | identity |  |
 | `readsFromRoot` | 1 | identity |  |
 | `resolveCall` | 3 | nodes | the body of the function a call runs, and a declaration's kind |
+| `resolveMember` | 1 | path | whether a member named `current` or `value` is declared in a package or a declaration file (React's `RefObject`): a property of that name of the project's own type is no ref |
 | `listOfObjects` | 1 | path |  |
 | `indexHolds` | 1 | path |  |
 | `madeFunction` | 1 | own |  |
