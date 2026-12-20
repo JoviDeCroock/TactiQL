@@ -36,6 +36,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1013/curry-beside-the-data': 'two modules (the function is made in one, called with the data in the other): test/soundness.test.ts reports it (lodashFpErrors.ts)',
   'TACTIQL1270/per-request': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
   'TACTIQL1270/drop-flag': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
+  'TACTIQL1001/compare-a-prop': "memo with a comparator, from a package's declaration (the app fixture's memo is a global of one argument): test/soundness.test.ts reports each read of one (memoComparedAliased.tsx) and accepts one that compares by identity",
   'TACTIQL1001/pass-by-itself': 'a guard of main (c0b595c): the compiler following a value to data of a type it cannot be with no cast, check or declared type saying so; no program is known to reach it',
   'TACTIQL1007/consume-as-source': 'a package.json change, in a monorepo: test/monorepo.test.ts reports a component of a built package and compiles it consumed as source',
   'TACTIQL2004/include-module': 'a tsconfig.json change: a project whose include leaves out a module the compiler meets',

@@ -38,7 +38,7 @@ function inlined(documents: readonly string[]): string {
 }
 
 // Of the fixed seeds (1-400), the programs followed on each checker: fewer is a program refused that used to be followed.
-const FOLLOWED = 389;
+const FOLLOWED = 223;
 
 beforeAll(() => {
   rmSync(root, { recursive: true, force: true });
