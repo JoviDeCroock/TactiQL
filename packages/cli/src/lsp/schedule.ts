@@ -34,6 +34,11 @@ export class Schedule {
   private readonly moduleQueue = new Set<string>();
   private readonly fileQueue = new Set<string>();
   private fullWanted = false;
+  /**
+   * A question waits for the whole check (`wholeNow`): it runs before the stage that links the
+   * modules typed in, which it covers, until a whole check of the current texts is done.
+   */
+  private wholeFirst = false;
   private moduleDue = false;
   /** A question waits for what is not sent yet: a module stage runs for it, even with no module to check. */
   private asked = false;
@@ -60,9 +65,13 @@ export class Schedule {
     this.fullWanted = true;
   }
 
-  /** A question waits for the whole check (find references): it runs as soon as the worker is free, after what was typed. */
+  /**
+   * A question waits for the whole check (find references): it runs as soon as the worker is free,
+   * after the module stage of what was typed and in place of the stage that links it.
+   */
   wholeNow(): void {
     this.fullWanted = true;
+    this.wholeFirst = true;
     this.moduleDue = true;
     this.idleDue = true;
   }
@@ -161,7 +170,7 @@ export class Schedule {
       this.moduleQueue.clear();
     } else if (moduleOnly) {
       return undefined;
-    } else if (this.idleDue && this.fileQueue.size) {
+    } else if (this.idleDue && this.fileQueue.size && !(this.wholeFirst && this.fullWanted)) {
       stage = 'file';
       files = [...new Set([...this.fileQueue, ...documents.keys(), ...fileScope()])];
       this.fileQueue.clear();
@@ -215,7 +224,14 @@ export class Schedule {
   /** The worker is free again. False for a result of an older text: its files wait to be checked again. */
   finished(result: JobResult): boolean {
     this.busy = undefined;
-    if (result.generation === this.generation) return true;
+    if (result.generation === this.generation) {
+      // The whole check of the current texts: it checked what waits for the stage that links it.
+      if (result.stage === 'full') {
+        this.wholeFirst = false;
+        this.fileQueue.clear();
+      }
+      return true;
+    }
     if (result.stage === 'full') this.fullWanted = true;
     else for (const path of [...result.covered, ...result.outside]) (result.stage === 'module' ? this.moduleQueue : this.fileQueue).add(path);
     return false;
