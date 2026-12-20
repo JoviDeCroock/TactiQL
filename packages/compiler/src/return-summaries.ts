@@ -5,10 +5,11 @@
  * bases, and signal and state hooks. What it calls further up the chain is declared as abstract
  * members in the layers below, or here when no other layer calls it.
  */
+import { dirname } from 'node:path';
 import type { Lost, Returned, ReturnStep } from './analysis-results.ts';
 import type { CalleeTarget, CallLike, ComputedMember, FnNode, Target, Value } from './analysis-types.ts';
 import { consumerNameOn, dependsOnVariable, lazyValue, within } from './analyze-functions.ts';
-import { CALLED, COMPUTED, EMPTY, NOTHING_PASSED, RENDER_HOOKS, REPORTED, SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES } from './analyze-tables.ts';
+import { CALLED, COMPUTED, EMPTY, NOTHING_PASSED, RENDER_HOOK_PACKAGES, RENDER_HOOKS, REPORTED, SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { BindingWrites } from './binding-writes.ts';
 import { isExternalPath, isPackagePath } from './builtins.ts';
@@ -16,6 +17,7 @@ import { codes } from './diagnostics.ts';
 import type { Effects, Unresolved } from './generic-effects.ts';
 import { createSelectionSet, type FragmentIR, type SelectionSet } from './ir.ts';
 import { graphqlName } from './module-names.ts';
+import { MANIFESTS } from './own-packages.ts';
 import { keyOf, same } from './node-keys.ts';
 import type { Lazy } from './text-reads.ts';
 
@@ -914,7 +916,24 @@ export abstract class ReturnSummaries extends BindingWrites {
    */
   protected hookName(callee: Ast.Node): string | undefined {
     const target = this.calleeTarget(callee);
-    return target && (target.symbol?.name ?? target.text);
+    if (!target) return undefined;
+    const name = target.symbol?.name ?? target.text;
+    if (RENDER_HOOKS.has(name) && target.symbol && !this.isRenderHook(target.symbol)) return undefined;
+    return name;
+  }
+
+  /**
+   * Whether a function named as a render hook (`RENDER_HOOKS`) is React's or Preact's: every declaration of it is in a
+   * `.d.ts` file of one of their packages (`RENDER_HOOK_PACKAGES`, by the name of the package.json above it), or in a
+   * `.d.ts` file of the project. A function written with a body is never one, wherever it is and however it is named:
+   * its code is followed as any function's (a project `useMemo` that wraps or copies what it is given). A hook of
+   * another package by that name is a library's function the compiler does not know. What is left: a `.d.ts` of the
+   * project that declares a function by a render hook's name is trusted to be the hook, its code not seen.
+   */
+  private isRenderHook(symbol: Sync.Symbol): boolean {
+    const declarations = symbol.declarations;
+    return declarations.length > 0 && declarations.every((handle) => /\.d\.[cm]?ts$/.test(handle.path) &&
+      (!isExternalPath(handle.path) || RENDER_HOOK_PACKAGES.has(MANIFESTS.nearest(dirname(handle.path))?.name ?? '')));
   }
 
   /**

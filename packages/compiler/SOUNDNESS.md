@@ -633,6 +633,7 @@ analysis.
 | `madeReads` | 2 | mixed | whether the call that made a function is declared outside the project (path), and its declaration, for its generic signature (type) |
 | `callbackAt` | 3 | nodes | the parameters of the function a call runs (through `calleeFunction`) |
 | `isGenericData` | 1 | path |  |
+| `isRenderHook` | 1 | path | whether every declaration of a function named as a render hook (useMemo, useCallback, useDeferredValue) is in a `.d.ts` file of React's or Preact's packages (by the package.json's name) or of the project; one written with a body is never the hook. A project `.d.ts` that declares a function by a render hook's name is trusted to be the hook, its code not seen. |
 | `recordSlots` | 1 | path |  |
 | `screenOf` | 1 | nodes | the kind and file of an imported name's declaration |
 | `moduleConstant` | 1 | own |  |

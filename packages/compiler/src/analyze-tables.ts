@@ -108,6 +108,8 @@ export const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readon
 
 /** Library hooks whose result is computed from the current render: they pass data through. */
 export const RENDER_HOOKS = new Set(['useMemo', 'useCallback', 'useDeferredValue']);
+/** The packages whose declarations of `RENDER_HOOKS` are React's and Preact's (see `isRenderHook`), by their package.json's name. */
+export const RENDER_HOOK_PACKAGES = new Set(['react', '@types/react', 'preact', 'preact-hooks', 'preact-compat']);
 /** React's hooks whose second argument is a list of dependencies. */
 export const DEPENDENCY_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useMemo', 'useCallback']);
 
