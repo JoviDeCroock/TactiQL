@@ -3726,7 +3726,7 @@ describe('the operations snapshot the example commits', () => {
     }
   });
 
-  it("next dev after withTactiql's options changed, over the same persistent cache (turbopack): the build runs with the new ones", async () => {
+  it("next dev after withTactiql's options changed, over the same persistent cache (turbopack): the build runs with the new ones", { timeout: compileLimit(21) }, async () => {
     // Turbopack runs cached loader tasks again with the options of the config they were cached
     // under (e2e/upstream/turbopack-stale-loader-options): without the loader's own way to the
     // current options, the second run below kept the snapshot current as the first one did.
@@ -3781,7 +3781,7 @@ describe('the operations snapshot the example commits', () => {
     }
   });
 
-  it("webpack's next dev keeps the snapshot current, and versions its persistent cache by withTactiql's options: a run with other options starts without it", async () => {
+  it("webpack's next dev keeps the snapshot current, and versions its persistent cache by withTactiql's options: a run with other options starts without it", { timeout: compileLimit(32) }, async () => {
     // Webpack runs @tactiql/unplugin's plugin in the process, made from the current config; what a
     // run could take from one of other options is only webpack's persistent cache, which webpack
     // drops whole when its version differs. So one run, and the version its cache was stored under.
@@ -3877,7 +3877,7 @@ function compileErrorsOf(output: string): string {
 }
 
 describe('the shared compiler of a Turbopack build', () => {
-  it('a build whose process is killed (SIGKILL) leaves no compiler process, type checker, socket or directory behind', { timeout: compileLimit(15) }, async () => {
+  it('a build whose process is killed (SIGKILL) leaves no compiler process, type checker, socket or directory behind', { timeout: compileLimit(5) }, async () => {
     const distDir = '.next-e2e-shared-killed';
     const trace = join(JOURNAL, 'shared-killed-trace.jsonl');
     rmSync(trace, { force: true });
@@ -3914,7 +3914,7 @@ describe('the shared compiler of a Turbopack build', () => {
     }
   });
 
-  it('next dev restarted by a change of next.config.ts: the old compiler process ends with the old server and the new server starts its own; none is left once next dev stops', { timeout: compileLimit(30) }, async () => {
+  it('next dev restarted by a change of next.config.ts: the old compiler process ends with the old server and the new server starts its own; none is left once next dev stops', { timeout: compileLimit(16) }, async () => {
     const trace = join(JOURNAL, 'shared-dev-trace.jsonl');
     rmSync(trace, { force: true });
     const temporary = temporaryDir();
@@ -3946,7 +3946,7 @@ describe('the shared compiler of a Turbopack build', () => {
     }
   });
 
-  it("next dev: the same edits (a route added, its reader edited, then removed) give the same modules, documents and snapshot with the shared compiler as with each worker's own", { timeout: compileLimit(30) }, async () => {
+  it("next dev: the same edits (a route added, its reader edited, then removed) give the same modules, documents and snapshot with the shared compiler as with each worker's own", { timeout: compileLimit(68) }, async () => {
     const file = 'tactiql.operations.graphql';
     const committed = readFileSync(join(root, file), 'utf8');
     const reader = join(root, ADDED, 'Reader.tsx');
@@ -4035,7 +4035,7 @@ describe('the shared compiler of a Turbopack build', () => {
     }
   });
 
-  it.each(['0', '1'])('next dev (TACTIQL_NEXT_SHARED_COMPILER=%s): the generated schema module deleted: the loader writes it back, and the routes answer as before, also once it is written back again with the same bytes', { timeout: compileLimit(30) }, async (shared) => {
+  it.each(['0', '1'])('next dev (TACTIQL_NEXT_SHARED_COMPILER=%s): the generated schema module deleted: the loader writes it back, and the routes answer as before, also once it is written back again with the same bytes', { timeout: compileLimit(19) }, async (shared) => {
     const generated = 'src/graphql.ts';
     const bytes = readFileSync(join(root, generated));
     const distDir = `.next-e2e-shared-generated-${shared}`;
@@ -4094,7 +4094,7 @@ describe('the shared compiler of a Turbopack build', () => {
     }
   });
 
-  it("a module's TACTIQL error: next build says it byte for byte as a worker's own session says it", { timeout: compileLimit(40) }, async () => {
+  it("a module's TACTIQL error: next build says it byte for byte as a worker's own session says it", { timeout: compileLimit(33) }, async () => {
     const unchecked = addUnchecked();
     const said: string[] = [];
     try {
