@@ -5,6 +5,7 @@
  * loader is a worker. Processes are counted by the ids the loader's trace gives, never by name.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { connect } from 'node:net';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -149,6 +150,39 @@ describe('the shared compiler of a build', { timeout: compileLimit(4) }, () => {
       expect(existsSync(dir)).toBe(false);
     } finally {
       process.kill(ownerPid, 'SIGKILL');
+    }
+  });
+
+  it("requests that reach the compiler process after its build was killed (sent by the build's workers, read after): none is compiled, and the process ends", async () => {
+    const dir = privateDir();
+    // An owner whose parent has already left it, so that the system takes it as it is killed: gone at
+    // once, as a killed build is, rather than a child of this test until the test notices.
+    const launcher = spawn(process.execPath, ['-e', "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore', detached: true }); c.unref(); console.log(c.pid);"], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const ownerPid = await new Promise<number>((resolve) => launcher.stdout!.once('data', (data: Buffer) => resolve(Number(String(data).trim()))));
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', dir);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(ownerPid));
+    try {
+      const file = join(root, 'src', 'viewer.ts');
+      expect((await (await worker())(file)).error).toBeUndefined();
+      const [first] = calls();
+      const socket = connect(join(dir, sockets(dir)[0]!));
+      await new Promise((resolve) => socket.once('connect', resolve));
+      socket.on('error', () => {});
+      process.kill(ownerPid, 'SIGKILL');
+      // Gone for the compiler process too, and written before its watch (once a second) can end it first.
+      while (alive(ownerPid)) await new Promise((resolve) => setImmediate(resolve));
+      // A compile can take seconds (a module the session has not seen yet): one for a build that has
+      // ended keeps the process, its checker and its socket that much longer, for an answer nobody reads.
+      const request = { file, code: readFileSync(file, 'utf8'), given: options, options, current: true, production: true };
+      socket.write(Array.from({ length: 6 }, (_, id) => `${JSON.stringify({ id, request })}\n`).join(''));
+      await until(() => !alive(first!.pid) && !alive(first!.checker!), 'the compiler process and its checker ended');
+      socket.destroy();
+      expect(calls().length - 1, 'compiles after the build was killed').toBe(0);
+      expect(existsSync(dir)).toBe(false);
+    } finally {
+      try {
+        process.kill(ownerPid, 'SIGKILL');
+      } catch {}
     }
   });
 

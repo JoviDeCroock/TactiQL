@@ -3895,7 +3895,12 @@ describe('the shared compiler of a Turbopack build', () => {
       expect(workers, "the build's workers").not.toContain(first!.pid);
       child.kill('SIGKILL');
       await exited;
-      await until(() => !alive(first!.pid) && !(first!.checker !== undefined && alive(first!.checker)), 15_000, () => 'the compiler process or its checker outlived the killed build');
+      // Once the build is gone (this test took its exit), no compile of its can start.
+      const before = traced(trace).filter(isCall).length;
+      await until(() => !alive(first!.pid) && !(first!.checker !== undefined && alive(first!.checker)), compileLimit(2), () => `the compiler process (${alive(first!.pid) ? 'alive' : 'ended'}) or its checker (${first!.checker !== undefined && alive(first!.checker) ? 'alive' : 'ended'}) outlived the killed build`);
+      // What the compiler process did for the killed build since: at most the compile it was in (a
+      // compile blocks it), none of the requests that waited for it.
+      expect(traced(trace).filter(isCall).length - before, 'compiles that ended after the build was killed').toBeLessThanOrEqual(1);
       expect(leftoversIn(temporary)).toEqual([]);
     } finally {
       // The build's loader workers, which a killed build leaves to end on their own.
