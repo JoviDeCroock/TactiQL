@@ -88,6 +88,11 @@ const deleteTodo = artifact('DeleteMutation', 'mutation DeleteMutation($id: ID!)
 const feedRuled: OperationArtifact = { ...feedQuery, open: ['[Todo]'], pagedBy: ['after', 'first'] };
 /** The same, as if its field took `done` too (`todoPages(first:, after:, done:)`): a filter by it. */
 const feedByDone: OperationArtifact = { ...feedRuled, pagedBy: ['after', 'done', 'first'] };
+/** The todos query with the lists the compiler writes, its definition declaring `stableUnder: ['done']`. */
+const listRuled: OperationArtifact = { ...query('ListQuery', 'query ListQuery($limit: Int) { todos(limit: $limit) { __typename id done } }'), open: ['[Todo]'] };
+const listStable: OperationArtifact = { ...listRuled, pagedBy: ['limit'], stableUnder: ['done'] };
+/** The same, as if its field took `done` too (`todos(limit:, done:)`): a filter by it. */
+const listByDone: OperationArtifact = { ...listStable, pagedBy: ['done', 'limit'] };
 /** `mutation.rename({ id, text })`: its result carries the todo's text, which the feed does not show. */
 const rename = artifact('RenameMutation', 'mutation RenameMutation($id: ID!, $text: String!) { rename(id: $id, text: $text) { __typename id done text } }', {
   typenames: ['Todo'],
@@ -178,6 +183,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     texts: [] as string[],
     mutate: undefined as unknown as Mutate,
     feed: undefined as Pages<Connection> | undefined,
+    list: undefined as unknown,
   };
 
   // @urql/preact keeps suspended queries by request key across clients: every test has its own limit.
@@ -203,6 +209,12 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     );
     seen.feed = feed;
     return h('p', null, `feed ${show(feed.pages.flatMap((page) => page.edges).map((edge) => edge.node))}`);
+  }
+  /** A plain query of the todos, compiled with the lists (`listRuled`, or the artifact given). */
+  function List({ artifact }: { artifact: OperationArtifact }) {
+    const data = startQuery(artifact, { limit: run });
+    seen.list = data;
+    return h('p', null, `list ${show(data.todos)}`);
   }
   function Authors() {
     const data = startQuery(authorsQuery, { limit: run }) as unknown as { todos: (Todo & { author: { name: string } | null })[] };
@@ -1867,6 +1879,106 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:o t5:o'));
       await sleep(80);
       expect(after(server, 'Feed_feedPagesQuery', 1)).toEqual([]);
+      expect(log.find((entry) => entry.kind === 'mutation')!.skipped).toBeUndefined();
+      log.stop();
+    });
+  });
+
+  describe("a query's list under the refetch rule, with the stableUnder its definition declares", () => {
+    const loaded = async (exchange: typeof cacheExchange, artifact: OperationArtifact) => {
+      const server = createServer();
+      const client = start(server.client(exchange), h(List, { key: 'list', artifact }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe(`list ${ALL}`));
+      // Preact runs a mount's effects after the next frame: the views register then.
+      await painted();
+      return { server, client, log: requestLog(client) };
+    };
+    const asked = (log: ReturnType<typeof requestLog>) => log.filter((entry) => entry.operation === 'ListQuery' && entry.kind !== 'mutation').map((entry) => entry.cause?.rule);
+    const skipped = (log: ReturnType<typeof requestLog>) => (log.find((entry) => entry.kind === 'mutation')!.skipped ?? []).filter((entry) => entry.operation === 'ListQuery').map((entry) => entry.rule);
+    const refetch = (target: unknown) => (bindings as unknown as { refetch(target: unknown): Promise<void> }).refetch(target);
+
+    it('leaves the query alone when the result changes only a field its stableUnder names, of an item its list holds', async () => {
+      const { server, log } = await loaded(cacheExchange, listStable);
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(text()).toBe('list t1:o t2:o t3:x t4:o t5:o'));
+      await sleep(80);
+      expect(after(server, 'ListQuery', 1)).toEqual([]);
+      expect(skipped(log)).toEqual(['patched']);
+      log.stop();
+    });
+
+    it('asks the query without stableUnder, as any list', async () => {
+      const { server, log } = await loaded(cacheExchange, listRuled);
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(after(server, 'ListQuery', 1)).toHaveLength(1));
+      expect(asked(log)).toEqual(['list of Todo']);
+      log.stop();
+    });
+
+    it('asks the query when the result changes a field not in stableUnder, or has an item its list does not hold, in the words a feed has', async () => {
+      const { server, log } = await loaded(cacheExchange, listStable);
+      await seen.mutate(rename, 'rename', { id: 't3', text: 'renamed' });
+      await until(() => expect(after(server, 'ListQuery', 1)).toHaveLength(1));
+      expect(asked(log)).toEqual(['list of Todo (Todo.text is not in stableUnder)']);
+      await sleep(80);
+      log.clear();
+      await seen.mutate(addTodo, 'addTodo', { text: 'new' });
+      await until(() => expect(after(server, 'ListQuery', 2)).toHaveLength(1));
+      expect(asked(log)).toEqual(['list of Todo (Todo t6 is not in the list)']);
+      log.stop();
+    });
+
+    it('never takes a field its list is asked by as stable: the server filters by it', async () => {
+      const { server, log } = await loaded(cacheExchange, listByDone);
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(after(server, 'ListQuery', 1)).toHaveLength(1));
+      expect(asked(log)).toEqual(['list of Todo (the list is filtered by done)']);
+      log.stop();
+    });
+
+    it('says in development which field changed the list when its next answer has other items: a wrong declaration is findable', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { server, log } = await loaded(cacheExchange, listStable);
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(text()).toBe('list t1:o t2:o t3:x t4:o t5:o'));
+      await sleep(80);
+      expect(after(server, 'ListQuery', 1)).toEqual([]);
+      // The server's list leaves done todos out: what stableUnder said it does not do.
+      const all = server.todos;
+      server.todos = all.filter((todo) => !todo.done);
+      await refetch(seen.list);
+      await until(() => expect(text()).toBe('list t1:o t2:o t4:o t5:o'));
+      const said = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('stableUnder'));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain('ListQuery declares stableUnder naming Todo.done, and was left alone after SetDoneResult changed it');
+      expect(said[0]).toContain('([t1, t2, t3, t4, t5] then, [t1, t2, t4, t5] now)');
+      expect(said[0]).toContain('its filter or order depends on done. Take it out of stableUnder.');
+      // Said once: the answer after it is not checked again.
+      server.todos = all;
+      await refetch(seen.list);
+      await until(() => expect(text()).toBe('list t1:o t2:o t3:x t4:o t5:o'));
+      expect(warn.mock.calls.filter((call) => String(call[0]).includes('stableUnder'))).toHaveLength(1);
+      log.stop();
+    });
+
+    it('says nothing when the next answer holds the same items in the same order', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { server, log } = await loaded(cacheExchange, listStable);
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(text()).toBe('list t1:o t2:o t3:x t4:o t5:o'));
+      await refetch(seen.list);
+      await until(() => expect(after(server, 'ListQuery', 1)).toHaveLength(1));
+      await sleep(40);
+      expect(warn.mock.calls.filter((call) => String(call[0]).includes('stableUnder'))).toEqual([]);
+      log.stop();
+    });
+
+    it('changes nothing with Graphcache', async () => {
+      const { server, log } = await loaded(graphcache(), listStable);
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(text()).toBe('list t1:o t2:o t3:x t4:o t5:o'));
+      await sleep(80);
+      expect(after(server, 'ListQuery', 1)).toEqual([]);
       expect(log.find((entry) => entry.kind === 'mutation')!.skipped).toBeUndefined();
       log.stop();
     });

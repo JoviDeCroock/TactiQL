@@ -46,8 +46,17 @@ export interface OperationArtifact {
    * Set on a feed's pages operation: the arguments of the fields down to its list (`first`,
    * `after`, a filter such as `status`), what its membership depends on as far as the compiler
    * can know. A field named here is never taken as stable (`stableUnder`): the server filters by it.
+   * Set on a query with `stableUnder` too: the arguments down to its lists.
    */
   pagedBy?: readonly string[];
+  /**
+   * Set on a query whose definition declares it (`startQuery({ stableUnder })`,
+   * `defineQuery(fn, { stableUnder })`): the fields of its list's items that do not move one
+   * into, out of or within the list. After a mutation that changes only these (or what the
+   * query shows with the same value) of items the list holds, the query is patched and not
+   * asked again (see refetch-rule.ts).
+   */
+  stableUnder?: readonly string[];
   /**
    * Development builds only (the compiler's `verify` option): what the guard needs to
    * explain a read that does not match how the operation was started.

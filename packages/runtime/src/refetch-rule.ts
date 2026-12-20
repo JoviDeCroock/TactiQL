@@ -32,10 +32,18 @@
 
 /** A query's lists, as its artifact carries them. */
 export interface Places {
+  /** The query's name: the words of the development check of its `stableUnder` (see `checkStable` in optimistic.ts). */
+  readonly name?: string | undefined;
   readonly open?: readonly string[] | undefined;
   readonly reads?: Readonly<Record<string, readonly string[]>> | undefined;
-  /** A feed's pages: the arguments down to its list (see `stays`). */
+  /** A feed's pages, or a query with `stableUnder`: the arguments down to its list (see `stays`). */
   readonly pagedBy?: readonly string[] | undefined;
+  /**
+   * A query's `stableUnder`, as its definition writes it (`startQuery({ stableUnder })`,
+   * `defineQuery(fn, { stableUnder })`): the fields of its list's items that do not move one.
+   * A feed's comes with its pages instead (`FeedOf`).
+   */
+  readonly stableUnder?: readonly string[] | undefined;
   /**
    * What the query selects under its nullable links, by path (the artifact's `nullable`): where
    * it has `null`, the patch builds the result's object to it (see `apply` in optimistic.ts).
@@ -47,7 +55,13 @@ export interface Places {
 export interface FeedOf {
   readonly stableUnder: readonly string[] | undefined;
   readonly pages: readonly unknown[];
+  /** A query's list (its `Places.stableUnder`), not a feed's pages: the rule's words say `the list`. */
+  readonly list?: true | undefined;
 }
+
+/** A query's own `stableUnder` as a feed of one page, its data (see `stays`); undefined without one. */
+const ownList = (places: Places, data: unknown): FeedOf | undefined =>
+  places.stableUnder ? { stableUnder: places.stableUnder, pages: [data], list: true } : undefined;
 
 /** A keyed object of the result, with the fields the patch writes (see `collectResult` in optimistic.ts). */
 export interface ResultObject {
@@ -60,6 +74,12 @@ export interface ResultObject {
 export interface Verdict {
   readonly ask: boolean;
   readonly rule: string;
+  /**
+   * Left alone by a query's `stableUnder` (see `stays`): per item type, the fields it names that
+   * the result changed of items the list holds. The development check looks at the list's next
+   * answer for them (see `checkStable` in optimistic.ts).
+   */
+  readonly stable?: ReadonlyMap<string, readonly string[]> | undefined;
 }
 
 /** What the decision reads of the result. */
@@ -143,11 +163,15 @@ export const decidable = (result: Result): boolean => [...result.objects.values(
  * Whether a mounted query is asked again after the result: `data` is what it shows (the
  * response as it came, before any patch), `typenames` its artifact's.
  */
-export function decide(result: Result, given: Places, typenames: readonly string[] | undefined, data: unknown, feed?: FeedOf): Verdict {
+export function decide(result: Result, given: Places, typenames: readonly string[] | undefined, data: unknown, feed: FeedOf | undefined = ownList(given, data)): Verdict {
   for (const type of result.unkeyed) if (typenames?.includes(type)) return { ask: true, rule: `${type} has no key fields` };
-  const stayed = feed ? stays(result, given, feed) : given;
+  const stayed = feed ? stays(result, given, feed) : { places: given, stable: new Map<string, readonly string[]>() };
   if (typeof stayed === 'string') return { ask: true, rule: stayed };
-  const places = stayed;
+  const verdict = decided(result, stayed.places, data, feed);
+  return feed?.list && stayed.stable.size && !verdict.ask ? { ...verdict, stable: stayed.stable } : verdict;
+}
+
+function decided(result: Result, places: Places, data: unknown, feed: FeedOf | undefined): Verdict {
   const open = openPlaces(places);
   const returned = [...result.objects.values()].filter(countsAsReturned);
   // An open place of a type the result only names (each of its objects carries only its key):
@@ -506,7 +530,7 @@ export function decideChanged(
   changed: Changed,
   holds: (insertion: Insertion) => boolean,
   raw: unknown,
-  feed?: FeedOf,
+  feed: FeedOf | undefined = ownList(places, data),
 ): Verdict {
   if (changed.removed.size) {
     const removed = findIn(data, (object) => {
@@ -585,7 +609,7 @@ function carried(result: Result, places: Places, data: unknown, insertion: Inser
   const reads = { ...places.reads };
   if (reads[parentType]) reads[parentType] = reads[parentType]!.filter((entry) => entry !== `${field}[]`);
   reads[type] = names.filter((name) => !(name in result.objects.get(after[0]!)!.keys));
-  return { open: open.filter((entry) => !own.includes(entry)), reads };
+  return { ...places, open: open.filter((entry) => !own.includes(entry)), reads };
 }
 
 const sameKeys = (a: readonly string[] | undefined, b: readonly string[]): boolean => !!a && a.length === b.length && a.every((key, index) => key === b[index]);
@@ -630,9 +654,11 @@ function allIn(value: unknown, matches: (object: Record<string, unknown>) => boo
  * a query are, by what the feed shows of them: the lists are returned without that list. The
  * rule's words otherwise (`list of Todo (Todo.text is not in stableUnder)`).
  */
-function stays(result: Result, places: Places, feed: FeedOf): Places | string {
+function stays(result: Result, places: Places, feed: FeedOf): { places: Places; stable: Map<string, readonly string[]> } | string {
   const stable = feed.stableUnder;
   const open = places.open ?? [];
+  const where = feed.list ? 'the list' : 'the feed';
+  const changed = new Map<string, readonly string[]>();
   let out = places;
   for (const type of new Set([...result.objects.values()].map((object) => object.typename))) {
     // Only the feed's list, a list nothing else names: any other place of the type asks as before.
@@ -646,6 +672,7 @@ function stays(result: Result, places: Places, feed: FeedOf): Places | string {
       }
     }
     const names = new Set<string>();
+    const moving = new Set<string>();
     for (const [key, object] of result.objects) {
       if (object.typename !== type) continue;
       const label = `${type} ${Object.values(object.keys).join(' ')}`;
@@ -653,18 +680,20 @@ function stays(result: Result, places: Places, feed: FeedOf): Places | string {
       // Returned itself with only its key: it can have changed, and the result does not say how.
       if (keyOnly(object)) return `list of ${type} (${label} is returned with only its key)`;
       const item = shown.get(key);
-      if (!item) return `list of ${type} (${label} is not in the feed)`;
+      if (!item) return `list of ${type} (${label} is not in ${where})`;
       for (const [name, value] of object.fields) {
         const now = item[name];
         const ref = result.refOf(value);
         const same = name in item && (ref === undefined ? value === now : isObject(now) && result.keyOf(now) === ref);
         if (same) continue;
-        if (places.pagedBy?.includes(name)) return `list of ${type} (the feed is paged by ${name})`;
+        if (places.pagedBy?.includes(name)) return `list of ${type} (${where} is ${feed.list ? 'filtered' : 'paged'} by ${name})`;
         if (!stable.includes(name)) return `list of ${type} (${type}.${name} is not in stableUnder)`;
+        moving.add(name);
       }
       for (const name of Object.keys(item)) if (name !== '__typename' && !(name in object.keys)) names.add(name);
     }
     out = { ...out, open: (out.open ?? []).filter((entry) => entry !== `[${type}]`), reads: { ...out.reads, [type]: [...names] } };
+    if (moving.size) changed.set(type, [...moving].sort());
     // Nothing enters, leaves or moves: a link from its items alone is as a link from an object
     // a query's arguments name (a change of it is a change of the item, which the result carries).
     for (const entry of out.open ?? []) {
@@ -682,5 +711,5 @@ function stays(result: Result, places: Places, feed: FeedOf): Places | string {
       out = { ...out, open: (out.open ?? []).filter((each) => each !== entry), reads: { ...out.reads, [linked]: [...fields] } };
     }
   }
-  return out;
+  return { places: out, stable: changed };
 }
