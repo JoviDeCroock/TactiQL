@@ -31,6 +31,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL2005/one-reader': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
   'TACTIQL2005/element-each': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
   'TACTIQL1352/copy-the-fields': "a library's declaration (a .d.ts or a package's): test/soundness.test.ts reports it (libraryCopies.ts, mergeAll)",
+  'TACTIQL1352/call-on-the-data': "a library's published declarations (lodash's wrapper): test/soundness.test.ts reports it (lodashWrappers.ts) and selects what the after reads (lodashForms.ts, GetPath)",
   'TACTIQL1352/type-the-row': "a library's child element (a .d.ts or a package's; one declared in the module is the project's own): test/soundness.test.ts reports it (annotatedRowsErrors.tsx) and selects what the after reads (annotatedRows.tsx)",
   'TACTIQL1013/curry-beside-the-data': 'two modules (the function is made in one, called with the data in the other): test/soundness.test.ts reports it (lodashFpErrors.ts)',
   'TACTIQL1270/per-request': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
