@@ -224,8 +224,7 @@ describe('mockClient', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(results).toEqual([]);
     release();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(results).toEqual([{ viewer: { __typename: 'User', id: 'u1', name: 'late' } }]);
+    await until(() => expect(results).toEqual([{ viewer: { __typename: 'User', id: 'u1', name: 'late' } }]));
     unsubscribe();
   });
 

@@ -1409,6 +1409,7 @@ describe('in the browser, between the first part and the rest of a server that s
     await new Promise((resolve) => setTimeout(resolve, 50));
     const from = seen.texts.length;
     await reading(true);
+    await until(() => expect(container.textContent).toBe('newer;viewer me;fresh'));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(container.textContent).toBe('newer;viewer me;fresh');
     expect(seen.texts.slice(from).filter((text) => text !== 'newer')).toEqual([]);
@@ -1427,6 +1428,7 @@ describe('in the browser, between the first part and the rest of a server that s
     await new Promise((resolve) => setTimeout(resolve, 50));
     const from = seen.texts.length;
     await reading(true);
+    await until(() => expect(container.textContent).toBe('renamed;viewer me;fresh'));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(container.textContent).toBe('renamed;viewer me;fresh');
     expect(seen.texts.slice(from).filter((text) => text !== 'renamed')).toEqual([]);
