@@ -1487,7 +1487,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const diagnostics = failures(compile('tableColumns.tsx').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9:29 TACTIQL1001 plain-rows']);
     expect(diagnostics[0]!.message).toContain('The function handed to "helper.accessor" reads "author.name" of a Todo');
-    expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: todo.author.name }))');
+    // The plain row keeps the path where the function reads it (was `author: todo.author.name`, which a read of
+    // `row.author.name` finds undefined; QA20a, C).
+    expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: { name: todo.author.name } }))');
     // The columns handed to the table (14:51) are no second cause: the helper that made them is handed no data.
     expect(diagnostics[0]!.related ?? []).toEqual([]);
     // The column named by its key (`helper.accessor('text', ...)`, declared `K extends keyof T`) selects it (libraryColumn):
@@ -4238,6 +4240,36 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('rechartsChartsErrors.tsx')).toEqual(['17:21 TACTIQL1352']);
     const keyFunction = reportedDocuments('rechartsChartsErrors.tsx').rechartsChartsErrors_KeyFunctionQuery!;
     expect([...new Set(keyFunction.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id')).toEqual(['tags']);
+  });
+
+  it('says a column helper\'s function that reads the row by lodash\'s get with a path, naming the path, with plain rows that keep it (QA20a)', () => {
+    // Was: nothing said, `todos { __typename }`, for a string path (a list of keys was said, at 23:47). One cause, the
+    // helper's functions: one diagnostic, the others related.
+    expect(errors('columnHelperGets.tsx')).toEqual(['11:47 TACTIQL1001']);
+    const said = compile('columnHelperGets.tsx').diagnostics.find((diagnostic) => diagnostic.line === 11)!;
+    expect((said.related ?? []).map((related) => related.line)).toEqual([17, 23]);
+    expect(said.message).toContain('The function handed to "v8.accessor" reads "author.name" of a Todo');
+    // The plain row keeps the path where get reads it: `get(row, 'author.name')` finds it there.
+    expect(said.message).toContain('const rows = todos.map((row) => ({ id: row.id, author: { name: row.author.name } }))');
+  });
+
+  it('says data handed to a lodash wrapper whose methods it does not all follow: a path, a wrapper of other data, one kept in a name (QA20a)', () => {
+    // Was (from the first lodash following, Dec 11): no diagnostic, and the query left out what the methods read.
+    // One TACTIQL1352 at the data of each export; lodashForms.ts's Wrapped and Chained, whose methods are all followed, stay
+    // quiet (the lodash forms test above).
+    expect(errors('lodashWrappers.ts')).toEqual(['13:19 TACTIQL1352', '18:25 TACTIQL1352', '23:23 TACTIQL1352', '29:25 TACTIQL1352',
+      '35:25 TACTIQL1352', '40:27 TACTIQL1352', '45:34 TACTIQL1352']);
+    expect(exported('lodashWrappers.ts')).toHaveLength(7);
+    const said = compile('lodashWrappers.ts').diagnostics;
+    const at = (line: number) => said.find((diagnostic) => diagnostic.line === line)!;
+    // The fix reads what the program read: the same path, on the data, as the module reaches the function.
+    expect(at(18).message).toContain('Call "_.get" on "todo" itself, which the compiler follows: _.get(todo, \'author.name\')');
+    expect(at(23).message).toContain('get(todo, \'author.name\')');
+    expect(at(29).message).toContain('"get" is called on what "get" gave back');
+    // Kept: said for the method that names fields there. One kept whose methods name none (`todos.head()`, the 1001 recipe
+    // return-what-is-read) and a package's object filled and read through its methods (libraryFills.ts) stay as they were.
+    expect(at(40).message).toContain('it is kept where the compiler does not follow what its methods name ("wrapped.map(\'text\')")');
+    expect(at(18).recipe).toBe('call-on-the-data');
   });
 
   it('selects the fields a package element given rows and its children name, once everything handed to them is accounted for (children as columns)', () => {
