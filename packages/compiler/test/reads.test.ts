@@ -25,6 +25,7 @@ import {
   type ReadBecause,
   type ReadOperation,
   type SnapshotField,
+  why,
 } from '../src/index.ts';
 import { withinMeasure } from './measures.ts';
 
@@ -399,16 +400,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads on %s', (backend) => {
         operations: [{ name: 'conditions_ConditionalQuery', kind: 'query', when: '($showAuthor) or ($details)', limits: 'up to 3 todos' }],
         markdown: '**User.name** · in operation `conditions_ConditionalQuery`\n\n- `conditions_ConditionalQuery` · when `($showAuthor) or ($details)` · up to 3 todos',
       });
-      // Two numbered lists multiply; a list without a limit, or one a variable sets, says so; past six, a count.
+      // Two numbered lists multiply; a list without a limit, or one a variable sets, says so; past six, a count and the
+      // `why` of the read, which lists every one.
       const argItem = join(app, 'src', 'ArgItem.tsx');
-      const comments = hoverAt(own, argItem, offsetOf(argItem, 'comments({ first: comments })'))!;
+      const commentsAt = offsetOf(argItem, 'comments({ first: comments })');
+      const comments = hoverAt(own, argItem, commentsAt)!;
       expect(comments.operations.slice(0, 3)).toEqual([
         { name: 'ArgListQuery', kind: 'query', limits: 'up to 5 todos · up to 5 comments each · at most 25' },
         { name: 'ArgList_ArgRowsQuery', kind: 'query', limits: 'unbounded todos · up to 3 comments each' },
         { name: 'ArgList_ArgPageQuery', kind: 'query', limits: 'up to 10 todos · up to $first comments each' },
       ]);
       expect(comments.operations).toHaveLength(7);
-      expect(comments.markdown.split('\n').at(-1)).toBe('- and 1 more (`tactiql why`)');
+      const above = readFileSync(argItem, 'utf8').slice(0, commentsAt);
+      const [line, column] = [above.split('\n').length, commentsAt - above.lastIndexOf('\n')];
+      expect(comments.markdown.split('\n').at(-1)).toBe(`- and 1 more: \`tactiql why src/ArgItem.tsx:${line}:${column}\` lists them all`);
+      expect([...new Set(why(own, argItem, line, column)!.operations.map((inclusion) => inclusion.operation.name))].sort()).toEqual(comments.operations.map((operation) => operation.name).sort());
       // A read the compiler does not follow: the error's code and first sentence, no operations.
       const binding = join(app, 'src', 'bindingErrors.tsx');
       expect(hoverAt(own, binding, offsetOf(binding, 'todo?.text', 6))).toMatchObject({
@@ -417,30 +423,35 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads on %s', (backend) => {
         error: { code: 'TACTIQL1001', message: 'Cannot tell where "todo" comes from: "todo" is assigned at line 8 in a way the compiler cannot follow; assign it with "todo = value" instead.' },
         markdown: expect.stringMatching(/^\*\*Todo\.text\*\*\n\nNot fetched: TACTIQL1001 Cannot tell where "todo" comes from/),
       });
-      // A read only `why` finds, of a value typed structurally that callers hand schema data to (`user: { name: string }`):
-      // its module cannot tell whether the value is schema data, so asked for what is known (no whole check held yet) the
-      // hover says only which types have the field and that the rest is not computed yet, over the same range; once a
-      // hover in full has found it, that hover.
+      // A read only `why` finds, of a value typed structurally that callers hand schema data to (`user: { name: string }`),
+      // and a property of an ordinary object the schema also has: asked for what is known (no whole check held yet), no
+      // hover (the editor's own) until a hover in full has found the read, then that hover.
       const sinks = join(app, 'src', 'sinks.tsx');
       const structural = offsetOf(sinks, 'user.name', 'user.'.length);
       expect(own.checkedWhole()).toBeUndefined();
-      const pending = hoverAt(own, sinks, structural, { operations: 'known' });
+      expect(hoverAt(own, sinks, structural, { operations: 'known' })).toBeUndefined();
       const full = hoverAt(own, sinks, structural)!;
       expect(full).toMatchObject({ fields: ['User.name'], operations: [{ name: 'sinks_StructuralQuery', kind: 'query' }] });
-      expect(pending).toEqual({
-        start: full.start, end: full.end, fields: [], operations: [], pending: true,
-        markdown: '`name` is a field of `Board` and `User`. Whether this value is schema data is not computed yet.',
-      });
       expect(hoverAt(own, sinks, structural, { operations: 'known' })).toBe(full);
+      expect(hoverAt(own, sinks, offsetOf(sinks, 'value.who?.id', 'value.who?.'.length), { operations: 'known' })).toBeUndefined();
       expect(hoverAt(own, sinks, offsetOf(sinks, 'extra: 1'), { operations: 'known' })).toBeUndefined();
-      // Of more than three types, the first three and a count.
-      expect(hoverAt(own, sinks, offsetOf(sinks, 'value.who?.id', 'value.who?.'.length), { operations: 'known' })?.markdown)
-        .toBe('`id` is a field of `Comment`, `Node`, `Todo` and 1 more. Whether this value is schema data is not computed yet.');
-      // An ordinary object with a property the schema also has: the same before a whole check; after it, no hover.
       const passed = join(app, 'src', 'ambient', 'passed', 'passed.tsx');
       const sizes = offsetOf(passed, 'SIZES.avatar', 'SIZES.'.length);
-      expect(hoverAt(own, passed, sizes, { operations: 'known' })?.markdown)
-        .toBe('`avatar` is a field of `User`. Whether this value is schema data is not computed yet.');
+      expect(hoverAt(own, passed, sizes, { operations: 'known' })).toBeUndefined();
+      // Of a value typed with part of a schema type, whose property the generated module declares: its module cannot
+      // tell whether it is schema data, so the hover says only which types have the field and that the rest is not
+      // computed yet, over the read; of more than three types, the first three and a count.
+      const picked = join(app, 'src', 'pickedHover.ts');
+      const PICKED = "import type { Todo, User } from './graphql';\nexport function named(u: Pick<User, 'name'>) { return u.name; }\nexport function keyed(t: Omit<Todo, 'text'>) { return t.id; }\n";
+      own.update({ overlay: { [picked]: PICKED }, created: [picked] });
+      expect(hoverAt(own, picked, PICKED.indexOf('u.name') + 'u.'.length, { operations: 'known' })).toEqual({
+        start: PICKED.indexOf('u.name'), end: PICKED.indexOf('u.name') + 'u.name'.length, fields: [], operations: [], pending: true,
+        markdown: '`name` is a field of `Board` and `User`. Whether this value is schema data is not computed yet.',
+      });
+      expect(hoverAt(own, picked, PICKED.indexOf('t.id') + 't.'.length, { operations: 'known' })?.markdown)
+        .toBe('`id` is a field of `Comment`, `Node`, `Todo` and 1 more. Whether this value is schema data is not computed yet.');
+      own.update({ restored: [picked], deleted: [picked] });
+      // After a whole check, no hover of the ordinary object.
       own.check();
       expect(hoverAt(own, passed, sizes, { operations: 'known' })).toBeUndefined();
       const sound = await Compiler.create(resolveConfig({ root: soundness, schema: 'schema.graphql', backend, keyFields: false }));

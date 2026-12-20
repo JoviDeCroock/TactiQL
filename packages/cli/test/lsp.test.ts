@@ -53,7 +53,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
    * locations, what each stage keeps, dropped results and the checkers' lifetime around the compiler,
    * whose answers the compiler's own tests compare on both backends: one, alternating.
    */
-  const backendOf = { twoStages: 'both', positions: 'tsrs', codeAction: 'typescript', relatedOtherFile: 'tsrs', stagesKeep: 'typescript', followsDisk: 'both', dropsOlder: 'tsrs', perProject: 'typescript', writesNothing: 'tsrs', otherCase: 'typescript' } as const satisfies Record<string, BackendName | 'both'>;
+  const backendOf = { twoStages: 'both', positions: 'tsrs', codeAction: 'typescript', relatedOtherFile: 'tsrs', stagesKeep: 'typescript', followsDisk: 'both', dropsOlder: 'tsrs', perProject: 'typescript', writesNothing: 'tsrs', otherCase: 'typescript', closedDeleted: 'tsrs', unwatched: 'typescript', unparsable: 'tsrs' } as const satisfies Record<string, BackendName | 'both'>;
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
 
@@ -385,6 +385,105 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       // Nothing under the import's spelling.
       expect(client.published(spelled)).toEqual([]);
       expect(found!.map((location) => location.uri)).not.toContain(spelled);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('unparsable'))('moves what a module had with the text while it does not parse: a syntax error typed above a diagnostic publishes it where the text has it now', { timeout: compileLimit(12) }, async () => {
+    const root = project('unparsable');
+    const qa = join(root, 'src', 'QA.tsx');
+    const CAST = "import { startQuery } from './graphql';\nexport function QA() { return (startQuery().viewer as any).name; }\n";
+    writeFileSync(qa, CAST);
+    const BROKEN = `export const = ;\n${CAST}`;
+    const uri = uriOf(qa);
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(qa);
+      await client.covered('file', uri, mark);
+      const cast = (text: string) => ({ start: positionAt(text, text.indexOf('startQuery().viewer as any')), end: positionAt(text, text.indexOf(' as any') + ' as any'.length) });
+      expect(client.last(uri, mark).diagnostics.map(({ code, range }) => ({ code, range }))).toEqual([{ code: 'TACTIQL1160', range: cast(CAST) }]);
+      // One incremental change, no save: the line typed above does not parse.
+      mark = client.mark;
+      client.notify('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, text: 'export const = ;\n' }] });
+      await client.checked('file', mark);
+      const last = client.last(uri, mark);
+      expect(last.version).toBe(2);
+      expect(last.diagnostics.map(({ code, range }) => ({ code, range }))).toEqual([{ code: 'TACTIQL1160', range: cast(BROKEN) }]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('unwatched'))('reads the project\'s files from disk at a save: a module created, then renamed, with no watched event, is in the whole check as tactiql check has it', { timeout: compileLimit(16) }, async () => {
+    const root = project('unwatched');
+    const list = join(root, 'src', 'TodoList.tsx');
+    const created = join(root, 'src', 'Created.tsx');
+    const renamed = join(root, 'src', 'Renamed.tsx');
+    const CREATED = "import { startQuery } from './graphql';\nexport function Created() { const viewer = startQuery().viewer; return (viewer as any).name; }\n";
+    const save = () => client.notify('textDocument/didSave', { textDocument: { uri: uriOf(list) } });
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(list);
+      await client.covered('file', uriOf(list), mark);
+      writeFileSync(created, CREATED);
+      mark = client.mark;
+      save();
+      await client.checked('full', mark);
+      expect(codes(client.last(uriOf(created), mark).diagnostics)).toEqual(['TACTIQL1160']);
+      renameSync(created, renamed);
+      mark = client.mark;
+      save();
+      await client.checked('full', mark);
+      expect(codes(client.last(uriOf(renamed), mark).diagnostics)).toEqual(['TACTIQL1160']);
+      expect(client.last(uriOf(created), mark).diagnostics).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('closedDeleted'))('drops a buffer\'s unsaved text when it closes: a dependency edited, closed and deleted, its import removed, the importer saved, shows nothing; one deleted with no event, the same at the next whole check', { timeout: compileLimit(16) }, async () => {
+    const root = project('closed-deleted');
+    const qa = join(root, 'src', 'QA.tsx');
+    const other = join(root, 'src', 'QAOther.tsx');
+    // Never opened, and deleted with no watcher event.
+    const gone = join(root, 'src', 'QAGone.tsx');
+    const OTHER = "import type { User } from './graphql';\nexport function QAOther({ viewer }: { viewer: User }) { return <>{viewer.name}</>; }\n";
+    const IMPORTER = "import { startQuery } from './graphql';\nimport { QAOther } from './QAOther';\nexport function QA() { return <QAOther viewer={startQuery().viewer} />; }\n";
+    const ALONE = "import { startQuery } from './graphql';\nexport function QA() { return <>{startQuery().viewer.name}</>; }\n";
+    writeFileSync(other, OTHER);
+    writeFileSync(gone, "import { startQuery } from './graphql';\nexport function QAGone() { return <>{(startQuery().viewer as any).name}</>; }\n");
+    writeFileSync(qa, IMPORTER);
+    const save = (path: string) => client.notify('textDocument/didSave', { textDocument: { uri: uriOf(path) } });
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(qa);
+      client.open(other);
+      client.change(other, 2, OTHER.replace('{viewer.name}', '{(viewer as any).name}'));
+      save(qa);
+      await client.checked('full', mark);
+      expect(codes(client.last(uriOf(other), mark).diagnostics)).toEqual(['TACTIQL1160']);
+      expect(codes(client.last(uriOf(gone), mark).diagnostics)).toEqual(['TACTIQL1160']);
+
+      // Closed with its edit unsaved, deleted, the import removed and the importer saved: nothing of it stays.
+      mark = client.mark;
+      client.notify('textDocument/didClose', { textDocument: { uri: uriOf(other) } });
+      rmSync(other);
+      client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uriOf(other), type: 3 }] });
+      rmSync(gone);
+      client.change(qa, 2, ALONE);
+      writeFileSync(qa, ALONE);
+      save(qa);
+      await client.checked('full', mark);
+      expect(client.last(uriOf(other), mark).diagnostics).toEqual([]);
+      expect(client.last(uriOf(gone), mark).diagnostics).toEqual([]);
+      expect(codes(client.last(uriOf(qa), mark).diagnostics)).toEqual([]);
     } finally {
       expect(await client.stop()).toBe(0);
     }

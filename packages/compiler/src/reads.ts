@@ -12,6 +12,7 @@
  * editor shows the first and completes it with the second. A read of a value typed like `{ name: string }` is selected
  * where callers hand schema data in: it is found only with `operations`.
  */
+import { relative, sep } from 'node:path';
 import { getNullableType, isInterfaceType, isListType, isObjectType, isUnionType } from 'graphql';
 import type { ReadProvenance, StructuralSelection } from './analysis-results.ts';
 import type { ModuleAnalysis } from './analyze.ts';
@@ -165,7 +166,8 @@ export interface ReadHover {
   error?: { code: string; message: string };
   /**
    * Asked with `operations: 'known'` where the snapshot does not hold them yet: `operations` is empty and the Markdown says
-   * they are not computed yet; `hoverAt` without it computes them. Also a plain read of a field the schema has, which
+   * they are not computed yet; `hoverAt` without it computes them. Also a plain read of a field the schema has, of a value
+   * whose property the generated module declares (`Pick<User, 'name'>`, an interface extending a schema type), which
    * `why` finds a read when a caller hands schema data to its value: it may be none. Then `fields` is empty, and the
    * Markdown names the types that have the field and says that whether the value is schema data is not computed yet.
    */
@@ -186,7 +188,7 @@ export interface HoverOptions {
   operations?: 'all' | 'known';
 }
 
-/** The most operations a hover lists; the rest are counted. */
+/** The most operations a hover lists; the rest are counted, with the `tactiql why` that lists every one. */
 const HOVER_OPERATIONS = 6;
 
 /**
@@ -209,6 +211,10 @@ export function hoverAt(compiler: Compiler, file: string, offset: number, option
       if (!plain) return undefined;
       const known = held.get(hoverKey({ file, ...plain }));
       if (known) return known;
+      // Only of a value whose property the generated module declares (a schema type, or part of one: `Pick<User, 'name'>`,
+      // an interface extending it; the checker's paths, lowercased where the disk ignores case). Of any other (an object
+      // literal, `{ name: string }`), the editor's own hover.
+      if (!plain.declarations.some((key) => key.slice(0, key.lastIndexOf(':')) === compiler.generatedPath)) return undefined;
       // Whether the value is schema data is what is not known: the hover says only which types have the field.
       const markdown = plainMarkdown(compiler, plain.field);
       return markdown ? { start: plain.start, end: plain.end, fields: [], operations: [], pending: true, markdown } : undefined;
@@ -220,7 +226,7 @@ export function hoverAt(compiler: Compiler, file: string, offset: number, option
   }
   const read = readAt(compiler, file, offset, { operations: true });
   if (!read) return undefined;
-  const hover = hoverOf(read, read.diagnostics);
+  const hover = hoverOf(read, read.diagnostics, whyCommand(compiler, read));
   held.set(hoverKey(read), hover);
   return hover;
 }
@@ -244,7 +250,7 @@ function plainMarkdown(compiler: Compiler, field: string): string | undefined {
 const hoverKey = (read: { file: string; start: number; end: number }) => `${read.file}\u0000${read.start}\u0000${read.end}`;
 
 /** A hover of a read: with `diagnostics` and its operations, or without (`pending`, see `HoverOptions`). */
-function hoverOf(read: ReadAt, diagnostics: readonly ReadDiagnostic[] | undefined): ReadHover {
+function hoverOf(read: ReadAt, diagnostics: readonly ReadDiagnostic[] | undefined, why = 'tactiql why'): ReadHover {
   const selected = ownCoordinates(read);
   const fields = selected.map((coordinate) => `${coordinate.type}.${coordinate.field}`);
   const root = read.roots[0];
@@ -274,7 +280,7 @@ function hoverOf(read: ReadAt, diagnostics: readonly ReadDiagnostic[] | undefine
       hover.operations.push(entry);
     }
   }
-  return { ...hover, markdown: hoverMarkdown(hover) };
+  return { ...hover, markdown: hoverMarkdown(hover, why) };
 }
 
 /** The fields a read selects itself, not the key fields a read handed whole adds (`edge.node` given to a component: `TodoEdge.node`). */
@@ -287,7 +293,7 @@ function ownCoordinates(read: ReadAt): FieldCoordinate[] {
 const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
 
 /** The Markdown of a hover: the field and where it lands, then a line per operation. */
-function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>): string {
+function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>, why: string): string {
   const head = `**${hover.fields.join(' | ') || 'schema data'}**${hover.landsIn ? ` · in ${hover.landsIn.kind} \`${hover.landsIn.name}\`` : ''}` +
     (hover.deprecated !== undefined ? `\n\nDeprecated: ${hover.deprecated}` : '');
   if (hover.error) return `${head}\n\nNot fetched: ${hover.error.code ? `${hover.error.code} ` : ''}${hover.error.message}`;
@@ -296,8 +302,17 @@ function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>): string {
   const lines = hover.operations.slice(0, HOVER_OPERATIONS).map((operation) =>
     `- \`${operation.name}\`${operation.kind === 'query' ? '' : ` (${operation.kind})`}${operation.when ? ` · when \`${operation.when}\`` : ''}${operation.limits ? ` · ${operation.limits}` : ''}`);
   const more = hover.operations.length - HOVER_OPERATIONS;
-  if (more > 0) lines.push(`- and ${more} more (\`tactiql why\`)`);
+  if (more > 0) lines.push(`- and ${more} more: \`${why}\` lists them all`);
   return `${head}\n\n${lines.join('\n')}`;
+}
+
+/**
+ * `tactiql why` of a read, as it takes a position: the path from the project's root, the 1-based line and column of the
+ * read's name (`at`), in the text its module was analysed from.
+ */
+function whyCommand(compiler: Compiler, read: ReadAt): string {
+  const above = (compiler.analyze(read.file)?.sourceText ?? '').slice(0, read.at);
+  return `tactiql why ${relative(compiler.config.root, read.file).split(sep).join('/')}:${above.split('\n').length}:${read.at - above.lastIndexOf('\n')}`;
 }
 
 /** Every read that starts in a range of a module (a selection, a component), in source order. */

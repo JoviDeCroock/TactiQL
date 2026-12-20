@@ -408,7 +408,8 @@ class Server {
   private async hover(params: HoverParams, signal: AbortSignal): Promise<Hover | null | typeof CANCELLED> {
     const document = this.module(params.textDocument.uri);
     const found = document && (await document.project.ask(document, 'hover', { position: params.position }, signal));
-    return found === CANCELLED ? found : found ? { contents: { kind: 'markdown', value: found.markdown }, range: found.range } : null;
+    // The command it names (all of the operations, past the ones it lists) as the project runs it.
+    return found === CANCELLED ? found : found ? { contents: { kind: 'markdown', value: document.project.say(found.markdown) }, range: found.range } : null;
   }
 
   /** Every read of the field read, or declared in the generated module, at a position of an open document (`readsAt`, see `Project.ask`); null elsewhere, as for a hover. */
