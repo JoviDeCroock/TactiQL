@@ -11,7 +11,7 @@ import { afterCacheExchange, type OperationArtifact, type Pages, type PreviousPa
 import { failureHoldsStarted, holdFailures } from '../src/bindings.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
-import { lookUntil } from '../../../vitest.shared.ts';
+import { untilPasses, untilSteady } from '../../../vitest.shared.ts';
 import { forwardView, mirrorWith, unmirrored } from './mirror.ts';
 
 export interface Bindings {
@@ -263,19 +263,7 @@ interface Connection {
  * whole process under load does not use up the wait. A hang still fails, after at least `timeout` ms.
  */
 export async function until(check: () => void, timeout = 2000): Promise<void> {
-  const failed = await lookUntil(
-    () => {
-      try {
-        check();
-        return undefined;
-      } catch (error) {
-        return { error };
-      }
-    },
-    (seen) => !seen,
-    { timeout, every: 2 },
-  );
-  if (failed) throw failed.error;
+  await untilPasses(check, { timeout, every: 2 });
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -286,6 +274,13 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * happens (that is `until`, or a `gate` on the server's answer).
  */
 export const quiet = (ms = 50) => sleep(ms);
+
+/**
+ * For a check that must come true and stay true: looks until it passes (`until`), then checks it again after a quiet
+ * `ms`, the time something that must not come had before. A busy machine makes the first part longer, never the check
+ * fail.
+ */
+export const steady = (check: () => void, ms = 30, timeout = 2000) => untilSteady(check, { timeout, every: 2, quiet: () => sleep(ms) });
 
 /**
  * A promise the test releases: the server holds an answer on it (`server.hold`) until the
