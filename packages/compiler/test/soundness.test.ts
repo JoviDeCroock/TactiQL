@@ -4163,11 +4163,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it("refuses memo's comparator reading schema data, and a memo component renamed by a const given a prop it reads out of sight", () => {
     // The comparator, inline, with typed parameters or named: each read (TACTIQL1001), with what to compare instead; one
     // that compares by identity reads nothing. The renamed component: said where the data is passed (TACTIQL1007), naming
-    // the call that takes the prop, as for the component by its own name.
+    // the call that takes the prop, as for the component by its own name; also where a component hands its own such prop on
+    // to it, spread or by name. A class component handing this.props on to a renamed component: TACTIQL1001 in the class.
+    // (The last four compiled with nothing said, the renamed component's fragment without author's fields.)
     const diagnostics = compile('memoComparedAliased.tsx').diagnostics.filter((d) => d.severity === 'error');
     expect(diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
       '12:23 TACTIQL1001[compare-a-prop]', '12:50 TACTIQL1001[compare-a-prop]', '20:37 TACTIQL1001[compare-a-prop]', '20:58 TACTIQL1001[compare-a-prop]',
       '27:10 TACTIQL1001[compare-a-prop]', '27:37 TACTIQL1001[compare-a-prop]', '52:28 TACTIQL1007[read-in-component]', '60:35 TACTIQL1007[read-in-component]',
+      '68:26 TACTIQL1007[read-in-component]', '71:28 TACTIQL1007[read-in-component]', '83:31 TACTIQL1001[function-component]', '91:30 TACTIQL1001[function-component]',
     ]);
     expect(diagnostics[4]!.message).toMatch(/"sameAuthorId" is memo's comparator, which React calls with the props of "ComparedNamedRow"/);
     expect(diagnostics[6]!.message).toMatch(/"AliasedGet" hands "todo" to get\(\) \(memoComparedAliased\.tsx:48:74\), which the compiler does not follow/);

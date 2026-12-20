@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { Component, memo } from 'react';
 import { get } from 'lodash-es';
 import { startQuery, type Todo } from '../graphql';
 
@@ -58,4 +58,40 @@ const AliasedSerialized = AliasedSerializedInner;
 export function MemoAliasSerialized() {
   const todo = startQuery().todos({ limit: 66 })[0]!;
   return <AliasedSerialized todo={todo} />;
+}
+
+// Such a prop handed on to the renamed component by a component that takes it itself, spread or by name: said where
+// that component passes it. A class component handing this.props on to a renamed component, spread or by name, whose
+// prop is the schema type or one typed with some of its fields: TACTIQL1001 in the class, as for the component by its
+// own name. (Each compiled with nothing said: generator seeds 45, 112, 117, 199, 344.)
+function RelaySpread(props: Authored) {
+  return <AliasedGet {...props} />;
+}
+function RelayNamed(props: Authored) {
+  return <AliasedGet todo={props.todo} />;
+}
+export function MemoAliasRelayed() {
+  const todo = startQuery().todos({ limit: 67 })[0]!;
+  return <><RelaySpread todo={todo} /><RelayNamed todo={todo} /></>;
+}
+
+const AliasedReadInner = memo(({ todo }: Authored) => <output>{todo.author?.name}</output>);
+const AliasedRead = AliasedReadInner;
+class ClassRelayNamed extends Component<Authored> {
+  render() {
+    const { todo } = this.props;
+    return <AliasedRead todo={todo} />;
+  }
+}
+type Whole = { todo: Todo };
+const AliasedWholeInner = memo(({ todo }: Whole) => <output>{todo.author?.name}</output>);
+const AliasedWhole = AliasedWholeInner;
+class ClassRelaySpread extends Component<Whole> {
+  render() {
+    return <AliasedWhole {...this.props} />;
+  }
+}
+export function MemoAliasClassRelayed() {
+  const todo = startQuery().todos({ limit: 68 })[0]!;
+  return <><ClassRelayNamed todo={todo} /><ClassRelaySpread todo={todo} /></>;
 }
