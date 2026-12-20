@@ -3926,6 +3926,27 @@ export abstract class Callbacks extends PackageForms {
         }
       }
       const holds = literal.kind === k.ObjectLiteralExpression || literal.kind === k.ArrayLiteralExpression;
+      // The data itself handed to a call (`JSON.stringify(row.author, ['name'])`, `_.omitBy(todo, f)` read by
+      // `get(..., 'author.name')`): the call as written, the data replaced by a plain object of the paths the code names
+      // around it (see `namedPaths`), else of two fields, null where the data may be null. Reading the fields by name
+      // instead would change what the call gives (a key's value for the key).
+      let outer: Ast.Node = expression;
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      const reading = outer.parent?.kind === k.CallExpression && (outer.parent as Ast.CallExpression).arguments.some((argument) => same(argument, outer))
+        ? outer.parent as Ast.CallExpression : undefined;
+      const readingText = reading ? this.sourceFile.text.slice(reading.getStart(this.sourceFile), reading.end) : '';
+      let remade: string | undefined;
+      if (reading && !holds && !before && readingText.length <= 160 && !readingText.includes('\n')) {
+        const paths = this.namedPaths(reading, expression, typenames);
+        const text = this.shortText(expression);
+        const operand = this.isPlainOperand(literal) ? text : `(${text})`;
+        const object = `{ ${(paths.length ? this.plainFields(typenames, operand, paths) : named.map((field) => `${field}: ${operand}.${field}`)).join(', ')} }`;
+        const type = this.typeAt(expression);
+        const nullable = !lists && this.isPlainOperand(literal) && (type.flags & this.host.backend.sync.TypeFlags.Union) !== 0 &&
+          (type as Sync.UnionOrIntersectionType).getTypes().some((member) => !!(member.flags & (this.host.backend.sync.TypeFlags.Null | this.host.backend.sync.TypeFlags.Undefined)));
+        const at = expression.getStart(this.sourceFile) - reading.getStart(this.sourceFile);
+        remade = `${readingText.slice(0, at)}${nullable ? `${operand} && ${object}` : object}${readingText.slice(at + expression.end - expression.getStart(this.sourceFile))}`;
+      }
       const checked = lists ? undefined : this.pickedOfNullable(literal);
       if (checked) {
         this.report('error', codes.wholeRead, expression,
@@ -3938,7 +3959,7 @@ export abstract class Callbacks extends PackageForms {
       this.report('error', codes.wholeRead, expression,
         `"${name}" ${holds ? 'holds' : 'is'} ${typenames.join(' | ')} data handed whole to ${reader}, which ${lists ? 'lists' : 'reads'} every field the object has. The query ` +
           'selects the fields code reads by name, and "every field" is no selection (fields with arguments, objects that refer back), so it would get ' +
-          `only what other code happens to read. Name the fields: ${lists ? `read them by name (${fix})` : `${reader.replace(/\(\)$/, '')}(${before}${fix})`}.`,
+          `only what other code happens to read. Name the fields: ${remade ?? (lists ? `read them by name (${fix})` : `${reader.replace(/\(\)$/, '')}(${before}${fix})`)}.`,
         { recipe: lists ? 'read-fields-by-name' : 'name-the-fields' });
     };
     // The arguments' types and their symbols in two round trips to the checker, not one per argument (`libraryCopy` asks
@@ -4095,13 +4116,15 @@ export abstract class Callbacks extends PackageForms {
     const typenames = this.facts.direct(this.withoutNullish(this.typeAt(argument)));
     const text = this.shortText(argument);
     const operand = this.isPlainOperand(this.skipOuter(argument)) ? text : `(${text})`;
-    const fields = this.fieldsToShow(typenames);
+    // (The paths read of the copy where the code names them, `get(omitBy(todo, f), 'author.name')`: see `namedPaths`.)
+    const named = this.namedPaths(call, argument, typenames);
+    const fields = named.length ? named : this.fieldsToShow(typenames);
     const callee = this.calleeText(call);
     this.report('error', codes.libraryAny, argument,
       `"${text}" is ${typenames.join(' | ')} data handed to "${callee}", whose result is built from it but typed ` +
         `${this.checker.typeToString(this.withoutNullish(this.checker.getReturnTypeOfSignature(this.signatureOf(call))))}, which ties no field ` +
         'of it to the data: the compiler cannot see which fields are read of the result, and a field read would be missing at run time. ' +
-        `Hand it the fields that are read of the copy as a plain object: { ${fields.map((field) => `${field}: ${operand}.${field}`).join(', ')} }.`,
+        `Hand it the fields that are read of the copy as a plain object: { ${this.plainFields(typenames, operand, fields).join(', ')} }.`,
       { recipe: 'copy-the-fields' });
   }
 
@@ -5808,10 +5831,12 @@ export abstract class Callbacks extends PackageForms {
       this.consumedWhole(node as Ast.CallExpression, declared, own, tied, input, typenames)) {
       const list = this.facts.isList(this.withoutNullish(given));
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
-      const fields = this.fieldsToShow(typenames);
+      // (The paths the code names around the call, `fp.map('author.name')(todos)`, kept where they are: see `namedPaths`.)
+      const named = this.namedPaths(node, input.expression, typenames);
+      const fields = named.length ? named : this.fieldsToShow(typenames);
       const fix = list
-        ? `${rowsText}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
-        : `{ ${fields.map((field) => `${field}: ${this.isPlainOperand(this.skipOuter(input.expression)) ? rowsText : `(${rowsText})`}.${field}`).join(', ')} }`;
+        ? `${rowsText}.map((${item}) => ({ ${this.plainFields(typenames, item, fields).join(', ')} }))`
+        : `{ ${this.plainFields(typenames, this.isPlainOperand(this.skipOuter(input.expression)) ? rowsText : `(${rowsText})`, fields).join(', ')} }`;
       this.report('error', codes.libraryAny, input.expression,
         `Cannot tell which fields "${callee}" reads on "${rowsText}": it is given ${typenames.join(' | ')} data whole where its type takes any item, ` +
           'nothing in the call names a field or reads one where the compiler can see it, and what it returns does not give the data back, ' +

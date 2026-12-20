@@ -1488,8 +1488,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9:29 TACTIQL1001 plain-rows']);
     expect(diagnostics[0]!.message).toContain('The function handed to "helper.accessor" reads "author.name" of a Todo');
     // The plain row keeps the path where the function reads it (was `author: todo.author.name`, which a read of
-    // `row.author.name` finds undefined; QA20a, C).
-    expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: { name: todo.author.name } }))');
+    // `row.author.name` finds undefined; QA20a, C), and null where the author is null.
+    expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: todo.author && { name: todo.author.name } }))');
     // The columns handed to the table (14:51) are no second cause: the helper that made them is handed no data.
     expect(diagnostics[0]!.related ?? []).toEqual([]);
     // The column named by its key (`helper.accessor('text', ...)`, declared `K extends keyof T`) selects it (libraryColumn):
@@ -3789,7 +3789,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       .toMatch(/\bdone\b/);
     expect(errors('libraryAnyErrors.tsx')).toEqual(['8:26 TACTIQL1352']);
     const chart = compile('libraryAnyErrors.tsx');
-    expect(chart.diagnostics[0]!.message).toContain('Hand it the fields it needs as a plain object: [...todos].map((todo) => ({ text: todo.text })).');
+    expect(chart.diagnostics[0]!.message).toContain('Hand it the fields it needs as plain rows: [...todos].map((todo) => ({ text: todo.text })).');
     expect(chart.operations.find((operation) => operation.name === 'libraryAnyErrors_ChartAdvisedQuery')!.document).toContain('text');
     // The language's built-ins that only compare, keep or convert a reference, console.log and React's hooks: quiet.
     expect(compile('libraryQuiet.ts').diagnostics).toEqual([]);
@@ -4311,7 +4311,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((said.related ?? []).map((related) => related.line)).toEqual([17, 23]);
     expect(said.message).toContain('The function handed to "v8.accessor" reads "author.name" of a Todo');
     // The plain row keeps the path where get reads it: `get(row, 'author.name')` finds it there.
-    expect(said.message).toContain('const rows = todos.map((row) => ({ id: row.id, author: { name: row.author.name } }))');
+    expect(said.message).toContain('const rows = todos.map((row) => ({ id: row.id, author: row.author && { name: row.author.name } }))');
   });
 
   it('says data handed to a lodash wrapper whose methods it does not all follow: a path, a wrapper of other data, one kept in a name (QA20a)', () => {
@@ -4331,6 +4331,43 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // return-what-is-read) and a package's object filled and read through its methods (libraryFills.ts) stay as they were.
     expect(at(40).message).toContain('it is kept where the compiler does not follow what its methods name ("wrapped.map(\'text\')")');
     expect(at(18).recipe).toBe('call-on-the-data');
+  });
+
+  it('gives a fix for data handed to a library that keeps the paths the code names around the call, and null where the data has null (QA20a, C)', () => {
+    // Was two of the type's fields (`{ text: todo.text, done: todo.done }`), with which the program read undefined. The paths
+    // are the keys in the call, in the call that made its function, and what is read of what it gives back.
+    expect(errors('lodashFixTexts.ts')).toEqual(['10:23 TACTIQL1352', '15:36 TACTIQL1352', '19:20 TACTIQL1352', '23:32 TACTIQL1352',
+      '34:39 TACTIQL1352', '40:22 TACTIQL1352', '28:32 TACTIQL1352', '28:32 TACTIQL1351']);
+    const said = compile('lodashFixTexts.ts').diagnostics;
+    const fix = (line: number, code = 'TACTIQL1352') => said.find((diagnostic) => diagnostic.line === line && diagnostic.code === code)!.message;
+    const author = 'author: todo.author && { name: todo.author.name }';
+    for (const line of [10, 15, 40]) expect(fix(line)).toContain(`as a plain object: { ${author} }.`);
+    for (const line of [19, 23]) expect(fix(line)).toContain(`as plain rows: startQuery().todos({ limit: 2 }).map((todo) => ({ ${author} })).`);
+    expect(fix(28)).toContain(`read of the copy as a plain object: { ${author} }.`);
+    // The other reading of the same data keeps the call as written: what it is handed besides stays.
+    expect(fix(28, 'TACTIQL1351')).toContain(`Name the fields: _.omitBy({ ${author} }, (_value, key) => key === 'done').`);
+    // Made of the data by another call, whose result is typed by the fields' types: the plain object goes in where the data does.
+    expect(fix(34)).toContain(`fp.omitBy((value) => typeof value === 'boolean', { ${author} })`);
+  });
+
+  it('gives a fix that fits the program for rows typed with part of a type, a replacer, a box and a list typed by the project (QA20a, C)', () => {
+    expect(errors('fixTexts.tsx')).toEqual(['10:49 TACTIQL1001', '30:17 TACTIQL1001', '41:37 TACTIQL1001', '17:38 TACTIQL1007', '34:47 TACTIQL1007',
+      '45:39 TACTIQL1007', '23:25 TACTIQL1351']);
+    const said = compile('fixTexts.tsx').diagnostics;
+    const at = (line: number) => said.find((diagnostic) => diagnostic.line === line)!;
+    // Rows typed `Pick<Todo, ...>` through an alias, read in a column helper's function: plain rows of Todo that keep the path
+    // and its null (was "read it from a parameter", which `row` is).
+    expect(at(10).recipe).toBe('plain-rows');
+    expect(at(10).message).toContain('reads "author.name" of a Todo');
+    expect(at(10).message).toContain('author: row.author && { name: row.author.name }');
+    // The call as written, the data a plain object of what the replacer names (was `{ id: row.author.id, ... }`, a type error).
+    expect(at(23).message).toContain("Name the fields: JSON.stringify(row.author && { name: row.author.name }, ['name']).");
+    // A property named `value` of the project's own type is no ref (was "keeps its value across renders"), and an item of a
+    // list typed by the project names the list's parameter (was "read it from a parameter", which `item` is).
+    expect(at(30).recipe).toBe('type-the-parameter');
+    expect(at(30).message).not.toContain('across renders');
+    expect(at(41).recipe).toBe('type-the-parameter');
+    expect(at(41).message).toContain('"items" is a parameter of "FixListItems"');
   });
 
   it('selects the fields a package element given rows and its children name, once everything handed to them is accounted for (children as columns)', () => {
@@ -4454,7 +4491,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said(17)).toContain('"one" is Todo data handed to "send" as its parameter "x", typed unknown, and "send" hands it to "track" ("x", line 12), which lets it read any field');
     expect(said(76)).toContain('"[one, 1]" holds Todo data handed to "sendFirst" as its parameter "x", typed readonly [unknown, number]');
     expect(said(92)).toContain('is Todo data handed to <Chart> as <Chart rows>, typed readonly unknown[], and <Chart> hands it to <BarChart> ("props.rows", line 88)');
-    expect(said(129)).toContain('as a plain object: startQuery().todos({ limit: 5 }).map((todo) => ({');
+    expect(said(129)).toContain('as plain rows: startQuery().todos({ limit: 5 }).map((todo) => ({');
     expect(said(138)).toContain('and "json" hands it whole to JSON.stringify() ("x", line 133), which reads every field the object has');
     expect(said(180)).toContain('calls the function it is given with Todo data at its parameter "row", typed unknown, and the function hands it whole to JSON.stringify()');
   });
