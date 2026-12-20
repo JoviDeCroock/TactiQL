@@ -444,7 +444,12 @@ const indexReads = <T>(run: () => T): T => within({ id: '', file: '', texts: new
  */
 const CARRIED = 'carried';
 
-const SCHEMA_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
+/**
+ * A frame of its own for reading the generated module, made for each read: one frame shared by every compiler of the
+ * process kept the first one's checker client (`ReadFrame.client`, which `readText` sets once), and with it that
+ * compiler, for as long as the process ran, and gathered every compiler's texts.
+ */
+const schemaReads = (): ReadFrame => ({ id: '', file: '', texts: new Set(), entered: new Set(), barrier: true });
 
 /** The frame of an analysis (`id` its module) or a link (`link:` and its module), recording into its uses. */
 function frameOf(uses: Uses, id: string, file: string): ReadFrame {
@@ -1046,7 +1051,7 @@ export class Compiler implements AnalysisHost {
    */
   private checkRuntime(): void {
     const k = this.backend.ast.SyntaxKind;
-    const generated = within(SCHEMA_READS, () => this.program.getSourceFile(this.config.output)!);
+    const generated = within(schemaReads(), () => this.program.getSourceFile(this.config.output)!);
     const missing = new Set<string>();
     for (const statement of generated.statements) {
       // Imports, and re-exports (`export { QueryBoundary } from ...`).
@@ -1141,7 +1146,7 @@ export class Compiler implements AnalysisHost {
     this.formMakers.clear();
     this.checker = project.checker;
     this.languageService = project.languageService;
-    const generated = within(SCHEMA_READS, () => this.program.getSourceFile(config.output));
+    const generated = within(schemaReads(), () => this.program.getSourceFile(config.output));
     if (!generated) {
       throw new Error(`tactiql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
     }
