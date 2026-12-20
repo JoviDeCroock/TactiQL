@@ -183,6 +183,43 @@ describe('the shared compiler of a build', { timeout: compileLimit(4) }, () => {
     expect(calls()).toEqual([]);
   });
 
+  it('a worker process that loads the loader only after its build was killed (its parent is then the system\'s first process) starts no compiler process either', async () => {
+    const temporary = privateDir();
+    const said = join(scratch, `orphan-${count}.json`);
+    const script = join(scratch, `orphan-${count}.mjs`);
+    // The worker: started by the build, it loads the shared compiler once its parent is gone.
+    writeFileSync(
+      script,
+      [
+        `import { writeFileSync } from 'node:fs';`,
+        `const build = process.ppid;`,
+        `process.stdout.write('started');`,
+        `while (process.ppid === build) await new Promise((resolve) => setTimeout(resolve, 20));`,
+        `const { compileShared } = await import(${JSON.stringify(join(here, '..', 'src', 'shared-compiler.ts'))});`,
+        `const file = ${JSON.stringify(join(root, 'src', 'plain.ts'))};`,
+        `const options = ${JSON.stringify(options)};`,
+        `let error;`,
+        `try { await compileShared({ file, code: 'export const plain = 1;\\n', given: options, options, current: true, production: true }); } catch (thrown) { error = thrown.message; }`,
+        `writeFileSync(${JSON.stringify(said)}, JSON.stringify({ parent: process.ppid, error }));`,
+        `process.exit(0);`,
+      ].join('\n'),
+    );
+    vi.stubEnv('TMPDIR', temporary);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', join(temporary, 'tactiql-gone'));
+    const build = spawn(process.execPath, ['-e', `const worker = require('node:child_process').spawn(process.execPath, [${JSON.stringify(script)}], { stdio: ['ignore', 'pipe', 'inherit'] }); worker.stdout.once('data', () => process.stdout.write(String(worker.pid))); setInterval(() => {}, 1e9);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    owners.add(build);
+    const workerPid = await new Promise<number>((resolve) => build.stdout!.once('data', (data) => resolve(Number(String(data)))));
+    build.kill('SIGKILL');
+    await until(() => existsSync(said), 'the worker compiled after its build ended');
+    const { parent, error } = JSON.parse(readFileSync(said, 'utf8')) as { parent: number; error?: string };
+    // On macOS and Linux without a subreaper, an orphan goes to the first process.
+    expect(parent).toBe(1);
+    expect(error).toBe('tactiql: the build this worker compiled for has ended (process 1); nothing is compiled for it.');
+    expect(readdirSync(temporary)).toEqual([]);
+    expect(calls()).toEqual([]);
+    await until(() => !alive(workerPid), 'the worker ended');
+  });
+
   it('a socket that a killed compiler process left behind is replaced', async () => {
     const dir = privateDir();
     const owner = newOwner();
