@@ -282,10 +282,23 @@ function connectionFor(spec: Omit<ServerSpec, 'ownerStart'>): Promise<Connection
 let ownReason: string | undefined;
 
 /**
- * The build of this worker, as it was when the worker started: once the build is killed, the
+ * The build of this worker, as it was when this module was loaded: once the build is killed, the
  * parent of a worker process is the system's first process, never a build.
  */
 const startingOwner = ownerOf();
+/** Whether `startingOwner` is this worker process's parent, rather than set or this process. */
+const ownerIsParent = isMainThread && !(Number.isInteger(Number(process.env[OWNER_VARIABLE])) && Number(process.env[OWNER_VARIABLE]) > 0);
+
+/**
+ * Whether the build of this worker has ended. A worker process can load this module only after
+ * its build was killed: its parent is then the system's first process, which never ends, and a
+ * compiler process that followed it would stay. So for a worker process, the build has ended
+ * too when its parent is that process, or is no longer the one it was.
+ */
+function buildEnded(owner: number): boolean {
+  if (!alive(owner)) return true;
+  return ownerIsParent && (owner === 1 || process.ppid !== owner);
+}
 
 function alive(pid: number): boolean {
   try {
@@ -340,7 +353,7 @@ export async function compileShared(request: CompileRequest): Promise<{ reply: C
   const owner = startingOwner;
   // A killed build leaves its workers running: one asked to compile after it would start a
   // compiler process and make directories that nothing ends or removes.
-  if (!alive(owner)) throw new Error(`tactiql: the build this worker compiled for has ended (process ${owner}); nothing is compiled for it.`);
+  if (buildEnded(owner)) throw new Error(`tactiql: the build this worker compiled for has ended (process ${owner}); nothing is compiled for it.`);
   if (ownReason === undefined) {
     const own = (reason: string) => {
       ownReason = reason;
