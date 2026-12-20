@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { pollingEnv } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -55,10 +55,7 @@ function run(root: string): { status: number | null; output: string } {
 }
 
 async function until(condition: () => boolean, what: () => string): Promise<void> {
-  for (const started = Date.now(); !condition();) {
-    if (Date.now() - started > 90_000) throw new Error(`Timed out waiting for ${what()}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  if (!(await lookUntil(condition, (seen) => seen, { timeout: 90_000, every: 50 }))) throw new Error(`Timed out waiting for ${what()}`);
 }
 
 /**

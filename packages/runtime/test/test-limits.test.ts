@@ -17,7 +17,7 @@ it('keeps workers within half the cores and limits their native tools', () => {
   expect(process.env.RAYON_NUM_THREADS).toBe('1');
 });
 
-it('until keeps waiting through a stall of the whole process, and still fails when the check never passes', async () => {
+it('until (lookUntil, which the plugins\' tests wait with too) keeps waiting through a stall of the whole process, and still fails when the check never passes', async () => {
   // What it waits for takes two turns of a 30 ms timer; before the first, the process stalls
   // 250 ms (a loaded machine), longer than the wait's 100 ms.
   let ready = false;

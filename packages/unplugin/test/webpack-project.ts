@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import tactiqlRspack from '../src/rspack.ts';
 import tactiqlWebpack from '../src/webpack.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { lookUntil } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -65,10 +66,8 @@ export function watch(compiler: Compiler, root: string, options: object) {
   return { bundles, errors, warnings, close: () => new Promise<void>((resolve) => watching.close(resolve)) };
 }
 
-export async function until(condition: () => boolean, timeout = 60_000): Promise<boolean> {
-  const deadline = Date.now() + timeout;
-  while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
-  return condition();
+export function until(condition: () => boolean, timeout = 60_000): Promise<boolean> {
+  return lookUntil(condition, (seen) => seen, { timeout, every: 25 });
 }
 
 /** The edit: the fragment's module reads `done` too. */
