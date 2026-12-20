@@ -1,7 +1,7 @@
 // The calls for an editor (hover, find reads, lenses, go to the schema, what an edit costs, list hints): `EDITOR_API`
 // in editor-api.ts names each, the positions it takes, and which stage of it can cost a whole check.
 export { EDITOR_API, type EditorCall } from './editor-api.ts';
-export { Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
+export { CheckCancelled, Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
 export { doingOf, during } from './doing.ts';
 export { liveWatchdogs } from './checker-watchdog.ts';
 export type { Doing } from './doing.ts';
@@ -9,7 +9,7 @@ export { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcache
 export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
-export type { CheckResult, LinkedOperation, LinkedRoute, ModuleDependencies, TransformOptions, TransformResult, UnsentOperation, UpdateOptions } from './compiler.ts';
+export type { CheckOptions, CheckResult, CompilerOptions, LinkedOperation, LinkedRoute, ModuleDependencies, TransformOptions, TransformResult, UnsentOperation, UpdateOptions } from './compiler.ts';
 export { configFileOf, defineConfig, findConfigFile, loadConfig, reloadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix, SNAPSHOT_FILE } from './config.ts';
 export type { TactiqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { loadNextOptions, nextOptionsOf, nextRoutes } from './next.ts';
@@ -53,12 +53,12 @@ export type {
   SpreadNode,
   VariableDef,
 } from './ir.ts';
-export type { BackendName } from './backend.ts';
+export type { BackendName, CheckerProcess } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, droppedIn, formatConditions, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './why.ts';
 export { boundLine, LIMIT_ARGUMENTS, listBounds, listLabel, listLimit, type ListBound, type ListField, type ListStep } from './list-bounds.ts';
 export { lensesIn, resolveLens, type Lens, type LensAfter, type LensList, type LensOperation, type LensOptions } from './lenses.ts';
-export { fieldReads, hoverAt, listHintsIn, readAt, readsAt, readsIn, schemaAt, schemaCoordinate, UnknownCoordinate, type FieldCoordinate, type FieldRead, type HoverOptions, type ListHint, type ListHintOptions, type ReadAt, type ReadDiagnostic, type ReadHover, type ReadOperation, type ReadOptions, type ReadRoot, type ReadsAt, type SchemaDefinition } from './reads.ts';
+export { fieldReads, generatedMember, hoverAt, listHintsIn, readAt, readsAt, readsIn, schemaAt, schemaCoordinate, UnknownCoordinate, type FieldCoordinate, type FieldRead, type HoverOptions, type ListHint, type ListHintOptions, type ReadAt, type ReadDiagnostic, type ReadHover, type ReadOperation, type ReadOptions, type ReadRoot, type ReadsAt, type SchemaDefinition } from './reads.ts';
 export { manifestImpact, projectImpact, requestFailures, schemaChanges, type ChangeImpact, type ChangeKind as ImpactChangeKind, type FieldMention, type ImpactDocument, type ImpactReport, type RequestFailure, type SchemaChange, type Severity as ImpactSeverity } from './impact.ts';
 export { notKnownSites, schemaUsage, UnknownType, type DeprecatedUsage, type FieldUsage, type NotKnownSite, type SchemaUsage, type UnusedField } from './usage.ts';
 export type { WhyOptions } from './why.ts';

@@ -1,0 +1,1862 @@
+/**
+ * Layer 19 of the chain listed at the top of analyze.ts, the section "Writes: bindings
+ * that are assigned after their declaration" of a module's analysis: bindings assigned after
+ * their declaration: the writes a binding has, destructured and pattern writes, and the
+ * containers a package fills. What it calls further up the chain is declared as abstract
+ * members in the layers below, or here when no other layer calls it.
+ */
+import type { CallLike, FnNode, OperationMeta, PagesMeta, ParamPath, PropertyValues, Target, Value, Write } from './analysis-types.ts';
+import { dedupeTargets, lateTargets, lazyValue, within } from './analyze-functions.ts';
+import { CYCLE, DEPENDENCY_HOOKS, EMPTY, REPORTED, RESERVED } from './analyze-tables.ts';
+import type { Ast, Sync } from './backend.ts';
+import { FILLER_CALLS, FILLERS, isExternalPath, ITEM_CALLBACKS, ONE_ITEM, SAME_ITEMS } from './builtins.ts';
+import { START_PAGES, START_QUERY } from './codegen.ts';
+import { codes } from './diagnostics.ts';
+import { keyOf, same } from './node-keys.ts';
+import { Resolution } from './resolution.ts';
+import { framed, type Lazy } from './text-reads.ts';
+
+export abstract class BindingWrites extends Resolution {
+  /** The states of `useState` whose values are being worked out (see `heldState`). */
+  private statesResolving = new Map<string, Target[]>();
+  /** What `heldState` found for each state, null when it is not followed. */
+  protected heldStates = new Map<string, Value | null>();
+  /** The states `heldStates` follows, by the same key. */
+  protected heldElements = new Map<string, Ast.BindingElement>();
+  /** See `setterNames`. */
+  private setters: ReadonlySet<string> | undefined;
+  /** Functions whose fills of a parameter are being worked out (see `helperFills`). */
+  private helpersFilling = new Set<FnNode>();
+  /** Names this module assigns to anywhere; bindings with other names are never written. */
+  private writtenNames: Set<string> | undefined;
+  private writes = new Map<string, readonly Write[]>();
+  /** Why what a Map, a ref or state keeps is not followed, by the node `mapValues`, `refValues` or `boundValues` gives as unknown. */
+  protected keptLost = new Map<string, string>();
+  private fillerNames: Set<string> | undefined;
+  private fillSearches = new Map<string, 'none' | 'local' | 'references'>();
+  /**
+   * What `fillsOf` took as put into a package's object it follows (see `checkPackageFills`), with the call that made the
+   * object, whose keys are read of it too (see `filledKeys`).
+   */
+  protected readonly packageFills = new Map<string, Ast.Node | undefined>();
+  /** The call that made the package's object whose fills `fillsOf` is finding. */
+  private fillMadeBy: Ast.Node | undefined;
+  private readonly takenIn = new Map<string, 'direct' | 'hidden' | 'none'>();
+
+  // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
+  /** What a name a pattern binds holds, where the pattern is one the compiler follows itself: the state of `useState` (`const [render, setRender] = useState(() => renderText)`: what its initializer returns, as React calls a function it is given, or the value; and what each call of the setter here sets, a function being an update React calls); a computed key (`const { [kind]: Widget } = widgets`: what `widgets[kind]` picks). Undefined for any other declaration (in `FragmentSpreads`). */
+  protected abstract boundValues(declaration: Ast.Node | undefined, depth: number): PropertyValues | undefined;
+  /** The call or element a function is handed to where a form gives it values: a function literal written there (through object and array literals and a JSX attribute), or a function of this module (declared, or a `const` of a function literal) every use of which is so handed to the same form. Undefined otherwise (in `PackageForms`). */
+  protected abstract formCallbackSite(fn: Ast.Node): Ast.Node | undefined;
+  /** The accumulator of a `reduce` callback written inline, starting from a list, record or collection made there (`todos.reduce((acc, todo) => { acc[todo.id] = todo; return acc; }, {})`): nothing else holds it, so what the callback puts in is what the result holds (in `PackageForms`). */
+  protected abstract isReduceAccumulator(parameter: Ast.ParameterDeclaration): boolean;
+  /** `useMemo(() => value, deps)`: the value its factory returns, when it returns one expression (in `PackageForms`). */
+  protected abstract memoValue(call: Ast.CallExpression): Ast.Node | undefined;
+  /** Whether what a call or element runs is a package's code: a function declared in a package (not the language's, as `Object.keys` or `list.push`, nor the generated module's or the runtime's, as a `useAction()` run), or a package's component (`tagComponent`) (in `FragmentSpreads`). */
+  protected abstract packageCode(node: CallLike): boolean;
+  /** How to keep schema data across renders without storing it (in `PackageForms`). */
+  protected abstract storageHint(): string;
+  /** Whether a type is built from a type parameter: it, a type or alias applied to it, `keyof` it, a list of it (in `PackageForms`). */
+  protected abstract typeMentions(type: Sync.Type, parameter: number, depth: number): boolean;
+  /** Where a name is used, for `lostKept`: `"ref" is handed on at a.ts:3:5 (\`keep(ref)\`)` (in `FragmentSpreads`). */
+  protected abstract usedAt(name: string, how: string, node: Ast.Node): string;
+
+  // ---------------------------------------------------------------------------
+  // Writes: bindings that are assigned after their declaration
+  // ---------------------------------------------------------------------------
+
+  protected isAssignment(node: Ast.Node): node is Ast.BinaryExpression {
+    const k = this.kind;
+    if (node.kind !== k.BinaryExpression) return false;
+    const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+    return operator >= k.FirstAssignment && operator <= k.LastAssignment;
+  }
+
+  /** Every name this module may assign to: a cheap filter before asking the checker. */
+  private assignedNames(): Set<string> {
+    if (this.writtenNames) return this.writtenNames;
+    const k = this.kind;
+    const names = new Set<string>();
+    const { NodeFlags } = this.host.backend.ast;
+    const collect = (node: Ast.Node) => {
+      if (node.kind === k.Identifier) names.add((node as Ast.Identifier).text);
+      node.forEachChild(collect);
+    };
+    const visit = (node: Ast.Node) => {
+      if (this.isAssignment(node)) collect(node.left);
+      else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
+        const unary = node as Ast.PrefixUnaryExpression;
+        if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) collect(unary.operand);
+      } else if (node.kind === k.ForOfStatement || node.kind === k.ForInStatement) {
+        const initializer = (node as Ast.ForOfStatement).initializer;
+        if (initializer.kind !== k.VariableDeclarationList) collect(initializer);
+      } else if (node.kind === k.VariableDeclarationList && !(node.flags & (NodeFlags.Let | NodeFlags.Const | NodeFlags.Using))) {
+        // `var` may declare the same binding again, which assigns it.
+        for (const declaration of (node as Ast.VariableDeclarationList).declarations) collect(declaration.name);
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    return (this.writtenNames = names);
+  }
+
+  /** How the binding a declaration name introduces is written after it is declared. */
+  protected writesOf(name: Ast.Node): readonly Write[] {
+    if (name.kind !== this.kind.Identifier || !this.assignedNames().has((name as Ast.Identifier).text)) return [];
+    if (this.isConstName(name)) return [];
+    const key = keyOf(name);
+    const known = this.writes.get(key);
+    if (known) return known;
+    const out: Write[] = [];
+    const symbol = this.checker.getSymbolAtLocation(name);
+    if (symbol) {
+      for (const handle of this.referencesTo(symbol)) {
+        const reference = handle.resolve();
+        if (reference && !same(reference, name)) this.classifyWrite(reference, out);
+      }
+    }
+    this.writes.set(key, out);
+    return out;
+  }
+
+  /** A name declared by `const` (or `using`), possibly inside a destructuring pattern. */
+  protected isConstName(name: Ast.Node): boolean {
+    const k = this.kind;
+    let node = name.parent;
+    while (node && (node.kind === k.BindingElement || node.kind === k.ObjectBindingPattern || node.kind === k.ArrayBindingPattern)) node = node.parent;
+    if (!node || node.kind !== k.VariableDeclaration) return false;
+    const list = node.parent;
+    const { NodeFlags } = this.host.backend.ast;
+    return !!list && list.kind === k.VariableDeclarationList && !!(list.flags & (NodeFlags.Const | NodeFlags.Using));
+  }
+
+  /** An imported binding declared with `let` or `var`, which its own module may change. */
+  protected importedLet(expression: Ast.Node): string | undefined {
+    const k = this.kind;
+    let found: string | undefined;
+    const visit = (node: Ast.Node) => {
+      if (found) return;
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        const declaration = this.declarationOf(node);
+        if (declaration && declaration.getSourceFile().fileName !== this.file && declaration.kind === k.VariableDeclaration &&
+            !this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+          found = this.text(node);
+        }
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** The first call in an expression, outside the functions written in it. */
+  /**
+   * The first part of a fragment's argument that is neither a constant nor a value every
+   * query can compute (see `ambientOf`): a call, or a name, `prop` when it is a parameter
+   * of the fragment's function. For TACTIQL1005.
+   */
+  /**
+   * Schema data an argument is computed from (`query.viewer` in `const n = query.viewer?.name.length`):
+   * the reads in the expression, and in the initializers of this module's consts it reads.
+   */
+  protected queryDataIn(expression: Ast.Node, depth = 0): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found || this.isFunctionLiteral(node)) return;
+      if ((node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression || node.kind === k.CallExpression) &&
+          this.carriedAt(node).length && this.resolve(node).targets.length) {
+        found = node;
+        return;
+      }
+      if (node.kind === k.Identifier && depth < 3) {
+        const declaration = this.declarationOf(node as Ast.Identifier);
+        const initializer = declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file
+          ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+        if (initializer) found = this.queryDataIn(initializer, depth + 1);
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** A const of this module an argument reads that is declared after the query starts, in the same function. */
+  protected declaredAfter(expression: Ast.Node, meta: OperationMeta): Ast.VariableDeclaration | undefined {
+    for (const reference of this.referencesIn(expression)) {
+      const root = this.rootOf(reference);
+      const declaration = root.kind === this.kind.Identifier ? this.declarationOf(root as Ast.Identifier) : undefined;
+      if (declaration?.kind !== this.kind.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) continue;
+      if (declaration.getStart(this.sourceFile) > meta.callStart && meta.boundary && within(declaration, meta.boundary)) return declaration as Ast.VariableDeclaration;
+    }
+    return undefined;
+  }
+
+  protected unknownLeaf(expression: Ast.Node, fn: FnNode | undefined): { node: Ast.Node; prop: boolean } | undefined {
+    const call = this.firstCall(expression);
+    for (const reference of this.referencesIn(expression)) {
+      if (call && within(reference, call)) continue;
+      const ambient = this.ambientOf(reference);
+      if (ambient && !('fail' in ambient)) continue;
+      // A `const` of a literal is a constant.
+      const root = this.rootOf(reference);
+      const declaration = root.kind === this.kind.Identifier ? this.declarationOf(root as Ast.Identifier) : undefined;
+      const initializer = declaration?.kind === this.kind.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (initializer && this.isLiteralish(initializer)) continue;
+      const prop = !!fn && !!this.slotOf(reference, fn);
+      return { node: reference, prop };
+    }
+    return call && !this.signalRead(call as Ast.CallExpression) && !this.contextHook(call as Ast.CallExpression) ? { node: call, prop: false } : undefined;
+  }
+
+  /** A literal, under parentheses and `as`. */
+  protected isLiteralish(node: Ast.Node): boolean {
+    const k = this.kind;
+    const inner = this.skipOuter(node);
+    return inner.kind === k.StringLiteral || inner.kind === k.NumericLiteral || inner.kind === k.NoSubstitutionTemplateLiteral ||
+      inner.kind === k.TrueKeyword || inner.kind === k.FalseKeyword || inner.kind === k.NullKeyword;
+  }
+
+  protected firstCall(expression: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node) => {
+      if (found || this.isFnNode(node)) return;
+      if ((node.kind === k.CallExpression || node.kind === k.NewExpression || node.kind === k.TaggedTemplateExpression) && !this.signalRead(node)) {
+        found = node;
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** The call a message says to compute a value before, by the kind of query: a feed's `startPages()`, `api.query()`, `startQuery()`. */
+  protected startName(pages: PagesMeta | undefined): string {
+    return pages?.kind === 'pages' ? `${START_PAGES}()` : pages?.kind === 'adhoc' ? 'api.query()' : `${START_QUERY}()`;
+  }
+
+  /** The page function of a feed, the function of api.query() or the definition a node is in, if any. */
+  protected pagesAround(node: Ast.Node): PagesMeta | undefined {
+    for (const meta of this.operationMeta.values()) if (meta.pages && within(node, meta.pages.page)) return meta.pages;
+    return undefined;
+  }
+
+  /** TACTIQL1004 for an argument that calls a function: compute it first, then pass the result. */
+  protected callNotHoisted(expression: Ast.Node, call: Ast.Node, hint: string, kind: 'pages' | 'adhoc' | undefined): void {
+    const text = this.text(expression);
+    const callee = this.text((call as Ast.CallExpression).expression ?? (call as Ast.TaggedTemplateExpression).tag);
+    // Named after the argument (a GraphQL name), unless the expression already uses it.
+    const name = /^[A-Za-z_]\w*$/.test(hint) && !new RegExp(`\\b${hint}\\b`).test(text) && !RESERVED.has(hint) ? hint : `${/^[A-Za-z_]\w*$/.test(hint) ? hint : 'value'}Value`;
+    // Named by the kind of query it is in: a feed's page, an api.query() call, a startQuery().
+    const when = kind === 'pages' ? 'a page is requested' : kind === 'adhoc' ? 'api.query() is called' : `${START_QUERY}() runs`;
+    const before = this.startName(kind ? ({ kind } as PagesMeta) : undefined);
+    const start = kind === 'adhoc' ? 'api.query((query) => ...)' : `const query = ${before}`;
+    this.report('error', codes.notHoistable, expression,
+      `"${text}" must be known when ${when}, but it calls ${callee}(), and calls are not moved to where the query starts. ` +
+      `Compute the value before ${before} (const ${name} = ${text};) and pass ${name} instead.`,
+      {
+        example: {
+          before: `${start};\n... { ${hint}: ${text} } ...`,
+          after: `const ${name} = ${text};\n${start};\n... { ${hint === name ? name : `${hint}: ${name}`} } ...`,
+          note: 'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
+        },
+        recipe: 'compute-before-call',
+      });
+  }
+
+  /** The first binding in an expression that is assigned after it is declared, if any. */
+  protected reassignedBinding(expression: Ast.Node): Ast.Identifier | undefined {
+    const k = this.kind;
+    let found: Ast.Identifier | undefined;
+    const visit = (node: Ast.Node) => {
+      if (found) return;
+      if (node.kind === k.Identifier) {
+        const declaration = this.declarationOf(node);
+        const name = declaration && (declaration as Ast.VariableDeclaration).name;
+        if (
+          declaration &&
+          name &&
+          declaration.getSourceFile().fileName === this.file &&
+          (declaration.kind === k.VariableDeclaration || declaration.kind === k.BindingElement || declaration.kind === k.Parameter) &&
+          this.writesOf(name).length
+        ) {
+          found = node as Ast.Identifier;
+        }
+        return;
+      }
+      // Only the object of `a.b` is a binding; `b` is a property name.
+      if (node.kind === k.PropertyAccessExpression) return visit((node as Ast.PropertyAccessExpression).expression);
+      if (this.isFunctionBoundary(node)) return;
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** Adds what a reference to a binding writes to it, if it is written there at all. */
+  protected classifyWrite(reference: Ast.Node, out: Write[]): void {
+    const k = this.kind;
+    let node = reference;
+    let parent = node.parent;
+    while (
+      parent &&
+      (parent.kind === k.ParenthesizedExpression ||
+        parent.kind === k.NonNullExpression ||
+        parent.kind === k.AsExpression ||
+        parent.kind === k.SatisfiesExpression ||
+        parent.kind === k.TypeAssertionExpression)
+    ) {
+      node = parent;
+      parent = node.parent;
+    }
+    if (parent && this.isAssignment(parent) && same(parent.left, node)) {
+      const operator = parent.operatorToken.kind;
+      // Arithmetic and concatenation (`+=`) cannot produce schema objects.
+      if (
+        operator === k.EqualsToken ||
+        operator === k.QuestionQuestionEqualsToken ||
+        operator === k.BarBarEqualsToken ||
+        operator === k.AmpersandAmpersandEqualsToken
+      ) {
+        out.push({ kind: 'value', node: parent.right });
+      } else {
+        out.push({ kind: 'other', node: parent });
+      }
+      // `[x = fallback] = list`: the default is one value, the element another.
+      if (operator === k.EqualsToken) this.destructuredWrite(parent, reference, out);
+      return;
+    }
+    if (
+      parent &&
+      (parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression) &&
+      ((parent as Ast.PrefixUnaryExpression).operator === k.PlusPlusToken || (parent as Ast.PrefixUnaryExpression).operator === k.MinusMinusToken)
+    ) {
+      out.push({ kind: 'other', node: parent });
+      return;
+    }
+    if (parent && parent.kind === k.ForInStatement && same((parent as Ast.ForInStatement).initializer, node)) {
+      out.push({ kind: 'other', node: parent });
+      return;
+    }
+    // `var t = a; var t = b;`: every declaration after the first assigns the same binding.
+    if (parent && parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).name, node)) {
+      const declaration = parent as Ast.VariableDeclaration;
+      if (declaration.initializer) out.push({ kind: 'value', node: declaration.initializer });
+      else if (declaration.parent?.parent?.kind === k.ForOfStatement) {
+        out.push({ kind: 'element', source: (declaration.parent.parent as Ast.ForOfStatement).expression });
+      } else if (declaration.parent?.parent?.kind === k.ForInStatement) out.push({ kind: 'other', node: declaration });
+      return;
+    }
+    if (parent && (parent.kind === k.BindingElement) && this.isVarRedeclaration(parent)) {
+      out.push({ kind: 'opaque', node: reference });
+      return;
+    }
+    this.destructuredWrite(node, reference, out);
+  }
+
+  /** A binding element of a `var` pattern (`var { t } = view`), which may declare a binding again. */
+  private isVarRedeclaration(element: Ast.Node): boolean {
+    const k = this.kind;
+    let node: Ast.Node | undefined = element;
+    while (node && (node.kind === k.BindingElement || node.kind === k.ObjectBindingPattern || node.kind === k.ArrayBindingPattern)) node = node.parent;
+    return !!node && node.kind === k.VariableDeclaration && !this.isConstName((node as Ast.VariableDeclaration).name) &&
+      !!node.parent && !(node.parent.flags & this.host.backend.ast.NodeFlags.Let);
+  }
+
+  /** `({ a: x } = value)`, `[x] = list`, `for (x of list)`: what `x` gets out of a pattern. */
+  private destructuredWrite(start: Ast.Node, reference: Ast.Node, out: Write[]): void {
+    const k = this.kind;
+    // From the binding up to the pattern: property names, or null for list elements.
+    const steps: (string | null)[] = [];
+    let opaque = false;
+    let node = start;
+    for (;;) {
+      const parent = node.parent;
+      if (!parent) return;
+      if (parent.kind === k.ShorthandPropertyAssignment && same((parent as Ast.ShorthandPropertyAssignment).name, node)) {
+        const fallback = (parent as Ast.ShorthandPropertyAssignment).objectAssignmentInitializer;
+        if (fallback) out.push({ kind: 'value', node: fallback });
+        steps.push((node as Ast.Identifier).text);
+        node = parent.parent;
+      } else if (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node)) {
+        const name = this.nameOfProperty((parent as Ast.PropertyAssignment).name);
+        if (name === undefined) opaque = true;
+        steps.push(name ?? '');
+        node = parent.parent;
+      } else if (parent.kind === k.SpreadAssignment) {
+        opaque = true; // `{ ...rest } = value`: a copy of the remaining properties
+        node = parent.parent;
+      } else if (parent.kind === k.SpreadElement || parent.kind === k.ArrayLiteralExpression) {
+        steps.push(null);
+        node = parent.kind === k.SpreadElement ? parent.parent : parent;
+      } else if (this.isAssignment(parent) && parent.operatorToken.kind === k.EqualsToken && same(parent.left, node)) {
+        if (!steps.length) return; // a plain assignment, handled by the caller
+        return this.pushPatternWrite(steps.reverse(), parent.right, reference, opaque, out);
+      } else if (parent.kind === k.ForOfStatement && same((parent as Ast.ForOfStatement).initializer, node)) {
+        return this.pushPatternWrite([null, ...steps.reverse()], (parent as Ast.ForOfStatement).expression, reference, opaque, out);
+      } else {
+        return; // a read
+      }
+      if (!node) return;
+    }
+  }
+
+  private pushPatternWrite(steps: (string | null)[], source: Ast.Node, at: Ast.Node, opaque: boolean, out: Write[]): void {
+    const names = steps.filter((step) => step !== null);
+    if (opaque || names.length > 1 || (names.length === 1 && steps[0] === null)) out.push({ kind: 'opaque', node: at });
+    else if (names.length === 1) out.push({ kind: 'member', source, name: names[0]!, at });
+    else out.push({ kind: 'element', source });
+  }
+
+  /**
+   * A list, `Map` or `Set` the code makes (`const byId = new Map()`) with what is put into
+   * it afterwards: `push`, `unshift`, `splice`, `set` and `add` on the binding add what
+   * they are given to what reads of it select on. Only while the binding is not handed
+   * to project code or kept somewhere else, which could put more in: then it cannot be
+   * traced, and the error says where it goes.
+   */
+  protected withFills(value: Value, name: Ast.Node, initializer: Ast.Node): Value {
+    const k = this.kind;
+    if (name.kind !== k.Identifier) return value;
+    const label = (name as Ast.Identifier).text;
+    const inner = this.skipOuter(initializer);
+    // `const acc = { open: [], done: [] }`: each list in it is filled through `acc.open`.
+    if (inner.kind === k.ObjectLiteralExpression && (inner as Ast.ObjectLiteralExpression).properties.length && value.members && !value.lazy) {
+      let members: Map<string, readonly Ast.Node[]> | undefined;
+      for (const property of (inner as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind !== k.PropertyAssignment || !this.isContainer((property as Ast.PropertyAssignment).initializer)) continue;
+        const member = this.nameOfProperty(property.name!);
+        if (!member) continue;
+        const fills = this.fillsOf(name as Ast.Identifier, `${label}.${member}`, member);
+        if (!fills?.length) continue;
+        if (typeof fills === 'string') return { targets: EMPTY.targets, why: fills };
+        const filled: Map<string, readonly Ast.Node[]> = members ??= new Map(value.members);
+        filled.set(member, [...(filled.get(member) ?? []), ...fills]);
+      }
+      return members ? { ...value, members } : value;
+    }
+    // `const box = createBox(rows)`, `const fuse = new Fuse(rows)`: a package's object made of the data, filled through its
+    // methods that take what it holds (`box.add(row)`, `fuse.setCollection(rows)`).
+    const typedBy = this.packageContainer(initializer, name);
+    if (typedBy) {
+      // (Made of rows that are not followed into it, `new Imported(rows)` where the class is not found: as it is, said. Not
+      // options beside no rows, `new MiniSearch<Todo>({ fields: ['text'] })`, at a position that takes none of what it holds.)
+      const args = (this.makingCall(initializer) as Ast.CallExpression).arguments ?? [];
+      const { TypeFlags } = this.host.backend.sync;
+      if (!value.targets.length && args.some((arg) => {
+        const expected = this.checker.getContextualType(arg as Ast.Expression);
+        if (expected && !(expected.flags & (TypeFlags.Any | TypeFlags.Unknown)) && this.takesIn(expected, typedBy, true, 0) === 'none') return false;
+        const given = this.resolve(arg);
+        return given === CYCLE || given.targets.length > 0 || !!given.why || !!given.members || !!given.lazy || !!given.param;
+      })) return value;
+      const outer = this.fillMadeBy;
+      this.fillMadeBy = initializer;
+      const own = this.fillsOf(name as Ast.Identifier, label, undefined, false, typedBy);
+      this.fillMadeBy = outer;
+      if (typeof own === 'string') return { targets: EMPTY.targets, why: own };
+      const shared = this.sharedFills(args, name, label);
+      if (typeof shared === 'string') return { targets: EMPTY.targets, why: shared };
+      const fills = [...own ?? [], ...shared];
+      if (!fills.length) return value;
+      return this.mergeLost([value, this.union(fills)]);
+    }
+    if (!this.isContainer(initializer)) return value;
+    // Typed to hold schema data and holding none where it is made: what is put in elsewhere is why it cannot be read.
+    const fills = this.fillsOf(name as Ast.Identifier, label) ??
+      (this.isEmptyContainer(inner) && !value.targets.length && !value.why && this.carriedAt(name).length ? this.fillsOf(name as Ast.Identifier, label, undefined, true) : undefined);
+    if (!fills?.length) return value;
+    if (typeof fills === 'string') return { targets: EMPTY.targets, why: fills };
+    const put = this.union(fills);
+    // (`{}` has no members of its own: what it holds is what is put in.)
+    const merged = this.mergeLost([this.isEmptyLiteral(inner) ? EMPTY : value, put]);
+    // What is put in is read out of the container itself (`m.set(key, [...(m.get(key) ?? []), todo])`): the other fills say what it holds.
+    if (!merged.targets.length && !merged.why && !merged.members && !merged.lazy && fills.some((node) => this.resolve(node) === CYCLE)) return CYCLE;
+    // A list of objects the code makes (`rows.push({ todo })`): each item has their members.
+    return (put.members || put.lazy) && inner.kind === k.ArrayLiteralExpression ? { ...merged, page: true } : merged;
+  }
+
+  /**
+   * The call that makes what a binding is given (`createBox(rows)`): through `await` (the object the promise gives) and
+   * `useMemo(() => createBox(rows), [rows])` (the object React keeps for the component, made by the function it is given).
+   */
+  protected makingCall(initializer: Ast.Node): Ast.Node {
+    const k = this.kind;
+    let inner = this.skipOuter(initializer);
+    const memo = inner.kind === k.CallExpression ? this.memoValue(inner as Ast.CallExpression) : undefined;
+    if (memo) inner = this.skipOuter(memo);
+    if (inner.kind === k.AwaitExpression) inner = this.skipOuter((inner as Ast.AwaitExpression).expression);
+    return inner;
+  }
+
+  /**
+   * The types a package's object held in a `const` holds of the data it is made of (`createBox(rows)`, `new Fuse(rows)`:
+   * `Todo` of `Box<Todo>`), where its methods that take one of them put more in (see `fillsOf`). Undefined for anything
+   * else: a value the project makes, a package's value whose type arguments hold no schema data, or one the module holds.
+   */
+  private packageContainer(initializer: Ast.Node, name: Ast.Node): readonly Sync.Type[] | undefined {
+    const k = this.kind;
+    const { TypeFlags, ObjectFlags } = this.host.backend.sync;
+    const inner = this.makingCall(initializer);
+    // (`Reflect.construct(Bag, [rows])`: the language's call, the package's object.)
+    const reflected = inner.kind === k.CallExpression && this.text(this.skipOuter((inner as Ast.CallExpression).expression)) === 'Reflect.construct';
+    // (A `let` too: what it is set to later is followed with its writes, and what is put into either counts.)
+    if ((inner.kind !== k.CallExpression && inner.kind !== k.NewExpression) || name.kind !== k.Identifier || name.parent?.kind !== k.VariableDeclaration ||
+        !(reflected || this.packageCode(inner as CallLike))) return undefined;
+    // (In a function: one the module holds keeps data across renders and queries, which is said where it is read.)
+    let scope: Ast.Node | undefined = name.parent;
+    while (scope && !this.isFnNode(scope)) scope = scope.parent;
+    if (!scope) return undefined;
+    // (A hook's: kept across renders, see `stateHook`.)
+    const callee = this.nameNodeOf((inner as Ast.CallExpression).expression);
+    if (callee?.kind === k.Identifier && /^use[A-Z]/.test((callee as Ast.Identifier).text)) return undefined;
+    // (As written: `Reflect.construct(Bag, [rows]) as Bag<Todo>` is a Bag of them.)
+    const type = this.withoutNullish(this.typeAt(initializer));
+    if (!(type.flags & TypeFlags.Object) || !((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) || this.isContainerType(type) ||
+        this.checker.isTupleType(type)) return undefined;
+    const held = this.facts.typeArguments(type).filter((argument) => this.facts.direct(this.withoutNullish(argument)).length > 0 || this.heldTypenames(argument).length > 0);
+    // (One that takes what it holds: a list, a Map or a promise of rows is not filled through its methods here.)
+    return held.length && this.takesIn(type, held, false, 0) !== 'none' ? held : undefined;
+  }
+
+  /**
+   * How a value of `type` may carry one of `types` into what it is handed to (`positive`) or out of it: 'direct' where
+   * it is one, or a list or union of them (`add(row: T)`, `reset(rows: readonly T[])`); 'hidden' where one comes through
+   * a function's result or a property (`from(get: () => T[])`, `merge(other: Box<T>)`, `{ rows: T[] }`); 'none' where
+   * it only comes out (`each(visit: (row: T) => void)`: a callback given rows reads them).
+   */
+  protected takesIn(type: Sync.Type, types: readonly Sync.Type[], positive: boolean, depth: number, seen?: Set<string>): 'direct' | 'hidden' | 'none' {
+    const { TypeFlags, SignatureKind } = this.host.backend.sync;
+    // (Asked again of the same types from the top: the answer it gave.)
+    if (!seen) {
+      const asked = `${type.id}:${positive}:${types.map((each) => each.id).join(',')}`;
+      let answer = this.takenIn.get(asked);
+      if (answer === undefined) this.takenIn.set(asked, answer = this.takesIn(type, types, positive, depth, new Set()));
+      return answer;
+    }
+    if (depth > 6) return 'none';
+    if (types.some((each) => each.id === type.id)) return positive ? 'direct' : 'none';
+    const key = `${type.id}:${positive}`;
+    if (seen.has(key)) return 'none';
+    seen.add(key);
+    const strongest = (ways: Iterable<'direct' | 'hidden' | 'none'>) => {
+      let found: 'direct' | 'hidden' | 'none' = 'none';
+      for (const way of ways) if (way === 'direct' || (way === 'hidden' && found === 'none')) found = way;
+      return found;
+    };
+    if (type.flags & TypeFlags.UnionOrIntersection) {
+      return strongest((type as Sync.UnionOrIntersectionType).getTypes().map((member) => this.takesIn(member, types, positive, depth + 1, seen)));
+    }
+    // A method's own type parameter takes what its constraint does (`addNamed<U extends T & { text: string }>(item: U)`).
+    if (type.isTypeParameter()) {
+      const constraint = this.checker.getBaseConstraintOfType(type);
+      return constraint && constraint.id !== type.id ? this.takesIn(constraint, types, positive, depth + 1, seen) : 'none';
+    }
+    if (!(type.flags & TypeFlags.Object)) return 'none';
+    if (this.facts.isArray(type) || this.checker.isTupleType(type)) {
+      const held = strongest(this.facts.typeArguments(type).map((element) => this.takesIn(element, types, positive, depth + 1, seen)));
+      // A list that can be changed (`T[]`, not `readonly T[]`) handed to a callback as its own parameter takes in what it
+      // holds (`update((items) => items.push(todo))`). (Deeper, `info.rows` of what a renderer is given, it is read.)
+      if (held === 'none' && !positive && depth <= 1 && type.getSymbol()?.name === 'Array' &&
+          this.facts.typeArguments(type).some((element) => this.takesIn(element, types, true, depth + 1, seen) !== 'none')) return 'hidden';
+      return held;
+    }
+    for (const kind of [SignatureKind.Call, SignatureKind.Construct]) {
+      for (const signature of this.checker.getSignaturesOfType(type, kind)) {
+        if (this.takesIn(this.checker.getReturnTypeOfSignature(signature), types, positive, depth + 1, seen) !== 'none') return 'hidden';
+        for (let index = 0; index < signature.getParameters().length; index++) {
+          if (this.takesIn(this.facts.parameterType(signature, index), types, !positive, depth + 1, seen) !== 'none') return 'hidden';
+        }
+      }
+    }
+    for (const property of this.checker.getPropertiesOfType(type)) {
+      if (this.takesIn(this.checker.getTypeOfSymbol(property), types, positive, depth + 1, seen) !== 'none') return 'hidden';
+    }
+    return 'none';
+  }
+
+  /**
+   * What other package objects made of the same list as this one (`const a = store(list); const b = store(list)`) put in:
+   * one may keep the list it is given and put into it, so what goes into `b` may come out of `a`. Why not, where the
+   * other is not held in a `const` of a function (`store(list).add(todo)`).
+   */
+  private sharedFills(args: readonly Ast.Node[], name: Ast.Node, label: string): Ast.Node[] | string {
+    const k = this.kind;
+    const out: Ast.Node[] = [];
+    for (const arg of args) {
+      const list = this.skipOuter(arg);
+      const symbol = list.kind === k.Identifier ? this.checker.getSymbolAtLocation(list) : undefined;
+      if (!symbol) continue;
+      for (const handle of this.referencesTo(symbol)) {
+        const reference = handle.resolve();
+        if (!reference || same(reference, list)) continue;
+        let at = reference;
+        while (at.parent && (at.parent.kind === k.ParenthesizedExpression || at.parent.kind === k.NonNullExpression || at.parent.kind === k.AsExpression)) at = at.parent;
+        const made = at.parent;
+        if (!made || (made.kind !== k.CallExpression && made.kind !== k.NewExpression) || !(made as Ast.CallExpression).arguments?.some((given) => same(given, at)) ||
+            !this.packageCode(made as CallLike)) continue;
+        const typedBy = this.facts.typeArguments(this.withoutNullish(this.typeAt(made)));
+        if (!typedBy.length || this.takesIn(this.withoutNullish(this.typeAt(made)), typedBy, false, 0) === 'none') continue;
+        let outer: Ast.Node = made;
+        while (outer.parent && (outer.parent.kind === k.ParenthesizedExpression || outer.parent.kind === k.NonNullExpression || outer.parent.kind === k.AsExpression)) outer = outer.parent;
+        const held = outer.parent?.kind === k.VariableDeclaration && same((outer.parent as Ast.VariableDeclaration).initializer, outer) ? (outer.parent as Ast.VariableDeclaration).name : undefined;
+        const kept = held && !same(held, name) ? this.packageContainer(made, held) : undefined;
+        if (!kept) {
+          return `"${label}" is made of "${this.text(list)}", which is also given to "${this.shortText(made)}" at line ${this.lineOf(made)}, and what that puts into it ` +
+            `is not followed. Make "${label}" of a copy ([...${this.text(list)}]), or put the data in through "${label}" alone`;
+        }
+        const madeBy = this.fillMadeBy;
+        this.fillMadeBy = made;
+        const fills = this.fillsOf(held as Ast.Identifier, this.text(held!), undefined, false, kept);
+        this.fillMadeBy = madeBy;
+        if (typeof fills === 'string') return fills;
+        out.push(...fills ?? []);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Schema data put into a package's object through its methods (`box.add(todo)`, `box.from(() => todos)`) where the
+   * object is not one the compiler follows (`fillsOf`: a binding of a function made by the package's call): a parameter, a
+   * property, a value a function of the project returns. What reads it reads what is put in, and that cannot be followed
+   * back to here, as with a property set (`storeInProperty`).
+   */
+  protected checkPackageFills(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    const { SignatureKind } = this.host.backend.sync;
+    for (const call of calls) {
+      if (call.kind !== k.CallExpression || call.getSourceFile().fileName !== this.file) continue;
+      const callee = this.skipOuter((call as Ast.CallExpression).expression);
+      if (callee.kind !== k.PropertyAccessExpression || !this.packageCode(call)) continue;
+      const receiver = this.withoutNullish(this.typeAt((callee as Ast.PropertyAccessExpression).expression));
+      if (!(receiver.flags & this.host.backend.sync.TypeFlags.Object) || this.isContainerType(receiver) || this.checker.isTupleType(receiver)) continue;
+      const held = this.facts.typeArguments(receiver).filter((argument) => this.facts.direct(this.withoutNullish(argument)).length > 0 || this.heldTypenames(argument).length > 0);
+      if (!held.length) continue;
+      // (A method whose result holds what the object does, `_(todos).sortBy('text')`, hands what it is given on in it: followed there.)
+      const mentions = (type: Sync.Type, depth: number): boolean => held.some((each) => each.id === type.id) || (depth < 3 &&
+        (type.flags & this.host.backend.sync.TypeFlags.UnionOrIntersection ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => mentions(member, depth + 1))
+          : this.facts.typeArguments(type).some((argument) => mentions(argument, depth + 1))));
+      if (mentions(this.withoutNullish(this.typeAt(call)), 0)) continue;
+      const signatures = this.checker.getSignaturesOfType(this.withoutNullish(this.typeAt(callee)), SignatureKind.Call);
+      (call as Ast.CallExpression).arguments.forEach((arg, index) => {
+        if (this.packageFills.has(keyOf(arg))) return;
+        const ways = signatures.map((signature) => this.takesIn(this.facts.parameterType(signature, index), held, true, 0));
+        const given = arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg;
+        const data = ways.includes('direct') ? this.carriedAt(given) : ways.includes('hidden') ? ['schema'] : [];
+        if (!data.length) return;
+        // (Followed where it is made: what is put in here is counted when what holds it is resolved.)
+        let root: Ast.Node = this.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+        while (root.kind === k.PropertyAccessExpression) root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+        if (root.kind === k.Identifier) this.resolve(root);
+        if (this.packageFills.has(keyOf(arg))) return;
+        // (The method puts it into another argument that holds such rows and is not itself put in, `adapter.addOne(state,
+        // row)` of Redux Toolkit: that one holds it, not the object the method is called on.)
+        const into = (call as Ast.CallExpression).arguments.find((other, at) => at !== index && other.kind !== k.SpreadElement &&
+          held.some((each) => this.typeMentions(this.withoutNullish(this.typeAt(other)), each.id, 0)) &&
+          signatures.every((signature) => this.takesIn(this.facts.parameterType(signature, at), held, true, 0) === 'none'));
+        if (into) {
+          const holder = this.text(into);
+          this.report('error', codes.slotNotTraceable, given,
+            `Cannot see what reads the ${data.join(' | ')} data "${this.text(callee)}" puts into "${holder}" here: "${holder}" is not an object this function makes ` +
+            `and keeps in a variable, and reads of what is put into it cannot be followed back to here. Make it and fill it in the function that reads it, or ${this.storageHint()}`,
+            { recipe: 'keep-the-id' });
+          return;
+        }
+        const target = this.text((callee as Ast.PropertyAccessExpression).expression);
+        this.report('error', codes.slotNotTraceable, given,
+          `Cannot see what reads the ${data.join(' | ')} data put into "${target}" here: "${target}" is not an object this function makes with the package's call and ` +
+          `keeps in a variable, and reads of what is put into it cannot be followed back to here. Make it and fill it in the function that reads it, or ${this.storageHint()}`,
+          { recipe: 'keep-the-id' });
+      });
+    }
+  }
+
+  /**
+   * For `fillsOf`: a package's object kept by React for the component, in a binding of its own (`const ref = useRef(box)`,
+   * `const [kept] = useState(box)`): the same object under another name, followed as a const is. Through the ref, what
+   * `ref.current` is used for (`ref.current.add(row)`); through the state, its first element. Where the ref leaves (handed
+   * on, returned, kept), what goes into it is not followed (`hidden`). False where the call is no such hook, for the
+   * caller to go on.
+   */
+  private keptByHook(call: Ast.CallExpression, depth: number, to: { put(current: Ast.Node): void; held(binding: Ast.Node, symbol: Sync.Symbol): void; hidden(at: Ast.Node): void }): boolean {
+    const k = this.kind;
+    if (depth >= 8) return false;
+    const hook = this.hookName(call.expression);
+    if ((hook !== 'useRef' && hook !== 'useState') || !this.isExternalCall(call)) return false;
+    let made: Ast.Node = call;
+    while (made.parent && (made.parent.kind === k.ParenthesizedExpression || made.parent.kind === k.NonNullExpression || made.parent.kind === k.AsExpression ||
+      made.parent.kind === k.SatisfiesExpression)) made = made.parent;
+    const declaration = made.parent;
+    if (declaration?.kind !== k.VariableDeclaration || !same((declaration as Ast.VariableDeclaration).initializer, made)) return false;
+    const bound = (declaration as Ast.VariableDeclaration).name;
+    const outer = (at: Ast.Node) => {
+      let node = at;
+      while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression || node.parent.kind === k.AsExpression ||
+        node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+      return node;
+    };
+    if (hook === 'useRef' && bound.kind === k.Identifier) {
+      const ref = this.checker.getSymbolAtLocation(bound);
+      if (!ref) return false;
+      for (const handle of this.referencesTo(ref)) {
+        const reference = handle.resolve();
+        if (!reference || same(reference, bound)) continue;
+        const at = outer(reference);
+        const access = at.parent;
+        if (access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, at) && (access as Ast.PropertyAccessExpression).name.text === 'current') {
+          // (Set to another object, `ref.current = other`: that one is the ref's from then on, and this one holds what it did.)
+          const current = outer(access);
+          const set = current.parent;
+          if (!(set && this.isAssignment(set) && same(set.left, current))) to.put(current);
+        } else if (!this.isDependencyList(access)) to.hidden(call);
+      }
+      return true;
+    }
+    if (hook === 'useState' && bound.kind === k.ArrayBindingPattern) {
+      // (Its setter puts another object in its place, followed as the state's values are; one changed in an updater,
+      // `setKept((prev) => (prev.add(row), prev))`, is said there, as a parameter's is.)
+      const first = (bound as Ast.ArrayBindingPattern).elements[0];
+      const named = (element: Ast.Node | undefined) => {
+        const name = element?.kind === k.BindingElement ? (element as Ast.BindingElement).name : undefined;
+        return name?.kind === k.Identifier ? name : undefined;
+      };
+      const firstName = named(first);
+      const held = firstName && this.checker.getSymbolAtLocation(firstName);
+      if (held) to.held(firstName, held);
+      return true;
+    }
+    return false;
+  }
+
+  /** This filter only inspects the source text. Bindings with the same spelling
+   * share it; their actual writes are still resolved in their own lexical scopes. */
+  private fillSearch(name: string, member: string | undefined): 'none' | 'local' | 'references' {
+    const escaped = name.replaceAll('$', '\\$');
+    // A cheap filter before asking the checker for references: the module puts something into it
+    // (`list.push(...)`, `(open ? a : b).push(...)`, `acc.open.push(...)`, `list[i] = ...`), or names it again (`const out = list`).
+    const text = this.sourceFile.text;
+    const path = member ? `\\s*\\.\\s*${member.replaceAll('$', '\\$')}` : '';
+    // Its lists taken out, where they may be filled (`m.values()`, `m.forEach(...)`, `Object.values(m)`, `for (... of m)`, `[...m]`), or it handed to a function.
+    const takenOutText = new RegExp(`(^|[^\\w$])${escaped}\\s*\\.\\s*(values|entries|forEach|map|flatMap|filter|find|findLast|some|every|reduce|reduceRight|at|pop|shift)\\s*\\(|` +
+      `(\\bof\\s+|\\.\\.\\.\\s*|[(,]\\s*)${escaped}\\s*[),\\]]`);
+    // (Only where something else is filled: a list taken out, or a function given it.)
+    let elsewhere = false;
+    if (!member && takenOutText.test(text)) {
+      this.fillerNames ??= new Set(Array.from(text.matchAll(FILLER_CALLS), (match) => match[1]!));
+      elsewhere = this.fillerNames.size > (this.fillerNames.has(name) ? 1 : 0);
+    }
+    // Copied (`new Map(groups)`): the copy holds the same lists, and may be filled however it is named.
+    const copied = !member && new RegExp(`new\\s+(Map|Set|WeakMap|WeakSet|Array)\\s*(<[^(]*>)?\\s*\\(\\s*${escaped}\\s*[,)]`).test(text);
+    if (!new RegExp(`(^|[^\\w$])${escaped}${path}\\s*(:[^;)]*)?(\\)\\s*)?(\\.\\s*(push|unshift|splice|set|add)\\s*\\(|\\[[^\\]]*\\]\\s*=[^=])`).test(text) &&
+        (member || !new RegExp(`=\\s*${escaped}\\s*[;\\n]`).test(text)) &&
+        // A list kept in it, filled where it is read by key (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`).
+        (member || !new RegExp(`(^|[^\\w$])${escaped}\\s*(\\[|\\.\\s*get\\s*\\()`).test(text)) &&
+        // Its member filled through a key computed where it is filled (`groups[todo.done ? 'a' : 'b'].push(todo)`).
+        !(member && new RegExp(`(^|[^\\w$])${escaped}\\s*\\[[^\\]]*\\]\\s*\\.\\s*(push|unshift|splice|set|add)\\s*\\(`).test(text)) &&
+        !elsewhere && !copied) return 'none';
+    return elsewhere || copied ? 'references' : 'local';
+  }
+
+  /**
+   * What the code puts into a container it makes (`list.push(todo)`, `list[i] = todo`,
+   * `map.set(key, todo)`), through its name, a `const` that names it again, or, with
+   * `member`, a property of the object it is made in (`acc.open.push(todo)`). Undefined
+   * when nothing put in may be schema data; why not, when it is handed to code that may
+   * put other data in.
+   */
+  protected fillsOf(name: Ast.Identifier, label: string, member?: string, force = false, typedBy?: readonly Sync.Type[]): Ast.Node[] | string | undefined {
+    const k = this.kind;
+    const key = name.text + '\0' + (member ?? '');
+    let search = force || typedBy ? 'references' as const : this.fillSearches.get(key);
+    if (!search) {
+      search = this.fillSearch(name.text, member);
+      this.fillSearches.set(key, search);
+    }
+    if (search === 'none') return undefined;
+    // Without asking the checker: what is put in through the names it has in its scope. Values that are
+    // not schema data (`out.push(value * 2)`) leave the binding as it is.
+    // (Nothing put in at all: undefined, as when the filter above fails, so a list handed on before it is filled is still found.)
+    if (search === 'local') {
+      const syntactic = this.syntacticPuts(name, member);
+      if (!syntactic.some((node) => {
+        const put = this.resolve(node.kind === k.SpreadElement ? (node as Ast.SpreadElement).expression : node);
+        return put === CYCLE || put.targets.length > 0 || !!put.why || !!put.members || !!put.lazy || !!put.param;
+      })) return syntactic.length ? [] : undefined;
+    }
+    const symbol = this.checker.getSymbolAtLocation(name);
+    if (!symbol) return undefined;
+    const filled: Ast.Node[] = [];
+    let escape: Ast.Node | undefined;
+    // (A package's object returned: where it goes, its methods may put other data in, whether or not anything is put in here.)
+    let returned: Ast.Node | undefined;
+    // (A package's object given data some other way than as what it holds: `from(() => rows)`, `group().add(row)`.)
+    let hiddenBy: Ast.Node | undefined;
+    let heldWhy: string | undefined;
+    const unwrap = (start: Ast.Node) => {
+      let node = start;
+      while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression || node.parent.kind === k.AsExpression ||
+        node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+      return node;
+    };
+    const putBy = (access: Ast.PropertyAccessExpression) => {
+      const call = access.parent;
+      const called = call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, access);
+      // A package's object: what its method takes where its type is what the object holds (`add(doc: T)`, `reset(docs: T[])`).
+      // Taken another way (`from(() => docs)`), or given back in something that takes more (`group()`, a builder's `this`,
+      // a list of its own changed in place: `rows().push(doc)`, `items.push(doc)`), or a method taken off it (`box.add.bind(box)`,
+      // `const f = box.add`), what goes in is not followed: handed on. (A property set, `box.items = rows`, is said where it is set.)
+      if (typedBy) {
+        if (called) {
+          const signatures = this.checker.getSignaturesOfType(this.withoutNullish(this.typeAt(access)), this.host.backend.sync.SignatureKind.Call);
+          (call as Ast.CallExpression).arguments.forEach((arg, index) => {
+            const ways = signatures.map((signature) => this.takesIn(this.facts.parameterType(signature, index), typedBy, true, 0));
+            if (ways.includes('direct')) filled.push(arg);
+            else if (ways.includes('hidden')) hiddenBy ??= call;
+            if (ways.some((way) => way !== 'none')) this.packageFills.set(keyOf(arg), this.fillMadeBy);
+          });
+        } else {
+          const set = unwrap(access).parent;
+          if (set && this.isAssignment(set) && same(set.left, unwrap(access))) return;
+        }
+        const at = called ? call! : access;
+        const result = this.withoutNullish(this.typeAt(at));
+        if (!this.facts.isArray(result) && !this.checker.isTupleType(result) && this.takesIn(result, typedBy, false, 0) !== 'none') hiddenBy ??= at;
+        else if (this.facts.isArray(result) && this.takesIn(result, typedBy, true, 0) !== 'none') {
+          const outer = unwrap(at).parent;
+          if (outer?.kind === k.PropertyAccessExpression && ['push', 'unshift', 'splice', 'fill', 'copyWithin'].includes((outer as Ast.PropertyAccessExpression).name.text) ||
+              outer?.kind === k.ElementAccessExpression && outer.parent && this.isAssignment(outer.parent) && same(outer.parent.left, outer) ||
+              outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier && !this.isConstName((outer as Ast.VariableDeclaration).name)) {
+            hiddenBy ??= at;
+          } else if (outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier) {
+            // `const rows = helper.rows(); rows.push(doc)`: what goes into the list it gives back may go into it.
+            const alias = this.checker.getSymbolAtLocation((outer as Ast.VariableDeclaration).name);
+            if (alias && this.fillsOf((outer as Ast.VariableDeclaration).name as Ast.Identifier, label, undefined, true)) hiddenBy ??= at;
+          }
+        }
+        return;
+      }
+      if (!called) return;
+      const method = access.name.text;
+      const args = (call as Ast.CallExpression).arguments;
+      if (method === 'push' || method === 'unshift' || method === 'add') filled.push(...args);
+      else if (method === 'splice') filled.push(...args.slice(2));
+      // A Map's keys and values both: `[...map]` hands out pairs of them.
+      else if (method === 'set') filled.push(...args.slice(0, 2));
+    };
+    // `shared`: a copy of it (`new Map(groups)`), which shares the lists in it but not itself: what is put into those
+    // lists counts, and what is put into the copy itself (`copy.set(key, other)`) is the copy's alone.
+    const scan = (binding: Ast.Node, owner: Sync.Symbol, depth: number, shared = false) => {
+      for (const handle of this.referencesTo(owner)) {
+        const reference = handle.resolve();
+        if (!reference || same(reference, binding)) continue;
+        let node = unwrap(reference);
+        if (member) {
+          // Only `acc.open` puts into or hands on the list; `acc.done` is another, and `acc` handed on hands on all of them.
+          const access = node.parent;
+          if (access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, node)) {
+            if ((access as Ast.PropertyAccessExpression).name.text !== member) continue;
+            node = unwrap(access);
+          } else if (access?.kind === k.ElementAccessExpression && same((access as Ast.ElementAccessExpression).expression, node)) {
+            // `groups[todo.done ? 'a' : 'b']` is this member's list when the key may name it, another's when it cannot;
+            // written whole (`groups[key] = list`), it may be any.
+            const outer = unwrap(access).parent;
+            const assigned = !!outer && this.isAssignment(outer) && same(this.skipOuter(outer.left), access);
+            if (assigned) escape ??= node;
+            else if (this.mayBeKey((access as Ast.ElementAccessExpression).argumentExpression, member)) use(unwrap(access), depth);
+            continue;
+          }
+        }
+        use(node, depth, shared);
+      }
+    };
+    // A list in it, or taken out of it, is the container's own: what is put into it is put into the container.
+    const list = (node: Ast.Node, depth: number) => {
+      if (depth >= 8) escape ??= node;
+      else if (node.kind === k.Identifier) {
+        const alias = this.checker.getSymbolAtLocation(node);
+        if (alias) scan(node, alias, depth + 1);
+      } else if (node.kind === k.ArrayBindingPattern || node.kind === k.ObjectBindingPattern) {
+        for (const element of (node as Ast.ArrayBindingPattern).elements) {
+          const bound = element.kind === k.BindingElement ? (element as Ast.BindingElement).name : undefined;
+          if (bound && this.isContainerType(this.typeAt(bound))) list(bound, depth);
+        }
+      } else use(node, depth + 1);
+    };
+    const use = (start: Ast.Node, depth: number, shared = false): void => {
+      let node = start;
+      if (!member && !typedBy) {
+        // A list in it (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`, `const list = rec[key] ?? (rec[key] = [])`):
+        // what is put into that list is put into it (what reads it hands out the lists' items too).
+        const element = this.elementOfContainer(node, unwrap);
+        if (element) {
+          let at = element;
+          while (at.parent?.kind === k.ConditionalExpression && !same((at.parent as Ast.ConditionalExpression).condition, at)) at = unwrap(at.parent);
+          const up = at.parent;
+          if (up?.kind === k.VariableDeclaration && same((up as Ast.VariableDeclaration).initializer, at) && (up as Ast.VariableDeclaration).name.kind === k.Identifier) {
+            list((up as Ast.VariableDeclaration).name, depth);
+          } else if (this.isContainerType(this.typeAt(at))) list(at, depth);
+          else if (up?.kind === k.PropertyAccessExpression && same((up as Ast.PropertyAccessExpression).expression, at)) putBy(up as Ast.PropertyAccessExpression);
+          return;
+        }
+        // Lists taken out of it (`for (const list of m.values())`, `m.forEach((list) => ...)`, `Object.values(rec)`).
+        const taken = this.takenOut(node, unwrap);
+        if (taken) {
+          for (const item of taken) list(item, depth);
+          return;
+        }
+      }
+      // `(open ? a : b).push(todo)`: either one is filled. (A package's object after a test, `return ok && box`: where the
+      // whole goes, it goes.)
+      const after = (at: Ast.Node) => !!typedBy && at.parent?.kind === k.BinaryExpression && same((at.parent as Ast.BinaryExpression).right, at) &&
+        [k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken].includes((at.parent as Ast.BinaryExpression).operatorToken.kind);
+      while ((node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) || after(node)) node = unwrap(node.parent!);
+      const parent = node.parent;
+      if (!parent) return;
+      // A list of a hook's dependencies (`useEffect(() => ..., [box])`): React compares what is in it, nothing reads through it.
+      if (this.isDependencyList(parent)) return;
+      if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
+        if (shared) return;
+        // `rec.own = todo` on a record puts it in, as `rec[key] = todo` does.
+        const outer = parent.parent;
+        if (!member && outer && this.isAssignment(outer) && same(outer.left, parent) && outer.operatorToken.kind === k.EqualsToken && this.isRecordType(this.typeAt(node))) {
+          filled.push(outer.right);
+          return;
+        }
+        putBy(parent as Ast.PropertyAccessExpression);
+        return;
+      }
+      // Tested (`if (!list)`, `list === undefined`): read.
+      if ((parent.kind === k.PrefixUnaryExpression && (parent as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) ||
+          (parent.kind === k.IfStatement && same((parent as Ast.IfStatement).expression, node)) ||
+          (parent.kind === k.BinaryExpression && [k.EqualsEqualsEqualsToken, k.ExclamationEqualsEqualsToken, k.EqualsEqualsToken, k.ExclamationEqualsToken]
+            .includes((parent as Ast.BinaryExpression).operatorToken.kind))) return;
+      if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
+        // `list[i] = todo` puts it in; `list[0]` reads. (A package's object by key, `box['add'](todo)`: not followed.)
+        const outer = parent.parent;
+        if (!shared && outer && this.isAssignment(outer) && same(outer.left, parent) && outer.operatorToken.kind === k.EqualsToken) filled.push(outer.right);
+        else if (typedBy) hiddenBy ??= parent;
+        return;
+      }
+      // Assigned (`list = list.concat(todo)`): what it is assigned is followed with the binding's writes.
+      if (this.isAssignment(parent) && same(parent.left, node)) return;
+      // Read where it is: iterated (also its keys), spread into a list, returned, or given to code out of sight (which does not write it).
+      // (Copied into an object, `{ ...acc, [key]: [...(acc[key] ?? []), todo] }`, it is read: the copy is another object.)
+      // (A package's object returned or exported leaves sight: where it goes, its methods may put more in.)
+      if (typedBy && (parent.kind === k.ReturnStatement || parent.kind === k.ExportAssignment || parent.kind === k.ExportSpecifier ||
+          (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node)))) {
+        escape ??= node;
+        returned ??= node;
+        return;
+      }
+      // (A package's object spread into another, `{ ...box }`: the copy shares what it keeps.)
+      if (typedBy && parent.kind === k.SpreadAssignment) {
+        hiddenBy ??= parent.parent;
+        return;
+      }
+      if (parent.kind === k.ForOfStatement || parent.kind === k.ForInStatement || parent.kind === k.SpreadElement || parent.kind === k.SpreadAssignment ||
+          parent.kind === k.ReturnStatement) return;
+      // Returned as an arrow function's body (`(kept, todo) => (todo.done ? kept : [...kept, todo])`).
+      if (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node)) return;
+      // Returned in an object the function makes (`return { open, done }`): read where it is too.
+      if ((parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node))) &&
+          this.skipOuterUp(parent.parent?.parent).kind === k.ReturnStatement) {
+        if (typedBy) {
+          escape ??= node;
+          returned ??= node;
+        }
+        return;
+      }
+      // Kept in an object made here (`const lists = { open, done }`), and filled through it (`lists.open.push(todo)`).
+      if (!member && node.kind === k.Identifier &&
+          (parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node)))) {
+        const literal = parent.parent;
+        const holder = literal && this.skipOuterUp(literal.parent);
+        const property = this.nameOfProperty((parent as Ast.PropertyAssignment).name);
+        if (literal?.kind === k.ObjectLiteralExpression && holder?.kind === k.VariableDeclaration && property &&
+            same(this.skipOuter((holder as Ast.VariableDeclaration).initializer!), literal) &&
+            (holder as Ast.VariableDeclaration).name.kind === k.Identifier && this.isConstName((holder as Ast.VariableDeclaration).name)) {
+          const held = (holder as Ast.VariableDeclaration).name as Ast.Identifier;
+          const through = this.fillsOf(held, `${held.text}.${property}`, property, false, typedBy);
+          if (typeof through === 'string') heldWhy ??= through;
+          else if (through) filled.push(...through);
+          return;
+        }
+      }
+      if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
+        const declared = (parent as Ast.VariableDeclaration).name;
+        // Taken apart (`const [first, ...rest] = list`): read. (A package's object's methods taken off it, `const { add } = box`: not followed.)
+        if (declared.kind === k.ArrayBindingPattern || declared.kind === k.ObjectBindingPattern) {
+          if (typedBy) hiddenBy ??= parent;
+          return;
+        }
+        // Another name for it (`const out = list`): what goes through that name counts too.
+        const alias = !member && declared.kind === k.Identifier && this.isConstName(declared) ? this.checker.getSymbolAtLocation(declared) : undefined;
+        if (alias && depth < 8) {
+          scan(declared, alias, depth + 1, shared);
+          return;
+        }
+      }
+      // A copy (`const copy = new Map(groups)`, `new Map(groups).get(key)!.push(todo)`) holds the same lists: what is put
+      // into them through it is put into these. What is put into the copy itself (`copy.set(key, other)`) is not (see `shared`).
+      if (!member && parent.kind === k.NewExpression && this.isContainer(parent) && same((parent as Ast.NewExpression).arguments?.[0], node) && depth < 8) {
+        // Held in a `let` too: what it holds later only adds.
+        const copy = unwrap(parent);
+        const declared = copy.parent?.kind === k.VariableDeclaration && same((copy.parent as Ast.VariableDeclaration).initializer, copy) ? (copy.parent as Ast.VariableDeclaration).name : undefined;
+        const alias = declared?.kind === k.Identifier ? this.checker.getSymbolAtLocation(declared) : undefined;
+        if (alias) scan(declared!, alias, depth + 1, true);
+        else use(copy, depth + 1, true);
+        return;
+      }
+      if (typedBy && parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node) && this.keptByHook(parent as Ast.CallExpression, depth, {
+        put: (current) => use(current, depth + 1),
+        held: (binding, symbol) => scan(binding, symbol, depth + 1),
+        hidden: (at) => { hiddenBy ??= at; },
+      })) return;
+      if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, node)) {
+        // `Array.prototype.push.call(list, todo)`: a method run on it, which may put data in.
+        const callee = this.skipOuter((parent as Ast.CallExpression).expression);
+        const indirect = callee.kind === k.PropertyAccessExpression && ['call', 'apply'].includes((callee as Ast.PropertyAccessExpression).name.text);
+        // `const add = flag ? addTodo : addOther; add(list, todo)`: what each function it may be puts in, not the one the
+        // checker names; one the compiler cannot follow, or code that does not show what it puts in, hands it on.
+        const values = !indirect && parent.kind === k.CallExpression ? this.valueCallees(parent as Ast.CallExpression) : undefined;
+        if (values) {
+          const fns = values.unknown || member ? [] : values.fns.map((fn) => this.implementationOf(fn) ?? fn);
+          const puts = fns.map((fn) => (fn.body ? this.helperFills(parent as Ast.CallExpression, fn, node, label, typedBy) : undefined));
+          if (fns.length && puts.every((put) => put !== undefined)) {
+            for (const put of puts) {
+              if (typeof put === 'string') heldWhy ??= put;
+              else filled.push(...put!);
+            }
+            return;
+          }
+          escape ??= node;
+          return;
+        }
+        const declaration = this.signatureOf(parent as Ast.CallExpression).declaration;
+        const fn = declaration && !isExternalPath(declaration.path) ? declaration.resolve() : undefined;
+        if (!indirect && (!fn || (this.isFnNode(fn) && !fn.body))) {
+          // A package's object handed to code out of sight with what it holds (`addAll(box, rows)`), or that gives it back or
+          // keeps it (`useRef(box)`, `keep(box)`, `list.push(box)`): what goes into it there is not followed.
+          if (typedBy) {
+            const callee = this.skipOuter((parent as Ast.CallExpression).expression);
+            const itself = [this.withoutNullish(this.typeAt(node))];
+            if ((parent as Ast.CallExpression).arguments?.some((arg) => !same(arg, node) && this.takesIn(this.typeAt(arg), typedBy, true, 0) !== 'none') ||
+                this.takesIn(this.typeAt(parent), itself, true, 0) !== 'none' ||
+                (callee.kind === k.PropertyAccessExpression && this.takesIn(this.typeAt((callee as Ast.PropertyAccessExpression).expression), itself, true, 0) !== 'none')) hiddenBy ??= parent;
+          }
+          return;
+        }
+        // A function of this module that fills it (`addTo(groups, key, todo)`): what it puts in, as this call passes it.
+        if (!indirect && !member && fn && this.isFnNode(fn) && parent.kind === k.CallExpression) {
+          const put = this.helperFills(parent as Ast.CallExpression, fn, node, label, typedBy);
+          if (put) {
+            if (typeof put === 'string') heldWhy ??= put;
+            else filled.push(...put);
+            return;
+          }
+        }
+      }
+      escape ??= node;
+    };
+    scan(name, symbol, 0);
+    if (heldWhy) return heldWhy;
+    if (hiddenBy) {
+      return `"${label}" is given data at line ${this.lineOf(hiddenBy)} ("${this.shortText(hiddenBy)}") in a way the compiler does not follow: through a function, ` +
+        'code out of sight, or something it gives back. Put the data in where it is read, with a method that takes it as it is, or read the data you put in';
+    }
+    if (returned) {
+      return `"${label}" is returned at line ${this.lineOf(returned)}, and where it goes its methods may put other data into it, which the compiler ` +
+        'does not follow. Read it in the function that makes it, or return what is read of it';
+    }
+    const puts = filled.map((node) => (node.kind === k.SpreadElement ? (node as Ast.SpreadElement).expression : node));
+    // Nothing put in is schema data (`out.push(value * 2)`): the binding is as it is.
+    if (!puts.some((node) => {
+      const put = this.resolve(node);
+      return put === CYCLE || put.targets.length > 0 || !!put.why || !!put.members || !!put.lazy || !!put.param;
+    })) {
+      // Typed to hold schema data, and handed on before anything is put in (`fill(list, todo)`): that is where it may be filled.
+      // (A package's object handed on: its methods may put data in where it goes.)
+      if (typedBy && escape) {
+        return `"${label}" is handed on at line ${this.lineOf(escape)} ("${this.shortText(escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), ` +
+          'where its methods may put data into it that the compiler does not follow. Fill it where it is read, with its methods that take the data, and pass on what is read of it';
+      }
+      if (!force || !escape) return undefined;
+      return `"${label}" is handed on at line ${this.lineOf(escape)} ("${this.shortText(escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), where code may put schema data into it that the compiler does not follow. ` +
+        this.fillAdvice(name, label, escape);
+    }
+    if (!escape) return puts;
+    return `"${label}" is filled at line ${this.lineOf(filled[0]!)}, and handed on at line ${this.lineOf(escape)} ("${this.shortText(escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), ` +
+      'where code may put other data into it. ' + (typedBy ? 'Fill it where it is read, with its methods that take the data, and pass on what is read of it' : this.fillAdvice(name, label, escape));
+  }
+
+  /**
+   * What to write instead of handing a container on: a callback written where its lists
+   * are handed to it (`m.forEach((list) => list.push(todo))`), or the fill where it is read,
+   * in the form its kind takes (`m.set(key, todo)`, `rec[key] = todo`).
+   */
+  private fillAdvice(name: Ast.Node, label: string, escape: Ast.Node): string {
+    const k = this.kind;
+    if (escape.kind === k.CallExpression) {
+      const callee = this.skipOuter((escape as Ast.CallExpression).expression);
+      const callback = (escape as Ast.CallExpression).arguments.find((arg) => !this.isFunctionLiteral(this.skipOuter(arg)) &&
+        this.checker.getSignaturesOfType(this.typeAt(arg), this.host.backend.sync.SignatureKind.Call).length > 0);
+      if (callee.kind === k.PropertyAccessExpression && callback) {
+        return `"${this.text(callback)}" is given its lists, and what it puts into them is not followed: write the function there, ` +
+          `${this.text(callee)}((list) => list.push(todo)), or call it with each list and what to put in, ${this.text(callback)}(list, todo), when it is a function of this module that puts in only what it is given`;
+      }
+    }
+    const type = this.withoutNullishType(this.typeAt(name));
+    const kind = type.getSymbol()?.name ?? '';
+    const { IndexKind } = this.host.backend.sync;
+    const held = /Map$/.test(kind) ? this.facts.typeArguments(type)[1]
+      : this.isRecordType(type) ? this.checker.getIndexTypeOfType(type, IndexKind.String) ?? this.checker.getIndexTypeOfType(type, IndexKind.Number) : undefined;
+    const lists = !!held && this.facts.isList(this.withoutNullishType(held));
+    const form = /Map$/.test(kind) ? (lists ? `${label}.set(key, [...(${label}.get(key) ?? []), todo])` : `${label}.set(key, todo)`)
+      : /Set$/.test(kind) ? `${label}.add(todo)`
+      : this.isRecordType(type) ? (lists ? `(${label}[key] ??= []).push(todo)` : `${label}[key] = todo`)
+      : `${label}.push(todo)`;
+    return `Fill it where it is read (${form}), and pass on what is read of it, or fill it in a function of this module given what it puts in (fill(${label}, todo))`;
+  }
+
+  /**
+   * The expression standing for a list kept in a container (`m.get(key)`, `rec[key]`), past
+   * what makes one when it is missing (`rec[key] ??= []`, `m.get(key) ?? []`,
+   * `rec[key] ?? (rec[key] = [])`). Undefined when the container is not read by key, or the
+   * element is assigned (`rec[key] = list`, a put of its own).
+   */
+  private elementOfContainer(container: Ast.Node, unwrap: (node: Ast.Node) => Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    const parent = container.parent;
+    let element: Ast.Node | undefined;
+    if (parent?.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, container)) element = parent;
+    else if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, container) &&
+        (parent as Ast.PropertyAccessExpression).name.text === 'get' && parent.parent?.kind === k.CallExpression &&
+        same((parent.parent as Ast.CallExpression).expression, parent)) element = parent.parent;
+    // A record's list under a name (`rec.own.push(todo)`, `(rec.own ??= []).push(todo)`).
+    else if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, container) &&
+        !(parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) &&
+        this.isRecordType(this.typeAt(container)) && this.isContainerType(this.typeAt(parent))) element = parent;
+    if (!element) return undefined;
+    let at = unwrap(element);
+    for (;;) {
+      const up = at.parent;
+      if (!up || up.kind !== k.BinaryExpression || !same((up as Ast.BinaryExpression).left, at)) return at;
+      const operator = (up as Ast.BinaryExpression).operatorToken.kind;
+      if (operator === k.EqualsToken) return undefined;
+      if (![k.QuestionQuestionToken, k.BarBarToken, k.QuestionQuestionEqualsToken, k.BarBarEqualsToken].includes(operator)) return at;
+      at = unwrap(up);
+    }
+  }
+
+  /**
+   * The lists a container hands out where they may be filled (`for (const list of
+   * m.values())`, `m.forEach((list) => ...)`, `Object.values(rec)`, `const [first] =
+   * lists`): the bindings or expressions that are its lists, which are followed as it is.
+   * Only items that are lists or collections themselves; a list of todos hands out
+   * todos, which nothing fills. Undefined when `node` is not used this way.
+   */
+  private takenOut(node: Ast.Node, unwrap: (node: Ast.Node) => Ast.Node): Ast.Node[] | undefined {
+    const k = this.kind;
+    const parent = node.parent;
+    if (!parent) return undefined;
+    const iterable = (expression: Ast.Node) => (this.holdsContainers(this.typeAt(expression)) ? [expression] : []);
+    const item = (expression: Ast.Node) => (this.isContainerType(this.typeAt(expression)) ? [expression] : []);
+    const bound = (name: Ast.Node) => (name.kind !== k.Identifier || this.isContainerType(this.typeAt(name)) ? [name] : []);
+    // A function named elsewhere (`lists.forEach(fill)`) is not followed: it is where they may be filled.
+    const parameter = (callback: Ast.Node | undefined, index: number, at: Ast.Node): Ast.Node[] => {
+      const fn = callback && this.skipOuter(callback);
+      if (!fn || !this.isFunctionLiteral(fn)) return iterable(node).length ? [at] : [];
+      const declared = fn.parameters[index];
+      return declared ? bound(declared.name) : [];
+    };
+    if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
+      const call = parent.parent;
+      if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).expression, parent)) return undefined;
+      const method = (parent as Ast.PropertyAccessExpression).name.text;
+      const args = (call as Ast.CallExpression).arguments;
+      const result = unwrap(call);
+      const out: Ast.Node[] = [];
+      if (ITEM_CALLBACKS.has(method)) out.push(...parameter(args[0], 0, call));
+      else if (method === 'reduce' || method === 'reduceRight') out.push(...parameter(args[0], 1, call));
+      if (SAME_ITEMS.has(method)) out.push(...iterable(result));
+      if (ONE_ITEM.has(method)) out.push(...item(result));
+      return ITEM_CALLBACKS.has(method) || SAME_ITEMS.has(method) || ONE_ITEM.has(method) || method === 'reduce' || method === 'reduceRight' ? out : undefined;
+    }
+    // `Object.values(rec)`, `Object.entries(rec)`, `Array.from(m)`, `Array.from(m, ([key, list]) => ...)`.
+    if (parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node)) {
+      const callee = this.text(this.skipOuter((parent as Ast.CallExpression).expression));
+      if (callee === 'Object.values' || callee === 'Object.entries' || (callee === 'Array.from' && (parent as Ast.CallExpression).arguments.length === 1)) {
+        return iterable(unwrap(parent));
+      }
+      if (callee === 'Array.from') return parameter((parent as Ast.CallExpression).arguments[1], 0, parent);
+      return undefined;
+    }
+    // `for (const list of lists)`, `for (const [key, list] of m)`.
+    if (parent.kind === k.ForOfStatement && same((parent as Ast.ForOfStatement).expression, node)) {
+      const initializer = (parent as Ast.ForOfStatement).initializer;
+      if (initializer.kind === k.VariableDeclarationList) {
+        const declared = (initializer as Ast.VariableDeclarationList).declarations[0];
+        return declared ? bound(declared.name) : [];
+      }
+      return iterable(node).length ? [initializer] : [];
+    }
+    // `[...m.values()]`.
+    if (parent.kind === k.SpreadElement && parent.parent?.kind === k.ArrayLiteralExpression) return iterable(unwrap(parent.parent));
+    // `const [first] = lists`, `const { open } = rec`.
+    if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node) &&
+        ((parent as Ast.VariableDeclaration).name.kind === k.ArrayBindingPattern || (parent as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern)) {
+      return [(parent as Ast.VariableDeclaration).name];
+    }
+    return undefined;
+  }
+
+  /** Whether values of a type are lists or collections the code can put into: an array, a `Map`, a `Set`, a record, or a tuple holding one. */
+  private isContainerType(type: Sync.Type, depth = 0): boolean {
+    const { TypeFlags, SignatureKind } = this.host.backend.sync;
+    const base = this.withoutNullishType(type);
+    if (base.flags & TypeFlags.Union) return (base as Sync.UnionOrIntersectionType).getTypes().some((member) => this.isContainerType(member, depth));
+    if (!(base.flags & TypeFlags.Object)) return false;
+    if (this.facts.isArray(base)) return true;
+    if (this.checker.isTupleType(base)) return depth < 3 && this.facts.typeArguments(base).some((arg) => this.isContainerType(arg, depth + 1));
+    if (/^(Readonly)?(Weak)?(Map|Set)$/.test(base.getSymbol()?.name ?? '')) return true;
+    if (this.facts.direct(base).length || this.checker.getSignaturesOfType(base, SignatureKind.Call).length) return false;
+    return this.checker.getIndexInfosOfType(base).length > 0;
+  }
+
+  /** Whether values of a type are records keyed by strings or numbers (`Record<string, Todo[]>`), not lists, collections or schema objects. */
+  protected isRecordType(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const base = this.withoutNullishType(type);
+    return !!(base.flags & TypeFlags.Object) && !this.facts.isArray(base) && !this.checker.isTupleType(base) &&
+      !/^(Readonly)?(Weak)?(Map|Set)$/.test(base.getSymbol()?.name ?? '') && this.isContainerType(base);
+  }
+
+  /** Whether a list, collection, record or iterator holds lists or collections (see `isContainerType`). */
+  private holdsContainers(type: Sync.Type): boolean {
+    const { TypeFlags, IndexKind } = this.host.backend.sync;
+    const base = this.withoutNullishType(type);
+    if (base.flags & TypeFlags.Union) return (base as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsContainers(member));
+    if (!(base.flags & TypeFlags.Object)) return false;
+    if (this.facts.isArray(base) || this.checker.isTupleType(base) || /^(Readonly)?(Weak)?(Map|Set)$|Iterator|Iterable|Generator/.test(base.getSymbol()?.name ?? '')) {
+      return this.facts.typeArguments(base).some((arg) => this.isContainerType(arg));
+    }
+    const index = this.checker.getIndexTypeOfType(base, IndexKind.String) ?? this.checker.getIndexTypeOfType(base, IndexKind.Number);
+    return !!index && this.isContainerType(index);
+  }
+
+  /**
+   * What a function of this module puts into the container a call hands it (`addTo(groups,
+   * key, todo)`), as this call passes it: the arguments it puts in. Why not, when it puts
+   * in what it does not get through its parameters or hands the container on. Undefined
+   * when the function is not one whose fills are followed.
+   */
+  private helperFills(call: Ast.CallExpression, fn: FnNode, node: Ast.Node, label: string, typedBy?: readonly Sync.Type[]): Ast.Node[] | string | undefined {
+    const k = this.kind;
+    const index = call.arguments.findIndex((arg) => same(arg, node));
+    const parameter = index >= 0 ? fn.parameters[index] : undefined;
+    if (!parameter || parameter.dotDotDotToken || parameter.name.kind !== k.Identifier || !fn.body || fn.getSourceFile().fileName !== this.file ||
+        this.helpersFilling.has(fn)) return undefined;
+    // A package's object (`typedBy`): what the function's parameter takes is what its type's arguments are there
+    // (`addTo<T>(box: Box<T>, row: T)`); a parameter typed without them hides what goes in.
+    const inner = typedBy ? this.facts.typeArguments(this.withoutNullish(this.typeAt(parameter.name))) : undefined;
+    if (inner && !inner.length) return `"${label}" is handed to "${this.functionName(fn) ?? this.text(call.expression)}" at line ${this.lineOf(call)} as a "${this.text(parameter.type ?? parameter.name)}", whose methods may put other data into it that the compiler does not follow. Type the parameter with what it holds (Box<Todo>), or fill "${label}" where it is read`;
+    this.helpersFilling.add(fn);
+    let puts: Ast.Node[] | string | undefined;
+    try {
+      puts = this.fillsOf(parameter.name as Ast.Identifier, label, undefined, true, inner);
+    } finally {
+      this.helpersFilling.delete(fn);
+    }
+    if (puts === undefined) return [];
+    if (typeof puts === 'string') return puts;
+    const name = this.functionName(fn) ?? this.text(call.expression);
+    const out: Ast.Node[] = [];
+    for (const put of puts) {
+      const value = this.resolve(put.kind === k.SpreadElement ? (put as Ast.SpreadElement).expression : put);
+      if (value === CYCLE) continue;
+      const indexes = new Set<number>();
+      let lost = !!value.why || !!value.members || !!value.lazy;
+      for (const target of value.targets) {
+        const root = target.root;
+        const slot = root.kind === 'fragment' && this.fragmentFns.get(root) === fn ? this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === root.name) : undefined;
+        if (slot && !slot.path.length && target.set === root.set) indexes.add(slot.index);
+        else lost = true;
+      }
+      if (value.param) {
+        if (same(value.param.fn, fn) && !value.param.path.length) indexes.add(value.param.index);
+        else lost = true;
+      }
+      for (const at of indexes) {
+        const arg = call.arguments[at];
+        if (at === index) continue;
+        if (!arg || arg.kind === k.SpreadElement) lost = true;
+        else out.push(arg);
+      }
+      if (lost) {
+        return `"${label}" is filled by "${name}" at line ${this.lineOf(put)} with "${this.shortText(put)}", which "${name}" is not given as an argument, ` +
+          `so the compiler cannot tell what it is. Give "${name}" what it puts in (${name}(${label}, todo), putting in todo as it is), or fill "${label}" where it is read`;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * What the code in a container's scope puts into it, read from the syntax alone: the
+   * arguments of `push`/`set`/... called on its name, on a `const` that names it again
+   * or on either branch of a conditional, and what is assigned to an element of it. With
+   * `member`, through that property of it (`acc.open.push(todo)`). A superset of what
+   * `fillsOf` finds through the checker's references.
+   */
+  private syntacticPuts(name: Ast.Identifier, member: string | undefined): Ast.Node[] {
+    const k = this.kind;
+    let scope: Ast.Node = name;
+    while (scope.parent && !this.isFunctionBoundary(scope) && scope.kind !== k.SourceFile) scope = scope.parent;
+    const names = new Set([name.text]);
+    const named = (node: Ast.Node): boolean => {
+      const inner = this.skipOuter(node);
+      if (inner.kind === k.ConditionalExpression) {
+        return named((inner as Ast.ConditionalExpression).whenTrue) || named((inner as Ast.ConditionalExpression).whenFalse);
+      }
+      if (member) {
+        // `groups[todo.done ? 'a' : 'b']`: the member, when the key may name it.
+        if (inner.kind === k.ElementAccessExpression) {
+          const base = this.skipOuter((inner as Ast.ElementAccessExpression).expression);
+          return base.kind === k.Identifier && names.has((base as Ast.Identifier).text) && this.mayBeKey((inner as Ast.ElementAccessExpression).argumentExpression, member);
+        }
+        return inner.kind === k.PropertyAccessExpression && (inner as Ast.PropertyAccessExpression).name.text === member &&
+          this.skipOuter((inner as Ast.PropertyAccessExpression).expression).kind === k.Identifier &&
+          names.has((this.skipOuter((inner as Ast.PropertyAccessExpression).expression) as Ast.Identifier).text);
+      }
+      if (inner.kind === k.Identifier) return names.has((inner as Ast.Identifier).text);
+      // A list kept in it (`m.get(key)!`, `rec[key] ??= []`, `rec[key] ?? (rec[key] = [])`).
+      if (inner.kind === k.ElementAccessExpression) return named((inner as Ast.ElementAccessExpression).expression);
+      if (inner.kind === k.CallExpression) {
+        const get = this.calleeMember((inner as Ast.CallExpression).expression);
+        return get?.name === 'get' && named(get.receiver);
+      }
+      if (inner.kind === k.BinaryExpression) {
+        const operator = (inner as Ast.BinaryExpression).operatorToken.kind;
+        return [k.QuestionQuestionToken, k.BarBarToken, k.QuestionQuestionEqualsToken, k.BarBarEqualsToken].includes(operator) &&
+          named((inner as Ast.BinaryExpression).left);
+      }
+      return false;
+    };
+    const puts: Ast.Node[] = [];
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.CallExpression) {
+        const member = this.calleeMember((node as Ast.CallExpression).expression);
+        if (member && FILLERS.has(member.name ?? '') && named(member.receiver)) puts.push(...(node as Ast.CallExpression).arguments);
+      } else if (this.isAssignment(node) && node.left.kind === k.ElementAccessExpression && named((node.left as Ast.ElementAccessExpression).expression)) {
+        puts.push(node.right);
+      } else if (!member && node.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier &&
+          (node as Ast.VariableDeclaration).initializer && named((node as Ast.VariableDeclaration).initializer!)) {
+        // `const out = list`: what is put in through `out` counts too (a later declaration is found on the next pass).
+        names.add(((node as Ast.VariableDeclaration).name as Ast.Identifier).text);
+      }
+      node.forEachChild(visit);
+    };
+    for (let pass = 0, size = 0; pass < 4 && size !== names.size; pass++) {
+      size = names.size;
+      puts.length = 0;
+      visit(scope);
+    }
+    return puts;
+  }
+
+  /** The node a parenthesized or asserted expression is in, past the wrappers. */
+  protected skipOuterUp(node: Ast.Node | undefined): Ast.Node {
+    const k = this.kind;
+    let up = node;
+    while (up && (up.kind === k.ParenthesizedExpression || up.kind === k.AsExpression || up.kind === k.SatisfiesExpression)) up = up.parent;
+    return up ?? this.sourceFile;
+  }
+
+  /** `[]`, `{}`, `new Map()`: a container the code makes empty. */
+  protected isEmptyContainer(inner: Ast.Node): boolean {
+    if (inner.kind === this.kind.NewExpression) return !(inner as Ast.NewExpression).arguments?.length && this.isContainer(inner);
+    return this.isEmptyLiteral(inner);
+  }
+
+  /** `[]`, `[a, b]`, `new Map(...)`, `new Set(...)`, `new Array()`: a list or collection the code makes. */
+  protected isContainer(node: Ast.Node): boolean {
+    const k = this.kind;
+    const inner = this.skipOuter(node);
+    if (inner.kind === k.ArrayLiteralExpression) return true;
+    // `const byId: Record<string, Todo> = {}`, filled with `byId[todo.id] = todo`.
+    if (inner.kind === k.ObjectLiteralExpression) return !(inner as Ast.ObjectLiteralExpression).properties.length;
+    // `m.get(key) ?? []`: the list in a container, or a new one.
+    if (inner.kind === k.BinaryExpression) {
+      const binary = inner as Ast.BinaryExpression;
+      return (binary.operatorToken.kind === k.QuestionQuestionToken || binary.operatorToken.kind === k.BarBarToken) && this.isContainer(binary.right);
+    }
+    if (inner.kind !== k.NewExpression) return false;
+    const callee = this.skipOuter((inner as Ast.NewExpression).expression);
+    if (callee.kind !== k.Identifier || !['Map', 'Set', 'WeakMap', 'WeakSet', 'Array'].includes((callee as Ast.Identifier).text)) return false;
+    const declaration = this.declarationOf(callee);
+    return !declaration || isExternalPath(declaration.getSourceFile().fileName);
+  }
+
+  /** A binding's value together with every value it is assigned later. */
+  protected withWrites(value: Value, name: Ast.Identifier, writes: readonly Write[]): Value {
+    const label = name.text;
+    if (value.param) {
+      return { targets: EMPTY.targets, why: `"${label}" is a parameter that is assigned to, so it does not hold what callers pass` };
+    }
+    const targets = [...value.targets];
+    // Assigned what it held before and more (`list = list.concat(todos)`): resolved again from inside that.
+    let cyclic = false;
+    for (const write of writes) {
+      let written: Value;
+      let node: Ast.Node;
+      switch (write.kind) {
+        case 'other':
+          continue;
+        case 'opaque':
+          return {
+            targets: EMPTY.targets,
+            why: `"${label}" is assigned at line ${this.lineOf(write.node)} in a way the compiler cannot follow; assign it with "${label} = value" instead`,
+          };
+        case 'value':
+          node = write.node;
+          written = this.resolve(write.node);
+          break;
+        case 'element':
+          node = write.source;
+          written = { targets: this.resolve(write.source).targets };
+          break;
+        case 'member':
+          node = write.at;
+          written = this.resolveMember(write.at, write.source, write.name);
+          break;
+      }
+      if (written !== CYCLE && !written.targets.length && this.carriedAt(node).length) {
+        return {
+          targets: EMPTY.targets,
+          why: written.why ?? `"${label}" is assigned at line ${this.lineOf(node)} a value that cannot be traced`,
+        };
+      }
+      if (written === CYCLE) cyclic = true;
+      targets.push(...written.targets);
+    }
+    return targets.length ? { targets: dedupeTargets(targets) } : cyclic && !value.why ? CYCLE : EMPTY;
+  }
+
+  protected resolveVariable(declaration: Ast.VariableDeclaration): Value {
+    if (declaration.initializer) return this.resolve(declaration.initializer);
+    // `for (const todo of todos)`
+    const statement = declaration.parent?.parent;
+    if (statement && statement.kind === this.kind.ForOfStatement) {
+      const list = this.resolve((statement as Ast.ForOfStatement).expression);
+      // The pages of a feed: each page keeps the members the page function returns.
+      if (list !== CYCLE && list.page) return list;
+      // What is iterated is reported already (a definition passed without its name): its elements say nothing more.
+      if (list !== CYCLE && list.why === REPORTED && !list.targets.length) return list;
+      return { targets: list.targets };
+    }
+    return EMPTY;
+  }
+
+  protected resolveBindingElement(element: Ast.BindingElement): Value {
+    const key = `binding:${keyOf(element)}`;
+    const known = this.values.get(key);
+    if (known) return known;
+    const value = this.resolveBindingElementUncached(element);
+    this.values.set(key, value);
+    return value;
+  }
+
+  private resolveBindingElementUncached(element: Ast.BindingElement): Value {
+    const k = this.kind;
+    const pattern = element.parent;
+    const owner = pattern.parent;
+    // `const [selected, setSelected] = useState<Todo | null>(null)`: one more name for what it is given.
+    const held = pattern.kind === k.ArrayBindingPattern && owner.kind === k.VariableDeclaration ? this.heldState(element) : undefined;
+    if (held) return held;
+    let source: Value;
+    if (owner.kind === k.VariableDeclaration) source = this.resolveVariable(owner as Ast.VariableDeclaration);
+    else if (owner.kind === k.Parameter) source = this.resolveParameter(owner as Ast.ParameterDeclaration);
+    else if (owner.kind === k.BindingElement) source = this.resolveBindingElement(owner as Ast.BindingElement);
+    else return EMPTY;
+
+    // Array patterns and rest elements keep reading from the same selection; the rest
+    // of an object is the same object as far as reads go.
+    if (pattern.kind === k.ArrayBindingPattern) {
+      // A tuple kept by position (see the array literal in `resolveUncached`): the element at this one.
+      const position = element.dotDotDotToken ? undefined : String((pattern as Ast.ArrayBindingPattern).elements.indexOf(element));
+      if (position && !source.targets.length && (source.members?.has(position) || source.lazy?.has(position))) {
+        return this.memberOf(source, position, element.name ?? element, undefined);
+      }
+      // A feed in a tuple (`const [feed, remove] = useFeed(user)`), or a list of pages: each element may be it.
+      if (source.page || source.feed || source.lazy?.has('pages')) return source;
+      return source.targets.length || !source.why ? { targets: source.targets } : { targets: EMPTY.targets, why: source.why };
+    }
+    if (element.dotDotDotToken) return source;
+
+    const typenames = this.facts.direct(this.typeAt(pattern));
+    const property = element.propertyName;
+    if (property && property.kind === k.ComputedPropertyName && typenames.length) {
+      const keys = this.keysOf((property as Ast.ComputedPropertyName).expression, element);
+      return keys ? this.unionValues(keys.map((key) => this.bindingMember(element, source, typenames, key))) : EMPTY;
+    }
+    const name = this.nameOfProperty(property ?? element.name);
+    if (name === undefined) return EMPTY;
+    if (typenames.length) return this.bindingMember(element, source, typenames, name);
+    // The pattern stands for the object it takes apart: a box a library made of schema data is read through it.
+    return this.memberOf(source, name, element.name ?? element, source.targets.length && !source.members && !source.lazy ? pattern : undefined);
+  }
+
+  /** Whether a node is the list of dependencies of a React hook (`useEffect(fn, [a, b])`), which React compares and never calls. */
+  protected isDependencyList(node: Ast.Node | undefined): boolean {
+    const k = this.kind;
+    if (node?.kind !== k.ArrayLiteralExpression) return false;
+    let call: Ast.Node = node;
+    while (call.parent && this.isWrapper(call.parent)) call = call.parent;
+    const parent = call.parent;
+    if (parent?.kind !== k.CallExpression || !same((parent as Ast.CallExpression).arguments[1], call)) return false;
+    const hook = this.hookName((parent as Ast.CallExpression).expression);
+    return !!hook && DEPENDENCY_HOOKS.has(hook) && this.isExternalCall(parent as Ast.CallExpression);
+  }
+
+  /**
+   * The state of a `useState` set and read in one component (`const [selected, setSelected] =
+   * useState<Todo | null>(null)`, then `setSelected(todo)`): one more name for the data it is
+   * given, like `cond ? a : b`. Every value it gets is seen (`boundValues`): the initial one,
+   * what a lazy initializer returns, each call of the setter and what each updater returns
+   * (`previous`, the state as it was, adds nothing). Each is null or undefined, an empty list,
+   * or data the compiler traces; the setter is only called, never handed on. A read through it is
+   * selected whatever its conditions (late): the state may hold an object of an earlier render's
+   * result, fetched under that render's conditions. Undefined for anything else, which stays
+   * the diagnostic of state that keeps data across renders.
+   */
+  protected heldState(element: Ast.BindingElement): Value | undefined {
+    const k = this.kind;
+    const pattern = element.parent as Ast.ArrayBindingPattern;
+    // State is followed in the module that declares it: another file's is never this component's.
+    if (element.getSourceFile() !== this.sourceFile || element.dotDotDotToken || !same(pattern.elements[0], element)) return undefined;
+    const initializer = (pattern.parent as Ast.VariableDeclaration).initializer;
+    const made = initializer && this.skipOuter(initializer);
+    if (made?.kind !== k.CallExpression || this.hookName((made as Ast.CallExpression).expression) !== 'useState' ||
+        !this.isExternalCall(made as Ast.CallExpression)) return undefined;
+    const key = keyOf(element);
+    const known = this.heldStates.get(key);
+    if (known !== undefined) return known ?? undefined;
+    // The state set from what it holds (`setOrder([...order].reverse())`, an updater's `previous`):
+    // what it was found to hold so far, while that is worked out. Nothing computed meanwhile is
+    // kept, as for any value that depends on itself (see `resolve`).
+    const partial = this.statesResolving.get(key);
+    if (partial) {
+      this.cycles++;
+      return partial.length ? { targets: lateTargets(dedupeTargets(partial)) } : CYCLE;
+    }
+    const targets: Target[] = [];
+    this.statesResolving.set(key, targets);
+    const cycles = this.cycles;
+    let result: Value | undefined;
+    // Why it is not followed, for the diagnostic of the state (see `keptMessage`).
+    const refuse = (why: string | undefined): undefined => {
+      if (why) this.stateRefusals.set(`state:${pattern.parent.getStart(this.sourceFile)}`, why);
+      return undefined;
+    };
+    try {
+      result = this.heldStateValue(element, made as Ast.CallExpression, targets, refuse);
+      return result;
+    } finally {
+      this.statesResolving.delete(key);
+      // What was worked out with nothing else in progress is complete (see `resolve`).
+      if (this.cycles === cycles || !this.statesResolving.size) {
+        this.heldStates.set(key, result ?? null);
+        if (result) this.heldElements.set(key, element);
+      }
+    }
+  }
+
+  /** What `heldState` finds once nothing else is in progress for the state: the union of its values, or why not. */
+  private heldStateValue(element: Ast.BindingElement, made: Ast.CallExpression, targets: Target[], refuse: (why: string | undefined) => undefined): Value | undefined {
+    const k = this.kind;
+    const pattern = element.parent as Ast.ArrayBindingPattern;
+    const bound = this.boundValues(element, 0);
+    if (!bound) return undefined;
+    if (bound.unknown || bound.params.length) return refuse(bound.unknown && this.keptLost.get(keyOf(bound.unknown)));
+    // Values that need the state come last, so they see what the others give it.
+    const values = [...bound.values].sort((a, b) => Number(this.mentions(a, element)) - Number(this.mentions(b, element)));
+    for (const value of values) {
+      if (this.isNullish(value) || this.isEmptyArray(value)) continue;
+      const found = this.resolve(value);
+      if (found === CYCLE) continue;
+      if (!found.targets.length || found.why) {
+        // Given in useState(...) itself, or to the setter (in a call or an update).
+        const setter = pattern.elements[1];
+        const inside = value.getStart(this.sourceFile) >= made.getStart(this.sourceFile) && value.end <= made.end;
+        const by = !inside && setter?.kind === k.BindingElement && (setter as Ast.BindingElement).name?.kind === k.Identifier
+          ? ((setter as Ast.BindingElement).name as Ast.Identifier).text : 'useState';
+        return refuse(`${this.usedAt(by, 'given', value)}, which is not data of a query the compiler follows here`);
+      }
+      targets.push(...found.targets);
+    }
+    return targets.length ? { targets: lateTargets(dedupeTargets(targets)) } : undefined;
+  }
+
+  /**
+   * Whether an expression names the state a pattern element declares (`order` in
+   * `[...order].reverse()`), or an updater's `previous` of it.
+   */
+  private mentions(node: Ast.Node, element: Ast.BindingElement): boolean {
+    const k = this.kind;
+    let found = false;
+    const visit = (at: Ast.Node): void => {
+      if (found) return;
+      if (at.kind === k.Identifier) {
+        const declaration = this.declarationOf(at);
+        found = same(declaration, element) || (declaration?.kind === k.Parameter && this.isFnNode(declaration.parent) &&
+          same((declaration.parent as FnNode).parameters[0], declaration) && same(this.updatedState(declaration.parent as FnNode), element));
+      } else at.forEachChild(visit);
+    };
+    visit(node);
+    return found;
+  }
+
+  /** Whether a callee is the setter of a `useState` the compiler follows (see `heldState`). */
+  protected followedSetter(callee: Ast.Node): boolean {
+    const k = this.kind;
+    const name = this.skipOuter(callee);
+    if (name.kind !== k.Identifier || !this.setterNames().has((name as Ast.Identifier).text)) return false;
+    const setter = this.declarationOf(name);
+    if (setter?.kind !== k.BindingElement || setter.getSourceFile() !== this.sourceFile || setter.parent.kind !== k.ArrayBindingPattern) return false;
+    const pattern = setter.parent as Ast.ArrayBindingPattern;
+    const state = pattern.elements[0];
+    return same(pattern.elements[1], setter) && state?.kind === k.BindingElement && pattern.parent.kind === k.VariableDeclaration &&
+      !!this.heldState(state as Ast.BindingElement);
+  }
+
+  /** The names the second element of `const [a, b] = call(...)` declares anywhere in this module: what may be a state's setter. */
+  private setterNames(): ReadonlySet<string> {
+    if (this.setters) return this.setters;
+    const k = this.kind;
+    const names = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.VariableDeclaration) {
+        const name = (node as Ast.VariableDeclaration).name;
+        const second = name.kind === k.ArrayBindingPattern ? (name as Ast.ArrayBindingPattern).elements[1] : undefined;
+        if (second?.kind === k.BindingElement && (second as Ast.BindingElement).name?.kind === k.Identifier) {
+          names.add(((second as Ast.BindingElement).name as Ast.Identifier).text);
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    return this.setters = names;
+  }
+
+  /**
+   * The state whose setter a function is handed to as an update (`setSelected((previous) =>
+   * ...)`): the element that declares it, for its first parameter. Undefined otherwise.
+   */
+  protected updatedState(fn: FnNode): Ast.BindingElement | undefined {
+    const k = this.kind;
+    let argument: Ast.Node = fn;
+    while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
+    const call = argument.parent;
+    if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], argument)) return undefined;
+    const callee = this.skipOuter((call as Ast.CallExpression).expression);
+    // (By name first: most calls given a function are not of a setter, and the checker is asked only for those that may be.)
+    if (callee.kind !== k.Identifier || !this.setterNames().has((callee as Ast.Identifier).text)) return undefined;
+    const setter = this.declarationOf(callee);
+    if (setter?.kind !== k.BindingElement || setter.getSourceFile() !== this.sourceFile || setter.parent.kind !== k.ArrayBindingPattern) return undefined;
+    const pattern = setter.parent as Ast.ArrayBindingPattern;
+    const state = pattern.elements[0];
+    if (!same(pattern.elements[1], setter) || state?.kind !== k.BindingElement) return undefined;
+    const initializer = pattern.parent.kind === k.VariableDeclaration ? (pattern.parent as Ast.VariableDeclaration).initializer : undefined;
+    const made = initializer && this.skipOuter(initializer);
+    return made?.kind === k.CallExpression && this.hookName((made as Ast.CallExpression).expression) === 'useState' &&
+      this.isExternalCall(made as Ast.CallExpression) ? state as Ast.BindingElement : undefined;
+  }
+
+  private bindingMember(element: Ast.BindingElement, source: Value, typenames: readonly string[], name: string): Value {
+    if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
+    if (!source.targets.length) {
+      this.untraceable(element, source.why, element, name);
+      return source.why === REPORTED ? { targets: EMPTY.targets, why: REPORTED } : EMPTY;
+    }
+    return this.fieldValue(this.selectField(source.targets, typenames, name, element), element);
+  }
+
+  /** What a field read selects; nothing, already reported, when its arguments were rejected. */
+  protected fieldValue(targets: readonly Target[], access: Ast.Node): Value {
+    return !targets.length && this.rejectedFields.has(keyOf(access)) ? { targets, why: REPORTED } : { targets };
+  }
+
+  protected resolveParameter(parameter: Ast.ParameterDeclaration): Value {
+    const fn = parameter.parent as FnNode;
+    if (!this.isFnNode(fn)) return EMPTY;
+    // A function written where a form, or a method or hook of one, is given it (`handleSubmit((values) => ...)`): what the
+    // form gives it (see `formValue`).
+    const formSite = this.isFunctionLiteral(fn) || fn.kind === this.kind.FunctionDeclaration ? this.formCallbackSite(fn) : undefined;
+    const form = formSite && this.formSite(formSite);
+    if (form) return this.formValue(this.typeAt(parameter), form.made, form.keys, parameter, 0);
+    // A function of `startPages()` whose shape is wrong (TACTIQL1063): that error is why its reads have no query.
+    if (this.rejectedPages.has(keyOf(fn))) return { targets: EMPTY.targets, why: REPORTED };
+
+    // `setSelected((previous) => ...)`: the state as it was.
+    const state = same(fn.parameters[0], parameter) ? this.updatedState(fn) : undefined;
+    if (state) return this.resolveBindingElement(state);
+
+    // `<Ctx.Consumer>{(value) => ...}</Ctx.Consumer>`: what the context holds, read like useContext(Ctx).
+    const consumers = this.consumerElementsOf(fn);
+    if (consumers.length) {
+      if (!same(fn.parameters[0], parameter)) return EMPTY;
+      return this.mergeValues(consumers.map((consumer) => this.contextRead(consumer) ?? EMPTY));
+    }
+
+    // The listener of `api.watch(def, arg, (state) => ...)`: `state.data` is what the
+    // definition's callback returns, read like the result of `startQuery(def, arg)`.
+    const watched = this.watchOf(fn);
+    if (watched) {
+      if (!same(fn.parameters[0], parameter)) return EMPTY;
+      const { call, use } = watched;
+      const data = lazyValue(() => (use.fn ? this.callResult(call, use.fn) ?? EMPTY : { targets: EMPTY.targets, why: REPORTED }));
+      return { targets: EMPTY.targets, lazy: new Map([['data', data]]) };
+    }
+
+    // A reducer's event comes from its subscription; its previous value is whatever
+    // it returned before, which is what the subscription call evaluates to.
+    const subscription = this.reducerOf(fn);
+    if (subscription) {
+      const index = fn.parameters.findIndex((candidate) => same(candidate, parameter));
+      const typenames = this.carriedAt(parameter);
+      if (index > 1 || !typenames.length) return EMPTY;
+      const { call, executor } = this.operationMeta.get(subscription)!;
+      const event = executor!.target;
+      const previous = index === 0 ? this.resolve(call) : undefined;
+      // While the call itself is being resolved, the previous value adds nothing yet.
+      if (previous === CYCLE) return CYCLE;
+      const source = previous ? previous.targets : event ? [{ set: event, root: subscription }] : [];
+      const targets = this.compatible(source, typenames);
+      return targets.length ? { targets } : EMPTY;
+    }
+
+    // `startPages()`: the page function reads from the query root; the second function
+    // gets what the page function returns. The page parameter is never schema data.
+    const pages = this.pagesOf(fn);
+    if (pages) {
+      // Schema data as the page parameter is an error of its own (see `checkPages`).
+      if (!same(fn.parameters[0], parameter)) return pages.role === 0 && this.carriedAt(parameter).length ? { targets: EMPTY.targets, why: REPORTED } : EMPTY;
+      const nested = pages.meta.nested;
+      if (pages.role === 0 && nested) {
+        // Read twice: where the function reads `source` (page one, with the parent), and
+        // in the pages operation under the refetch path (every later page).
+        const source = this.resolve(nested.source);
+        const path = this.nestedPath(pages.operation, pages.meta);
+        const entity = path && path.entity !== pages.operation.set ? [{ set: path.entity, root: pages.operation }] : [];
+        // A source the compiler cannot read page one from is TACTIQL1169 (see `buildNestedPath`): reads stay quiet.
+        if (!source.targets.length && !path) return { targets: EMPTY.targets, why: REPORTED };
+        if (path?.via === 'root') return { targets: [...source.targets, { set: pages.operation.set, root: pages.operation }] };
+        return { targets: [...source.targets, ...entity], why: source.why };
+      }
+      if (pages.role === 0) return { targets: [{ set: pages.operation.set, root: pages.operation }] };
+      return this.pageValue(pages.meta);
+    }
+
+    // `refetchFrom: (query) => ...` of a nested feed reads from the root of its pages operation.
+    const refetchFrom = this.refetchFromOf(fn);
+    if (refetchFrom) return same(fn.parameters[0], parameter) ? { targets: [{ set: refetchFrom.operation.set, root: refetchFrom.operation }] } : EMPTY;
+
+    // Objects a page function returns, handed to an array callback: `feed.pages.map((page) => page.list)`.
+    if (same(fn.parameters[0], parameter) && this.isArrayCallback(fn)) {
+      const member = this.calleeMember((fn.parent as Ast.CallExpression).expression)!;
+      const list = member.name !== undefined && !member.name.startsWith('reduce') ? this.resolve(member.receiver) : undefined;
+      if (list?.page) return list;
+    }
+
+    const callback = this.callbackOf(fn);
+    if (callback?.why === REPORTED) return { targets: EMPTY.targets, why: REPORTED };
+    if (callback?.why) {
+      // Reported once, at the callback, rather than at each read.
+      this.report('error', codes.callbackData, parameter, `Cannot tell which query the data in "${this.text(parameter.name)}" comes from: ${callback.why}.`,
+        { recipe: 'type-callback-parameter' });
+      return { targets: EMPTY.targets, why: REPORTED };
+    }
+    if (callback && !callback.bound) {
+      const typenames = this.carriedAt(parameter);
+      // The accumulator of a `reduce` is also what the callback returned before (`(list, todo) => list.concat(todo.author)`).
+      const member = same(fn.parameters[0], parameter) && fn.parent?.kind === this.kind.CallExpression
+        ? this.calleeMember((fn.parent as Ast.CallExpression).expression)
+        : undefined;
+      const accumulated = member?.name?.startsWith('reduce') && same((fn.parent as Ast.CallExpression).arguments[0], fn) && this.isListValue(member.receiver)
+        ? this.returnsOf(fn)
+        : [];
+      // And what the callback puts into it (`(acc, todo) => { acc[todo.id] = todo; return acc; }` from `{}`).
+      const put = accumulated.length && this.isReduceAccumulator(parameter)
+        ? this.fillsOf(parameter.name as Ast.Identifier, (parameter.name as Ast.Identifier).text, undefined, true)
+        : undefined;
+      if (typeof put === 'string') return { targets: EMPTY.targets, why: put };
+      const cycles = this.cycles;
+      const source = this.union([...(callback.sources ?? []), ...accumulated, ...(put ?? [])]);
+      const sources = source.targets;
+      // A parameter typed as the data, given objects the code made around it (react-select's groups,
+      // `options={[{ label: 'Todos', options: todos }]}`): the library hands it the data inside, wherever that is in them.
+      if (!sources.length && (source.members || source.lazy) && typenames.length && this.facts.direct(this.withoutNullish(this.typeAt(parameter))).length) {
+        const inside = this.heldWithin(source, typenames, fn, 0);
+        if (inside.length) return { targets: inside };
+      }
+      // Objects the code made around the data, with no data of their own (tuples kept by position): each item has their members.
+      if (source.page && !sources.length && (source.members || source.lazy) && same(fn.parameters[0], parameter)) return source;
+      // In a generic function, the items of a list it is given (`a.map((item) => ...)` in `zip<A, B>(a: A[], ...)`): whatever the caller passes.
+      if (!sources.length && source.param && !source.members && !source.lazy && !accumulated.length) return { targets: EMPTY.targets, param: source.param };
+      if (typenames.length) {
+        // A pair or tuple of data and boxes of it (`[author, items]` of a `Map.groupBy`): what the boxes hold too.
+        const type = this.typeAt(parameter);
+        const held = this.facts.direct(this.withoutNullish(type)).length ? typenames : this.heldTypenames(type);
+        const targets = this.compatible(sources, held);
+          // Resolved again from inside what the callback returns: what it holds is still being found.
+        if (!targets.length && accumulated.length && this.cycles !== cycles) return CYCLE;
+        // Elements of data that cannot be traced (what an out-of-sight `getRows()` returns, a rejected field call): the reads say why.
+        return targets.length ? { targets } : source.why ? { targets, why: source.why } : EMPTY;
+      }
+      // Objects the code made around the data (`todos.map((todo) => ({ todo }))`): each item has their members.
+      if (source.page && !source.targets.length && same(fn.parameters[0], parameter)) return source;
+      // An object of data (`renderItem={({ item }) => ...}`): each property reads from
+      // the data passed alongside that it can hold.
+      const lazy = new Map<string, Lazy<Value>>();
+      // Given objects the code made with no data of their own (`rowProps={{ todos }}` beside a package's callback): each member
+      // is what is written at that name in them, every one of them; by type only where nothing is written there.
+      // (Each an object written there, or a `const` of one that is only placed, see `placedObject`: not a list of them, whose
+      // items count as made only where the list's resolution says so, `page`, returned above.)
+      const made = !sources.length && (source.members || source.lazy) && !!callback.sources?.length && callback.sources.every((node) =>
+        this.skipOuter(node).kind === this.kind.ObjectLiteralExpression || this.placedObject(node));
+      for (const slot of this.recordSlots(this.typeAt(parameter))) {
+        lazy.set(slot.name, framed(() => {
+          const written = made && (source.members?.has(slot.name) || source.lazy?.has(slot.name) || source.computed || source.open)
+            ? this.memberOf(source, slot.name, parameter, undefined) : undefined;
+          if (written) return written;
+          const targets = this.compatible(sources, slot.carried);
+          return targets.length ? { targets } : source.why ? { targets, why: source.why } : EMPTY;
+        }));
+      }
+      if (lazy.size) return { targets: EMPTY.targets, lazy };
+      // Objects around the data deeper down (`{ inner: { todo } }`): a box of what it can hold, read like a library's.
+      const held = this.heldTypenames(this.typeAt(parameter));
+      const boxed = held.length ? this.compatible(sources, held) : [];
+      return boxed.length ? { targets: boxed } : held.length && source.why ? { targets: boxed, why: source.why } : EMPTY;
+    }
+
+    const index = fn.parameters.findIndex((candidate) => same(candidate, parameter));
+    const entry = this.entryOf(fn);
+    // A value of a type parameter (`<T>(t: T) => ({ item: t })`, `items: readonly T[]`):
+    // whatever the caller passes, which a summary of what the function returns hands back to it.
+    if (!entry && index >= 0 && (this.typeParameterOf(fn, parameter) ||
+        (!!fn.typeParameters?.length && !parameter.dotDotDotToken && this.isGenericData(this.typeAt(parameter))))) {
+      return { targets: EMPTY.targets, param: { fn, index, path: [] } };
+    }
+    if (!entry || index < 0) return EMPTY;
+    const param: ParamPath = { fn, index, path: [] };
+    const whole = entry.slots.some((slot) => slot.index === index && !slot.path.length);
+    return whole ? { targets: this.slotTarget(param) } : { targets: EMPTY.targets, param };
+  }
+}

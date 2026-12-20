@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, createServerModuleRunner, type Plugin, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
 import { projectFiles, unwatched, viteWatch, watched } from './watching.ts';
 
@@ -57,12 +57,8 @@ async function document(server: ViteDevServer, file: string): Promise<string> {
 }
 
 /** Waits for the watcher to report the change and the module to be transformed again. */
-async function until(read: () => Promise<string>, includes: string): Promise<string> {
-  for (const started = Date.now(); ;) {
-    const text = await read();
-    if (text.includes(includes) || Date.now() - started > 60_000) return text;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+function until(read: () => Promise<string>, includes: string): Promise<string> {
+  return lookUntil(read, (text) => text.includes(includes), { timeout: 60_000, every: 50 });
 }
 
 describe('vite dev server', { timeout: compileLimit(5) }, () => {
