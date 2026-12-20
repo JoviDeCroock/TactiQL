@@ -474,6 +474,15 @@ export const registry1300 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'call-on-the-data',
+        when: "Data is handed to a library's wrapper of it (lodash's _(todo), chain(todo)) whose methods the compiler does not all follow: a path it names, a method on what another one gave back, a wrapper kept in a name",
+        title: 'Call the function on the data itself',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return todo && _.chain(todo).get('author.name').value();",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && _.get(todo, 'author.name');",
+        setup: "import _ from 'lodash';\nexport function handler() {\n  {{recipe}}\n}",
+        reads: ['User.name'],
+      },
+      {
         id: 'rows-for-the-children',
         when: "A library's element and its children read its rows where the compiler cannot see: a child's function the library calls with a row (recharts' <Bar dataKey={(row) => ...}>), a key known only when the program runs, a spread, a component of the project among them",
         title: 'Hand the element plain rows of the fields it and its children read',

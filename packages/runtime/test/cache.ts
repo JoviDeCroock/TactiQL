@@ -1843,6 +1843,15 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       log.stop();
     });
 
+    it('compares the result with the server\'s last answer, not with the optimistic value on screen: a field it shows outside stableUnder asks every page', async () => {
+      const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['text'] });
+      // The value guessed what the server answers: on screen the item already has it.
+      await seen.mutate(setDoneOptimistic, 'setDone', { id: 't3', done: true }, { optimistic: { id: 't3', done: true } });
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo.done is not in stableUnder)'));
+      log.stop();
+    });
+
     it('never takes a field the feed is paged by as stable: the server filters by it', async () => {
       const { server, log } = await loaded(cacheExchange, { ruled: feedByDone, stableUnder: ['done'] });
       await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
