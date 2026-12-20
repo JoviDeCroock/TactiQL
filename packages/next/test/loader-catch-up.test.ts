@@ -58,5 +58,5 @@ describe('next dev: a worker compiling on its own', () => {
     rmSync(generated);
     writeFileSync(generated, bytes);
     expect(await load(options, queries)).toEqual(before);
-  }, compileLimit(2));
+  }, compileLimit(1));
 });

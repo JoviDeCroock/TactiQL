@@ -48,6 +48,14 @@ export interface WorkspaceEdit {
  */
 export const FIX_COMMAND = 'tactiql.applyFix';
 
+/** A cost lens's command: the server shows every line of the operation's cost (`window/showMessage`). */
+export const COST_COMMAND = 'tactiql.showCost';
+
+export interface CostArguments {
+  /** The operation's lines in `tactiql diff`, unshortened, and the first stage's note. */
+  lines: string[];
+}
+
 export interface FixArguments {
   /** The file the diagnostic was published for, and its id there (`LspDiagnostic.data`). */
   uri: string;
@@ -71,6 +79,8 @@ export interface InitializeParams {
       didChangeWatchedFiles?: { dynamicRegistration?: boolean; relativePatternSupport?: boolean };
       workspaceEdit?: { documentChanges?: boolean };
       applyEdit?: boolean;
+      codeLens?: { refreshSupport?: boolean };
+      inlayHint?: { refreshSupport?: boolean };
     };
   };
   rootUri?: string | null;
@@ -123,6 +133,43 @@ export interface ReferenceParams {
   textDocument: { uri: string };
   position: Position;
   context: { includeDeclaration: boolean };
+}
+
+export interface DefinitionParams {
+  textDocument: { uri: string };
+  position: Position;
+}
+
+export interface CodeLensParams {
+  textDocument: { uri: string };
+}
+
+/** What a lens carries for its resolve: the document and version it was made for, its name, and its first stage's title. */
+export interface LensData {
+  kind: 'lens';
+  uri: string;
+  version: number;
+  name: string;
+  title: string;
+}
+
+export interface CodeLens {
+  range: Range;
+  /** A lens's title (no command to run: `''`), or a cost's, which shows all of its lines. */
+  command?: { title: string; command: string; arguments?: [CostArguments] };
+  data?: LensData;
+}
+
+export interface InlayHintParams {
+  textDocument: { uri: string };
+  range: Range;
+}
+
+export interface InlayHint {
+  position: Position;
+  label: string;
+  tooltip: string;
+  paddingLeft: boolean;
 }
 
 export interface FileEvent {

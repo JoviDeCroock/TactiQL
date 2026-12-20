@@ -9,8 +9,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
-import type { Position } from './text.ts';
-import type { FromWorker, HoverAnswer, HoverAsk, Job, JobResult, Ready, ReferencesAnswer, ReferencesAsk } from './wire.ts';
+import type { FromWorker, Job, JobResult, QuestionAnswer, QuestionAsk, QuestionKind, Questions, Ready } from './wire.ts';
 
 export interface CheckerEvents {
   /** A line for the log (the worker's own error). */
@@ -46,7 +45,7 @@ export class Checker {
   private restarting: Promise<void> | undefined;
   private release: (() => void) | undefined;
   /** Questions asked of the worker (hovers, references), by id: each is answered, or settled with nothing when the worker stops. */
-  private readonly questions = new Map<number, (answer: HoverAnswer | ReferencesAnswer | undefined) => void>();
+  private readonly questions = new Map<number, (answer: QuestionAnswer['answer']) => void>();
   private questionIds = 0;
 
   /** The generation the server is at, shared with each worker (see `Schedule.current`). */
@@ -98,23 +97,17 @@ export class Checker {
     this.worker?.postMessage(job);
   }
 
-  /** A hover of the worker (see `runHover`), after the jobs given it before; nothing when no worker runs or it stops first. */
-  async hover(file: string, text: string, position: Position): Promise<HoverAnswer['hover']> {
-    return ((await this.ask({ type: 'hover', file, text, position })) as HoverAnswer | undefined)?.hover;
-  }
-
-  /** The references the worker finds (see `runReferences`), as for a hover. */
-  async references(file: string, text: string, position: Position, declaration: boolean): Promise<ReferencesAnswer['locations']> {
-    return ((await this.ask({ type: 'references', file, text, position, declaration })) as ReferencesAnswer | undefined)?.locations;
-  }
-
-  private ask(question: Omit<HoverAsk, 'id'> | Omit<ReferencesAsk, 'id'>): Promise<HoverAnswer | ReferencesAnswer | undefined> {
+  /**
+   * An editor's question about an open document's `text` (see `runQuestion`), after the jobs given
+   * the worker before; nothing when no worker runs or it stops first.
+   */
+  ask<K extends QuestionKind>(kind: K, file: string, text: string, question: Questions[K]['ask']): Promise<Questions[K]['answer'] | undefined> {
     const worker = this.worker;
     if (!worker || this.closed || this.closing) return Promise.resolve(undefined);
     const id = ++this.questionIds;
     return new Promise((resolve) => {
-      this.questions.set(id, resolve);
-      worker.postMessage({ ...question, id });
+      this.questions.set(id, resolve as (answer: QuestionAnswer['answer']) => void);
+      worker.postMessage({ type: 'question', id, kind, file, text, ...question } as QuestionAsk);
     });
   }
 
@@ -149,9 +142,8 @@ export class Checker {
       case 'error':
         this.events.error(message);
         return;
-      case 'hover':
-      case 'references':
-        this.questions.get(message.id)?.(message);
+      case 'answer':
+        this.questions.get(message.id)?.(message.answer);
         this.questions.delete(message.id);
         return;
     }
@@ -196,6 +188,12 @@ export class Checker {
       const pid = this.checkerPid;
       const timer = setTimeout(() => {
         endChecker(pid);
+        // A worker still loading its project has reported no pid, and its checker still ends: the
+        // TypeScript library's sync channel (the same in typescript and tsrs) reads without
+        // blocking and waits between reads with Atomics.wait, which the terminate interrupts. The
+        // channel ends the child it spawned when the worker exits, and the pipes close. Without a
+        // pid this depends on that channel, not on us. On Windows, endChecker ends nothing (it needs
+        // `ps`), so there every checker ends only this way.
         void worker.terminate();
       }, 10_000);
       this.release = () => {
@@ -222,8 +220,8 @@ export class Checker {
  *
  * The parent is asked of `ps`. Where there is none (Windows) it is not known, and nothing is
  * ended: a restart or shutdown that finds a check running waits for that check to end, up to the
- * stop's limit (10 s), and a worker terminated at the limit leaves its checker running. The server
- * is not tested there yet.
+ * stop's limit (10 s), and a worker terminated at the limit leaves its checker to the TypeScript
+ * library's channel to end (see `stop`). The server is not tested there yet.
  */
 function endChecker(pid: number | undefined): void {
   if (!pid) return;

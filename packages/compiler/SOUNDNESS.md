@@ -770,6 +770,7 @@ analysis.
 | `originNodeOf` | 2 | mixed | whether a receiver is a library's (path); this module's own declarations |
 | `prototypeMethodWhy` | 1 | nodes | a class declaration's methods (a message only) |
 | `keptFunctionWhy` | 1 | own |  |
+| `keptWrapperKeys` | 1 | type | the declaration of each overload of a method called on a library's wrapper kept in a const (lodash's `wrapped.map('text')`), for its declared parameter types: whether a literal there names a field |
 | `parameterMemberWhy` | 1 | own |  |
 | `restParameterWhy` | 1 | identity |  |
 | `lossInner` | 1 | own |  |
