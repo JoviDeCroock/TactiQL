@@ -359,6 +359,28 @@ describe('where the socket goes', { timeout: compileLimit(4) }, () => {
     expect(checkers().size, 'the checkers of two workers').toBe(2);
   });
 
+  it("no compiler process started (TACTIQL_NEXT_COMPILER_DIR whose parent is missing): the marker of the build's one warning goes when the build's process ends", async () => {
+    const temporary = privateDir();
+    const own = join(temporary, `tactiql-${process.getuid!()}`);
+    const missing = join(privateDir(), 'no-parent', 'missing');
+    vi.stubEnv('TMPDIR', temporary);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', missing);
+    // The build's process: next.config calls withTactiql in it, and it runs Turbopack, whose workers' owner it is.
+    const index = join(here, '..', 'src', 'index.ts');
+    const build = spawn(process.execPath, ['--input-type=module', '-e', `import { withTactiql } from ${JSON.stringify(index)}; withTactiql({}, { root: ${JSON.stringify(root)} }); process.on('SIGTERM', () => process.exit(0)); process.stdout.write('up'); setInterval(() => {}, 1e9);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    owners.add(build);
+    await new Promise((resolve) => build.stdout!.once('data', resolve));
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(build.pid));
+    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'plain.ts'))];
+    expect(results.flatMap((result) => result.warnings)).toEqual([expect.stringContaining(`${missing} cannot be made`)]);
+    const markers = () => (existsSync(own) ? readdirSync(own).filter((name) => name.endsWith('.own')) : []);
+    expect(markers()).toHaveLength(1);
+    const exited = new Promise((resolve) => build.once('exit', resolve));
+    build.kill('SIGTERM');
+    await exited;
+    expect(markers()).toEqual([]);
+  });
+
   it('TACTIQL_NEXT_SHARED_COMPILER=0: each worker compiles on its own, without a word', async () => {
     vi.stubEnv('TACTIQL_NEXT_SHARED_COMPILER', '0');
     vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', privateDir());
