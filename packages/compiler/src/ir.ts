@@ -468,6 +468,12 @@ export interface OperationIR {
   writesNotKnown?: { option: 'optimistic' | 'patch'; start: number; end: number }[] | undefined;
   /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`), and whether it inserts into a list. */
   refetch?: RefetchOption | undefined;
+  /**
+   * A query's `stableUnder`, as its definition writes it (`startQuery({ stableUnder })`,
+   * `defineQuery(fn, { stableUnder })`): the fields, and where the array is written (the
+   * compiler checks them against the query's lists, TACTIQL1373). Unset where it writes none.
+   */
+  stableUnder?: { readonly fields: readonly string[]; readonly start: number; readonly end: number } | undefined;
   /** A subscription's `refetch` (the types whose queries refetch on each event): whether its events ask a list whose count a page reads (TACTIQL1364). */
   eventRefetch?: RefetchOption | undefined;
   insertCall?: boolean | undefined;

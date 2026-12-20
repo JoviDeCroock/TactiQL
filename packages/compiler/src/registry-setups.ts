@@ -3,6 +3,9 @@
  * shared by the files that hold the registry's entries.
  */
 
+/** A setup for a recipe that is a component's body: one that starts its own query. */
+export const RECIPE = 'export function Recipe() {\n  {{recipe}}\n}';
+
 /**
  * Setups for recipes (see `Recipe.setup`): a page that starts a query and renders the
  * component a recipe is about, so the test sees what the component's fragment selects.

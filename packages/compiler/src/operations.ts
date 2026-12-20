@@ -205,6 +205,7 @@ export abstract class Operations extends Hoisting {
     if (entry === START_QUERY && call.arguments.length <= 1 && call.arguments[0]?.kind !== this.kind.SpreadElement) {
       operation = this.createOperation(call, 'query', 'Query', this.schema.queryType!);
       this.operationMeta.get(operation)!.options = call.arguments[0];
+      this.readStableUnder(operation, call.arguments[0], `${START_QUERY}()`);
       this.checkHookPlace(call, entry);
       return operation;
     }
@@ -1121,10 +1122,10 @@ export abstract class Operations extends Hoisting {
     const declaration = this.definitionBinding(call);
     const name = declaration && (declaration.name as Ast.Identifier).text;
     if (entry === DEFINE_PAGES) return this.feedDefinitionOperation(call, name, declaration);
-    if (call.arguments.length !== 1 || !callback || !this.isFunctionLiteral(callback)) {
+    if (call.arguments.length < 1 || call.arguments.length > 2 || !callback || !this.isFunctionLiteral(callback)) {
       this.report('error', codes.definitionPlacement, call,
-        `${DEFINE_QUERY}() takes one function written inline, (query, arg) => ...: the compiler builds the operation from its body ` +
-        'and computes the variables from its argument, so it has to see the function itself.', { recipe: 'write-inline' });
+        `${DEFINE_QUERY}() takes one function written inline, (query, arg) => ..., and its options ({ stableUnder }) if any: the compiler ` +
+        'builds the operation from its body and computes the variables from its argument, so it has to see the function itself.', { recipe: 'write-inline' });
       return undefined;
     }
     if (!name || !this.isModuleLevel(declaration!)) {
@@ -1144,7 +1145,52 @@ export abstract class Operations extends Hoisting {
     operation.definition = name ?? DEFINE_QUERY;
     operation.outsideRender = `the definition "${operation.definition}" runs outside components (api.preload, api.fetch, a route loader)`;
     this.operationMeta.get(operation)!.pages = { kind: 'definition', page: callback, next: undefined, param: callback.parameters[1], name };
+    this.readStableUnder(operation, call.arguments[1], `${DEFINE_QUERY}()`);
     return operation;
+  }
+
+  /**
+   * A query's `stableUnder`, where its definition writes it (`startQuery({ stableUnder })`,
+   * `defineQuery(fn, { stableUnder })`): an array of strings written in the call, which its
+   * artifact carries to every reader of the operation. A value the compiler cannot read there
+   * (a variable, a spread, options passed whole) is TACTIQL1373: the declaration would be lost.
+   */
+  private readStableUnder(operation: OperationIR, options: Ast.Node | undefined, entry: string): void {
+    const k = this.kind;
+    if (!options) return;
+    const node = this.skipOuter(options);
+    const mayHold = (at: Ast.Node) => !!this.checker.getPropertyOfType(this.withoutNullish(this.typeAt(at)), 'stableUnder');
+    const unread = (at: Ast.Node, what: string) => this.report('error', codes.stableUnderUnread, at,
+      `The stableUnder of ${operation.name} is ${what}: the compiler reads it where ${entry} is written and carries it to every reader of ` +
+      'the query, so it has to be an array of strings written there, { stableUnder: [\'done\'] }. Read from anywhere else it would be ' +
+      'lost, and the list asked again after every mutation that returns one of its items, as any list.', { recipe: 'literal' });
+    if (node.kind !== k.ObjectLiteralExpression) {
+      if (mayHold(node)) unread(node, 'in options the call does not write as an object literal');
+      return;
+    }
+    for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind === k.SpreadAssignment) {
+        if (mayHold((property as Ast.SpreadAssignment).expression)) unread(property, 'in a spread');
+        continue;
+      }
+      const name = property.name && this.nameOfProperty(property.name);
+      if (name === undefined) {
+        unread(property, 'perhaps under a computed name');
+        continue;
+      }
+      if (name !== 'stableUnder') continue;
+      if (property.kind !== k.PropertyAssignment) {
+        unread(property, property.kind === k.ShorthandPropertyAssignment ? 'a variable' : 'not a value written in the call');
+        continue;
+      }
+      const value = this.skipOuter((property as Ast.PropertyAssignment).initializer);
+      const items = value.kind === k.ArrayLiteralExpression ? (value as Ast.ArrayLiteralExpression).elements.map((element) => this.skipOuter(element)) : undefined;
+      if (!items || items.some((item) => item.kind !== k.StringLiteral && item.kind !== k.NoSubstitutionTemplateLiteral)) {
+        unread(value, items ? 'an array with a value that is not a string written there' : 'not an array written in the call');
+        continue;
+      }
+      operation.stableUnder = { fields: items.map((item) => (item as Ast.StringLiteral).text), start: value.getStart(this.sourceFile), end: value.end };
+    }
   }
 
   /**

@@ -5023,7 +5023,7 @@ describe('schema module', () => {
        * of its own, sent when the component mounts: what is read from the result is asked there.
        */
       export const startQuery: {
-        (options?: $QueryOptions): Query;
+        (options?: $QueryOptions & $ListOptions): Query;
         <R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $QueryOptions>): R;
         <T extends { readonly __typename: string }>(object: T, options?: $QueryOptions): T;
       } = $startQuery as never;

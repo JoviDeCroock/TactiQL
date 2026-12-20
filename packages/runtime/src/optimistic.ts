@@ -500,6 +500,12 @@ interface Store {
   tick: number;
   readonly patchedAt: Map<string, number>;
   /**
+   * Development: per key a query's `stableUnder` left alone after a mutation that changed a field
+   * it names, what its lists of the type showed then; the next answer from the network checks the
+   * declaration (see `checkStable`).
+   */
+  readonly stableChecks: Map<number, StableCheck>;
+  /**
    * When each field a `patch` wrote (`Ticket.commentCount`, the root's `Query.openCount`) was
    * last written: a key is older than that only where its data shows the field (see `stale`).
    */
@@ -937,6 +943,7 @@ function storeOf(client: Client): Store {
       notifying: false,
       tick: 0,
       patchedAt: new Map(),
+      stableChecks: new Map(),
       fieldsPatchedAt: new Map(),
       freshAt: new Map(),
       history: [],
@@ -3271,6 +3278,7 @@ function fresh(store: Store, key: number, result: Received): void {
   const passed = passedTick(store.client, key);
   if (passed !== undefined) {
     store.freshAt.set(key, Math.max(store.freshAt.get(key) ?? -1, passed));
+    if (process.env.NODE_ENV !== 'production') checkStable(store, key, result.data, passed);
     return;
   }
   // Without it, a normalized cache (Graphcache) hands an answer out with the latest operation
@@ -3282,6 +3290,88 @@ function fresh(store: Store, key: number, result: Received): void {
   if (sent && !(sent.settled && sent.at >= 0) && !answers.includes(sent)) sent = answers.length ? answers.reduce((a, b) => (b.at < a.at ? b : a)) : sent.at < 0 ? sent : undefined;
   if (!sent || sent.at < 0) return;
   store.freshAt.set(key, Math.max(store.freshAt.get(key) ?? -1, sent.at));
+  if (process.env.NODE_ENV !== 'production') checkStable(store, key, result.data, sent.at);
+}
+
+/** What a query's `stableUnder` left alone, for the development check of its next answer (see `checkStable`). */
+interface StableCheck {
+  /** The query, and the mutation it was left alone after. */
+  readonly query: string | undefined;
+  readonly mutation: string;
+  /** Per item type, the fields named in `stableUnder` that the mutation changed. */
+  readonly fields: ReadonlyMap<string, readonly string[]>;
+  /** Per item type, its key fields, as the mutation's result has them: how its items are told apart. */
+  readonly keys: ReadonlyMap<string, readonly string[]>;
+  /** Per item type, the keys of its items in each list of the query's data, in order, as the list showed them. */
+  readonly lists: ReadonlyMap<string, readonly string[][]>;
+  /** The tick of the patch: an answer to a request sent after it says what the server's list is now. */
+  readonly at: number;
+}
+
+/**
+ * Development: a query left alone by its `stableUnder` after a mutation that changed a field it
+ * names (`Verdict.stable`) expects its list's next answer to hold the same items in the same
+ * order. A later decision that asks the key again (another mutation) drops the expectation:
+ * that answer can differ for its own reason.
+ */
+function expectStable(store: Store, key: number, artifact: OperationArtifact, query: string | undefined, verdict: Verdict, shown: unknown): void {
+  if (verdict.ask) {
+    store.stableChecks.delete(key);
+    return;
+  }
+  if (!verdict.stable?.size) return;
+  const before = store.stableChecks.get(key);
+  const mutation = artifact.name;
+  const fields = new Map(before?.fields);
+  const keys = new Map(before?.keys);
+  for (const [type, names] of verdict.stable) {
+    fields.set(type, [...new Set([...(fields.get(type) ?? []), ...names])].sort());
+    keys.set(type, artifact.entities?.[type]?.keys ?? keys.get(type) ?? []);
+  }
+  const lists = new Map([...fields.keys()].map((type) => [type, listsOfType(shown, type, keys.get(type)!)] as const));
+  store.stableChecks.set(key, { query, mutation: before && before.mutation !== mutation ? `${before.mutation}, ${mutation}` : mutation, fields, keys, lists, at: store.tick });
+}
+
+/**
+ * Development: the first answer from the network to a request sent after the patch a query's
+ * `stableUnder` left it alone for (see `expectStable`). Lists of the item type with other items,
+ * or in another order, than the list showed say that a field the declaration names moves items:
+ * said once, naming the fields the mutation changed.
+ */
+function checkStable(store: Store, key: number, data: unknown, at: number): void {
+  const check = store.stableChecks.get(key);
+  if (!check || at < check.at) return;
+  store.stableChecks.delete(key);
+  for (const [type, fields] of check.fields) {
+    const before = check.lists.get(type) ?? [];
+    const now = listsOfType(data, type, check.keys.get(type) ?? []);
+    if (now.length === before.length && now.every((list, index) => list.join(' ') === before[index]!.join(' '))) continue;
+    const show = (lists: readonly string[][]) => lists.map((list) => `[${list.join(', ')}]`).join(' ');
+    console.warn(
+      `tactiql: ${check.query ?? 'a query'} declares stableUnder naming ${fields.map((field) => `${type}.${field}`).join(', ')}, and was left alone after ` +
+        `${check.mutation} changed ${fields.length > 1 ? 'them' : 'it'} on items its list holds. Its next answer has its list of ${type} with other items or ` +
+        `in another order (${show(before)} then, ${show(now)} now): unless something else changed the list meanwhile, its filter or order depends on ` +
+        `${fields.join(' or ')}. Take ${fields.length > 1 ? 'them' : 'it'} out of stableUnder.`,
+    );
+  }
+}
+
+/** The keys of the items of a type in each list of data that holds one, depth first, by its key fields (`t1`). */
+function listsOfType(data: unknown, type: string, keys: readonly string[]): string[][] {
+  const found: string[][] = [];
+  const search = (value: unknown, depth: number): void => {
+    if (depth > 64) return;
+    if (Array.isArray(value)) {
+      const items = value.filter((item) => isObject(item) && item.__typename === type);
+      if (items.length) found.push(items.map((item) => keys.map((name) => String((item as Record<string, unknown>)[name])).join(' ')));
+      for (const item of value) search(item, depth + 1);
+      return;
+    }
+    if (!isObject(value)) return;
+    for (const [name, child] of Object.entries(value)) if (name !== '__typename') search(child, depth + 1);
+  };
+  search(data, 0);
+  return found;
 }
 
 /**
@@ -3948,6 +4038,7 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
       // A field of `patch` the result does not carry: the query is asked for the server's value.
       const patched = overlay?.rules?.get(key);
       verdicts.set(key, patched && !verdict.ask ? { ask: true, rule: patched } : verdict);
+      if (process.env.NODE_ENV !== 'production') expectStable(store, key, artifact, view.places!.name, verdicts.get(key)!, shown);
     }
   }
   // A view that left and would be asked mounted is let go: its next mount asks.
@@ -4032,7 +4123,7 @@ function resultOf(artifact: OperationArtifact, data: unknown): Result | undefine
  * (its places and typenames from its artifact). Undefined where it does not decide (the
  * query is asked as before). For tests of the rule against the patch.
  */
-export function verdictFor(mutation: OperationArtifact, data: unknown, query: Pick<OperationArtifact, 'open' | 'reads' | 'typenames'>, shown: unknown): Verdict | undefined {
+export function verdictFor(mutation: OperationArtifact, data: unknown, query: Pick<OperationArtifact, 'open' | 'reads' | 'typenames' | 'pagedBy' | 'stableUnder'>, shown: unknown): Verdict | undefined {
   const result = resultOf(mutation, data);
   return result && hasPlaces(query) ? decide(result, query, query.typenames, shown) : undefined;
 }

@@ -574,7 +574,10 @@ export interface AfterMutation {
    * `startPages(..., { stableUnder })` would have to name for it to be left alone; or the
    * ones it is paged by (`pagedBy`), which no `stableUnder` makes stable.
    */
-  readonly feed?: { readonly stableUnder: readonly string[]; readonly declared?: FeedStable | undefined } | { readonly pagedBy: readonly string[] };
+  readonly feed?: ({ readonly stableUnder: readonly string[]; readonly declared?: FeedStable | undefined } | { readonly pagedBy: readonly string[] }) & {
+    /** A query's list, with the `stableUnder` its definition declares (not a feed's pages): the words say `a query`. */
+    readonly list?: true | undefined;
+  };
   /**
    * Asked: types the result returns only where an interface or union can be one, of which the
    * query reads only fields the result could carry for it, as it does where the mutation's
@@ -582,6 +585,16 @@ export interface AfterMutation {
    */
   readonly narrow?: readonly string[];
 }
+
+/**
+ * Whether the query holds a type in a list the artifact names by the type alone (`[Todo]`: one of
+ * the root, one with arguments, one under an object without key fields; see `compactPlaces`):
+ * the list a query's `stableUnder` can leave alone (see `stays` in the runtime's rule).
+ */
+export const rootList = (places: QueryPlaces | undefined, type: string): boolean => {
+  const place = places?.open.get(type);
+  return !!place?.list && place.lists.has('');
+};
 
 /** The cache the project runs on: urql's document cache, or Graphcache (a normalized one). */
 export type MutationCache = 'document' | 'graphcache';
@@ -594,18 +607,20 @@ export type FeedStable = readonly string[] | 'none';
  * its call writes its `stableUnder` (none: asked as any list), else the data decides.
  */
 export function feedNote(feed: NonNullable<AfterMutation['feed']>): { readonly may: boolean; readonly text: string; readonly when?: string } {
-  if ('pagedBy' in feed) return { may: false, text: `a feed paged by ${feed.pagedBy.join(', ')}: asked whatever its stableUnder says` };
+  // A query's list says it in a feed's words, of its list.
+  const [a, loaded, shows] = feed.list ? ['a query', 'its list does not hold', 'the list shows'] : ['a feed', 'the feed has not loaded', 'the feed shows'];
+  if ('pagedBy' in feed) return { may: false, text: feed.list ? `a query whose list is filtered by ${feed.pagedBy.join(', ')}: asked whatever its stableUnder says` : `a feed paged by ${feed.pagedBy.join(', ')}: asked whatever its stableUnder says` };
   const fields = feed.stableUnder.join(', ');
   const declared = feed.declared;
-  if (declared === 'none') return { may: false, text: `a feed without stableUnder: one naming ${fields} would leave it alone` };
+  if (declared === 'none') return { may: false, text: `${a} without stableUnder: one naming ${fields} would leave it alone` };
   if (declared) {
     const missing = feed.stableUnder.filter((field) => !declared.includes(field));
     if (missing.length) {
-      const when = `when the result has an item the feed has not loaded, or its ${missing.join(' or ')} is not what the feed shows`;
-      return { may: true, when, text: `a feed whose stableUnder does not name ${missing.join(', ')}: asked ${when}` };
+      const when = `when the result has an item ${loaded}, or its ${missing.join(' or ')} is not what ${shows}`;
+      return { may: true, when, text: `${a} whose stableUnder does not name ${missing.join(', ')}: asked ${when}` };
     }
-    const when = 'when the result has an item the feed has not loaded';
-    return { may: true, when, text: `a feed whose stableUnder names ${fields}: asked ${when}` };
+    const when = `when the result has an item ${loaded}`;
+    return { may: true, when, text: `${a} whose stableUnder names ${fields}: asked ${when}` };
   }
   return { may: true, when: `unless its stableUnder names ${fields}`, text: `a feed: left alone where its stableUnder names what of ${fields} the mutation changes` };
 }
@@ -638,7 +653,7 @@ const heldNames = (type: string) => `when the result names another ${type} than 
 export function afterMutation(
   entities: ResultEntities | undefined,
   typenames: readonly string[],
-  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined; readonly stableUnder?: FeedStable | undefined }[],
+  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined; readonly stableUnder?: FeedStable | undefined; readonly listedBy?: readonly string[] | undefined }[],
   directResultTypes: readonly string[] = [],
   namedTypes: readonly string[] = [],
   abstractTypes: readonly string[] = [],
@@ -710,7 +725,8 @@ export function afterMutation(
       .filter((type) => why.filter((each) => each.type === type).every((each) => each.when?.startsWith('when it holds') && each.rule.startsWith(`reads ${type}.`) && !unpatched(each.rule.slice(`reads ${type}.`.length)))) : [];
     out.push({
       query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}), ...(narrow.length ? { narrow } : {}),
-      ...feedOf(query.pagedBy, why, entities, onlyLinked, query.stableUnder, (type) => itemFields(query.name, type)),
+      // A query's list with the stableUnder its definition declares is decided as a feed's pages are.
+      ...feedOf(query.pagedBy ?? query.listedBy, why, entities, onlyLinked, query.stableUnder, (type) => itemFields(query.name, type), !query.pagedBy && query.listedBy ? places : undefined),
     });
   }
   return out;
@@ -809,6 +825,7 @@ function feedOf(
   onlyLinked: (type: string, entity: ResultEntities[string]) => boolean,
   declared?: FeedStable | undefined,
   itemFields: (type: string) => readonly string[] | undefined = () => undefined,
+  list?: QueryPlaces | undefined,
 ): Pick<AfterMutation, 'feed'> {
   if (!pagedBy) return {};
   const items = new Set(why.filter((reason) => reason.rule === `list of ${reason.type}`).map((reason) => reason.type));
@@ -819,6 +836,8 @@ function feedOf(
     return !!from && items.has(from) && (!entity || onlyLinked(reason.type, entity));
   };
   if (!items.size || !why.every((reason) => items.has(reason.type) || fromItems(reason))) return {};
+  // A query's list: only one the artifact names by its type alone (`[Todo]`, see `rootList`), as the run time's `stays` takes it.
+  if (list && [...items].some((type) => !rootList(list, type))) return {};
   const fields = new Set<string>();
   for (const type of items) {
     const entity = entities?.[type];
@@ -830,7 +849,8 @@ function feedOf(
     if (declared === 'none') for (const field of itemFields(type) ?? []) if (!entity.keys.includes(field)) fields.add(field);
   }
   const paged = sorted([...fields].filter((field) => pagedBy.includes(field)));
-  return { feed: paged.length ? { pagedBy: paged } : { stableUnder: sorted(fields), ...(declared ? { declared } : {}) } };
+  const marked = list ? { list: true as const } : {};
+  return { feed: paged.length ? { pagedBy: paged, ...marked } : { stableUnder: sorted(fields), ...(declared ? { declared } : {}), ...marked } };
 }
 
 /**

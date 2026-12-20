@@ -134,7 +134,7 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 ```
 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
-`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `tactiql print <mutation>` says which and why). It selects what other queries read of them where that spares them a request (a page holding the todo by id). `optimistic` has the
+`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `tactiql print <mutation>` says which and why). A query's list whose filter and order do not depend on the fields a mutation changes: `startQuery({ stableUnder: ['text'] })` or `defineQuery(fn, { stableUnder: ['text'] })`, patched in place instead (`tactiql agents mutations`; TACTIQL1373 for a value or a field the compiler cannot take). It selects what other queries read of them where that spares them a request (a page holding the todo by id). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
 for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `todos.map((t) => ({ __typename: 'Todo' as const, id: t.id }))`.
 A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,

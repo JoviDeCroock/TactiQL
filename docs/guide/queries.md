@@ -601,7 +601,10 @@ The result patches every query that shows the todo, and the mutation selects wha
 queries read of it where that spares them a request (a page that holds the todo by its id:
 `text` would be added for it). Lists refresh because the compiler puts every type a query can
 return into urql's `additionalTypenames`: after a mutation that returns a `Todo`, every query
-that can return a `Todo` refetches (`refetch: false` for none, [Lists](mutations.md#lists-remove-and-insert)). A mutation that fails
+that can return a `Todo` refetches (`refetch: false` for none, [Lists](mutations.md#lists-remove-and-insert)). A query whose
+list's filter and order do not depend on the fields a mutation changes says so where it is written,
+`startQuery({ stableUnder: ['text'] })`, and is patched instead ([a query's list that a mutation
+leaves alone](mutations.md#a-querys-list-that-a-mutation-leaves-alone)). A mutation that fails
 refetches nothing. See [the cache](mutations.md#the-cache). `optimistic` shows the new status before the
 server answers; through a payload wrapper or for a mutation that returns a scalar, and to
 add to or remove from lists, see [Optimistic updates](mutations.md#optimistic-updates).

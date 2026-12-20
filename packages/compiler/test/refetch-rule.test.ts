@@ -300,6 +300,36 @@ describe('tactiql print <mutation> lists feeds, with what would leave them alone
     expect(declared(undefined).ask.why).toEqual(['list of Todo (a feed: left alone where its stableUnder names what of done, text the mutation changes)']);
   });
 
+  it("a query's list with the stableUnder its definition declares is decided as a feed's pages, in the words of a query", () => {
+    const lists = SchemaModel.fromSDL(`
+      type Query { todos(limit: Int, status: String): [Todo!]! }
+      type Mutation { setDone(id: ID!): Todo! }
+      type Todo { id: ID!, text: String!, done: Boolean! }
+    `);
+    const result = { Todo: { keys: ['id'], fields: ['done', 'text'] } };
+    const call = { entities: result, typenames: ['Todo'] };
+    const list = (stableUnder: readonly string[] | undefined, listedBy: readonly string[] | undefined) => ({
+      name: 'ListQuery',
+      typenames: ['Todo'],
+      places: queryPlaces(lists, 'query ListQuery { todos(limit: 5) { __typename id text done } }', keyFields),
+      ...(stableUnder ? { stableUnder, listedBy } : {}),
+    });
+    expect(afterMutation(result, ['Todo'], [list(['done', 'text'], ['limit'])])[0]!.feed).toEqual({ stableUnder: ['done', 'text'], declared: ['done', 'text'], list: true });
+    expect(mutationAsks(call, [list(['done', 'text'], ['limit'])])[0]).toEqual({
+      query: 'ListQuery', asked: 'may', why: ['list of Todo (a query whose stableUnder names done, text: asked when the result has an item its list does not hold)'],
+    });
+    expect(mutationAsks(call, [list(['done'], ['limit'])])[0]!.why).toEqual([
+      'list of Todo (a query whose stableUnder does not name text: asked when the result has an item its list does not hold, or its text is not what the list shows)',
+    ]);
+    // A field its list's field takes as an argument: asked whatever stableUnder says.
+    const filtered = afterMutation(result, ['Todo'], [list(['done', 'text'], ['done', 'limit'])]);
+    expect(filtered[0]!.feed).toEqual({ pagedBy: ['done'], list: true });
+    expect(afterMutationLines('setDone', filtered, 0)[1]).toBe('#   ListQuery: asked again: list of Todo (a query whose list is filtered by done: asked whatever its stableUnder says)');
+    expect(mutationAsks(call, [list(['done', 'text'], ['done', 'limit'])])[0]).toEqual({ query: 'ListQuery', asked: 'yes', why: ['list of Todo'] });
+    // Without one: any list, as before.
+    expect(mutationAsks(call, [list(undefined, undefined)])[0]).toEqual({ query: 'ListQuery', asked: 'yes', why: ['list of Todo'] });
+  });
+
   it('a type every result names (a non-null link of what it returns) is asked for whatever the data; a nullable one when the result names one', () => {
     const document = 'mutation M { setDone(id: "t1") { __typename id done author { __typename id } } }';
     const entities = { Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: [] } };

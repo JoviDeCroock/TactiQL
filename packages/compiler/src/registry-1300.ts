@@ -1,9 +1,9 @@
 import type { CodeInfo } from './diagnostics.ts';
-import { page } from './registry-setups.ts';
+import { page, RECIPE } from './registry-setups.ts';
 
 /**
- * The registry's entries for TACTIQL1320 to TACTIQL1372 except TACTIQL1360 to TACTIQL1364 (in
- * registry-1100.ts), in the registry's order (18 codes): what each code means and how to fix it.
+ * The registry's entries for TACTIQL1320 to TACTIQL1373 except TACTIQL1360 to TACTIQL1364 (in
+ * registry-1100.ts), in the registry's order (19 codes): what each code means and how to fix it.
  * `entries` in diagnostics.ts joins this file with the other registry-*.ts files.
  */
 export const registry1300 = {
@@ -674,6 +674,61 @@ export const registry1300 = {
         title: 'Send the argument the deprecation reason names',
         before: 'return <img src={todo.avatar({ px: 24 })} />;',
         after: 'return <img src={todo.avatar({ size: 24 })} />;',
+      },
+    ],
+  },
+  TACTIQL1373: {
+    title: "A query's stableUnder is not written where the compiler can read it, or names a field its list's items do not have (or do not show: warning)",
+    topic: 'mutations',
+    rule: 'Write stableUnder as an array of strings in the call, naming fields of the list\'s items',
+    explanation:
+      'With urql\'s document cache, a query with a list of a type is asked again after every mutation that returns an object of ' +
+      'that type: an item can have entered, left or moved in the list. `stableUnder`, where the query is written ' +
+      "(`startQuery({ stableUnder: ['done'] })`, `defineQuery((query, arg) => ..., { stableUnder: ['done'] })`), says which fields " +
+      'of its items the list\'s filter and order do not depend on: a mutation that changes only those of items the list holds ' +
+      'patches it and asks nothing. The compiler reads the array in the call and carries it to every reader of the query, so a ' +
+      'value it cannot read there (a variable, a spread, options passed whole) would be lost: it is an error, not a list asked as ' +
+      'any list without saying so. A field the list\'s items do not have is an error too, since a misspelt name would say nothing ' +
+      'and leave the field meant out; and so is stableUnder on a query without a list it can leave alone (a list of objects ' +
+      'with key fields at the root, one with arguments, or one under an object without key fields). A field the list does not select is a warning: right where the list does not depend on it, a typo otherwise. In ' +
+      'development, the list\'s next answer after a mutation stableUnder left it alone for checks the declaration, and names the ' +
+      'field when the list then has other items or another order.',
+    recipes: [
+      {
+        id: 'literal',
+        when: 'stableUnder is a variable, a spread or in options passed whole',
+        title: 'Write the array of field names in the call',
+        before: "const fields = ['done'];\nconst query = startQuery({ stableUnder: fields });\nreturn <ul>{query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text} {todo.done ? 'x' : 'o'}</li>)}</ul>;",
+        after: "const query = startQuery({ stableUnder: ['done'] });\nreturn <ul>{query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text} {todo.done ? 'x' : 'o'}</li>)}</ul>;",
+        setup: RECIPE,
+        reads: ['Todo.done', 'Todo.text'],
+      },
+      {
+        id: 'field-of-type',
+        when: 'A name is not a field of the list\'s items',
+        title: 'Name a field of the list\'s items',
+        before: "const query = startQuery({ stableUnder: ['dnoe'] });\nreturn <ul>{query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text} {todo.done ? 'x' : 'o'}</li>)}</ul>;",
+        after: "const query = startQuery({ stableUnder: ['done'] });\nreturn <ul>{query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text} {todo.done ? 'x' : 'o'}</li>)}</ul>;",
+        setup: RECIPE,
+        reads: ['Todo.done'],
+      },
+      {
+        id: 'leave-out',
+        when: 'The query has no list it can leave alone',
+        title: 'Leave stableUnder out: there is no list for it to leave alone',
+        before: "const query = startQuery({ stableUnder: ['done'] });\nconst todo = query.todo({ id: '1' });\nreturn <p>{todo?.text}</p>;",
+        after: "const query = startQuery();\nconst todo = query.todo({ id: '1' });\nreturn <p>{todo?.text}</p>;",
+        setup: RECIPE,
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'selected-field',
+        when: 'A field the list does not select (warning)',
+        title: 'Check the name: a field the list does not show is right only where its filter and order do not depend on it',
+        before: "const query = startQuery({ stableUnder: ['done'] });\nreturn <ul>{query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;",
+        after: "const query = startQuery({ stableUnder: ['text'] });\nreturn <ul>{query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;",
+        setup: RECIPE,
+        reads: ['Todo.text'],
       },
     ],
   },

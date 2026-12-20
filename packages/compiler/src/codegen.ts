@@ -515,12 +515,20 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += `export interface ${QUERY_DEFINITION}<R, P extends $Params = []> {\n  readonly $result?: R;\n  readonly $params?: P;\n}\n`;
     if (free('QueryDefinition')) out += `export type QueryDefinition<R, P extends $Params = []> = ${QUERY_DEFINITION}<R, P>;\n`;
     out += '\n/**\n';
+    out += ' * Where a query is written (' + (hooks ? '`startQuery({ stableUnder })`, ' : '') + "`defineQuery(fn, { stableUnder })`): the fields of its\n";
+    out += " * list's items its filter and order do not depend on, `['done']`. After a mutation that changes only these (or what\n";
+    out += ' * the list shows with the same value) of items the list holds, the query is patched and not asked again. Without it,\n';
+    out += ' * the query is asked again after a mutation that returns one of its items: one request too many, never a stale list.\n';
+    out += ' * Written as an array of strings in the call: the compiler carries it to every reader of the query.\n';
+    out += ' */\n';
+    out += 'export interface $ListOptions {\n  stableUnder?: readonly string[];\n}\n';
+    out += '\n/**\n';
     out += ' * Defines a query at module level: `export const issue = defineQuery((query, number: number) => query.issue({ number }))`.\n';
     out += ' * The callback is the body of one operation; its argument (at most one, a value or an\n';
     out += ' * object) becomes its variables. Write it inline, reading only the query, the argument\n';
-    out += ' * and module constants.\n';
+    out += ' * and module constants. Its options, `{ stableUnder }`, say what its list does not depend on.\n';
     out += ' */\n';
-    out += `export const ${DEFINE_QUERY}: <F extends (query: ${query}, arg: never) => unknown>(callback: F) => ${QUERY_DEFINITION}<ReturnType<F>, $ParamsOf<F>> = $${DEFINE_QUERY} as never;\n`;
+    out += `export const ${DEFINE_QUERY}: <F extends (query: ${query}, arg: never) => unknown>(callback: F, options?: $ListOptions) => ${QUERY_DEFINITION}<ReturnType<F>, $ParamsOf<F>> = $${DEFINE_QUERY} as never;\n`;
     // The page function is inferred whole, so its parameter gets its type from its
     // annotation or default (`offset = 0`); a type parameter for it would be `unknown`.
     out += '\n/** The page parameter of a page function, with its default applied. */\n';
@@ -565,7 +573,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * Given an object of the schema (`startQuery(todo)`), reads it again by its key in a request\n';
       out += ' * of its own, sent when the component mounts: what is read from the result is asked there.\n';
       out += ' */\n';
-      out += `export const ${START_QUERY}: {\n  (options?: $QueryOptions): ${query};\n  <R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, $QueryOptions>): R;\n` +
+      out += `export const ${START_QUERY}: {\n  (options?: $QueryOptions & $ListOptions): ${query};\n  <R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, $QueryOptions>): R;\n` +
         `  <T extends { readonly __typename: string }>(object: T, options?: $QueryOptions): T;\n} = $startQuery as never;\n`;
       // A schema type called `Pages` keeps its name; the runtime's type is then only `$Pages`.
       const pages = free('Pages') ? 'Pages' : '$Pages';
