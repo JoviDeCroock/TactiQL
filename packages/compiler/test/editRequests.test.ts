@@ -34,7 +34,7 @@ const ROWS: readonly Row[] = [
     module: 'src/TodoItem.tsx',
     body: ["' (yours)'", "' (mine)'"],
     backends: ['typescript', 'tsrs'],
-    requests: { cold: 3996, body: 3663, declaration: 3663 },
+    requests: { cold: 4457, body: 4102, declaration: 4102 },
   },
   {
     project: 'the fixture app',
@@ -42,7 +42,7 @@ const ROWS: readonly Row[] = [
     module: 'src/TodoItem.tsx',
     body: ["{done ? '✓' : ' '}", "{done ? '✔' : ' '}"],
     backends: ['typescript'],
-    requests: { cold: 26_349, body: 25_018, declaration: 25_018 },
+    requests: { cold: 26_667, body: 25_321, declaration: 25_321 },
   },
 ];
 
@@ -52,7 +52,7 @@ const SOUNDNESS: Row = {
   module: 'src/soundness/returnedFnMakers.ts',
   body: ['(todo: Todo) => String(todo.done)', '(todo: Todo) => String(!todo.done)'],
   backends: ['typescript'],
-  requests: { cold: 79_968, body: 77_313, declaration: 77_313 },
+  requests: { cold: 96_537, body: 93_728, declaration: 93_728 },
 };
 
 const total = (counts: ReadonlyMap<string, number>) => [...counts.values()].reduce((sum, count) => sum + count, 0);

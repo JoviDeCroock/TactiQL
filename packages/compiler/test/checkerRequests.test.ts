@@ -6,7 +6,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
 import type { Ast, Sync } from '../src/backend.ts';
 import { TypeFacts } from '../src/facts.ts';
-import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { Compiler, loadConfig, resolveConfig, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 describe.each<BackendName>(['typescript', 'tsrs'])('checker requests on %s', (backend) => {
@@ -345,4 +345,31 @@ describe('type arguments', () => {
     expect(facts.typeArguments(list)).toEqual([item]);
     expect(asked).toEqual([2]);
   });
+});
+
+// What a whole check of the todos example asks the checker, counted exactly: the compile time a change to the analysis
+// costs every app. Held within 5% either way of what is recorded here (MEASURES holds the soundness project to 1.5
+// times, which let a rise of a fifth through); a change that moves a count further records the new numbers here and
+// says why in its commit message. Both checkers, since the requests follow their answers; today they make the same.
+const TODOS_CHECK = { roundTrips: 4457, requests: 6778 };
+
+describe.each<BackendName>(['typescript', 'tsrs'])('a whole check of the todos example on %s', (backend) => {
+  it('asks the checker what is recorded, within 5% either way', async () => {
+    const compiler = await Compiler.create({ ...(await loadConfig(join(import.meta.dirname, '..', '..', '..', 'examples', 'todos'))), backend });
+    try {
+      const roundTrips = countRequests(compiler);
+      const requests = countRequests(compiler, { expandBatches: true });
+      expect(compiler.check().operations.length).toBeGreaterThan(0);
+      const total = (counts: ReadonlyMap<string, number>) => [...counts.values()].reduce((sum, count) => sum + count, 0);
+      const made = { roundTrips: total(roundTrips), requests: total(requests) };
+      for (const key of ['roundTrips', 'requests'] as const) {
+        const recorded = TODOS_CHECK[key];
+        const message = `${key}: ${made[key]}, recorded ${recorded}: record the new number in TODOS_CHECK and say why in the commit message`;
+        expect(made[key], message).toBeGreaterThanOrEqual(Math.floor(recorded * 0.95));
+        expect(made[key], message).toBeLessThanOrEqual(Math.ceil(recorded * 1.05));
+      }
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(3));
 });
