@@ -23,7 +23,7 @@ const REQUEST_CANCELLED = -32800;
 /** TodoItem reading `avatar` without calling it: TACTIQL1002. */
 const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
 
-type Status = { projects: { asked: number }[] };
+type Status = { projects: { asked: number; answered: number }[] };
 
 describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiql lsp on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
@@ -31,7 +31,7 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
    * The backend each test runs on: one, alternating. The order of jobs and questions is the server's
    * schedule, the same whatever checker answers.
    */
-  const backendOf = { moduleFirst: 'tsrs', staleVersion: 'typescript', cancelled: 'tsrs', givesWay: 'typescript', savedThenTyped: 'tsrs' } as const satisfies Record<string, BackendName>;
+  const backendOf = { moduleFirst: 'tsrs', staleVersion: 'typescript', cancelled: 'tsrs', givesWay: 'typescript', savedThenTyped: 'tsrs', runsToItsEnd: 'typescript' } as const satisfies Record<string, BackendName>;
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
   const held = (client: LspClient, from: number) => client.next((message) => (message.method === 'tactiql/held' ? message.params as { stage: string } : undefined), from);
@@ -55,6 +55,10 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
     return { client, item, list };
   };
   const asked = async (client: LspClient) => (await client.request<Status>('tactiql/status', null)).projects[0]!.asked;
+  const counts = async (client: LspClient) => {
+    const { asked, answered } = (await client.request<Status>('tactiql/status', null)).projects[0]!;
+    return { asked, answered };
+  };
   const hoverAt = (client: LspClient, file: string, text: string, at: string) =>
     client.requestRaw('textDocument/hover', { textDocument: { uri: uriOf(file) }, position: positionAt(text, text.indexOf(at) + 2) });
 
@@ -134,6 +138,41 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
       await client.request('tactiql/release', null);
       expect((await hover.reply).error).toBeUndefined();
       expect(await asked(client)).toBe(before + 1);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('runsToItsEnd'))('lets find references the worker answers run to its end before the module stage of what is typed meanwhile in another document, then asks it once more in the new texts', { timeout: compileLimit(12) }, async () => {
+    const { client, item, list } = await started('runs-to-end');
+    try {
+      // The whole check of these texts: find references is asked of the worker at once.
+      let mark = client.mark;
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
+      await releaseUntil(client, 'full', mark);
+      const before = await counts(client);
+      const MOVED = `// a line above\n${ITEM}`;
+      mark = client.mark;
+      // Asked of User.name in TodoList; TodoItem, which reads it too, moves its read after the question is asked, before its answer comes.
+      const answer = client.requestThen<{ uri: string; range: { start: unknown } }[] | null>('textDocument/references', {
+        textDocument: { uri: uriOf(list) }, position: positionAt(LIST, LIST.indexOf('viewer.name') + 'viewer.'.length), context: { includeDeclaration: false },
+      }, [
+        { method: 'textDocument/didChange', params: { textDocument: { uri: uriOf(item), version: 2 }, contentChanges: [{ text: MOVED }] } },
+      ]);
+      // The first job after it, held: the question was answered before it was given.
+      expect((await held(client, mark)).stage).toBe('module');
+      expect(await counts(client)).toEqual({ asked: before.asked + 1, answered: before.answered + 1 });
+      // Asked once more, after the whole check of the new texts.
+      let replied = false;
+      void answer.then(() => (replied = true));
+      mark = client.mark;
+      await client.request('tactiql/release', null);
+      expect((await held(client, mark)).stage).toBe('full');
+      expect(replied).toBe(false);
+      await client.request('tactiql/release', null);
+      const found = await answer;
+      expect(found!.filter((location) => location.uri === uriOf(item)).map((location) => location.range.start)).toEqual([positionAt(MOVED, MOVED.indexOf('user.name'))]);
+      expect(await counts(client)).toEqual({ asked: before.asked + 2, answered: before.answered + 2 });
     } finally {
       expect(await client.stop()).toBe(0);
     }

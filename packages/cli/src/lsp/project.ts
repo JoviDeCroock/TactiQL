@@ -106,8 +106,9 @@ export class Project {
   private questions: PendingQuestion[] = [];
   /** The question the worker answers now: no job and no other question is given it until it has. */
   private asking: PendingQuestion | undefined;
-  /** Questions given to the worker, for `tactiql/status`. */
+  /** Questions given to the worker, and those it has answered, for `tactiql/status`. */
   private asked = 0;
+  private answered = 0;
   /** The generation of the texts the last whole check that was published checked (none since a start). */
   private wholeGeneration: number | undefined;
   /** A job failed, and no job has finished since. */
@@ -387,6 +388,7 @@ export class Project {
       this.asking = question;
       this.asked++;
       question.ask(() => {
+        this.answered++;
         if (this.asking === question) this.asking = undefined;
         this.pump();
       });
@@ -643,6 +645,7 @@ export class Project {
       timersAtClose: this.checker.timersAtClose,
       interrupted: this.checker.interrupted,
       asked: this.asked,
+      answered: this.answered,
     };
   }
 }
