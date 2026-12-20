@@ -38,6 +38,8 @@ export const OWNER_VARIABLE = 'TACTIQL_NEXT_COMPILER_OWNER';
 export const SHORT_VARIABLE = 'TACTIQL_NEXT_COMPILER_SHORT_DIR';
 /** How long, in milliseconds, the compiler process waits for a request once its owner's parent is gone (a test sets it shorter). */
 export const ORPHAN_VARIABLE = 'TACTIQL_NEXT_COMPILER_ORPHAN_IDLE';
+/** The process `withTactiql()` ran in, which a build's workers inherit: once it has ended, so has the build. */
+export const BUILD_VARIABLE = 'TACTIQL_NEXT_BUILD_PID';
 /** How the compiler process is told what to serve (see `compile-server.ts`). */
 export const SERVER_VARIABLE = 'TACTIQL_COMPILE_SERVER';
 
@@ -306,15 +308,23 @@ const startingOwner = ownerOf();
 /** Whether `startingOwner` is this worker process's parent, rather than set or this process. */
 const ownerIsParent = isMainThread && !(Number.isInteger(Number(process.env[OWNER_VARIABLE])) && Number(process.env[OWNER_VARIABLE]) > 0);
 
+/** The process `withTactiql()` ran in, as the environment says it when this module was loaded (see `BUILD_VARIABLE`). */
+const startingBuild = Number(process.env[BUILD_VARIABLE]);
+
 /**
- * Whether the build of this worker has ended. A worker process can load this module only after
- * its build was killed: its parent is then the system's first process, which never ends, and a
- * compiler process that followed it would stay. So for a worker process, the build has ended
- * too when its parent is that process, or is no longer the one it was.
+ * The process whose end says the build of this worker has ended, if it has. A worker process can
+ * load this module only after its build was killed: its parent is then the system's first
+ * process, which never ends, and a compiler process that followed it would stay. So for a worker
+ * process, the build has ended too when its parent is that process, or is no longer the one it
+ * was. On Linux a subreaper (systemd --user, tini, a container's init) takes such a worker in
+ * place of the first process, and stays: the process `withTactiql()` ran in, gone with the
+ * build, says it then.
  */
-function buildEnded(owner: number): boolean {
-  if (!alive(owner)) return true;
-  return ownerIsParent && (owner === 1 || process.ppid !== owner);
+function buildEnded(owner: number): number | undefined {
+  if (!alive(owner)) return owner;
+  if (ownerIsParent && (owner === 1 || process.ppid !== owner)) return owner;
+  if (Number.isInteger(startingBuild) && startingBuild > 0 && !alive(startingBuild)) return startingBuild;
+  return undefined;
 }
 
 function alive(pid: number): boolean {
@@ -389,7 +399,8 @@ export async function compileShared(request: CompileRequest): Promise<{ reply: C
   const owner = startingOwner;
   // A killed build leaves its workers running: one asked to compile after it would start a
   // compiler process and make directories that nothing ends or removes.
-  if (buildEnded(owner)) throw new Error(`tactiql: the build this worker compiled for has ended (process ${owner}); nothing is compiled for it.`);
+  const ended = buildEnded(owner);
+  if (ended !== undefined) throw new Error(`tactiql: the build this worker compiled for has ended (process ${ended}); nothing is compiled for it.`);
   if (ownReason === undefined) {
     const own = (reason: string) => {
       ownReason = reason;
