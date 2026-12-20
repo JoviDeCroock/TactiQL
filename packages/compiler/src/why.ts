@@ -1338,7 +1338,7 @@ function schemaFieldsOf(compiler: Compiler): ReadonlySet<string> {
  * The plain read at an offset of a field the schema has, from the module alone: `why` finds it a structural read when
  * a caller hands schema data to its value, which takes the callers to tell (`hoverAt` with `operations: 'known'`).
  */
-export function plainSchemaReadAt(compiler: Compiler, analysis: ModuleAnalysis, offset: number): { start: number; end: number; field: string } | undefined {
+export function plainSchemaReadAt(compiler: Compiler, analysis: ModuleAnalysis, offset: number): { start: number; end: number; field: string; declarations: string[] } | undefined {
   const text = analysis.sourceText;
   const start = text.lastIndexOf('\n', offset - 1) + 1;
   const newline = text.indexOf('\n', offset);

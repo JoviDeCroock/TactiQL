@@ -165,7 +165,8 @@ export interface ReadHover {
   error?: { code: string; message: string };
   /**
    * Asked with `operations: 'known'` where the snapshot does not hold them yet: `operations` is empty and the Markdown says
-   * they are not computed yet; `hoverAt` without it computes them. Also a plain read of a field the schema has, which
+   * they are not computed yet; `hoverAt` without it computes them. Also a plain read of a field the schema has, of a value
+   * whose property the generated module declares (`Pick<User, 'name'>`, an interface extending a schema type), which
    * `why` finds a read when a caller hands schema data to its value: it may be none. Then `fields` is empty, and the
    * Markdown names the types that have the field and says that whether the value is schema data is not computed yet.
    */
@@ -209,6 +210,10 @@ export function hoverAt(compiler: Compiler, file: string, offset: number, option
       if (!plain) return undefined;
       const known = held.get(hoverKey({ file, ...plain }));
       if (known) return known;
+      // Only of a value whose property the generated module declares (a schema type, or part of one: `Pick<User, 'name'>`,
+      // an interface extending it; the checker's paths, lowercased where the disk ignores case). Of any other (an object
+      // literal, `{ name: string }`), the editor's own hover.
+      if (!plain.declarations.some((key) => key.slice(0, key.lastIndexOf(':')) === compiler.generatedPath)) return undefined;
       // Whether the value is schema data is what is not known: the hover says only which types have the field.
       const markdown = plainMarkdown(compiler, plain.field);
       return markdown ? { start: plain.start, end: plain.end, fields: [], operations: [], pending: true, markdown } : undefined;

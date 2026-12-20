@@ -320,20 +320,22 @@ under two paths, through a symbolic link, is checked as the text of the path you
 last; the other path shows the same diagnostics while its text is the same, and none while it
 differs, rather than ones found in other text.
 
-Hovering a read shows what it fetches: the field, the fragment or operation it lands in, each
-operation that fetches it with the condition it is fetched under and how many objects at most (`up
+Hovering a read shows what it fetches: the field, the fragment or operation it lands in, the
+operations that fetch it with the condition each fetches it under and how many objects at most (`up
 to 50 todos · up to 5 comments each · at most 250`), and the schema's reason when the field is
-deprecated. Elsewhere the editor's own hover shows. A hover answers for the text you see: asked
-while a change is not checked yet, it waits for the server to have that text, and a hover of a
-version you have since changed shows nothing. It lists the operations once the project's whole check
-holds them, after a save (or a find references, which runs it); until then it shows the field, where
-it lands and any deprecation, and says that the operations are not computed yet and that saving the
-file computes them. On a property of an object of your own whose name the schema also has
-(`SIZES.avatar`), it says until then which types have that field and that whether the value is
-schema data is not computed yet; after the save it shows the read's hover when the value is schema
-data, and nothing when it is not. A hover costs about as much as checking the module you edit,
-whatever the size of the app: on a test app of 340 modules, 30 to 90 milliseconds before the whole
-check and under 5 after it.
+deprecated. Elsewhere the
+editor's own hover shows. A hover answers for the text you see: asked while a change is not checked
+yet, it waits for the server to have that text, and a hover of a version you have since changed
+shows nothing. It lists the operations once the project's whole check holds them, after a save (or a
+find references, which runs it); until then it shows the field, where it lands and any deprecation,
+and says that the operations are not computed yet and that saving the file computes them. On a read
+of a value typed with part of a schema type (`Pick<User, 'name'>`, an interface that extends
+`User`), it says until then which types have that field and that whether the value is schema data
+is not computed yet; after the save it shows the read's hover when the value is schema data, and
+nothing when it is not. On a property of any other object (`SIZES.avatar`, a parameter typed
+`{ name: string }`), the editor's own hover shows. A hover costs about as much as checking the
+module you edit, whatever the size of the app: on a test app of 340 modules, 30 to 90 milliseconds
+before the whole check and under 5 after it.
 
 Find references on a read, or on a field's member in the generated module (`readonly title:
 string`), lists every read of that field in the project, the list `tactiql why Todo.title` gives,

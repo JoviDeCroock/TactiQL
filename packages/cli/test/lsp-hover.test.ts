@@ -16,8 +16,11 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const MARK = '﻿';
 const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
-/** TodoItem moved: CR LF line ends, a line above, and an astral character before the read of `user.name` on its line. */
-const MOVED = `// a line above\r\n${ITEM.replace('alt={user.name}', 'title="🎉" alt={user.name}').replace(/\r?\n/g, '\r\n')}\r\nconst SIZES = { avatar: 24 };\r\nexport const avatarSize = SIZES.avatar;\r\n`;
+/**
+ * TodoItem moved: CR LF line ends, a line above, and an astral character before the read of `user.name` on its line;
+ * below it, a property of an ordinary object the schema also has, and a read of a value typed with part of `User`.
+ */
+const MOVED = `// a line above\r\n${ITEM.replace('alt={user.name}', 'title="🎉" alt={user.name}').replace(/\r?\n/g, '\r\n')}\r\nconst SIZES = { avatar: 24 };\r\nexport const avatarSize = SIZES.avatar;\r\nexport function named(u: Pick<User, 'name'>) { return u.name; }\r\n`;
 
 type Hover = { contents: { kind: string; value: string }; range: Range } | null;
 
@@ -81,10 +84,13 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
       // Where nothing is read: nothing (the editor's own hover).
       expect(await hover(client, item, MOVED, 'a line above', 2)).toBeNull();
       expect(await fresh(root, item, MOVED, 'a line above', 2)).toBeUndefined();
-      // A plain read of a name the schema has, on an ordinary object: which types have the field, and the note.
-      const plain = await hover(client, item, MOVED, 'SIZES.avatar', 'SIZES.'.length);
-      expect(plain?.contents.value).toBe((await fresh(root, item, MOVED, 'SIZES.avatar', 'SIZES.'.length))!.markdown);
-      expect(plain?.contents.value).toBe(`\`avatar\` is a field of \`User\`. Whether this value is schema data is not computed yet. ${PENDING_NOTE}`);
+      // A property of an ordinary object the schema also has: nothing (the editor's own hover).
+      expect(await hover(client, item, MOVED, 'SIZES.avatar', 'SIZES.'.length)).toBeNull();
+      expect(await fresh(root, item, MOVED, 'SIZES.avatar', 'SIZES.'.length)).toBeUndefined();
+      // A read of a value typed with part of a schema type: which types have the field, and the note.
+      const picked = await hover(client, item, MOVED, 'u.name', 'u.'.length);
+      expect(picked?.contents.value).toBe((await fresh(root, item, MOVED, 'u.name', 'u.'.length))!.markdown);
+      expect(picked?.contents.value).toBe(`\`name\` is a field of \`User\`. Whether this value is schema data is not computed yet. ${PENDING_NOTE}`);
 
       // Saved: the whole check runs, and the same hover shows the operations, as the whole hover on a fresh compiler.
       writeFileSync(item, MOVED);
