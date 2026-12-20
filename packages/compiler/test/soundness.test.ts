@@ -4160,6 +4160,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ]);
     expect(flat(reportedDocuments('pickedPropsUnfollowed.tsx').pickedPropsUnfollowed_PickedComparatorQuery!)).toMatch(/fragment pickedPropsUnfollowed_ComparedRow_todo_author on User \{ __typename name \}/);
   });
+  it('follows what a function handed to a generic function of the project returns where the body calls it, as data handed at its type parameter', () => {
+    // Found by AN's probes (main 0af00860): each compiled clean, the field missing (text of MadeByKey) or nothing said of a
+    // read of every field: what `make()` returns inside the function was no data at all where its type is `T`.
+    expect(flat(documents('genericMade.tsx').genericMade_MadeByKeyQuery!)).toMatch(/todos\(limit: 111\) \{ __typename text \}/);
+    expect(errors('genericMadeSaid.tsx')).toEqual(['47:29 TACTIQL1351', '51:32 TACTIQL1351', '55:30 TACTIQL1351', '59:29 TACTIQL1351', '63:29 TACTIQL1351',
+      '67:18 TACTIQL1352', '72:32 TACTIQL1351', '77:41 TACTIQL1351', '81:30 TACTIQL1351', '85:29 TACTIQL1351', '92:30 TACTIQL1351', '97:24 TACTIQL1351']);
+  });
   it("refuses such a prop taken out of the props object below a function written above it that hands it on out of sight", () => {
     // Found by AN's probes of group C. Was: each compiled clean with `author { __typename }`, author.name not fetched: the
     // gate looked at a use of the name only once the walk had reached the props taken apart below it.
