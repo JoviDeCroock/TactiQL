@@ -174,6 +174,56 @@ describe('what an edit makes fall of an event that carries what queries read', (
   }, compileLimit(4));
 });
 
+// Under urql's document cache a mutation's result carries what the project's queries need of the objects it returns
+// (`carriedBy`): its link takes that answer, not every file, so an edit that leaves it as it was leaves the link
+// standing. The frames are the compiler's own, not the checker's answers: one backend.
+describe('what an edit makes fall of a mutation that carries what queries read', () => {
+  const edit = editOn('typescript');
+  const add = "import { startMutation } from './graphql';\n\n" +
+    'export async function add(text: string) {\n  const todo = await startMutation().addTodo({ text });\n  return todo.id;\n}\n';
+  const one = (read: string) => "import { startQuery } from './graphql';\n\nconst label = 'todo';\n\n" +
+    `export function One() {\n  return [label, startQuery().todo({ id: '1' })?.${read}];\n}\n`;
+  const viewer = "import { startQuery } from './graphql';\n\nexport function Viewer() {\n  return startQuery().viewer?.name;\n}\n";
+  const files = { 'Add.ts': add, 'One.ts': one('text'), 'Viewer.ts': viewer };
+  const addFrames = (falls: readonly string[]) => falls.filter((id) => id.includes('Add'));
+
+  it('keeps the link when an edit changes no read', async () => {
+    const { changed, falls } = await edit(files, 'One.ts', "const label = 'todo';", "const label = 'a todo';");
+    expect(changed).toEqual([]);
+    expect(falls).toEqual(['link:src/One.ts', 'output:src/One.ts', 'src/One.ts']);
+  }, compileLimit(4));
+
+  it('drops the link when a query reads another field of what the mutation returns', async () => {
+    const { changed, falls } = await edit(files, 'One.ts', '?.text', '?.done');
+    expect(changed).toEqual(['Add_add_addTodoMutation', 'OneQuery']);
+    expect(addFrames(falls)).toEqual(['link:src/Add.ts']);
+  }, compileLimit(4));
+
+  it('keeps the link when a query reads other fields of a type the mutation does not return', async () => {
+    const { changed, falls } = await edit(files, 'Viewer.ts', '?.name', '?.id');
+    expect(changed).toEqual(['ViewerQuery']);
+    expect(addFrames(falls)).toEqual([]);
+  }, compileLimit(4));
+
+  it('drops the link when a query reads the same fields of that type, held by a list instead of by its id', async () => {
+    const { changed, falls } = await edit(files, 'One.ts', "todo({ id: '1' })?.text", 'todos({ limit: 3 })[0]?.text');
+    expect(changed).toEqual(['Add_add_addTodoMutation', 'OneQuery']);
+    expect(addFrames(falls)).toEqual(['link:src/Add.ts']);
+  }, compileLimit(4));
+
+  it('drops the link when a module that only imports the edited file reads another field (its declarations change)', async () => {
+    const { changed, falls } = await edit({
+      'Add.ts': add,
+      'Keys.ts': "export type TextKey = 'text';\n",
+      'external.d.ts': "import type { Todo } from './graphql';\nimport type { TextKey } from './Keys';\n\nexport declare function show(todo: Pick<Todo, TextKey>): string;\n",
+      'Consumer.ts': "import { startQuery } from './graphql';\nimport { show } from './external';\n\n" +
+        "export function Consumer() {\n  return show(startQuery().todo({ id: '1' })!);\n}\n",
+    }, 'Keys.ts', "'text'", "'text' | 'done'");
+    expect(changed).toEqual(['Add_add_addTodoMutation', 'ConsumerQuery']);
+    expect(addFrames(falls)).toEqual(['link:src/Add.ts']);
+  }, compileLimit(4));
+});
+
 describe.each<BackendName>(['typescript', 'tsrs'])('the edit record never stops an update, on %s', (backend) => {
   const list = (field: string, extra = '') =>
     `import { startQuery } from './graphql';\n${extra}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => todo.${field});\n}\n`;

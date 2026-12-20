@@ -373,6 +373,8 @@ interface PendingEdit {
    * `lastEdit` is asked. Kept only when a frame entered a type's reads (`fieldsOn`).
    */
   readonly analyses?: ReadonlyMap<string, ModuleAnalysis | null>;
+  /** What each frame that entered `CARRIED` carried, in the snapshot before (`carriedInSnapshot`). */
+  readonly carried?: ReadonlyMap<string, readonly Carried[]>;
   readonly ms: number;
 }
 
@@ -429,6 +431,11 @@ const fieldsOn = (type: string) => `${FIELDS_ON}${type}`;
  * of its own, so the frame that asked owes `fieldsOn(type)` for them and not each module's analysis.
  */
 const indexReads = <T>(run: () => T): T => within({ id: '', file: '', texts: new Set(), entered: new Set(), barrier: true }, run);
+/**
+ * An `entered` id for what a mutation's result carries for the project's queries under urql's document cache
+ * (`carriedBy`): a frame that entered it falls when that answer changes (`Compiler.carriedInSnapshot`).
+ */
+const CARRIED = 'carried';
 
 const SCHEMA_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
@@ -1160,6 +1167,7 @@ export class Compiler implements AnalysisHost {
     this.reverseImports = undefined;
     this.analysisUses.clear();
     this.linkUses.clear();
+    this.carriedInSnapshot.clear();
     this.outputUses.clear();
     this.unattributed.clear();
     this.indexFresh = false;
@@ -1267,8 +1275,10 @@ export class Compiler implements AnalysisHost {
   /** While a mutation is linked with urql's document cache: what its result carries for other queries, by type (see `linkCarrying`). */
   private carrying: ReadonlyMap<string, readonly string[]> | undefined;
   /** A mutation linked so: the first document and what it carried, to tell whether a change of another module changes it. */
-  private readonly carried = new WeakMap<LinkedOperation, { readonly first: LinkResult; readonly entities: LinkedOperation['entities']; readonly fields: ReadonlyMap<string, readonly string[]> }>();
-  private lastCarried: { readonly first: LinkResult; readonly entities: LinkedOperation['entities']; readonly fields: ReadonlyMap<string, readonly string[]> } | undefined;
+  private readonly carried = new WeakMap<LinkedOperation, Carried>();
+  private lastCarried: Carried | undefined;
+  /** Per snapshot: what each link frame's mutations carried for other queries (`linkCarrying`), by the frame's id. */
+  private carriedInSnapshot = new Map<string, Carried[]>();
 
   /**
    * Links an operation. With urql's document cache (no Graphcache in the project), a mutation
@@ -1289,9 +1299,17 @@ export class Compiler implements AnalysisHost {
     const first = link(new Map());
     if (first.problems.length) return first;
     const entities = mergeEntities(first.entities, operation.entities);
-    const fields = this.carriedBy(first, entities);
+    // Every query of the project, asked in a frame of its own: the link owes what they carry (`CARRIED`), not every file.
+    entered(CARRIED);
+    const fields = indexReads(() => this.carriedBy(first, entities));
     const result = fields.size ? link(fields) : first;
     this.lastCarried = { first, entities, fields };
+    const frame = currentFrame()?.id;
+    if (frame) {
+      let records = this.carriedInSnapshot.get(frame);
+      if (!records) this.carriedInSnapshot.set(frame, (records = []));
+      records.push(this.lastCarried);
+    }
     return result;
   }
 
@@ -1405,13 +1423,7 @@ export class Compiler implements AnalysisHost {
   sharedReadsChanged(operation: LinkedOperation): boolean {
     const carried = this.carried.get(operation);
     if (carried) {
-      const now = this.carriedBy(carried.first, carried.entities);
-      if (now.size !== carried.fields.size) return true;
-      for (const [type, before] of carried.fields) {
-        const fields = now.get(type);
-        if (!fields || fields.length !== before.length || fields.some((name, i) => name !== before[i])) return true;
-      }
-      return false;
+      return !sameCarried(this.carriedBy(carried.first, carried.entities), carried.fields);
     }
     const reads = this.sharedReads.get(operation);
     if (!reads) return false;
@@ -2604,7 +2616,8 @@ export class Compiler implements AnalysisHost {
     try {
       const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
       const analyses = [...frames.values()].some((frame) => [...frame.entered].some((id) => id.startsWith(FIELDS_ON))) ? new Map(this.analyses) : undefined;
-      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed).digests, analyses, ms: performance.now() - start };
+      const carried = [...frames.values()].some((frame) => frame.entered.has(CARRIED)) ? new Map(this.carriedInSnapshot) : undefined;
+      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed).digests, analyses, carried, ms: performance.now() - start };
     } catch (error) {
       // The record never stops an update: what it could not take makes every frame fall.
       return { changed, frames, everything: this.recordFailed('before', error), ...none, ms: performance.now() - start };
@@ -2634,6 +2647,17 @@ export class Compiler implements AnalysisHost {
       }
     }
     return types;
+  }
+
+  /** Whether one of these mutations carries other fields for the project's queries now (`carriedBy`); true for none known. */
+  private carriesOtherwise(records: readonly Carried[] | undefined): boolean {
+    if (!records?.length) return true;
+    try {
+      return records.some(({ first, entities, fields }) => !sameCarried(this.carriedBy(first, entities), fields));
+    } catch (error) {
+      if (error instanceof CheckerEnded) throw error;
+      return true;
+    }
   }
 
   private editAfter(pending: PendingEdit): EditEffect {
@@ -2679,14 +2703,21 @@ export class Compiler implements AnalysisHost {
     // A frame that entered what the project reads on a type (`fieldsOn`) falls when a module whose analysis fell reads
     // other fields on it than before. An analysis's frame is keyed by its file.
     const effect = { changed, declarations, ...(everything ? { everything } : {}), falls, ms: pending.ms + performance.now() - start };
-    const before = pending.analyses;
-    this.editRest = everything || !before ? undefined : () => {
+    const { analyses: before, carried } = pending;
+    this.editRest = everything || (!before && !carried) ? undefined : () => {
       const rest = performance.now();
-      const readsChanged = this.typesReadOtherwise(before, [...falls].filter((id) => frames.get(id)?.file === id));
+      const readsChanged = before ? this.typesReadOtherwise(before, [...falls].filter((id) => frames.get(id)?.file === id)) : new Set<string>();
       const readsOtherwise = (id: string) => id.startsWith(FIELDS_ON) && (readsChanged === true || readsChanged.has(id.slice(FIELDS_ON.length)));
       let more = false;
       for (const [id, frame] of frames) {
         if (falls.has(id) || ![...frame.entered].some(readsOtherwise)) continue;
+        falls.add(id);
+        more = true;
+      }
+      if (more) spread();
+      // A frame still standing that took what a mutation carries: it falls when that answer is another now.
+      for (const [id, frame] of frames) {
+        if (falls.has(id) || !frame.entered.has(CARRIED) || !this.carriesOtherwise(carried?.get(id))) continue;
         falls.add(id);
         more = true;
       }
@@ -6057,6 +6088,23 @@ export class Compiler implements AnalysisHost {
 }
 
 /** A check's result in arrays (and a manifest) of its own: the operations and diagnostics are shared. */
+/** What a mutation linked under urql's document cache carried for other queries (see `Compiler.linkCarrying`). */
+interface Carried {
+  readonly first: LinkResult;
+  readonly entities: LinkedOperation['entities'];
+  readonly fields: ReadonlyMap<string, readonly string[]>;
+}
+
+/** Whether two answers of `carriedBy` are the same: the same fields, sorted, for the same types. */
+function sameCarried(now: ReadonlyMap<string, readonly string[]>, before: ReadonlyMap<string, readonly string[]>): boolean {
+  if (now.size !== before.size) return false;
+  for (const [type, names] of before) {
+    const fields = now.get(type);
+    if (!fields || fields.length !== names.length || fields.some((name, i) => name !== names[i])) return false;
+  }
+  return true;
+}
+
 function copyCheck(result: CheckResult): CheckResult {
   return { diagnostics: [...result.diagnostics], operations: [...result.operations], fed: [...result.fed], manifest: { ...result.manifest }, unsent: [...result.unsent] };
 }
