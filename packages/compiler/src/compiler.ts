@@ -51,7 +51,7 @@ import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
 import type { Effects } from './generic-effects.ts';
 import { forgetWalks } from './scope.ts';
 import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
-import { SharedFields } from './shared-fields.ts';
+import { fieldsReadBy, SharedFields, type Fields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
 import { abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, selectedOn, selectionsOn, type AfterMutation, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
@@ -368,6 +368,11 @@ interface PendingEdit {
   /** Each changed file's importers at any depth, itself included, in the program before. */
   readonly importers: ReadonlyMap<string, readonly string[]>;
   readonly digests: ReadonlyMap<string, string>;
+  /**
+   * The analyses of the snapshot before, to compare what a module that fell reads by type (`fieldsReadBy`) when
+   * `lastEdit` is asked. Kept only when a frame entered a type's reads (`fieldsOn`).
+   */
+  readonly analyses?: ReadonlyMap<string, ModuleAnalysis | null>;
   readonly ms: number;
 }
 
@@ -412,6 +417,18 @@ export interface TextReads {
  */
 /** The key of `checkedWhole` in the snapshot's data, which `bind` clears. */
 const WHOLE_CHECK = 'wholeCheck';
+
+/**
+ * An `entered` id for what queries and fragments read on a type, across the project (`sharedFields`, `readsOn`,
+ * `argumentsRead`): a frame that entered it falls when an edit changes what a module reads on that type.
+ */
+const FIELDS_ON = 'fields:';
+const fieldsOn = (type: string) => `${FIELDS_ON}${type}`;
+/**
+ * What the index of reads by type (`SharedFields`) asks to answer for a type: the analysis of every module, in a frame
+ * of its own, so the frame that asked owes `fieldsOn(type)` for them and not each module's analysis.
+ */
+const indexReads = <T>(run: () => T): T => within({ id: '', file: '', texts: new Set(), entered: new Set(), barrier: true }, run);
 
 const SCHEMA_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
@@ -1124,7 +1141,10 @@ export class Compiler implements AnalysisHost {
         sharedFields: (type: string) => this.sharedFields(type),
       } : {}),
       readsOn: (type: string) => this.readsOn(type),
-      argumentsRead: (type: string, entry: string) => (entered(WHOLE_PROJECT), this.queryFields).argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)),
+      argumentsRead: (type: string, entry: string) => {
+        entered(fieldsOn(type));
+        return indexReads(() => this.queryFields.argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)));
+      },
     };
     this.linker = new Linker(host);
     this.appLinker = new Linker({
@@ -1157,10 +1177,10 @@ export class Compiler implements AnalysisHost {
 
   /** The argumentless fields that queries and fragments read, used to fill mutation and subscription results. */
   sharedFields(type: string): readonly string[] {
-    // What every query and fragment of the project reads (see `projectQueries`).
-    entered(WHOLE_PROJECT);
+    // What every query and fragment of the project reads on the type (see `projectQueries`).
+    entered(fieldsOn(type));
     if (this.carrying) return this.carrying.get(type) ?? [];
-    return this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
+    return indexReads(() => this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file)));
   }
 
   /**
@@ -1168,8 +1188,8 @@ export class Compiler implements AnalysisHost {
    * an optimistic value written whole selects below it (see `Linker`'s `optimisticValues`).
    */
   readsOn(type: string): readonly string[] {
-    entered(WHOLE_PROJECT);
-    return this.queryFields.entriesOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
+    entered(fieldsOn(type));
+    return indexReads(() => this.queryFields.entriesOf(type, () => this.sourceFiles(), (file) => this.analyze(file)));
   }
 
   /** While a mutation is linked with urql's document cache: what its result carries for other queries, by type (see `linkCarrying`). */
@@ -2371,6 +2391,7 @@ export class Compiler implements AnalysisHost {
       // project after it: back to the snapshot and overlay before, which the next update builds on.
       this.overlay = overlayBefore;
       this.edit = undefined;
+      this.editRest = undefined;
       if (this.snapshot !== previous) {
         const failed = this.snapshot;
         this.snapshot = previous;
@@ -2390,6 +2411,7 @@ export class Compiler implements AnalysisHost {
       }
       else this.invalidateFieldContributions(changes);
     }
+    this.editRest = undefined;
     this.edit = pending && within(EDIT_READS, () => this.editAfter(pending));
     if (!this.queryFields.initialized) {
       this.projectWideLookup = false;
@@ -2436,8 +2458,15 @@ export class Compiler implements AnalysisHost {
 
   /** What the last `update` makes fall of what the check before it computed; undefined when nothing had been computed. */
   lastEdit(): EditEffect | undefined {
+    // What modules read by type is compared when asked, not in `update`: it analyses the modules that fell.
+    const rest = this.editRest;
+    this.editRest = undefined;
+    if (rest) within(EDIT_READS, rest);
     return this.edit;
   }
+
+  /** What `lastEdit` still owes of the last edit: the frames that fall by what modules read on a type. */
+  private editRest: (() => void) | undefined;
 
   private editBefore(edited: readonly string[], options: UpdateOptions): PendingEdit | undefined {
     if (!this.analysisUses.size && !this.linkUses.size && !this.outputUses.size) return undefined;
@@ -2458,11 +2487,37 @@ export class Compiler implements AnalysisHost {
     if (outside) return { changed, frames, everything: `${outside} is no file of the program`, ...none, ms: performance.now() - start };
     try {
       const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
-      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed).digests, ms: performance.now() - start };
+      const analyses = [...frames.values()].some((frame) => [...frame.entered].some((id) => id.startsWith(FIELDS_ON))) ? new Map(this.analyses) : undefined;
+      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed).digests, analyses, ms: performance.now() - start };
     } catch (error) {
       // The record never stops an update: what it could not take makes every frame fall.
       return { changed, frames, everything: this.recordFailed('before', error), ...none, ms: performance.now() - start };
     }
+  }
+
+  /**
+   * The types on which the modules whose analyses fell read other fields than before (`PendingEdit.analyses`), or true
+   * for all of them: a module not analyzed before, or whose analysis after fails.
+   */
+  private typesReadOtherwise(before: ReadonlyMap<string, ModuleAnalysis | null>, fell: readonly string[]): ReadonlySet<string> | true {
+    const types = new Set<string>();
+    for (const file of fell) {
+      if (!before.has(file)) return true;
+      const was = fieldsReadBy(before.get(file) ?? undefined).fields;
+      let now: Fields;
+      try {
+        now = fieldsReadBy(this.analyze(file)).fields;
+      } catch (error) {
+        if (error instanceof CheckerEnded) throw error;
+        return true;
+      }
+      for (const type of new Set([...was.keys(), ...now.keys()])) {
+        const a = was.get(type);
+        const b = now.get(type);
+        if (a?.size !== b?.size || [...(a ?? [])].some((entry) => !b!.has(entry))) types.add(type);
+      }
+    }
+    return types;
   }
 
   private editAfter(pending: PendingEdit): EditEffect {
@@ -2494,15 +2549,35 @@ export class Compiler implements AnalysisHost {
       if (everything || edited.has(frame.file) || reached.has(frame.file) || (edited.size && frame.entered.has(WHOLE_PROJECT)) || [...frame.texts].some((file) => edited.has(file))) falls.add(id);
     }
     // A frame that entered one that fell owes what it owes.
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const [id, frame] of frames) {
-        if (falls.has(id) || ![...frame.entered].some((entered) => falls.has(entered))) continue;
-        falls.add(id);
-        grew = true;
+    const spread = () => {
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const [id, frame] of frames) {
+          if (falls.has(id) || ![...frame.entered].some((entered) => falls.has(entered))) continue;
+          falls.add(id);
+          grew = true;
+        }
       }
-    }
-    return { changed, declarations, ...(everything ? { everything } : {}), falls, ms: pending.ms + performance.now() - start };
+    };
+    spread();
+    // A frame that entered what the project reads on a type (`fieldsOn`) falls when a module whose analysis fell reads
+    // other fields on it than before. An analysis's frame is keyed by its file.
+    const effect = { changed, declarations, ...(everything ? { everything } : {}), falls, ms: pending.ms + performance.now() - start };
+    const before = pending.analyses;
+    this.editRest = everything || !before ? undefined : () => {
+      const rest = performance.now();
+      const readsChanged = this.typesReadOtherwise(before, [...falls].filter((id) => frames.get(id)?.file === id));
+      const readsOtherwise = (id: string) => id.startsWith(FIELDS_ON) && (readsChanged === true || readsChanged.has(id.slice(FIELDS_ON.length)));
+      let more = false;
+      for (const [id, frame] of frames) {
+        if (falls.has(id) || ![...frame.entered].some(readsOtherwise)) continue;
+        falls.add(id);
+        more = true;
+      }
+      if (more) spread();
+      effect.ms += performance.now() - rest;
+    };
+    return effect;
   }
 
   /** How many times the edit record failed (a checker request it made threw): each made every frame fall. @internal */

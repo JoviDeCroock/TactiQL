@@ -2,12 +2,13 @@ import { walkSelectionSets, type Argument, type SelectionSet } from './ir.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import { printArguments } from './print.ts';
 
-type Fields = Map<string, Set<string>>;
+/** Per type, the entries read on it: by name, and `name(args)` with arguments. */
+export type Fields = Map<string, Set<string>>;
 /** Per type, per `name(args)` entry: the arguments it is read with. */
 type Arguments = Map<string, Map<string, readonly Argument[]>>;
 const EMPTY: readonly string[] = Object.freeze([]);
 
-function fieldsReadBy(analysis: ModuleAnalysis | undefined): { fields: Fields; args: Arguments } {
+export function fieldsReadBy(analysis: ModuleAnalysis | undefined): { fields: Fields; args: Arguments } {
   const fields: Fields = new Map();
   const args: Arguments = new Map();
   const record = (set: SelectionSet) => {
