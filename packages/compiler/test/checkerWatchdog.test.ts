@@ -1,12 +1,15 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { setPriority, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { CheckerEnded } from '../src/checker-failure.ts';
+import { runtimeStub } from './projectRuntime.ts';
 import {
   DEFAULT_LIMITS, IDLE, Watchdog, isLate, limitsOf, liveWatchdogs, parseCpuTime, parseReading, startWatchdog, watchTick, type WatchAction, type WatchLimits,
   type WatchState,
@@ -432,4 +435,44 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
     process.env.TACTIQL_CHECKER_TIMEOUT = '10m';
     await expect(create()).rejects.toThrow('tactiql: TACTIQL_CHECKER_TIMEOUT must be a number of seconds (0 turns the watchdog of the checker off), not "10m".');
   }, compileLimit(2));
+});
+
+// One checker: what keeps a closed compiler is the compiler's own (its watchdog's worker, a frame of reads), the same on
+// both, and no answer of the checker's.
+describe('a closed compiler', () => {
+  /** Compilers of a module that reads schema data, each checked once, with a WeakRef to each. */
+  const opened: Compiler[] = [];
+  const refs: WeakRef<Compiler>[] = [];
+  // (Made here, not in the test's own frame: a compiler a local of that frame still held would be kept by it.)
+  async function open(root: string): Promise<void> {
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+    compiler.check();
+    expect(watchdogOf(compiler).watchdog).toBeDefined();
+    opened.push(compiler);
+    refs.push(new WeakRef(compiler));
+  }
+  function closeEach(): void {
+    for (const compiler of opened) compiler.close();
+    opened.length = 0;
+  }
+
+  it('is let go at once: after close(), before the event loop runs, nothing it handed out holds it', { timeout: compileLimit(3) }, async () => {
+    // Was: the watchdog's worker, whose thread ends only when the event loop runs, held its 'error' listener, which held
+    // the compiler; and a frame of reads shared by every compiler of the process held the first one's checker client,
+    // which holds the compiler, for good. A host that closes compilers without turning the loop (a test, a CLI loop)
+    // kept every one with its snapshot: 55 MB a step of the edit matrix, until the heap ran out.
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    dir = mkdtempSync(join(tmpdir(), 'tactiql-closed-'));
+    mkdirSync(join(dir, 'src'));
+    copyFileSync(runtimeStub, join(dir, 'src', 'runtime.d.ts'));
+    for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(app, name), join(dir, name));
+    writeFileSync(join(dir, 'src', 'list.ts'), "import { startQuery } from './graphql';\nexport function List() { return startQuery().todos({ limit: 1 }).map((todo) => todo.text); }\n");
+    for (let n = 0; n < 3; n++) await open(dir);
+    // (A WeakRef keeps what it was made with until the job that made it ends: the loop runs once before the closes.)
+    await new Promise((resolve) => setImmediate(resolve));
+    closeEach();
+    gc();
+    expect(refs.filter((ref) => ref.deref()).length).toBe(0);
+  });
 });
