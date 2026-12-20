@@ -21,6 +21,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'soundness');
 const setting = process.env.TACTIQL_ORACLE_SEEDS;
 const programs = seedsOf(setting ?? '1-400').map(generate);
+// The limits are the quiet times of the 400 fixed seeds (MEASURES.oracleGenerated, tsc's 3 s), each program's share the same:
+// other seeds (`1-2000`, five times as many) get their share of them.
+const share = Math.max(1, programs.length / 400);
 // The programs' project: the fixture's schema and generated module, under the test folder so that React's types resolve.
 const root = join(here, '.scratch', `oracle-generated-${process.pid}`);
 const fileOf = (name: string) => join(root, 'src', 'cells', `${name}.tsx`);
@@ -51,7 +54,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 // A program that does not type-check stands for code no app has: what the oracle says of it says nothing. One checker,
 // once: the outcome is tsc's.
-it('generates programs that type-check', { timeout: compileLimit(3) }, () => {
+it('generates programs that type-check', { timeout: compileLimit(3, share) }, () => {
   const tsc = join(here, '../../../node_modules/typescript/bin/tsc');
   execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.json')], { stdio: 'inherit' });
 });
@@ -99,5 +102,5 @@ describe.each<BackendName>(['typescript', 'tsrs'])('generated programs on %s', (
       expect(followed).toBeGreaterThanOrEqual(FOLLOWED);
       if (backend === 'typescript') withinMeasure('oracleGenerated', counted);
     }
-  }, compileLimit(MEASURES.oracleGenerated.cpu));
+  }, compileLimit(MEASURES.oracleGenerated.cpu, share));
 });

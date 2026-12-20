@@ -9,9 +9,10 @@ export function testWorkers(env = process.env.TACTIQL_TEST_WORKERS, cores = avai
   return Math.min(4, limit);
 }
 
-// Timeouts catch hangs. Scaling tests measure CPU time and checker requests separately.
-export function compileLimit(quietSeconds: number): number {
-  return Math.max(60, Math.ceil(quietSeconds * 10)) * 1000;
+// Timeouts catch hangs. Scaling tests measure CPU time and checker requests separately. `times`: a test that does the
+// measured work more than once over (oracleGenerated.test.ts given more seeds than the 400 measured) gets that many.
+export function compileLimit(quietSeconds: number, times = 1): number {
+  return Math.max(60, Math.ceil(quietSeconds * times * 10)) * 1000;
 }
 
 /**
