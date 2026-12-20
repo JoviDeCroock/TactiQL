@@ -89,7 +89,7 @@ export class Project {
 
   private readonly host: ProjectHost;
   /** Text with the commands it names as this project runs them (`npx --no -- tactiql codegen`), as the CLI prints them. */
-  private readonly say: (text: string) => string;
+  readonly say: (text: string) => string;
   private readonly checker: Checker;
   private readonly schedule: Schedule;
   private readonly published: PublishedFiles;

@@ -323,7 +323,8 @@ differs, rather than ones found in other text.
 Hovering a read shows what it fetches: the field, the fragment or operation it lands in, the
 operations that fetch it with the condition each fetches it under and how many objects at most (`up
 to 50 todos · up to 5 comments each · at most 250`), and the schema's reason when the field is
-deprecated. Elsewhere the
+deprecated. It lists up to six operations; past six it says how many more and gives the `tactiql
+why` command, with the file and the read's line and column, that lists every one. Elsewhere the
 editor's own hover shows. A hover answers for the text you see: asked while a change is not checked
 yet, it waits for the server to have that text, and a hover of a version you have since changed
 shows nothing. It lists the operations once the project's whole check holds them, after a save (or a

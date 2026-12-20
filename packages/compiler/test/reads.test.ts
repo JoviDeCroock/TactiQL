@@ -25,6 +25,7 @@ import {
   type ReadBecause,
   type ReadOperation,
   type SnapshotField,
+  why,
 } from '../src/index.ts';
 import { withinMeasure } from './measures.ts';
 
@@ -399,16 +400,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads on %s', (backend) => {
         operations: [{ name: 'conditions_ConditionalQuery', kind: 'query', when: '($showAuthor) or ($details)', limits: 'up to 3 todos' }],
         markdown: '**User.name** · in operation `conditions_ConditionalQuery`\n\n- `conditions_ConditionalQuery` · when `($showAuthor) or ($details)` · up to 3 todos',
       });
-      // Two numbered lists multiply; a list without a limit, or one a variable sets, says so; past six, a count.
+      // Two numbered lists multiply; a list without a limit, or one a variable sets, says so; past six, a count and the
+      // `why` of the read, which lists every one.
       const argItem = join(app, 'src', 'ArgItem.tsx');
-      const comments = hoverAt(own, argItem, offsetOf(argItem, 'comments({ first: comments })'))!;
+      const commentsAt = offsetOf(argItem, 'comments({ first: comments })');
+      const comments = hoverAt(own, argItem, commentsAt)!;
       expect(comments.operations.slice(0, 3)).toEqual([
         { name: 'ArgListQuery', kind: 'query', limits: 'up to 5 todos · up to 5 comments each · at most 25' },
         { name: 'ArgList_ArgRowsQuery', kind: 'query', limits: 'unbounded todos · up to 3 comments each' },
         { name: 'ArgList_ArgPageQuery', kind: 'query', limits: 'up to 10 todos · up to $first comments each' },
       ]);
       expect(comments.operations).toHaveLength(7);
-      expect(comments.markdown.split('\n').at(-1)).toBe('- and 1 more (`tactiql why`)');
+      const above = readFileSync(argItem, 'utf8').slice(0, commentsAt);
+      const [line, column] = [above.split('\n').length, commentsAt - above.lastIndexOf('\n')];
+      expect(comments.markdown.split('\n').at(-1)).toBe(`- and 1 more: \`tactiql why src/ArgItem.tsx:${line}:${column}\` lists them all`);
+      expect([...new Set(why(own, argItem, line, column)!.operations.map((inclusion) => inclusion.operation.name))].sort()).toEqual(comments.operations.map((operation) => operation.name).sort());
       // A read the compiler does not follow: the error's code and first sentence, no operations.
       const binding = join(app, 'src', 'bindingErrors.tsx');
       expect(hoverAt(own, binding, offsetOf(binding, 'todo?.text', 6))).toMatchObject({
