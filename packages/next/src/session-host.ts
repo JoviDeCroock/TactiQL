@@ -109,13 +109,17 @@ export function sessionCount(root: string): number {
   return [...sessions.keys()].filter((id) => (JSON.parse(id) as unknown[])[0] === root).length;
 }
 
-/** Closes every session of this process (the shared compiler process as it ends). */
+/**
+ * Closes every session of this process (the shared compiler process as it ends). Nothing asks a
+ * closed session of this process for its manifest, so none is built: it would keep a killed
+ * build's compiler process and its checker running for seconds.
+ */
 export async function closeSessions(): Promise<void> {
   const all = [...sessions.values()];
   sessions.clear();
   for (const { running } of all) {
     try {
-      (await running).session.close();
+      (await running).session.close({ manifest: false });
     } catch {}
   }
 }
@@ -139,7 +143,7 @@ async function runningFor({ options, current }: { options: LoaderOptions; curren
   const key = JSON.stringify(options);
   const known = sessions.get(id);
   if (known && (known.options === key || !current)) return known.running;
-  if (known) void known.running.then(({ session }) => session.close(), () => {});
+  if (known) void known.running.then(({ session }) => session.close({ manifest: false }), () => {});
   {
     const running = (async () => {
       const session = new BuildSession({
@@ -151,7 +155,7 @@ async function runningFor({ options, current }: { options: LoaderOptions; curren
       });
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
-      process.once('exit', () => session.close());
+      process.once('exit', () => session.close({ manifest: false }));
       const times = new Map<string, number | undefined>();
       for (const file of session.compiler!.sourceFiles()) times.set(file, mtime(file));
       for (const file of session.schemaFiles) times.set(file, mtime(file));
