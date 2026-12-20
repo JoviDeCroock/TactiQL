@@ -20,7 +20,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared';
+import { compileLimit, lookUntil } from '../../../vitest.shared';
 
 const example = join(dirname(fileURLToPath(import.meta.url)), '..');
 const root = join(example, 'e2e', 'countries');
@@ -103,7 +103,29 @@ async function freePort(): Promise<number> {
   });
 }
 
-async function until(check: () => Promise<boolean> | boolean, timeout: number, describe: () => string = () => ''): Promise<void> {
+/**
+ * Waits for a check of what this process holds (the page happy-dom runs here, a child's output or
+ * exit, a file): `lookUntil`'s rule, a look every 100 ms, given up only after `timeout` ms and
+ * `timeout / 100` looks, so a stall of this process does not use up the wait of the page's work.
+ */
+async function until(check: () => boolean, timeout: number, describe: () => string = () => ''): Promise<void> {
+  const passed = (): boolean => {
+    try {
+      return check();
+    } catch {
+      return false;
+    }
+  };
+  if (!(await lookUntil(passed, (seen) => seen, { timeout, every: 100 }))) throw new Error(`Timed out. ${describe()}`);
+}
+
+/**
+ * Waits for an answer of the server, on the clock: each look is a request the server answers, which
+ * can take seconds while it compiles, so a count of looks would stretch the wait as much; and the
+ * work waited for is the server's, in its own process, while a look still comes after any stall of
+ * this one before the wait ends.
+ */
+async function untilAnswered(check: () => Promise<boolean>, timeout: number, describe: () => string = () => ''): Promise<void> {
   const deadline = Date.now() + timeout;
   for (;;) {
     try {
@@ -146,7 +168,7 @@ async function serve(distDir: string): Promise<Server> {
       rmSync(pidFile, { force: true });
     },
   };
-  await until(async () => child.exitCode !== null || (await fetch(`${server.url}/graphql`)).ok, 60_000, () => output);
+  await untilAnswered(async () => child.exitCode !== null || (await fetch(`${server.url}/graphql`)).ok, 60_000, () => output);
   if (child.exitCode !== null) throw new Error(`next start exited with ${child.exitCode}:\n${output}`);
   return server;
 }
