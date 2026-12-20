@@ -683,6 +683,40 @@ function readsAtIn(compiler: Compiler, file: string, offset: number): ReadsAt | 
   return { ...named, reads: [...reads.values()].sort(byPlace) };
 }
 
+/**
+ * Where the generated module declares a field (`Todo.title`): its member's name in the declaration of the type, where
+ * `readsAt` answers for it; an editor's "find references" lists it as the declaration. Read as text, as `readsAt` reads
+ * it; undefined for a field the module has no member of (an input type's, a type the schema does not have).
+ */
+export function generatedMember(compiler: Compiler, field: string): { file: string; start: number; end: number } | undefined {
+  const frame = compiler.questionFrame();
+  return frame ? within(frame, () => generatedMemberIn(compiler, field)) : generatedMemberIn(compiler, field);
+}
+
+function generatedMemberIn(compiler: Compiler, field: string): { file: string; start: number; end: number } | undefined {
+  const [type, name] = field.split('.');
+  const file = compiler.config.output;
+  const text = compiler.sourceTextOf(file);
+  if (text === undefined || !type || !name) return undefined;
+  // The lines of the type's declaration, up to the line at the margin that closes it.
+  let inType = false;
+  for (let at = 0; at <= text.length;) {
+    const end = text.indexOf('\n', at);
+    const line = text.slice(at, end < 0 ? text.length : end);
+    if (line && !/^\s/.test(line)) inType = DECLARATION.exec(line)?.slice(1).find(Boolean) === type;
+    else if (inType) {
+      const member = MEMBER.exec(line);
+      if (member?.[2] === name) {
+        const start = at + 2 + (member[1]?.length ?? 0);
+        return { file, start, end: start + name.length };
+      }
+    }
+    if (end < 0) break;
+    at = end + 1;
+  }
+  return undefined;
+}
+
 /** Where the schema defines a field: its file and the range of its name, or for an introspection result the file alone. */
 export interface SchemaDefinition {
   /** `Todo.title`. */
@@ -732,6 +766,9 @@ function fieldsOfReadAt(compiler: Compiler, file: string, offset: number): Omit<
 /** A member of the generated module's interface for an object type, on its first line: `  readonly title: string;`, `  todos(args?: ...)`. */
 const MEMBER = /^ {2}(readonly )?([_A-Za-z][_0-9A-Za-z]*)(?:<\$R>)?\??[(:]/;
 
+/** The line that declares an object type in the generated module: `export type Todo = {`, or `export interface Todo {` in a module generated before codegen wrote aliases. */
+const DECLARATION = /^export (?:type ([_A-Za-z][_0-9A-Za-z]*) = |interface ([_A-Za-z][_0-9A-Za-z]*) )\{$/;
+
 /** The schema field whose member the position is on, by the generated module's text (see codegen.ts). */
 function generatedFieldAt(compiler: Compiler, file: string, offset: number): Omit<ReadsAt, 'reads'> | undefined {
   const text = compiler.sourceTextOf(file);
@@ -750,8 +787,7 @@ function generatedFieldAt(compiler: Compiler, file: string, offset: number): Omi
     const line = text.slice(previous, at - 1);
     at = previous;
     if (/^\s/.test(line) || !line) continue;
-    // `export type Todo = {`, or `export interface Todo {` in a module generated before codegen wrote aliases.
-    const type = /^export (?:type ([_A-Za-z][_0-9A-Za-z]*) = |interface ([_A-Za-z][_0-9A-Za-z]*) )\{$/.exec(line)?.slice(1).find(Boolean);
+    const type = DECLARATION.exec(line)?.slice(1).find(Boolean);
     const named = type === undefined ? undefined : compiler.schema.type(type);
     if (!isObjectType(named) || !(field in named.getFields())) return undefined;
     return { fields: [`${type}.${field}`], start, end: start + field.length };

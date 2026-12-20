@@ -33,19 +33,19 @@ export abstract class ContextData extends TypedPositions {
   private hookNames: ReadonlySet<string> | undefined;
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** The functions an expression holds at a path below it (`[ELEMENT, 'cell']` of a list of columns): those `callbacksIn` finds in each value `propertyValues` follows there, an element for an index of a list (`const [first] = columns`), and the values of the pairs `Object.entries(object)` makes (`[key, value]`). */
+  /** The functions an expression holds at a path below it (`[ELEMENT, 'cell']` of a list of columns): those `callbacksIn` finds in each value `propertyValues` follows there, an element for an index of a list (`const [first] = columns`), and the values of the pairs `Object.entries(object)` makes (`[key, value]`) (in `Callbacks`). */
   protected abstract functionsAlong(start: Ast.Node, path: readonly string[]): Passed;
-  /** `new Map()` or `new Set()` of the standard library, given nothing or an empty list. */
+  /** `new Map()` or `new Set()` of the standard library, given nothing or an empty list (in `Resolution`). */
   protected abstract isEmptyCollection(node: Ast.Node): boolean;
-  /** `[]` or `{}`, cast or not (`[] as Todo[]`, the seed of a `reduce`): typed to hold schema data, it holds none. */
+  /** `[]` or `{}`, cast or not (`[] as Todo[]`, the seed of a `reduce`): typed to hold schema data, it holds none (in `Resolution`). */
   protected abstract isEmptyLiteral(node: Ast.Node): boolean;
-  /** An object type, or a union or intersection with one: what may hold schema data under a structural type. */
+  /** An object type, or a union or intersection with one: what may hold schema data under a structural type (in `PackageForms`). */
   protected abstract isObjectish(type: Sync.Type): boolean;
-  /** Reading a property of a value that is not typed as schema data: a member of an object literal, a field of schema data typed structurally (`{ text: string }`, a rest element, a copy), or a deeper part of a plain props parameter. */
+  /** Reading a property of a value that is not typed as schema data: a member of an object literal, a field of schema data typed structurally (`{ text: string }`, a rest element, a copy), or a deeper part of a plain props parameter (in `Resolution`). */
   protected abstract memberOf(base: Value, name: string, access: Ast.Node, receiver: Ast.Node | undefined): Value;
-  /** The page function of a feed, the function of api.query() or the definition a node is in, if any. */
+  /** The page function of a feed, the function of api.query() or the definition a node is in, if any (in `BindingWrites`). */
   protected abstract pagesAround(node: Ast.Node): PagesMeta | undefined;
-  /** The node a parenthesized or asserted expression is in, past the wrappers. */
+  /** The node a parenthesized or asserted expression is in, past the wrappers (in `BindingWrites`). */
   protected abstract skipOuterUp(node: Ast.Node | undefined): Ast.Node;
 
   // ---------------------------------------------------------------------------

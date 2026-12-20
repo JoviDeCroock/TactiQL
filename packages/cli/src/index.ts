@@ -330,6 +330,18 @@ const COMMANDS: Record<string, Command> = {
       'section is another version\'s.',
     example: 'tactiql agents sign-in',
   },
+  lsp: {
+    usage: 'tactiql lsp --stdio',
+    summary: 'Run the language server: diagnostics of unsaved edits in the editor, and the fixes as code actions',
+    details:
+      'Speaks the language server protocol on stdin and stdout, for an editor that starts it for TypeScript files. Each\n' +
+      'project (the nearest tactiql config above an open file) gets a checker of its own, started when its first file\n' +
+      'opens and stopped 30 seconds after its last one closes. After each change it reports what the edited module\n' +
+      'reads; when you stop typing, what the queries of every open file fetch; on save, the whole project. It writes\n' +
+      'nothing: the schema module, when the one on disk is out of date, is generated in memory. --stdio is the only\n' +
+      'transport.',
+    example: 'tactiql lsp --stdio',
+  },
   explain: {
     usage: 'tactiql explain [code]',
     summary: 'Explain a diagnostic code and how to fix it; lists all codes without one',
@@ -647,6 +659,10 @@ function ownerOf(
  * the form of the directory it runs in, the `--cwd` one once the arguments are read.
  */
 export async function main(argv: string[]): Promise<void> {
+  // The language server owns stdout: nothing else may write there, and nothing it writes is rewritten.
+  if (argv[0] === 'lsp' && !argv.includes('--help') && !argv.includes('-h')) {
+    process.exit(await lsp(argv.slice(1)));
+  }
   let form = runner(process.cwd());
   const saved = { log: console.log, error: console.error, write: process.stdout.write };
   const rewrite = (values: unknown[]) => values.map((value) => (typeof value === 'string' ? runnable(value, form) : value));
@@ -661,6 +677,18 @@ export async function main(argv: string[]): Promise<void> {
     console.error = saved.error;
     process.stdout.write = saved.write;
   }
+}
+
+/** `tactiql lsp --stdio`: serves until the client says exit; the exit code is 0 after a shutdown request. */
+async function lsp(args: readonly string[]): Promise<number> {
+  if (!args.includes('--stdio') || args.some((arg) => arg !== '--stdio')) {
+    console.error(`tactiql lsp takes --stdio, the only transport (got ${args.length ? args.join(' ') : 'nothing'}).\n\n${help('lsp')}`);
+    return 2;
+  }
+  // What the compiler or a library prints would break the protocol's framing: it goes to stderr.
+  for (const name of ['log', 'info', 'debug', 'warn'] as const) console[name] = (...values: unknown[]) => console.error(...values);
+  const { serve } = await import('./lsp/server.ts');
+  return serve(process.stdin, process.stdout, CLI_VERSION);
 }
 
 async function mainIn(argv: string[], runsIn: (directory: string) => void): Promise<void> {

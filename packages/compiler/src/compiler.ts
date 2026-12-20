@@ -33,7 +33,7 @@ import {
   moduleParts,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
-import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
+import { checkerProcessOf, loadBackend, transportOf, type Ast, type Backend, type CheckerProcess, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, idFieldsOf, keylessNote, keylessSelected } from './companions.ts';
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
@@ -500,6 +500,25 @@ export function manifestOf(operations: Iterable<LinkedOperation>): Record<string
   return manifest;
 }
 
+export interface CheckOptions {
+  /**
+   * Asked before each module the check analyses (also inside another module's analysis or a link)
+   * and each operation it links: when it says yes, the check stops with `CheckCancelled` and
+   * reports nothing. Stopped between two modules of its own list, it keeps every analysis and link
+   * it finished; stopped inside an analysis or a link, it drops everything derived from the
+   * checker, as after an analysis that failed (`bind`), so nothing half done is used again.
+   */
+  cancelled?: () => boolean;
+}
+
+/** A check stopped because its `cancelled` said so (see `CheckOptions`): the compiler stays usable. */
+export class CheckCancelled extends Error {
+  override readonly name = 'CheckCancelled';
+  constructor() {
+    super('tactiql: the check was cancelled.');
+  }
+}
+
 export interface CheckResult {
   diagnostics: Diagnostic[];
   operations: LinkedOperation[];
@@ -524,6 +543,21 @@ export interface UpdateOptions {
   deleted?: readonly string[];
   /** In-memory contents that take precedence over what is on disk. */
   overlay?: Readonly<Record<string, string>>;
+  /**
+   * Files whose in-memory contents end (an editor closed their buffer): the checker reads them
+   * from disk again, and a later `changed` of them is seen. One that is not on disk leaves the
+   * project, as a deleted file does.
+   */
+  restored?: readonly string[];
+}
+
+export interface CompilerOptions {
+  /**
+   * `false`: the compiler writes nothing (an editor's server). The schema module and its
+   * companions, when what is on disk is not what codegen would write, are given to the checker
+   * from memory, and no record of them is kept in `node_modules/.cache`. Default `true`.
+   */
+  writes?: boolean;
 }
 
 /**
@@ -821,6 +855,8 @@ export class Compiler implements AnalysisHost {
   private running: ModuleAnalysis[] = [];
   /** Watches each request to the checker and ends the checker when it hangs (checker-watchdog.ts); none under TACTIQL_CHECKER_TIMEOUT=0. */
   private watchdog: Watchdog | undefined;
+  /** The checker's process (see `checkerProcess`). */
+  private readonly checkerChild: CheckerProcess | undefined;
   /** The process id of the type checker this compiler runs on, where its transport says it (a child process). */
   readonly checkerPid: number | undefined;
   private readonly writeCycles = new FieldWriteCycles();
@@ -838,6 +874,16 @@ export class Compiler implements AnalysisHost {
   /** The fragments `emptied` made, to the ones they stand in for. */
   private readonly standIns = new WeakMap<FragmentIR, FragmentIR>();
   private overlay = new Map<string, string>();
+  /**
+   * Files that were overlaid and are no longer: the snapshot keeps the text it was given last, even
+   * after the file is deleted (a file created again there would have it), so what is on disk is
+   * given to it again at each change.
+   */
+  private readonly shadowed = new Set<string>();
+  /** Without writes: the generated files the checker gets from memory, which no change on disk replaces. */
+  private readonly generatedInMemory = new Set<string>();
+  /** Whether the compiler writes the generated files (see `CompilerOptions.writes`). */
+  readonly writes: boolean;
   private binders = new ReadingCache<string, Binders>();
   /** `returnedUse`, by function; null for none, and while it is being found (a function returning what it returns). */
   private returnedUses = new ReadingCache<string, Ast.Node | undefined>();
@@ -884,6 +930,10 @@ export class Compiler implements AnalysisHost {
   private miscased = new Map<string, string[]>();
   /** The module whose operation is being linked: what the linker uses is recorded for it. */
   private linking: string | undefined;
+  /** Links under way (`link`), for a check cancelled inside one (`checkpoint`). */
+  private linkDepth = 0;
+  /** What a check that runs asks before each module it analyses (`CheckOptions.cancelled`). */
+  private cancelled: (() => boolean) | undefined;
   /** Files whose text the checker handed out with no analysis or link running, and how often (see text-reads.ts). */
   private readonly unattributed: Map<string, number>;
   /** Per snapshot: the tsconfig and the files that make it what it is (see `tsconfigFiles`). */
@@ -895,24 +945,30 @@ export class Compiler implements AnalysisHost {
   /** Per snapshot: the modules that import each file, directly or not (see `importersOf`). */
   private reverseImports: Map<string, Set<string>> | undefined;
 
-  private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel) {
+  private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel, options: CompilerOptions = {}) {
     this.config = config;
     this.backend = backend;
     this.schema = schema;
+    this.writes = options.writes ?? true;
     // (Before the checker starts: a value that is wrong is said, not taken for the default.)
     const limits = limitsOf(process.env.TACTIQL_CHECKER_TIMEOUT);
-    this.writeSchemaModule();
+    if (this.writes) this.writeSchemaModule();
+    else this.generateInMemory();
     assertWatched(backend.sync);
     this.api = new backend.sync.API({ cwd: config.root });
     this.unattributed = unattributedReads((this.api as unknown as { client: object }).client);
-    const transport = (this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport;
-    const pid = transport?.child?.pid;
+    const transport = transportOf(this.api);
+    this.checkerChild = checkerProcessOf(transport);
+    const pid = this.checkerChild?.pid;
     this.checkerPid = pid;
     // (A compile does not fail for want of its watchdog: without a worker thread it goes on unwatched.)
     const watchdog = limits && pid ? startWatchdog(pid, { limits }, () => { if (this.watchdog === watchdog) this.watchdog = undefined; }) : undefined;
     this.watchdog = watchdog;
     guardTransport(transport, () => this.watching());
-    this.snapshot = this.api.createSnapshot({ openProjects: [config.tsconfig] });
+    this.snapshot = this.api.createSnapshot({
+      openProjects: [config.tsconfig],
+      fileSystem: this.overlay.size ? this.backend.fs.createFileSystemLayer([...this.overlay]) : undefined,
+    });
     this.bind();
     this.checkRuntime();
     this.checkRefetch();
@@ -1001,9 +1057,9 @@ export class Compiler implements AnalysisHost {
   }
 
   /** `schema`: already built from this config's schema files (`tactiql codegen` builds it once). */
-  static async create(config: ResolvedConfig, schema?: SchemaModel): Promise<Compiler> {
+  static async create(config: ResolvedConfig, schema?: SchemaModel, options: CompilerOptions = {}): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
-    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later, config.root));
+    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later, config.root), options);
   }
 
   /**
@@ -1016,7 +1072,7 @@ export class Compiler implements AnalysisHost {
       throw new Error(`tactiql: the config's backend changed to "${config.backend}": restart to use it.`);
     }
     try {
-      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later, config.root));
+      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later, config.root), { writes: this.writes });
     } catch (error) {
       // It may have written its schema module: this compiler's is the one in use.
       this.writeSchemaModule();
@@ -1024,9 +1080,25 @@ export class Compiler implements AnalysisHost {
     }
   }
 
-  /** Writes the generated schema module; returns whether its contents changed. */
+  /** Writes the generated schema module; returns whether its contents changed. Without writes, writes nothing (false). */
   writeSchemaModule(): boolean {
+    if (!this.writes) return false;
     return writeSchemaModule(this.config, this.schema);
+  }
+
+  /**
+   * Without writes: the generated files whose contents on disk are not what codegen would write
+   * (or that are missing), overlaid with what it would write. Returns them, by path.
+   */
+  private generateInMemory(): Record<string, string> {
+    const generated: Record<string, string> = {};
+    for (const { path, code } of generatedFiles(this.config, this.schema)) {
+      if (!this.generatedInMemory.has(path) && existsSync(path) && readFileSync(path, 'utf8') === code) continue;
+      this.overlay.set(path, code);
+      this.generatedInMemory.add(path);
+      generated[path] = code;
+    }
+    return generated;
   }
 
   private bind(): void {
@@ -2359,37 +2431,81 @@ export class Compiler implements AnalysisHost {
    */
   update(options: UpdateOptions = {}): void {
     const overlayBefore = new Map(this.overlay);
-    const changed = (options.changed ?? []).map((file) => this.knownName(file));
-    const deleted = (options.deleted ?? []).map((file) => this.knownName(file));
-    const created = options.created ?? [];
-    const overlaid = Object.entries(options.overlay ?? {}).map(([file, text]) => this.setOverlay(file, sourceText(text)));
+    const shadowedBefore = new Set(this.shadowed);
+    // Without writes, the generated files in memory stay what codegen writes, whatever happens on disk.
+    const generated = (file: string) => !this.generatedInMemory.has(file);
+    // Each file under the name the program knows it by (`knownName`); a file created is not in the program yet.
+    const named = (files: readonly string[] | undefined) => (files ?? []).map((file) => this.knownName(file)).filter(generated);
+    const created = (options.created ?? []).filter(generated);
+    const deleted = named(options.deleted);
+    let changed = named(options.changed);
+    const overlaid = Object.entries(options.overlay ?? {}).map(([file, text]) => {
+      const name = this.setOverlay(file, sourceText(text));
+      this.shadowed.delete(name);
+      return name;
+    });
     // Snapshots keep earlier overlays, so a file that changed on disk has to be
-    // overlaid again with what is there now.
-    for (const file of deleted) this.setOverlay(file, undefined);
-    for (const file of changed) {
+    // overlaid again with what is there now: in this update only, when it is no longer overlaid.
+    const once = new Map<string, string>();
+    for (const file of named(options.restored)) {
       if (this.overlayKeyOf(file) === undefined) continue;
-      this.setOverlay(file, existsSync(file) ? readSourceText(file) : undefined);
+      this.setOverlay(file, undefined);
+      this.shadowed.add(file);
+      if (existsSync(file)) once.set(file, readSourceText(file));
+      else if (!deleted.includes(file)) deleted.push(file);
     }
-    const edited = [...changed, ...overlaid];
-    const pending = within(EDIT_READS, () => this.editBefore(edited, options));
+    for (const file of deleted) {
+      if (this.overlayKeyOf(file) === undefined) continue;
+      this.setOverlay(file, undefined);
+      this.shadowed.add(file);
+    }
+    for (const file of created) if (this.shadowed.has(file) && existsSync(file)) once.set(file, readSourceText(file));
+    const gone: string[] = [];
+    for (const file of changed) {
+      const overlayed = this.overlayKeyOf(file) !== undefined;
+      if (!overlayed && !this.shadowed.has(file)) continue;
+      if (existsSync(file)) {
+        if (overlayed) this.setOverlay(file, readSourceText(file));
+        else once.set(file, readSourceText(file));
+      } else {
+        // The snapshot would keep the last text it was given: the file is deleted.
+        if (overlayed) {
+          this.setOverlay(file, undefined);
+          this.shadowed.add(file);
+        }
+        gone.push(file);
+      }
+    }
+    if (gone.length) {
+      changed = changed.filter((file) => !gone.includes(file));
+      deleted.push(...gone);
+    }
+    const edited = [...changed, ...overlaid, ...once.keys()];
+    const pending = within(EDIT_READS, () => this.editBefore(edited, { ...options, created, deleted }));
     const local = edited.length > 0 && !created.length && !deleted.length && edited.every((file) => this.isProjectSource(file));
     const changes = local ? edited : [];
     // Both sides of an import edit count: a caller may stop reading one module and start reading another.
     this.invalidateFieldContributions(changes);
     const previousFiles = this.queryFields.initialized ? this.programFiles() : undefined;
     const previous = this.snapshot;
+    const layer = [...this.overlay, ...once];
     try {
       this.snapshot = previous.update({
-        fileNotifications: changed.length || created.length || deleted.length ? { changed, created: [...created], deleted } : undefined,
-        fileSystem: this.overlay.size ? this.backend.fs.createFileSystemLayer([...this.overlay]) : undefined,
+        fileNotifications:
+          changed.length || created.length || deleted.length
+            ? { changed: [...changed], created: [...created], deleted: [...deleted] }
+            : undefined,
+        fileSystem: layer.length ? this.backend.fs.createFileSystemLayer(layer) : undefined,
         ensurePrograms: true,
       });
       if (!local) this.callers.resetResolutions();
       this.bind();
     } catch (error) {
       // The checker refused the update (two spellings of one file, a path it cannot take) or took it and has no
-      // project after it: back to the snapshot and overlay before, which the next update builds on.
+      // project after it: back to the snapshot, overlay and shadowed files before, which the next update builds on.
       this.overlay = overlayBefore;
+      this.shadowed.clear();
+      for (const file of shadowedBefore) this.shadowed.add(file);
       this.edit = undefined;
       this.editRest = undefined;
       if (this.snapshot !== previous) {
@@ -2615,9 +2731,22 @@ export class Compiler implements AnalysisHost {
   /** Re-reads the schema and regenerates the schema module. */
   reloadSchema(): void {
     this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later, this.config.root);
+    if (!this.writes) {
+      this.update({ overlay: this.generateInMemory() });
+      return;
+    }
     this.writeSchemaModule();
     // The companions (graphql.cache.ts) change with the schema too.
     this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
+  }
+
+  /**
+   * The checker's process: its pid, and a promise that settles once it has ended (seen when the
+   * event loop of the thread that made the compiler runs). Undefined when the backend does not
+   * say. For a host that must end the checker itself when this thread cannot (a worker it stops).
+   */
+  checkerProcess(): CheckerProcess | undefined {
+    return this.checkerChild;
   }
 
   close(): void {
@@ -3158,11 +3287,14 @@ export class Compiler implements AnalysisHost {
   analyze(file: string): ModuleAnalysis | undefined {
     const analysis = this.analysisOf(file);
     if (!analysis) return undefined;
+    if (this.cancelled) this.checkpoint();
     this.analyzing++;
     this.running.push(analysis);
     try {
       return analysis.run();
     } catch (error) {
+      // Cancelled: what was under way is dropped already (`checkpoint`).
+      if (error instanceof CheckCancelled) throw error;
       // The checker's process ended: nothing is asked again, so nothing is dropped; the innermost module is where it was.
       if (error instanceof CheckerEnded) throw during({ task: 'analysing', file, ...this.placeOf(analysis) }, () => { throw error; });
       if (this.analyzing > 1) throw error;
@@ -4545,7 +4677,12 @@ export class Compiler implements AnalysisHost {
   link(operation: OperationIR): LinkedOperation {
     // Under the frame of its module's links: what linking reads of other files is recorded in `linkUses`.
     const file = this.analysisOf(operation.file)?.file ?? operation.file;
-    return within(frameOf(this.usesOf(file), `link:${file}`, file), () => this.linkOnce(operation));
+    this.linkDepth++;
+    try {
+      return within(frameOf(this.usesOf(file), `link:${file}`, file), () => this.linkOnce(operation));
+    } finally {
+      this.linkDepth--;
+    }
   }
 
   private linkOnce(operation: OperationIR): LinkedOperation {
@@ -5604,13 +5741,53 @@ export class Compiler implements AnalysisHost {
     return found;
   }
 
-  check(files?: readonly string[]): CheckResult {
-    // The same question of the same snapshot is a lookup: what it answered, by the files it was given (none: the whole
-    // project), in arrays of its own for a caller that changes them. A check that throws keeps nothing.
-    return copyCheck(this.checksInSnapshot.get(files ? JSON.stringify(files) : '', () => this.checkAnew(files)));
+  /**
+   * What `check` reports of one module before it links any operation: what its own analysis
+   * finds, and its parse error. An editor's first answer while typing; `check([file])` also has
+   * the problems of its operations and of those its reads are part of. Undefined when the file is
+   * not a module of the project.
+   */
+  moduleDiagnostics(file: string): Diagnostic[] | undefined {
+    const analysis = this.analyze(file);
+    if (!analysis) return undefined;
+    // In the frame `ownDiagnostics` reads in (the module's output frame): what these read of other files is the module's.
+    return this.shown(unique(within(this.outputFrame(analysis.file), () => {
+      // `analysis.diagnostics` is what the analysis computed: owed as its frame owes it.
+      entered(analysis.file);
+      return [...this.parseDiagnostics(analysis), ...analysis.diagnostics];
+    })));
   }
 
-  private checkAnew(files: readonly string[] | undefined): CheckResult {
+  check(files?: readonly string[], options: CheckOptions = {}): CheckResult {
+    // The same question of the same snapshot is a lookup: what it answered, by the files it was given (none: the whole
+    // project), in arrays of its own for a caller that changes them. A check that throws keeps nothing: one that is
+    // cancelled throws before it answers. `cancelled` does not change an answer, so it is not part of the key.
+    return copyCheck(this.checksInSnapshot.get(files ? JSON.stringify(files) : '', () => this.cancellable(options.cancelled, () => this.checkFiles(files))));
+  }
+
+  /** Runs `run` with `cancelled` asked (see `CheckOptions`), as well as what an enclosing call asks. */
+  private cancellable<T>(cancelled: (() => boolean) | undefined, run: () => T): T {
+    if (!cancelled) return run();
+    const outer = this.cancelled;
+    this.cancelled = outer ? () => outer() || cancelled() : cancelled;
+    try {
+      return run();
+    } finally {
+      this.cancelled = outer;
+    }
+  }
+
+  /**
+   * Stops a check that is cancelled (`CheckOptions`). Inside an analysis or a link what is under way is
+   * half done: everything derived from the checker is dropped first, as after an analysis that failed.
+   */
+  private checkpoint(): void {
+    if (!this.cancelled?.()) return;
+    if (this.analyzing > 0 || this.linkDepth > 0) this.bind();
+    throw new CheckCancelled();
+  }
+
+  private checkFiles(files: readonly string[] | undefined): CheckResult {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];
     const stubs: LinkedOperation[] = [];
@@ -5637,6 +5814,7 @@ export class Compiler implements AnalysisHost {
     }
     const visited = new Set<string>();
     for (let index = 0; index < queue.length; index++) {
+      this.checkpoint();
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
@@ -5648,6 +5826,7 @@ export class Compiler implements AnalysisHost {
       }
       for (const operation of analysis.operations) {
         name(`operation:${operation.name}`, operation, analysis);
+        this.checkpoint();
         const linked = during({ task: 'linking', operation: operation.name, file: operation.file }, () => this.link(operation));
         diagnostics.push(...linked.diagnostics);
         // A feed read again by each parent's path is never sent: its routes' pages operations are (`unsent`).
@@ -5698,6 +5877,7 @@ export class Compiler implements AnalysisHost {
       const ir = this.noted.get(operation);
       if (!ir) continue;
       let notes = this.notesOf.get(operation);
+      if (!notes) this.checkpoint();
       if (!notes) this.notesOf.set(operation, notes = [...guardNotes(this, ir, operation), ...keyedNotes(this, ir, operation)]);
       out.push(...notes);
     }
@@ -5710,7 +5890,11 @@ export class Compiler implements AnalysisHost {
    * (`defineQuery`) list rendered here as rows that each read their object again is TACTIQL1349 here,
    * where the definition's own module may not be checked.
    */
-  checkedNotes(checked: CheckResult, files?: readonly string[]): Diagnostic[] {
+  checkedNotes(checked: CheckResult, files?: readonly string[], options: CheckOptions = {}): Diagnostic[] {
+    return this.cancellable(options.cancelled, () => this.notesOfChecked(checked, files));
+  }
+
+  private notesOfChecked(checked: CheckResult, files: readonly string[] | undefined): Diagnostic[] {
     const own = this.notes(checked.operations);
     if (!files) return own;
     const named = new Set(files.map((file) => this.analyze(file)?.file ?? file));
