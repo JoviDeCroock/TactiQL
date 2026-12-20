@@ -96,7 +96,7 @@ export interface $QueryDefinition<R, P extends $Params = []> {
 export type QueryDefinition<R, P extends $Params = []> = $QueryDefinition<R, P>;
 
 /**
- * Where a query is written (`startQuery({ stableUnder })`, `defineQuery(fn, { stableUnder })`): the fields of its
+ * Where a query is written (`defineQuery(fn, { stableUnder })`): the fields of its
  * list's items its filter and order do not depend on, `['done']`. After a mutation that changes only these (or what
  * the list shows with the same value) of items the list holds, the query is patched and not asked again. Without it,
  * the query is asked again after a mutation that returns one of its items: one request too many, never a stale list.

@@ -515,7 +515,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += `export interface ${QUERY_DEFINITION}<R, P extends $Params = []> {\n  readonly $result?: R;\n  readonly $params?: P;\n}\n`;
     if (free('QueryDefinition')) out += `export type QueryDefinition<R, P extends $Params = []> = ${QUERY_DEFINITION}<R, P>;\n`;
     out += '\n/**\n';
-    out += " * Where a query is written (`startQuery({ stableUnder })`, `defineQuery(fn, { stableUnder })`): the fields of its\n";
+    out += ' * Where a query is written (' + (hooks ? '`startQuery({ stableUnder })`, ' : '') + "`defineQuery(fn, { stableUnder })`): the fields of its\n";
     out += " * list's items its filter and order do not depend on, `['done']`. After a mutation that changes only these (or what\n";
     out += ' * the list shows with the same value) of items the list holds, the query is patched and not asked again. Without it,\n';
     out += ' * the query is asked again after a mutation that returns one of its items: one request too many, never a stale list.\n';
