@@ -18,7 +18,7 @@ import { Browser, type BrowserPage } from 'happy-dom';
 import HistoryItemList from 'happy-dom/lib/history/HistoryItemList.js';
 import { isCall, wroteAfterScheduling, type Traced, type TracedCall } from '@tactiql/next/loader';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared';
+import { compileLimit, lookUntil } from '../../../vitest.shared';
 import { GENERATED } from './generated';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -2082,7 +2082,29 @@ function nextSaid(output: string): string[] {
     .filter((line) => /Ready in|Compiled|compile:/.test(line) && /\d(\.\d+)?m?s\b/.test(line));
 }
 
-async function until(check: () => Promise<boolean> | boolean, timeout: number, describe: () => string = () => ''): Promise<void> {
+/**
+ * Waits for a check of what this process holds (the page happy-dom runs here, a child's output or
+ * exit, a file): `lookUntil`'s rule, a look every 100 ms, given up only after `timeout` ms and
+ * `timeout / 100` looks, so a stall of this process does not use up the wait of the page's work.
+ */
+async function until(check: () => boolean, timeout: number, describe: () => string = () => ''): Promise<void> {
+  const passed = (): boolean => {
+    try {
+      return check();
+    } catch {
+      return false;
+    }
+  };
+  if (!(await lookUntil(passed, (seen) => seen, { timeout, every: 100 }))) throw new Error(`Timed out. ${describe()}`);
+}
+
+/**
+ * Waits for an answer of the server, on the clock: each look is a request the server answers, which
+ * can take seconds while it compiles, so a count of looks would stretch the wait as much; and the
+ * work waited for is the server's, in its own process, while a look still comes after any stall of
+ * this one before the wait ends.
+ */
+async function untilAnswered(check: () => Promise<boolean>, timeout: number, describe: () => string = () => ''): Promise<void> {
   const deadline = Date.now() + timeout;
   for (;;) {
     try {
@@ -2526,7 +2548,7 @@ async function signedIn(server: Server, browser?: Browser): Promise<void> {
   expect(anonymous).not.toContain('id="member"');
   expect(anonymous).toContain('id="pending"');
   // after() released every entry.
-  await until(async () => (await (await fetch(`${server.url}/e2e/visitors`)).json()) === 0, 10_000);
+  await untilAnswered(async () => (await (await fetch(`${server.url}/e2e/visitors`)).json()) === 0, 10_000);
 
   // (happy-dom runs the client bundle of next start, not next dev's.)
   if (!browser) return;
@@ -3480,13 +3502,13 @@ async function leavesLater(server: Server): Promise<void> {
           answer = `no answer ${Math.max(timeout, 10_000)}ms on, the part held`;
         }
         // The page's request to the example server is cancelled with its render, if it is.
-        await until(async () => (await stateOf(server)).open === 0, 5_000).catch(() => {});
+        await untilAnswered(async () => (await stateOf(server)).open === 0, 5_000).catch(() => {});
         const asked = names(await log(server));
         seen[key] = `${answer}; asked ${asked.join(' ') || 'nothing'}; open after the answer: ${(await stateOf(server)).open}`;
       } finally {
         await releaseParts(server);
       }
-      await until(async () => (await stateOf(server)).open === 0, 10_000, () => `${key}: an answer in parts still open after the release`);
+      await untilAnswered(async () => (await stateOf(server)).open === 0, 10_000, () => `${key}: an answer in parts still open after the release`);
     }
   }
   expect(seen).toEqual(expected);
@@ -3507,7 +3529,7 @@ async function queryInAfter(server: Server): Promise<void> {
   try {
     await (await fetch(`${server.url}/e2e/later/after`)).text();
     let asked: string[] = [];
-    await until(async () => (asked = names(await log(server))).includes(AFTER_TOGGLE), Math.max(timeout, 10_000), () => `asked: ${asked.join(' ') || 'nothing'}`);
+    await untilAnswered(async () => (asked = names(await log(server))).includes(AFTER_TOGGLE), Math.max(timeout, 10_000), () => `asked: ${asked.join(' ') || 'nothing'}`);
     expect(asked).toEqual([AFTER_QUERY, AFTER_TOGGLE]);
   } finally {
     await toggleBack(server, before);
@@ -3574,7 +3596,7 @@ async function moreActionsWithLater(server: Server, browser: Browser): Promise<v
     } finally {
       await releaseParts(server);
     }
-    await until(async () => (await stateOf(server)).open === 0, 5_000).catch(() => {});
+    await untilAnswered(async () => (await stateOf(server)).open === 0, 5_000).catch(() => {});
     const { open } = await stateOf(server);
     await new Promise((resolve) => setTimeout(resolve, 500));
     const asked = names(await log(server));
@@ -4403,7 +4425,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     const before = await value();
     await toggle(server, 't5');
     // Stale while it revalidates: once a second has passed, a request renders it again for the next.
-    await until(async () => (await value()) !== before, 15_000);
+    await untilAnswered(async () => (await value()) !== before, 15_000);
     await toggle(server, 't5');
   });
 
@@ -4466,7 +4488,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await clear(server);
     click(page, '#toggle');
     await until(() => text(page, '#status') === 'DONE', 10_000);
-    await until(async () => {
+    await untilAnswered(async () => {
       const sent = names(await log(server));
       return ['queries_commentsOfQuery', 'queries_slowOpenTodosQuery'].every((name) => sent.includes(name));
     }, 10_000);
