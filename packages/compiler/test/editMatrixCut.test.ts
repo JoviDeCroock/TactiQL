@@ -86,6 +86,9 @@ const APP: readonly Row[] = [
   { member: 'locate', module: 'src/argErrors.tsx', kinds: ['a line added above everything'] },
   // An insert's diagnostic names a reader of the list in another module.
   { member: 'consumersOf', module: 'src/executors/listErrors.tsx', kinds: IMPORTERS },
+  // A module without operations whose diagnostic names a fragment of another module (TACTIQL1110 names the one a
+  // component it renders spreads): a file of that module's name renames the fragment and the diagnostic.
+  { member: 'moduleName', module: 'src/testing/fixtureErrors.tsx', kinds: NAMESAKE },
   // For the two orders alone: two operations of one name, whose error names their files in
   // the same order either way.
   { member: '(order)', module: 'src/callbacks/List.tsx', kinds: [] },
