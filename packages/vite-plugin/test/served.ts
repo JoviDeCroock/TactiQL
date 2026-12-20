@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync,
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession, manifestText, renderSnapshot, SNAPSHOT_FILE, snapshotFile, snapshotOf, type BackendName, type BuildMode, type LinkedOperation } from '@tactiql/compiler';
+import { lookUntil } from '../../../vitest.shared.ts';
 import { touch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -589,14 +590,12 @@ export function manifestDifferences(written: string | undefined, expected: strin
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Polls `check` until it returns no differences or `timeout` passes; returns the last ones. */
+/**
+ * Looks with `check` every 200 ms until it returns no differences, or `timeout` ms and `timeout /
+ * 200` looks have passed (`lookUntil`); returns the last ones.
+ */
 export async function settle(check: () => Promise<string[]>, timeout = 90_000): Promise<string[]> {
-  const started = Date.now();
-  for (;;) {
-    const lines = await check();
-    if (!lines.length || Date.now() - started > timeout) return lines;
-    await sleep(200);
-  }
+  return lookUntil(check, (lines) => !lines.length, { timeout, every: 200 });
 }
 
 /** A running dev server or watcher, as the scenarios see it. */

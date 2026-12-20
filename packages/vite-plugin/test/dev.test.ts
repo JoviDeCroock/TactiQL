@@ -199,7 +199,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     const server = await serve(root);
     const runner = createServerModuleRunner(server.environments.ssr);
     const loaded = async (live: Live) => {
-      for (const started = Date.now(); (live.loading.value || !live.data.value) && Date.now() - started < 30_000;) await new Promise((resolve) => setTimeout(resolve, 20));
+      await lookUntil(() => !live.loading.value && !!live.data.value, (done) => done, { timeout: 30_000, every: 20 });
       return live.data.value?.name;
     };
     try {
@@ -220,8 +220,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       old.dispose = () => { disposed++; dispose(); };
 
       edit(root, 'live.ts', 'export const current', '// Edited.\nexport const current');
-      for (const started = Date.now(); (await live()) === old && Date.now() - started < 60_000;) await new Promise((resolve) => setTimeout(resolve, 50));
-      const replaced = await live();
+      const replaced = await lookUntil(live, (current) => current !== old, { timeout: 30_000, every: 50 });
       expect(replaced).not.toBe(old);
       expect(disposed).toBe(1);
       stops.push(replaced.data.subscribe(() => {}));
@@ -293,7 +292,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       expect(before).toContain("the module './contactLine' it is imported from does not resolve");
       writeFileSync(join(root, 'src', 'contactLine.ts'), "import type { User } from './graphql';\nexport const contactLine = (user: User) => `@${user.handle}`;\n");
       created = true;
-      for (const started = Date.now(); !reloaded.includes('src/later.ts') && Date.now() - started < 60_000;) await new Promise((resolve) => setTimeout(resolve, 50));
+      await lookUntil(() => reloaded.includes('src/later.ts'), (done) => done, { timeout: 30_000, every: 50 });
       expect(reloaded).toContain('src/later.ts');
       const after = await transformed();
       expect(after).not.toContain('TACTIQL1160');

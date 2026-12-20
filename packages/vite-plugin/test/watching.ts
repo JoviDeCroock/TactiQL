@@ -9,6 +9,7 @@
  */
 import { readdirSync, utimesSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { lookUntil } from '../../../vitest.shared.ts';
 
 /**
  * How often a watcher looks at the files, in ms. More than 50: Vite's chokidar drops a change
@@ -63,16 +64,13 @@ export function touch(paths: Iterable<string>): void {
  * Waits until a chokidar watcher (Vite's `server.watcher`) has each path in its set. A
  * polling watcher reads a directory it is given some time after (Vite adds the project's
  * after its first `ready`), and takes a file it finds then as one that was always there: an
- * edit made before is never reported. False after `timeout` ms.
+ * edit made before is never reported. False once `timeout` ms have passed and it has looked
+ * `timeout / 25` times (`lookUntil`'s rule: a stall of this process does not use up the wait).
  */
-export async function watched(watcher: { getWatched(): Record<string, string[]> }, paths: Iterable<string>, timeout = 60_000): Promise<boolean> {
+export async function watched(watcher: { getWatched(): Record<string, string[]> }, paths: Iterable<string>, timeout = 20_000): Promise<boolean> {
   const wanted = [...paths];
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    if (!unwatched(watcher, wanted).length) return true;
-    if (Date.now() > deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  const missing = await lookUntil(() => unwatched(watcher, wanted).length, (count) => count === 0, { timeout, every: 25 });
+  return missing === 0;
 }
 
 /** The paths a chokidar watcher does not have in its set (see `watched`), for a failure's message. */
