@@ -135,6 +135,27 @@ export class TypeFacts {
     }
   }
 
+  /**
+   * Each type without null and undefined (`nonNullable`), those not known yet asked in one round trip. An object type and a
+   * primitive are taken as they are: without null and undefined they are themselves, or no object.
+   */
+  nonNullableEach(types: readonly Sync.Type[]): Sync.Type[] {
+    const { TypeFlags } = this.backend.sync;
+    const settled = TypeFlags.Object | TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike |
+      TypeFlags.ESSymbolLike | TypeFlags.EnumLike | TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never |
+      TypeFlags.Any | TypeFlags.Unknown | TypeFlags.NonPrimitive;
+    const asked = (type: Sync.Type) => !(type.flags & settled) || !!(type.flags & TypeFlags.Union);
+    const missing = [...new Map(types.filter((type) => asked(type) && !this.nonNullables.has(type.id)).map((type) => [type.id, type])).values()];
+    if (missing.length > 1) this.api.batch(...missing.map((type) => this.prefetchNonNullable(type)));
+    return types.map((type) => (asked(type) ? this.nonNullable(type) : type));
+  }
+
+  /** The properties of each type (`getPropertiesOfType`), in one round trip. */
+  propertiesOfTypes(types: readonly Sync.Type[]): (readonly Sync.Symbol[])[] {
+    if (types.length === 1) return [this.checker.getPropertiesOfType(types[0]!)];
+    return this.api.batch(...types.map((type) => this.checker.getPropertiesOfType.gen(type)));
+  }
+
   private *prefetchNonNullable(type: Sync.Type) {
     this.nonNullables.set(type.id, yield* this.checker.getNonNullableType.gen(type));
   }

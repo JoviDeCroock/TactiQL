@@ -754,6 +754,7 @@ analysis.
 | `projectedFrom` | 2 | mixed | whether a property of a context's value type is declared in the generated module (path), and the name of the interface or alias it is declared in there (nodes) |
 | `comparatorWhy` | 3 | mixed | whether the function a call runs is a package's (path) and is named memo (nodes: its declaration's name); and whether a name in the module is the comparator's own declaration (own) |
 | `projectionBlocked` | 1 | own | whether a use of the prop is the component's own parameter (a binding of M's code) |
+| `fixtureShape` | 1 | path | whether a mapped type a prop's member is typed with is declared in TactiQL's own packages (`tactiqlPackageOf`): a mock client's fixture (`Answered<Query>`), which a test writes and no query fetches |
 | `projectCallArgument` | 1 | mixed | whether a call's callee is a function of the project: its declaration (a `const`'s initializer) is a function with a body (nodes), outside packages and declaration files (path) |
 | `argumentObjects` | 1 | own |  |
 | `untracedStep` | 2 | nodes | where a declaration is and whether it is module-level (a message only) |

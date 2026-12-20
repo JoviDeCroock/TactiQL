@@ -12,6 +12,7 @@ import { ELEMENT, EMPTY, REPORTED } from './analyze-tables.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath, isPackagePath } from './builtins.ts';
+import { tactiqlPackageOf } from './own-packages.ts';
 import { DEFINE_PAGES, DEFINE_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import { createSelectionSet, type FragmentIR, type OperationIR, type RootIR } from './ir.ts';
@@ -591,20 +592,44 @@ export abstract class FragmentOwners extends Provenance {
    * other fields stay what the type states, selected where the data is passed.
    */
   protected projectedSlots(type: Sync.Type): { path: readonly string[]; carried: readonly string[] }[] {
-    const { TypeFlags } = this.host.backend.sync;
-    const base = type.flags === TypeFlags.Object ? type : this.checker.getNonNullableType(type);
+    const { SymbolFlags, TypeFlags } = this.host.backend.sync;
+    const base = type.flags === TypeFlags.Object ? type : this.facts.nonNullable(type);
     if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.isList(base)) return [];
-    const properties = this.checker.getPropertiesOfType(base);
-    if (!properties.length || properties.length > 64) return [];
+    const all = this.checker.getPropertiesOfType(base);
+    if (!all.length || all.length > 64) return [];
+    // A method is a function, none of whose properties is a schema type's field (a Map's, a Promise's: most of a library's).
+    const properties = all.filter((property) => !(property.flags & SymbolFlags.Method));
+    if (!properties.length) return [];
     const types = this.facts.typesOfSymbols(properties);
+    // What each member is without null and undefined, then the properties of those that are objects: a round trip each for
+    // all the members, not one per member (most are a library's or a string: the props of an element, a Map's methods).
+    const members = this.facts.nonNullableEach(types);
+    const objects = members.flatMap((member, index) => (member.flags & (TypeFlags.Object | TypeFlags.Intersection) ? [index] : []));
+    if (!objects.length) return [];
+    const fields = this.facts.propertiesOfTypes(objects.map((index) => members[index]!));
     const slots: { path: readonly string[]; carried: readonly string[] }[] = [];
-    properties.forEach((property, index) => {
-      const member = this.checker.getNonNullableType(types[index]!);
-      if (!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.carried(member).length || this.facts.isList(member)) return;
-      if (!this.projectedFrom(this.checker.getPropertiesOfType(member))) return;
-      for (const inner of this.recordSlots(member)) slots.push({ path: [property.name, inner.name], carried: inner.carried });
+    objects.forEach((index, at) => {
+      const member = members[index]!;
+      // Asked only of a member that is some of a schema type's fields: whether it is the whole type (a slot of its own,
+      // see `recordSlots`) or a list (whose members are its methods, none a field).
+      if (!this.projectedFrom(fields[at]!) || this.facts.carried(member).length || this.facts.isList(member) || this.fixtureShape(member)) return;
+      for (const inner of this.recordSlots(member)) slots.push({ path: [properties[index]!.name, inner.name], carried: inner.carried });
     });
     return slots;
+  }
+
+  /**
+   * A mapped type of TactiQL's own packages over a schema type (`Answered<Query>` of a mock client's fixture, `Fixture<T>`):
+   * what a test writes for the mock to answer, never data a query fetched. (Every mapped type the runtime declares over the
+   * app's types is one of these; the app's data is typed by the generated module, `Pick<>`, `Omit<>`, or its own types.)
+   */
+  private fixtureShape(member: Sync.Type): boolean {
+    const { ObjectFlags, TypeFlags } = this.host.backend.sync;
+    // (With more beside it, `ExactFixture<>`'s check of the keys written: a fixture still.)
+    if (member.flags & TypeFlags.Intersection) return (member as Sync.UnionOrIntersectionType).getTypes().some((part) => this.fixtureShape(part));
+    if (!(member.flags & TypeFlags.Object) || !((member as Sync.ObjectType).objectFlags & ObjectFlags.Mapped)) return false;
+    const declarations = member.getSymbol()?.declarations ?? [];
+    return declarations.length > 0 && declarations.every((declaration) => !!tactiqlPackageOf(declaration.path));
   }
 
   /** memo comparators found, by function: why their parameters are not followed (see `comparatorWhy`). */
