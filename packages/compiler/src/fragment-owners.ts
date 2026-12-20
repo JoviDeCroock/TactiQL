@@ -753,7 +753,13 @@ export abstract class FragmentOwners extends Provenance {
       }
       node.forEachChild(visit);
     };
-    fn.body.forEachChild(visit);
+    // A name the walk binds (`const { todo } = props`) may be used above where it is bound, in a function written there
+    // (`const name = () => get(todo, 'author.name')`, a hoisted declaration): the walk is made again until it binds no
+    // new name, so that every use of each is looked at. It ends: `bound` only grows, and only by names written in `fn`.
+    for (let size = -1; !blocked && size !== bound.size;) {
+      size = bound.size;
+      fn.body.forEachChild(visit);
+    }
     return blocked;
   }
 
