@@ -2114,6 +2114,19 @@ async function untilProgress(check: () => Promise<boolean> | boolean, output: ()
   }
 }
 
+/** What `wroteAfterScheduling` waits for, in words: which processes still owe a write of the snapshot, if any. */
+function writesOwed(lines: Traced[]): string {
+  const owed = new Map<number, boolean>();
+  for (const line of lines) {
+    if (isCall(line)) {
+      if (line.scheduled) owed.set(line.pid, true);
+    } else if (owed.has(line.pid)) owed.set(line.pid, false);
+  }
+  if (!owed.size) return 'no call scheduled a write of the snapshot yet';
+  const open = [...owed].filter(([, open]) => open).map(([pid]) => pid);
+  return open.length ? `a write of the snapshot owed by process ${open.join(', ')}` : 'the snapshot written';
+}
+
 /** The lines of a `TACTIQL_NEXT_LOADER_TRACE` file (see @tactiql/next's loader). */
 function traced(file: string): Traced[] {
   return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Traced) : [];
@@ -3931,35 +3944,59 @@ describe('the shared compiler of a Turbopack build', () => {
       route.remove();
       const server = await step(`next dev (shared ${shared}) ready`, () => serve('dev', 'turbopack', distDir, { env: { TACTIQL_NEXT_SHARED_COMPILER: shared, TACTIQL_NEXT_LOADER_TRACE: trace, TACTIQL_E2E_SNAPSHOT: '1' } }));
       const states: { step: string; documents: Record<string, string | undefined>; outputs: Record<string, string | undefined>; snapshot: string }[] = [];
-      const settled = (name: string, paths: string[], served: (documents: Record<string, string | undefined>) => boolean) =>
+      /**
+       * Waits until the routes send the documents `asked` describes and every process that compiled wrote the snapshot
+       * after its last call that scheduled a write. What it saw goes to the timings journal each time it changes, so a
+       * run cut off (a sleep, a kill) still says what the wait was at; a timeout says it too.
+       */
+      const settled = (name: string, paths: string[], asked: string, served: (documents: Record<string, string | undefined>) => boolean) =>
         step(`next dev (shared ${shared}) ${name}`, async () => {
           let documents: Record<string, string | undefined> = {};
-          let state = { served: false, wrote: false };
+          let saw = 'nothing yet';
+          const see = (now: string) => {
+            if (now !== saw) appendFileSync(TIMINGS, `${new Date().toISOString()} ${testName()}next dev (shared ${shared}) ${name}: saw ${now}\n`);
+            saw = now;
+          };
           await untilProgress(async () => {
-            documents = {};
-            for (const path of paths) documents[path] = (await visit(server, path)).document;
-            state = { served: served(documents), wrote: wroteAfterScheduling(traced(trace)) };
-            return state.served && state.wrote;
+            try {
+              documents = {};
+              const routes: string[] = [];
+              for (const path of paths) {
+                const visited = await visit(server, path);
+                documents[path] = visited.document;
+                const avatars = visited.document?.match(/avatar\(size: \d+\)/g)?.join(', ') ?? 'no avatar';
+                routes.push(`${path} ${visited.status} ${visited.document === undefined ? 'without a document' : `with ${avatars}`}`);
+              }
+              const owed = writesOwed(traced(trace));
+              const ok = served(documents);
+              see(`${routes.join('; ')}; ${ok ? 'as asked' : 'not as asked'}; ${owed}`);
+              return ok && owed === 'the snapshot written';
+            } catch (error) {
+              see(`a visit failed: ${(error as Error).message}`);
+              return false;
+            }
           }, server.output, COMPILING).catch((error: Error) => {
-            throw new Error(`the documents ${state.served ? 'were' : 'were not'} the ones asked for, the snapshot ${state.wrote ? 'was' : 'was not'} written after the last call that scheduled it; ${error.message}`);
+            throw new Error(`waited for ${asked}, and the snapshot written after the last call that scheduled a write; saw ${saw}. ${error.message}`);
           });
           const outputs: Record<string, string | undefined> = {};
           for (const call of traced(trace).filter(isCall)) outputs[relative(root, call.file)] = call.output;
           states.push({ step: name, documents, outputs, snapshot: readFileSync(join(root, file), 'utf8') });
         });
       try {
-        await settled('started', ['/todos/t1'], (documents) => documents['/todos/t1'] !== undefined);
+        await settled('started', ['/todos/t1'], "/todos/t1's document", (documents) => documents['/todos/t1'] !== undefined);
         addRoute();
-        await settled('a route added', ['/todos/t1', '/added'], (documents) => !!documents['/added']?.includes(AVATAR_48));
+        await settled('a route added', ['/todos/t1', '/added'], `/added's document with ${AVATAR_48}`, (documents) => !!documents['/added']?.includes(AVATAR_48));
         writeFileSync(reader, readFileSync(reader, 'utf8').replace('size: 48', 'size: 96'));
-        await settled('its reader edited', ['/todos/t1', '/added'], (documents) => !!documents['/added']?.includes(EDITED) && !documents['/added'].includes(AVATAR_48));
+        await settled('its reader edited', ['/todos/t1', '/added'], `/added's document with ${EDITED} and without ${AVATAR_48}`, (documents) => !!documents['/added']?.includes(EDITED) && !documents['/added'].includes(AVATAR_48));
         route.remove();
-        await settled('its reader removed', ['/todos/t1'], (documents) => !documents['/todos/t1']?.includes(EDITED));
+        await settled('its reader removed', ['/todos/t1'], `/todos/t1's document without ${EDITED}`, (documents) => !documents['/todos/t1']?.includes(EDITED));
         expect(server.output()).not.toMatch(/TACTIQL\d+/);
       } finally {
         route.remove();
         await server.stop();
       }
+      // Kept as soon as the run ends: a run cut off before the comparison still leaves what each mode served.
+      writeFileSync(join(JOURNAL, `shared-edits-states-${shared}.json`), JSON.stringify(states, null, 1));
       return { states, checkers: new Set(traced(trace).filter(isCall).map((call) => call.checker)).size };
     };
     journal(file);
@@ -3970,7 +4007,8 @@ describe('the shared compiler of a Turbopack build', () => {
       expect(shared.checkers).toBe(1);
       expect(own.checkers).toBeGreaterThan(1);
       expect(shared.states.map((state) => state.step)).toEqual(['started', 'a route added', 'its reader edited', 'its reader removed']);
-      expect(shared.states).toEqual(own.states);
+      // Step by step: a difference names the step it is in.
+      for (const [index, state] of shared.states.entries()) expect(state, `${state.step}: the shared compiler's against each worker's own`).toEqual(own.states[index]);
     } finally {
       unjournal(file);
       for (const shared of ['0', '1']) rmSync(join(root, `.next-e2e-shared-edits-${shared}`), { recursive: true, force: true });
