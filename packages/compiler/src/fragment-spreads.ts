@@ -2425,8 +2425,10 @@ export abstract class FragmentSpreads extends Callbacks {
       const type = this.withoutNullish(this.typeAt(expression));
       return this.facts.isList(type) && this.listItemTypes(type).some((item) => this.typeHolds(this.withoutNullish(item))) && this.packageCode(node);
     };
+    // (Data typed with some of a schema type's fields that cannot be traced, in a list or object handed to a package, `useReactTable({ data: [todo] })`
+    // in a class component: see `untracedProjectionIn`.)
     const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression) ||
-      this.looseData(input.expression).length > 0 || listed(input.expression);
+      this.looseData(input.expression).length > 0 || listed(input.expression) || (this.packageCode(node) && !!this.untracedProjectionIn(input.expression, 0));
     // (A method of a class is whatever the receiver's class or subclass declares, not what a caller passes for a parameter.)
     const byType = !registry && node.kind === this.kind.CallExpression && this.dispatchesByType((node as Ast.CallExpression).expression);
     const slot: { param?: ParamPath; fixed: readonly number[]; tagged?: true } | undefined = invoked ??

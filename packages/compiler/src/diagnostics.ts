@@ -348,6 +348,18 @@ const entries = {
         reads: ['User.name'],
       },
       {
+        id: 'compare-a-prop',
+        when: "memo's comparator reads schema data of the props it compares",
+        title: 'Hand what the comparator compares as a prop of its own, or compare the data by identity',
+        before: 'const Title = memo(function Title({ todo }: { todo: Todo; authorId?: string }) {\n  return <h1>{todo.text}</h1>;\n}, ' +
+          '(before, after) => before.todo.author?.id === after.todo.author?.id);',
+        after: 'const Title = memo(function Title({ todo }: { todo: Todo; authorId?: string }) {\n  return <h1>{todo.text}</h1>;\n}, ' +
+          '(before, after) => before.todo === after.todo && before.authorId === after.authorId);',
+        setup: "import { memo } from 'react';\n{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n" +
+          '  return todo && <Title todo={todo} authorId={todo.author?.id} />;\n}',
+        reads: ['Todo.text', 'User.id'],
+      },
+      {
         id: 'function-component',
         when: 'A class component reads this.props',
         title: 'Write the class as a function component that takes its props as a parameter',
@@ -723,6 +735,15 @@ const entries = {
         after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
         setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'read-in-component',
+        when: "A component takes a prop typed with some of a schema type's fields and hands it to code the compiler does not follow (a library given a path, a table)",
+        title: 'Read the fields in the component itself, or hand them to it as props of their own',
+        before: "function Byline({ todo }: { todo: Pick<Todo, 'text' | 'author'> }) {\n  return <p>{todo.text} {String(get(todo, 'author.name'))}</p>;\n}",
+        after: "function Byline({ todo }: { todo: Pick<Todo, 'text' | 'author'> }) {\n  return <p>{todo.text} {todo.author?.name}</p>;\n}",
+        setup: "import { get } from 'lodash';\n{{recipe}}" + page('Byline', 'todo', "todo({ id: '1' })"),
+        reads: ['Todo.text', 'User.name'],
       },
       {
         id: 'type-each-type',

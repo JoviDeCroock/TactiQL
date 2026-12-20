@@ -3789,6 +3789,61 @@ export abstract class PackageForms extends ReturnSummaries {
   }
 
   /** `sink` for an already resolved value: schema data, an object literal or a props object. */
+  /**
+   * Whether a type of some of a schema type's fields (`Omit<Todo, 'note'>`, or a list of them) has a member that is a whole
+   * schema object or a list of them (`author: User`), whose reads that type does not say.
+   */
+  protected projectionHoldsWhole(expected: Sync.Type, depth = 0): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.withoutNullish(this.constraintOf(expected));
+    if (depth > 2) return false;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.projectionHoldsWhole(member, depth + 1));
+    if (this.facts.isList(type)) return this.listItemTypes(type).some((item) => this.projectionHoldsWhole(item, depth + 1));
+    if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.direct(type).length) return false;
+    const properties = this.checker.getPropertiesOfType(type);
+    if (!properties.length || properties.length > 64 || !this.projectedFrom(properties)) return false;
+    return this.facts.typesOfSymbols(properties).some((member) => {
+      const held = this.withoutNullish(member!);
+      const items = this.facts.isList(held) ? this.listItemTypes(held) : [held];
+      return items.some((item) => this.facts.direct(this.withoutNullish(item)).length === 1);
+    });
+  }
+
+  /** Such data where an object or a list written in the call holds it (`useReactTable({ data: [todo] })`): the first of it. */
+  protected untracedProjectionIn(expression: Ast.Node, depth: number): Ast.Node | undefined {
+    const k = this.kind;
+    const plain = this.skipOuter(expression);
+    if (depth < 4 && plain.kind === k.ObjectLiteralExpression) {
+      for (const property of (plain as Ast.ObjectLiteralExpression).properties) {
+        const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+            : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
+        const found = value && this.untracedProjectionIn(value, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (depth < 4 && plain.kind === k.ArrayLiteralExpression) {
+      for (const element of (plain as Ast.ArrayLiteralExpression).elements) {
+        const found = this.untracedProjectionIn(element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    return this.untracedProjection(plain) ? plain : undefined;
+  }
+
+  /**
+   * Whether an expression is data typed with some of a schema type's fields holding a whole schema object, from a class
+   * component's this.props, which the compiler does not trace. (A function component's prop that has no fragment is said
+   * where the data is passed to it, TACTIQL1007: see `projectionBlocked`.)
+   */
+  private untracedProjection(expression: Ast.Node): boolean {
+    if (!this.classComponentReading(expression) || !this.projectionHoldsWhole(this.typeAt(expression))) return false;
+    const value = this.resolve(expression);
+    return !value.targets.length && !value.why && !value.param && !value.members && !value.lazy && !value.computed && !value.page && !this.madeHere(expression);
+  }
+
   protected sinkValue(value: Value, expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth = 0): void {
     const { TypeFlags } = this.host.backend.sync;
     if (this.isLoose(expected)) return;
@@ -3797,6 +3852,10 @@ export abstract class PackageForms extends ReturnSummaries {
       // An object that may hold schema data the compiler cannot trace (a helper's result it
       // cannot follow): what the place reads from it cannot be selected.
       if (value.why && !value.targets.length) this.untraceable(site, value.why);
+      // Data typed with some of a schema type's fields that comes from where the compiler cannot trace it (`this.props.todo`
+      // of a class component typed `Omit<Todo, 'note'>`), handed where its reads are out of sight: what is read of a whole
+      // schema object it holds (`author`) cannot be selected, as for the schema type itself (see `sink`).
+      else if (!value.targets.length && unseen !== undefined && depth === 0 && !this.madeHere(site) && this.projectionHoldsWhole(expected)) this.untraceable(site, undefined);
       return;
     }
     const type = this.withoutNullish(this.constraintOf(expected));

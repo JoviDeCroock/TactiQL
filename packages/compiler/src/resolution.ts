@@ -1629,7 +1629,7 @@ export abstract class Resolution extends ContextData {
     return found;
   }
 
-  private within(node: Ast.Node, outer: Ast.Node): boolean {
+  protected within(node: Ast.Node, outer: Ast.Node): boolean {
     for (let at: Ast.Node | undefined = node; at; at = at.parent) if (same(at, outer)) return true;
     return false;
   }
@@ -1692,7 +1692,7 @@ export abstract class Resolution extends ContextData {
    * compiler follows a function component's props parameter, and not the props React
    * gives a class (`class Row extends Component<{ todo: Todo }>`).
    */
-  private classComponentReading(node: Ast.Node): KeptHolder | undefined {
+  protected classComponentReading(node: Ast.Node): KeptHolder | undefined {
     const k = this.kind;
     let owner: Ast.Node | undefined = node;
     while (owner && owner.kind !== k.ClassDeclaration && owner.kind !== k.ClassExpression) owner = owner.parent;
@@ -1754,6 +1754,8 @@ export abstract class Resolution extends ContextData {
   private libraryCallbackOf(fn: Ast.Node | undefined): KeptHolder | undefined {
     const k = this.kind;
     if (!fn || !this.isFunctionLiteral(fn)) return undefined;
+    // memo's comparator says what to do itself (see `comparatorWhy`).
+    if (this.comparatorWhy(fn as FnNode)) return undefined;
     let argument: Ast.Node = fn;
     while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
     const call = argument.parent;
@@ -1919,8 +1921,9 @@ export abstract class Resolution extends ContextData {
     why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node) ??
       this.parameterMemberWhy(node);
     const reason = why ? `: ${why}.` : '.';
-    const message = `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
-      'parameter of the function it is used in, so the compiler knows which query to add the fields to.';
+    // (memo's comparator is a parameter: its reason says what to do instead.)
+    const message = `Cannot tell where "${this.text(node)}" comes from${reason}` + (why && /is memo's comparator/.test(why) ? '' : ` Schema data has to be read from ${START_QUERY}() or from a ` +
+      'parameter of the function it is used in, so the compiler knows which query to add the fields to.');
     // Lost right in the expression, whose reason is already given: nothing to add.
     const inside = at && at.file === this.file && at.start >= node.getStart(this.sourceFile) && at.end <= node.end;
     if (!at || (inside && (why || (at.start === node.getStart(this.sourceFile) && at.end === node.end)))) {
