@@ -216,8 +216,9 @@ describe.each(backends)('real libraries run on the oracle\'s data, compiled on %
         wrong.push(`${shown}${said.length ? ': pin it in SAID' : ''}`);
       }
     }
+    // The slowest probe file (keys.tsx) takes 7.7 s per backend alone on a quiet machine.
     expect(wrong.join('\n')).toBe('');
-  }, compileLimit(6));
+  }, compileLimit(8));
 
   it.each(Object.keys(COMPILED))('%s, compiled only, selects and says what is pinned', (name) => {
     const file = join(compiledOnly, name);
