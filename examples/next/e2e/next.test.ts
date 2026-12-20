@@ -8,7 +8,7 @@
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { gunzipSync } from 'node:zlib';
@@ -3850,9 +3850,23 @@ function temporaryDir(): string {
   return mkdtempSync(join(tmpdir(), 'tq-e2e-'));
 }
 
-/** What of TactiQL a build left in a temporary directory: withTactiql's directory (tactiql-XXXXXX), this user's (tactiql-<uid>). */
+/**
+ * What of TactiQL a build left in a temporary directory: withTactiql's directory (tactiql-XXXXXX), this user's (tactiql-<uid>),
+ * each with what it holds (a file with its size), so that a failure says what was left.
+ */
 function leftoversIn(temporary: string): string[] {
-  return readdirSync(temporary).filter((name) => name.startsWith('tactiql-'));
+  return readdirSync(temporary)
+    .filter((name) => name.startsWith('tactiql-'))
+    .map((name) => {
+      let inside: string[] = [];
+      try {
+        inside = readdirSync(join(temporary, name)).map((entry) => {
+          const stat = statSync(join(temporary, name, entry), { throwIfNoEntry: false });
+          return stat?.isFile() ? `${entry} (${stat.size} bytes)` : stat?.isSocket() ? `${entry} (a socket)` : entry;
+        });
+      } catch {}
+      return `${name}: ${inside.length ? inside.join(', ') : 'empty'}`;
+    });
 }
 
 /** What `next build` says of the modules that failed to compile, without what differs from run to run (times). */
