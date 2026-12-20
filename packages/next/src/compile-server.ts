@@ -5,7 +5,8 @@
  * the process that runs Turbopack: polled each second by its id, and by when it started, so
  * that a later process given the same id is not taken for it. It ends too when the owner's
  * parent is gone (a killed `next dev` leaves its server running, which nothing uses then) and no
- * request came for a while (`ORPHAN_IDLE`). On the way out it closes its
+ * request came for a while (`ORPHAN_IDLE`). A request read once its owner has ended is not
+ * compiled: the process ends instead. On the way out it closes its
  * sessions (their type checkers with them), removes its socket and log, and the private
  * directory of the build once nothing else is in it.
  */
@@ -101,6 +102,12 @@ function serve(socket: Socket): void {
       pending++;
       queue = queue.then(async () => {
         try {
+          // A request of a build that has ended (its workers sent it before it was killed): nobody
+          // reads the answer, and a compile can take seconds that the process, its checker and its
+          // socket would stay for. A compile blocks this process, so the watch cannot end it first.
+          // Once ending, nothing more: a second `end()` would exit before the first one's cleanup.
+          if (ending) return;
+          if (!alive(spec!.owner)) return void end();
           const reply = await compileModule(request, { projectOnly: true });
           if (!socket.destroyed) socket.write(`${JSON.stringify({ id, reply })}\n`);
         } finally {
