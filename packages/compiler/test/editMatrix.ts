@@ -522,8 +522,14 @@ class Build {
     for (const file of files) if (SOURCE.test(file) && !SHARED.test(file) && existsSync(file)) scoped.set(file, checkText(this.root, compiler.check([file])));
     return { whole: checkText(this.root, compiler.check()), scoped };
   }
-  close(): void {
+  /**
+   * Closes the session, then gives the event loop a turn: the checker's watchdog ends its worker thread there, and until
+   * it has, the worker holds the closed compiler. Without the turn, a run of cold builds (one per step) held every one of
+   * them, and the app's matrix ran out of heap.
+   */
+  async close(): Promise<void> {
     this.session.close();
+    await new Promise((resolve) => setImmediate(resolve));
   }
 }
 
@@ -538,7 +544,7 @@ async function coldBuild(root: string, backend: BackendName, scratch: string, co
     // Every module's scoped check: an edit's undoing compares with this build, whichever files it wrote.
     return { outputs: build.outputs, snapshot, depends: build.depends, checks: build.checks(listSources(root)) };
   } finally {
-    build.close();
+    await build.close();
   }
 }
 
@@ -762,7 +768,7 @@ async function editProject(where: MatrixFinding['where'], root: string, scratch:
       await advance([...touched].map(([file, text]) => ({ file, text })), 'undone', async () => baseline);
     }
   } finally {
-    build.close();
+    await build.close();
   }
 }
 
@@ -911,7 +917,7 @@ export async function orderDifferences(fixture: string, backend: BackendName, co
         await build.start(order);
         return { outputs: build.outputs, snapshot: build.snapshotText() };
       } finally {
-        build.close();
+        await build.close();
       }
     };
     const given = await built('given');
