@@ -4167,6 +4167,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('genericMadeSaid.tsx')).toEqual(['47:29 TACTIQL1351', '51:32 TACTIQL1351', '55:30 TACTIQL1351', '59:29 TACTIQL1351', '63:29 TACTIQL1351',
       '67:18 TACTIQL1352', '72:32 TACTIQL1351', '77:41 TACTIQL1351', '81:30 TACTIQL1351', '85:29 TACTIQL1351', '92:30 TACTIQL1351', '97:24 TACTIQL1351']);
   });
+  it('follows schema data handed to a function of the project at a type parameter that names no schema type by what the data is, not by the declared type', () => {
+    // Found by AN's probes (main 0af00860): each compiled clean without author.name (without text and done for the pick):
+    // the path get reads, the pick, the spread and the awaited value were resolved on T, which has no fields, or on the
+    // fields of its bound (`{ id: string }`), also in a class method, a hook, a list or record of T and a component's props.
+    const name = 'genericUnbound.tsx';
+    const docs = documents(name);
+    const fetched = (fn: string) => flat(docs[`genericUnbound_${fn}Query`] ?? '');
+    const selects = (fn: string) => (fn === 'UnboundPick'
+      ? /\btext\b/.test(fetched(fn)) && /\bdone\b/.test(fetched(fn))
+      : /author \{ __typename name \}/.test(fetched(fn)));
+    expect(exported(name).filter((fn) => !selects(fn))).toEqual([]);
+    expect(exported(name)).toHaveLength(10);
+    // Handed on where every field may be read: said, as where the parameter is typed Todo.
+    expect(errors('genericUnboundSent.tsx').map((each) => each.split(' ')[1]).sort()).toEqual(['TACTIQL1351', 'TACTIQL1352', 'TACTIQL1352']);
+  });
   it("refuses such a prop taken out of the props object below a function written above it that hands it on out of sight", () => {
     // Found by AN's probes of group C. Was: each compiled clean with `author { __typename }`, author.name not fetched: the
     // gate looked at a use of the name only once the walk had reached the props taken apart below it.
