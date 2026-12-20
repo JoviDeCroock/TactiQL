@@ -53,7 +53,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
    * locations, what each stage keeps, dropped results and the checkers' lifetime around the compiler,
    * whose answers the compiler's own tests compare on both backends: one, alternating.
    */
-  const backendOf = { twoStages: 'both', positions: 'tsrs', codeAction: 'typescript', relatedOtherFile: 'tsrs', stagesKeep: 'typescript', followsDisk: 'both', dropsOlder: 'tsrs', perProject: 'typescript', writesNothing: 'tsrs', otherCase: 'typescript', closedDeleted: 'tsrs', unwatched: 'typescript' } as const satisfies Record<string, BackendName | 'both'>;
+  const backendOf = { twoStages: 'both', positions: 'tsrs', codeAction: 'typescript', relatedOtherFile: 'tsrs', stagesKeep: 'typescript', followsDisk: 'both', dropsOlder: 'tsrs', perProject: 'typescript', writesNothing: 'tsrs', otherCase: 'typescript', closedDeleted: 'tsrs', unwatched: 'typescript', unparsable: 'tsrs' } as const satisfies Record<string, BackendName | 'both'>;
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
 
@@ -385,6 +385,33 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       // Nothing under the import's spelling.
       expect(client.published(spelled)).toEqual([]);
       expect(found!.map((location) => location.uri)).not.toContain(spelled);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('unparsable'))('moves what a module had with the text while it does not parse: a syntax error typed above a diagnostic publishes it where the text has it now', { timeout: compileLimit(12) }, async () => {
+    const root = project('unparsable');
+    const qa = join(root, 'src', 'QA.tsx');
+    const CAST = "import { startQuery } from './graphql';\nexport function QA() { return (startQuery().viewer as any).name; }\n";
+    writeFileSync(qa, CAST);
+    const BROKEN = `export const = ;\n${CAST}`;
+    const uri = uriOf(qa);
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(qa);
+      await client.covered('file', uri, mark);
+      const cast = (text: string) => ({ start: positionAt(text, text.indexOf('startQuery().viewer as any')), end: positionAt(text, text.indexOf(' as any') + ' as any'.length) });
+      expect(client.last(uri, mark).diagnostics.map(({ code, range }) => ({ code, range }))).toEqual([{ code: 'TACTIQL1160', range: cast(CAST) }]);
+      // One incremental change, no save: the line typed above does not parse.
+      mark = client.mark;
+      client.notify('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, text: 'export const = ;\n' }] });
+      await client.checked('file', mark);
+      const last = client.last(uri, mark);
+      expect(last.version).toBe(2);
+      expect(last.diagnostics.map(({ code, range }) => ({ code, range }))).toEqual([{ code: 'TACTIQL1160', range: cast(BROKEN) }]);
     } finally {
       expect(await client.stop()).toBe(0);
     }

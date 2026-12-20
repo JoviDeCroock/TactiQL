@@ -284,8 +284,12 @@ export class PublishedFiles {
     for (const path of covered) {
       const document = this.documents.get(path);
       const found = byFile.get(path) ?? [];
-      // While an open module does not parse, what it had stays: the editor's TypeScript says where it does not.
-      if (document && found.some((wire) => wire.diagnostic.code === UNPARSABLE)) continue;
+      // While an open module does not parse, what it had stays (the editor's TypeScript says where it does not), where
+      // the edits since moved it: published again in the document's version.
+      if (document && found.some((wire) => wire.diagnostic.code === UNPARSABLE)) {
+        if (this.files.has(path)) uris.push(...this.publishFile(path, this.current(path)));
+        continue;
+      }
       const previous = this.current(path);
       const entries = merged(previous, found.map((wire) => entryOf(wire, result.stage === 'full' ? [path, ...result.scope] : scope)), result.stage, key);
       if (!entries.length && !this.files.has(path) && !document) continue;
