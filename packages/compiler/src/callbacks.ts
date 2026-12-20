@@ -1005,14 +1005,27 @@ export abstract class Callbacks extends PackageForms {
       if (!call) {
         // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
         for (const input of this.callInputs(site).inputs) {
-          if (input.spread || !this.carriedAt(input.expression).length) continue;
+          if (input.spread) {
+            this.spreadEachSpread(site, fn, entry, input);
+            continue;
+          }
+          const carried = this.carriedAt(input.expression).length > 0;
           const declared = this.expectedAt({ node: site, fn, entry }, input.index, input.name, input.expression);
           if (!declared) continue;
           // A prop typed with some of a schema type's fields that has no slot of the component's (it reads the prop where the
           // compiler does not follow it, see `projectionHeld`): what it reads of a whole schema object it holds is said where
-          // the data is passed, as when the component is called by its own name (`sinkInput`).
+          // the data is passed, as when the component is called by its own name (`sinkInput`). Also where what is passed is the
+          // caller's own prop of such a type (`<Step todo={props.todo} />`), which carries no schema type of its own.
           const slotted = entry?.slots.some((slot) => slot.index === input.index && slot.path[0] === input.name);
-          const unseen = !slotted && this.projectionHoldsWhole(declared) ? this.unseen({ node: site, fn, entry }, { index: input.index, name: input.name }) : undefined;
+          const projected = !slotted && this.projectionHoldsWhole(declared);
+          // One with slots that nothing the compiler can trace is passed for (`<Step todo={todo} />` of `this.props` in a class
+          // component): said as for a prop that is the schema type itself (see `untracedProjection`).
+          if (slotted && !carried && this.untracedProjection(input.expression)) {
+            this.untraceable(input.expression, undefined);
+            continue;
+          }
+          if (!carried && !projected) continue;
+          const unseen = projected ? this.unseen({ node: site, fn, entry }, { index: input.index, name: input.name }) : undefined;
           this.sink(input.expression, this.constraintOf(declared), unseen);
         }
         continue;
@@ -1036,6 +1049,48 @@ export abstract class Callbacks extends PackageForms {
           this.sink(arg, declared, undefined);
         }
       }
+    }
+  }
+
+  /**
+   * A spread on an element whose tag is one of several components or a name the compiler resolves through a value
+   * (`<Step {...props} />` of `const Step = StepWrapped`): each member it passes, as `spreadPassThrough` does for a tag
+   * called by its own name. The slots' fragments are spread above (`spreadEach`); here, a member with a slot that nothing
+   * traceable is passed for (`{...this.props}` in a class component), and a member typed with some of a schema type's
+   * fields the component has no slot for (it reads it out of sight, see `projectionHeld`), are said where they are passed.
+   */
+  private spreadEachSpread(site: CallLike, fn: FnNode, entry: Entry | undefined, input: Input): void {
+    const context: SinkContext = { node: site, fn, entry };
+    const expected = this.expectedAt(context, input.index, undefined, input.expression);
+    const wanted = expected && !this.isLoose(expected) ? this.withoutNullish(this.constraintOf(expected)) : undefined;
+    if (!wanted) return;
+    const given = this.withoutNullish(this.typeAt(input.expression));
+    let value: Value | undefined;
+    for (const property of this.checker.getPropertiesOfType(given)) {
+      const name = property.name;
+      const want = this.facts.propertyType(wanted, name);
+      if (!want) continue;
+      const type = this.facts.propertyType(given, name);
+      const carried = type ? this.facts.carried(type) : [];
+      const slotted = !!entry?.slots.some((slot) => slot.index === input.index && slot.path[0] === name);
+      const projected = !slotted && this.projectionHoldsWhole(want);
+      if (!projected && !(slotted && (carried.length || this.projectionHoldsWhole(want)))) continue;
+      value ??= this.resolve(input.expression);
+      let member: Value;
+      if (value.param && !value.members?.has(name)) {
+        const path: ParamPath = { ...value.param, path: [...value.param.path, name] };
+        member = carried.length ? { targets: this.slotTarget(path) } : { targets: EMPTY.targets, param: path };
+      } else {
+        member = this.memberOf(value, name, input.expression, undefined);
+      }
+      if (slotted) {
+        if (member.targets.length || member.param || member.members || member.lazy || member.why === REPORTED || this.madeHere(input.expression)) continue;
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `Cannot see what "${this.text(input.expression)}" passes as "${name}" here, so the fields read from it cannot be added to the query` +
+          `${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly after the spread.`, { recipe: 'pass-explicitly' });
+        continue;
+      }
+      this.sinkValue(member, want, input.expression, this.unseen(context, { index: input.index, name }));
     }
   }
 

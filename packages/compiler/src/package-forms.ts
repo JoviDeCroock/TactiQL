@@ -3838,7 +3838,7 @@ export abstract class PackageForms extends ReturnSummaries {
    * component's this.props, which the compiler does not trace. (A function component's prop that has no fragment is said
    * where the data is passed to it, TACTIQL1007: see `projectionBlocked`.)
    */
-  private untracedProjection(expression: Ast.Node): boolean {
+  protected untracedProjection(expression: Ast.Node): boolean {
     if (!this.classComponentReading(expression) || !this.projectionHoldsWhole(this.typeAt(expression))) return false;
     const value = this.resolve(expression);
     return !value.targets.length && !value.why && !value.param && !value.members && !value.lazy && !value.computed && !value.page && !this.madeHere(expression);
