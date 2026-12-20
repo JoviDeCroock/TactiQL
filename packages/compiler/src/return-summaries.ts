@@ -932,8 +932,9 @@ export abstract class ReturnSummaries extends BindingWrites {
    */
   private isRenderHook(symbol: Sync.Symbol): boolean {
     const declarations = symbol.declarations;
+    // (A package's file by `isPackagePath`: `isExternalPath` also takes the project's own `.d.ts` files, which here are the project's.)
     return declarations.length > 0 && declarations.every((handle) => /\.d\.[cm]?ts$/.test(handle.path) &&
-      (!isExternalPath(handle.path) || RENDER_HOOK_PACKAGES.has(MANIFESTS.nearest(dirname(handle.path))?.name ?? '')));
+      (!isPackagePath(handle.path) || RENDER_HOOK_PACKAGES.has(MANIFESTS.nearest(dirname(handle.path))?.name ?? '')));
   }
 
   /**
