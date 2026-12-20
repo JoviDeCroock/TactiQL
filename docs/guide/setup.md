@@ -264,6 +264,7 @@ socket's path takes at most 103 bytes. Where the socket goes, and what the build
 | The socket's path too long, and `/tmp/tactiql-<uid>` cannot be used either | None: each worker compiles on its own | The same line, with the path, its length in bytes, and what is wrong with `/tmp/tactiql-<uid>` |
 | Windows | None: each worker compiles on its own | Once: `tactiql: on Windows each worker of Turbopack compiles with a compiler of its own: the shared compiler runs on macOS and Linux.` |
 | `TACTIQL_NEXT_SHARED_COMPILER=0` | None: each worker compiles on its own | Nothing |
+| The build killed (`SIGKILL`) while its workers run | The compiler process ends with the build, after the compile it is in. A worker that asks after that starts none and compiles nothing, whether the system took it in or, on Linux, a subreaper (`systemd --user`, `tini`, a container's init) | Nothing: the build is gone |
 
 A temporary directory open to others (mode 0777) is fine: the directory `withTactiql` makes in it
 is yours alone. The output is the same in every case; compiling on its own costs each worker a
