@@ -648,9 +648,14 @@ export abstract class FragmentOwners extends Provenance {
       const declared = fn.kind === k.FunctionDeclaration ? fn : holder;
       const find = (node: Ast.Node): void => {
         if (call) return;
-        if (node.kind === k.Identifier && (node as Ast.Identifier).text === name && same(this.declarationOf(node), declared)) {
+        if (node.kind === k.Identifier && (node as Ast.Identifier).text === name) {
+          // A call's second argument first, by syntax, then what the name is: a module that uses its functions otherwise
+          // (`todos.map(label)`) asks the checker nothing here.
           const outer = this.outermost(node);
-          call = memoCall(outer.parent, outer);
+          const parent = outer.parent;
+          if (parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[1], outer) && same(this.declarationOf(node), declared)) {
+            call = memoCall(parent, outer);
+          }
         }
         node.forEachChild(find);
       };
