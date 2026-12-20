@@ -336,6 +336,10 @@ export class BuildSession {
     this.lastChanged = [];
     const compiler = this.compiler;
     if (!compiler) return [];
+    // A generated module deleted while the session runs (a clean of untracked files, a checkout): written
+    // back, as a start writes it. The compiler cannot run without it, and a bundler keeps a module that
+    // failed for it (Turbopack does, until the module itself changes) after it comes back.
+    if (reported.some((change) => change.event === 'delete')) compiler.writeSchemaModule();
     // What differs from what the session took into account, not what was reported: a watcher may report a
     // write from before the compiler started, after it did (macOS's events arrive up to seconds late under
     // load), or a save of the same bytes. A file it never took counts when it is there and was written since

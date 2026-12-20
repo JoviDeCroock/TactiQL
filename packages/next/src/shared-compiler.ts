@@ -7,7 +7,9 @@
  *   of the loader workers (or this process, for a worker thread). One compiler process per
  *   owner and mode; it ends with its owner.
  * - The socket: in a directory only this user can write. `withTactiql()` makes one (mkdtemp, mode
- *   0700) and puts it in `TACTIQL_NEXT_COMPILER_DIR`, which the workers inherit; without it,
+ *   0700; in /tmp where the temporary directory cannot be written in; where neither can, it says
+ *   so once and the workers compile on their own) and puts it in `TACTIQL_NEXT_COMPILER_DIR`,
+ *   which the workers inherit; without it,
  *   `tactiql-<uid>` in the temporary directory. Where the socket's path would be longer than a
  *   socket takes (a long temporary directory), `tactiql-<uid>` in /tmp. Each is used only when it
  *   is a directory, not a link, owned by this user, and closed to the group and others.
@@ -76,10 +78,24 @@ export function privateProblem(dir: string): string | undefined {
  * `withTactiql`'s private directory of a build's sockets: made for this user only, in the
  * temporary directory. Its name and a socket's take 33 bytes (`/tactiql-XXXXXX/<12 hex>.sock`),
  * which leaves 70 of a socket's 103 to the temporary directory: macOS's is 48, and a test
- * runner's own directory in it (as the e2e makes) is 62.
+ * runner's own directory in it (as the e2e makes) is 62. Where this user cannot write in the
+ * temporary directory, in /tmp; where neither can be written in, why.
  */
-export function buildDir(): string {
-  return mkdtempSync(join(tmpdir(), 'tactiql-'));
+export function buildDir(): { dir: string } | { refused: string } {
+  const why: string[] = [];
+  for (const parent of [tmpdir(), process.env[SHORT_VARIABLE] || '/tmp']) {
+    try {
+      return { dir: mkdtempSync(join(parent, 'tactiql-')) };
+    } catch (error) {
+      why.push(`${parent} cannot be written in (${(error as NodeJS.ErrnoException).code ?? (error as Error).message})`);
+    }
+  }
+  return { refused: why.join(', and ') };
+}
+
+/** What `withTactiql` says when it cannot make the directory of the build's sockets: the workers then compile on their own, without a word each. */
+export function noBuildDirWarning(reason: string): string {
+  return `tactiql: the shared compiler of this build cannot start (${reason}); each worker compiles with a type checker of its own, and the build uses more memory.`;
 }
 
 /** The private directory of the sockets: `withTactiql`'s (`env`), else this user's (`user`); or why there is none. */
