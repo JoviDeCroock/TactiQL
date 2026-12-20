@@ -3,17 +3,21 @@
  * and mode, which every loader worker of the build asks over a Unix socket in a private
  * directory. It serves one request at a time, as a session compiles, and ends with its owner,
  * the process that runs Turbopack: polled each second by its id, and by when it started, so
- * that a later process given the same id is not taken for it. On the way out it closes its
+ * that a later process given the same id is not taken for it. It ends too when the owner's
+ * parent is gone (a killed `next dev` leaves its server running, which nothing uses then) and no
+ * request came for a while (`ORPHAN_IDLE`). On the way out it closes its
  * sessions (their type checkers with them), removes its socket and log, and the private
  * directory of the build once nothing else is in it.
  */
 import { readdirSync, rmdirSync, rmSync, chmodSync, unlinkSync } from 'node:fs';
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { closeSessions, compileModule, type CompileRequest } from './session-host.ts';
-import { privateProblem, SERVER_VARIABLE, startOf, type ServerSpec } from './shared-compiler.ts';
+import { ORPHAN_VARIABLE, privateProblem, SERVER_VARIABLE, startOf, type ServerSpec } from './shared-compiler.ts';
 
 /** With no worker connected and no request for this long, the process ends even while its owner runs. */
 const IDLE_BACKSTOP = 30 * 60_000;
+/** With the owner's parent gone, no request for this long: the process ends. */
+const ORPHAN_IDLE = Number(process.env[ORPHAN_VARIABLE]) || 60_000;
 
 const spec = JSON.parse(process.env[SERVER_VARIABLE] ?? 'null') as ServerSpec | null;
 delete process.env[SERVER_VARIABLE];
@@ -55,6 +59,8 @@ if (!ownerIsTheSame()) {
 
 const sockets = new Set<Socket>();
 let lastRequest = Date.now();
+/** Requests taken and not yet answered. */
+let pending = 0;
 let queue: Promise<unknown> = Promise.resolve();
 let listening = false;
 let ending = false;
@@ -92,9 +98,15 @@ function serve(socket: Socket): void {
       buffer = buffer.slice(at + 1);
       const { id, request } = JSON.parse(line) as { id: number; request: CompileRequest };
       lastRequest = Date.now();
+      pending++;
       queue = queue.then(async () => {
-        const reply = await compileModule(request, { projectOnly: true });
-        if (!socket.destroyed) socket.write(`${JSON.stringify({ id, reply })}\n`);
+        try {
+          const reply = await compileModule(request, { projectOnly: true });
+          if (!socket.destroyed) socket.write(`${JSON.stringify({ id, reply })}\n`);
+        } finally {
+          pending--;
+          lastRequest = Date.now();
+        }
       });
     }
   });
@@ -138,6 +150,7 @@ const watch = setInterval(() => {
   // Every ten seconds, the start time too (see `ownerIsTheSame`): an id the system gave a new process is not the owner.
   if (ticks % 10 === 0 && !ownerIsTheSame()) return void end();
   if (!sockets.size && Date.now() - lastRequest > IDLE_BACKSTOP) return void end();
+  if (spec.ownerParent > 1 && !pending && Date.now() - lastRequest > ORPHAN_IDLE && !alive(spec.ownerParent)) return void end();
 }, 1000);
 
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, () => void end());
