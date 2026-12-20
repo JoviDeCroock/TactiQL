@@ -102,7 +102,7 @@ async function until(check: () => boolean, what: string, ms = 15_000): Promise<v
 }
 const sockets = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.sock')) : []);
 
-describe('the shared compiler of a build', { timeout: compileLimit(4) }, () => {
+describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
   it("one compiler process for an owner's workers; it ends with its owner, killed, and takes its checker, socket and directory with it", async () => {
     const dir = privateDir();
     const owner = newOwner();
@@ -181,7 +181,7 @@ describe('the shared compiler of a build', { timeout: compileLimit(4) }, () => {
   });
 });
 
-describe('where the socket goes', { timeout: compileLimit(4) }, () => {
+describe('where the socket goes', { timeout: compileLimit(2) }, () => {
   it.each([
     ['open to other users', (dir: string) => chmodSync(dir, 0o755), 'is open to other users (mode 755)'],
     ['a link', (dir: string) => {
