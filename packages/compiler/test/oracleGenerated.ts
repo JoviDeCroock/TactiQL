@@ -91,6 +91,16 @@ const readForms: { name: string; flagged?: true; imports?: string; body: (read: 
       element: tabled(row),
     }),
   },
+  // The same through lodash's namespace and a list of keys (`_.get(row, ['author', 'name'])`). (A namespace, not the default
+  // import: in the run a package's default export is a function with no members.)
+  {
+    name: 'columnAccessorKeys',
+    imports: `import * as _ from 'lodash';\n${table}`,
+    body: (read, row) => ({
+      defs: `const helper = createColumnHelper<Row>();\nconst columns = [helper.accessor((row) => [_.get(row, ${listed(read.paths[0])}), _.get(row, ${listed(read.paths[1])})].join(' '), { id: 'both' })];`,
+      element: tabled(row),
+    }),
+  },
 ];
 
 /**
