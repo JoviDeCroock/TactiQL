@@ -196,6 +196,12 @@ export class Checker {
       const pid = this.checkerPid;
       const timer = setTimeout(() => {
         endChecker(pid);
+        // A worker still loading its project has reported no pid, and its checker still ends: the
+        // TypeScript library's sync channel (the same in typescript and tsrs) reads without
+        // blocking and waits between reads with Atomics.wait, which the terminate interrupts. The
+        // channel ends the child it spawned when the worker exits, and the pipes close. Without a
+        // pid this depends on that channel, not on us. On Windows, endChecker ends nothing (it needs
+        // `ps`), so there every checker ends only this way.
         void worker.terminate();
       }, 10_000);
       this.release = () => {
@@ -222,8 +228,8 @@ export class Checker {
  *
  * The parent is asked of `ps`. Where there is none (Windows) it is not known, and nothing is
  * ended: a restart or shutdown that finds a check running waits for that check to end, up to the
- * stop's limit (10 s), and a worker terminated at the limit leaves its checker running. The server
- * is not tested there yet.
+ * stop's limit (10 s), and a worker terminated at the limit leaves its checker to the TypeScript
+ * library's channel to end (see `stop`). The server is not tested there yet.
  */
 function endChecker(pid: number | undefined): void {
   if (!pid) return;

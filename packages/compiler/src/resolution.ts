@@ -23,6 +23,9 @@ import { tactiqlPackageOf } from './own-packages.ts';
 import type { Lazy } from './text-reads.ts';
 
 export abstract class Resolution extends ContextData {
+  /** The paths a library call names of data the compiler cannot trace (`get(row, 'author.name')`), by the data's start: said with its TACTIQL1001, in the plain rows of the fix (`libraryCallbackMessage`). */
+  protected readonly untracedNames = new Map<number, readonly string[]>();
+
   /**
    * Whether what this module compiles to depends on modules it need not reach through imports: a call runs what every
    * implementation of the project a type admits does (see `memberImplementations`), or a computed key is what the calls of
@@ -1530,9 +1533,11 @@ export abstract class Resolution extends ContextData {
     const k = this.kind;
     const fn = holder.fn!;
     const parameter = fn.parameters[0]!.name as Ast.Identifier;
-    // What it reads of its parameter: the longest paths (`author.name` of `todo.author.name`).
+    // What it reads of its parameter: the longest paths (`author.name` of `todo.author.name`), and the paths a library call
+    // names of it (`get(todo, 'author.name')`).
     const paths: string[] = [];
     for (const use of this.usesOf(parameter)) {
+      for (const path of this.untracedNames.get(use.getStart(this.sourceFile)) ?? []) if (!paths.includes(path)) paths.push(path);
       let read: Ast.Node = use;
       const names: string[] = [];
       while (read.parent?.kind === k.PropertyAccessExpression && same((read.parent as Ast.PropertyAccessExpression).expression, read)) {
@@ -1543,7 +1548,16 @@ export abstract class Resolution extends ContextData {
     }
     const one = parameter.text;
     const many = `${type.charAt(0).toLowerCase()}${type.slice(1)}s`;
-    const fields = paths.filter((path) => path !== 'id').map((path) => `${path.split('.')[0]}: ${one}.${path}`);
+    // The plain row keeps each path where it was (`author: { name: todo.author.name }`), so what reads it reads the same
+    // path of the row and finds it: a row that moved a field (`author: todo.author.name`) would read undefined there.
+    const shape = (at: string, of: readonly string[]): string[] => {
+      const firsts = [...new Set(of.map((path) => path.split('.')[0]!))];
+      return firsts.map((first) => {
+        const deeper = of.filter((path) => path.startsWith(`${first}.`)).map((path) => path.slice(first.length + 1));
+        return of.includes(first) || !deeper.length ? `${first}: ${one}${at}.${first}` : `${first}: { ${shape(`${at}.${first}`, deeper).join(', ')} }`;
+      });
+    };
+    const fields = shape('', paths.filter((path) => path !== 'id'));
     const reads = paths.length ? paths.map((path) => `"${path}"`).join(', ') : 'fields';
     return `The function handed to "${holder.name}" reads ${reads} of a ${type}, but the compiler cannot see which query's ${many} the library gives it, ` +
       'so it cannot add those fields to the query. ' +
