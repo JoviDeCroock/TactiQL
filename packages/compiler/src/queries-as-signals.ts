@@ -45,27 +45,27 @@ export abstract class QueriesAsSignals extends FragmentArguments {
   readonly feeds = new Set<string>();
 
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
-  /** The help of a diagnostic about `what`, which keeps its value across renders: keep the id instead and look the object up in the current data. */
+  /** The help of a diagnostic about `what`, which keeps its value across renders: keep the id instead and look the object up in the current data (in `ReturnSummaries`). */
   protected abstract acrossRenders(what: string): string;
-  /** The name a callee is known by: `f` for `f`, `o.f`, `o['f']` or `o[key]` (`const key = 'f'`). */
+  /** The name a callee is known by: `f` for `f`, `o.f`, `o['f']` or `o[key]` (`const key = 'f'`) (in `ReturnSummaries`). */
   protected abstract branchName(node: Ast.Node): string | undefined;
   /** How a call runs a definition: `startQuery(def, ...)`, or `preload`, `fetch` or `watch` of what `connect(client)` returned; undefined for any other call (in `Operations`). */
   abstract definitionUse(call: Ast.CallExpression): DefinitionUse | undefined;
-  /** The schema types a value of a library type may hold: in its type arguments, or else in its properties and index signatures. */
+  /** The schema types a value of a library type may hold: in its type arguments, or else in its properties and index signatures (in `Resolution`). */
   protected abstract heldTypenames(type: Sync.Type): readonly string[];
-  /** A call of `mock()` from `@tactiql/runtime/testing`, recognised by the module that declares it. */
+  /** A call of `mock()` from `@tactiql/runtime/testing`, recognised by the module that declares it (in `Resolution`). */
   protected abstract isMock(call: Ast.CallExpression, name?: string): boolean;
-  /** `mergeValues` for values that may be untraceable: then so is the whole. */
+  /** `mergeValues` for values that may be untraceable: then so is the whole (in `Resolution`). */
   protected abstract mergeLost(values: readonly Value[]): Value;
-  /** The pages of a feed, from what its page function returns: indexing and array callbacks keep its members. */
+  /** The pages of a feed, from what its page function returns: indexing and array callbacks keep its members (in `Resolution`). */
   protected abstract pagesOfResult(value: Value): Value;
-  /** The expression naming the context a JSX element provides, by syntax. */
+  /** The expression naming the context a JSX element provides, by syntax (in `ContextData`). */
   protected abstract providerNamed(node: Ast.Node): Ast.Node | undefined;
-  /** The text of a string literal key (`'fetch'`, `` `fetch` ``), else undefined. */
+  /** The text of a string literal key (`'fetch'`, `` `fetch` ``), else undefined (in `Provenance`). */
   protected abstract stringKey(key: Ast.Node): string | undefined;
-  /** What a function of this module returns, as far as schema data goes (computed where its parameters resolve to its fragments, replayed by callers). */
+  /** What a function of this module returns, as far as schema data goes (computed where its parameters resolve to its fragments, replayed by callers) (in `ReturnSummaries`). */
   abstract summaryOf(fn: FnNode): readonly Returned[];
-  /** Every member path of a summary that holds the function's own query data. */
+  /** Every member path of a summary that holds the function's own query data (in `ReturnSummaries`). */
   protected abstract visitQueryReturns(items: readonly Returned[], path: readonly string[], found: (path: readonly string[], on: string, split?: true) => void): void;
 
   // ---------------------------------------------------------------------------

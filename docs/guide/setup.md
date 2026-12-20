@@ -250,13 +250,19 @@ graphs; a definition a server component fetches holds what client components rea
 data, so both must get the same documents. With webpack, every compiler Next.js makes
 shares one tactiql compiler. Turbopack runs `@tactiql/next/loader` in worker processes, one
 per core, and they all ask one tactiql compiler process of the build, which starts with the
-first module and ends with the build (on macOS and Linux; on Windows each worker compiles
-with a compiler of its own, and the build says so once). Where that process cannot start (the
-temporary directory open to other users, or too long for a socket's path while `/tmp` cannot be
-used either), each worker compiles with a compiler of its own, and the build prints once why:
-`tactiql: the shared compiler of this build did not start (<why>); this worker compiles with a
-type checker of its own, and the build uses more memory.` The output is the same either way. `TACTIQL_NEXT_SHARED_COMPILER=0` turns the shared compiler off: every worker
-compiles on its own, and the build says nothing of it. Both bundlers write the persisted
+first module and ends with the build. That is on macOS and Linux: on Windows each worker
+compiles with a compiler of its own, and the build prints once `tactiql: on Windows each worker
+of Turbopack compiles with a compiler of its own: the shared compiler runs on macOS and Linux.`
+Where the build cannot make a directory for that process's socket (neither the temporary
+directory nor `/tmp` can be written in), `next.config` prints `tactiql: the shared compiler of
+this build cannot start (<why>); each worker compiles with a type checker of its own, and the
+build uses more memory.` Where the process cannot start for another reason (the directory open
+to other users, or too long for a socket's path while `/tmp` cannot be used either), each worker
+compiles with a compiler of its own, and the build prints once why: `tactiql: the shared
+compiler of this build did not start (<why>); this worker compiles with a type checker of its
+own, and the build uses more memory.` The output is the same either way.
+`TACTIQL_NEXT_SHARED_COMPILER=0` turns the shared compiler off: every worker compiles on its
+own, and the build says nothing of it. Both bundlers write the persisted
 manifest, with the operations of both graphs: `next build` to `persisted.manifest` and to
 `<distDir>/tactiql/persisted-operations.json`, `next dev` to the second only (its path is
 `process.env.TACTIQL_MANIFEST`, see [Persisted operations](#persisted-operations)).
