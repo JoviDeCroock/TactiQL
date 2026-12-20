@@ -19,7 +19,10 @@ import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '
 import tactiqlWebpack from '@tactiql/unplugin/webpack';
 import { optionsVariable, type LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
-import { buildDir, DIR_VARIABLE, noBuildDirWarning, SHARED_VARIABLE } from './shared-compiler.ts';
+import { buildDir, DIR_VARIABLE, noBuildDirWarning, removeOwnMarkers, SHARED_VARIABLE } from './shared-compiler.ts';
+
+/** Whether this process removes, as it ends, the markers of the builds it runs (see `removeOwnMarkers`). */
+let removesMarkers = false;
 
 export interface TactiqlNextOptions extends BuildOptions {
   /** Where the config is looked up, and what paths resolve against: the directory `next` runs in by default. */
@@ -157,6 +160,12 @@ export function withTactiql<C extends NextConfigLike>(nextConfig: C = {} as C, o
   // processes Next.js starts inherit it. Removed when this process ends. Where it cannot be
   // made, said here once, and the workers compile on their own without a word each (as with
   // TACTIQL_NEXT_SHARED_COMPILER=0, which the processes this one starts inherit).
+  // The process that runs Turbopack evaluates the config too: as it ends, the markers its workers
+  // left of the build's one warning go (where no compiler process started, nothing else removes them).
+  if (process.env[SHARED_VARIABLE] !== '0' && !removesMarkers) {
+    removesMarkers = true;
+    process.once('exit', removeOwnMarkers);
+  }
   if (process.env[SHARED_VARIABLE] !== '0' && !process.env[DIR_VARIABLE]) {
     const made = buildDir();
     if ('dir' in made) {

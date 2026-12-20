@@ -8,7 +8,7 @@
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { gunzipSync } from 'node:zlib';
@@ -2136,6 +2136,19 @@ async function untilProgress(check: () => Promise<boolean> | boolean, output: ()
   }
 }
 
+/** What `wroteAfterScheduling` waits for, in words: which processes still owe a write of the snapshot, if any. */
+function writesOwed(lines: Traced[]): string {
+  const owed = new Map<number, boolean>();
+  for (const line of lines) {
+    if (isCall(line)) {
+      if (line.scheduled) owed.set(line.pid, true);
+    } else if (owed.has(line.pid)) owed.set(line.pid, false);
+  }
+  if (!owed.size) return 'no call scheduled a write of the snapshot yet';
+  const open = [...owed].filter(([, open]) => open).map(([pid]) => pid);
+  return open.length ? `a write of the snapshot owed by process ${open.join(', ')}` : 'the snapshot written';
+}
+
 /** The lines of a `TACTIQL_NEXT_LOADER_TRACE` file (see @tactiql/next's loader). */
 function traced(file: string): Traced[] {
   return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Traced) : [];
@@ -3859,9 +3872,23 @@ function temporaryDir(): string {
   return mkdtempSync(join(tmpdir(), 'tq-e2e-'));
 }
 
-/** What of TactiQL a build left in a temporary directory: withTactiql's directory (tactiql-XXXXXX), this user's (tactiql-<uid>). */
+/**
+ * What of TactiQL a build left in a temporary directory: withTactiql's directory (tactiql-XXXXXX), this user's (tactiql-<uid>),
+ * each with what it holds (a file with its size), so that a failure says what was left.
+ */
 function leftoversIn(temporary: string): string[] {
-  return readdirSync(temporary).filter((name) => name.startsWith('tactiql-'));
+  return readdirSync(temporary)
+    .filter((name) => name.startsWith('tactiql-'))
+    .map((name) => {
+      let inside: string[] = [];
+      try {
+        inside = readdirSync(join(temporary, name)).map((entry) => {
+          const stat = statSync(join(temporary, name, entry), { throwIfNoEntry: false });
+          return stat?.isFile() ? `${entry} (${stat.size} bytes)` : stat?.isSocket() ? `${entry} (a socket)` : entry;
+        });
+      } catch {}
+      return `${name}: ${inside.length ? inside.join(', ') : 'empty'}`;
+    });
 }
 
 /** What `next build` says of the modules that failed to compile, without what differs from run to run (times). */
@@ -3890,7 +3917,12 @@ describe('the shared compiler of a Turbopack build', () => {
       expect(workers, "the build's workers").not.toContain(first!.pid);
       child.kill('SIGKILL');
       await exited;
-      await until(() => !alive(first!.pid) && !(first!.checker !== undefined && alive(first!.checker)), 15_000, () => 'the compiler process or its checker outlived the killed build');
+      // Once the build is gone (this test took its exit), no compile of its can start.
+      const before = traced(trace).filter(isCall).length;
+      await until(() => !alive(first!.pid) && !(first!.checker !== undefined && alive(first!.checker)), compileLimit(2), () => `the compiler process (${alive(first!.pid) ? 'alive' : 'ended'}) or its checker (${first!.checker !== undefined && alive(first!.checker) ? 'alive' : 'ended'}) outlived the killed build`);
+      // What the compiler process did for the killed build since: at most the compile it was in (a
+      // compile blocks it), none of the requests that waited for it.
+      expect(traced(trace).filter(isCall).length - before, 'compiles that ended after the build was killed').toBeLessThanOrEqual(1);
       expect(leftoversIn(temporary)).toEqual([]);
     } finally {
       // The build's loader workers, which a killed build leaves to end on their own.
@@ -3953,35 +3985,60 @@ describe('the shared compiler of a Turbopack build', () => {
       route.remove();
       const server = await step(`next dev (shared ${shared}) ready`, () => serve('dev', 'turbopack', distDir, { env: { TACTIQL_NEXT_SHARED_COMPILER: shared, TACTIQL_NEXT_LOADER_TRACE: trace, TACTIQL_E2E_SNAPSHOT: '1' } }));
       const states: { step: string; documents: Record<string, string | undefined>; outputs: Record<string, string | undefined>; snapshot: string }[] = [];
-      const settled = (name: string, paths: string[], served: (documents: Record<string, string | undefined>) => boolean) =>
+      /**
+       * Waits until the routes send the documents `asked` describes and every process that compiled wrote the snapshot
+       * after its last call that scheduled a write. What it saw goes to the timings journal each time it changes, so a
+       * run cut off (a sleep, a kill) still says what the wait was at; a timeout says it too.
+       */
+      const settled = (name: string, paths: string[], asked: string, served: (documents: Record<string, string | undefined>) => boolean) =>
         step(`next dev (shared ${shared}) ${name}`, async () => {
           let documents: Record<string, string | undefined> = {};
-          let state = { served: false, wrote: false };
+          let saw = 'nothing yet';
+          const see = (now: string) => {
+            if (now !== saw) appendFileSync(TIMINGS, `${new Date().toISOString()} ${testName()}next dev (shared ${shared}) ${name}: saw ${now}\n`);
+            saw = now;
+          };
           await untilProgress(async () => {
-            documents = {};
-            for (const path of paths) documents[path] = (await visit(server, path)).document;
-            state = { served: served(documents), wrote: wroteAfterScheduling(traced(trace)) };
-            return state.served && state.wrote;
+            try {
+              documents = {};
+              const routes: string[] = [];
+              for (const path of paths) {
+                const visited = await visit(server, path);
+                documents[path] = visited.document;
+                const avatars = visited.document?.match(/avatar\(size: \d+\)/g)?.join(', ') ?? 'no avatar';
+                routes.push(`${path} ${visited.status} ${visited.document === undefined ? 'without a document' : `with ${avatars}`}`);
+              }
+              const owed = writesOwed(traced(trace));
+              const ok = served(documents);
+              see(`${routes.join('; ')}; ${ok ? 'as asked' : 'not as asked'}; ${owed}`);
+              return ok && owed === 'the snapshot written';
+            } catch (error) {
+              see(`a visit failed: ${(error as Error).message}`);
+              return false;
+            }
           }, server.output, COMPILING).catch((error: Error) => {
-            throw new Error(`the documents ${state.served ? 'were' : 'were not'} the ones asked for, the snapshot ${state.wrote ? 'was' : 'was not'} written after the last call that scheduled it; ${error.message}`);
+            throw new Error(`waited for ${asked}, and the snapshot written after the last call that scheduled a write; saw ${saw}. ${error.message}`);
           });
           const outputs: Record<string, string | undefined> = {};
           for (const call of traced(trace).filter(isCall)) outputs[relative(root, call.file)] = call.output;
           states.push({ step: name, documents, outputs, snapshot: readFileSync(join(root, file), 'utf8') });
         });
       try {
-        await settled('started', ['/todos/t1'], (documents) => documents['/todos/t1'] !== undefined);
+        await settled('started', ['/todos/t1'], "/todos/t1's document", (documents) => documents['/todos/t1'] !== undefined);
         addRoute();
-        await settled('a route added', ['/todos/t1', '/added'], (documents) => !!documents['/added']?.includes(AVATAR_48));
+        // Both routes fetch todoById: each sends the new document (Turbopack compiles a route's modules again when it is asked for).
+        await settled('a route added', ['/todos/t1', '/added'], `/added's and /todos/t1's documents the same, with ${AVATAR_48}`, (documents) => !!documents['/added']?.includes(AVATAR_48) && documents['/todos/t1'] === documents['/added']);
         writeFileSync(reader, readFileSync(reader, 'utf8').replace('size: 48', 'size: 96'));
-        await settled('its reader edited', ['/todos/t1', '/added'], (documents) => !!documents['/added']?.includes(EDITED) && !documents['/added'].includes(AVATAR_48));
+        await settled('its reader edited', ['/todos/t1', '/added'], `/added's and /todos/t1's documents the same, with ${EDITED} and without ${AVATAR_48}`, (documents) => !!documents['/added']?.includes(EDITED) && !documents['/added'].includes(AVATAR_48) && documents['/todos/t1'] === documents['/added']);
         route.remove();
-        await settled('its reader removed', ['/todos/t1'], (documents) => !documents['/todos/t1']?.includes(EDITED));
+        await settled('its reader removed', ['/todos/t1'], `/todos/t1's document without ${EDITED}`, (documents) => !documents['/todos/t1']?.includes(EDITED));
         expect(server.output()).not.toMatch(/TACTIQL\d+/);
       } finally {
         route.remove();
         await server.stop();
       }
+      // Kept as soon as the run ends: a run cut off before the comparison still leaves what each mode served.
+      writeFileSync(join(JOURNAL, `shared-edits-states-${shared}.json`), JSON.stringify(states, null, 1));
       return { states, checkers: new Set(traced(trace).filter(isCall).map((call) => call.checker)).size };
     };
     journal(file);
@@ -3992,7 +4049,8 @@ describe('the shared compiler of a Turbopack build', () => {
       expect(shared.checkers).toBe(1);
       expect(own.checkers).toBeGreaterThan(1);
       expect(shared.states.map((state) => state.step)).toEqual(['started', 'a route added', 'its reader edited', 'its reader removed']);
-      expect(shared.states).toEqual(own.states);
+      // Step by step: a difference names the step it is in.
+      for (const [index, state] of shared.states.entries()) expect(state, `${state.step}: the shared compiler's against each worker's own`).toEqual(own.states[index]);
     } finally {
       unjournal(file);
       for (const shared of ['0', '1']) rmSync(join(root, `.next-e2e-shared-edits-${shared}`), { recursive: true, force: true });
@@ -4035,6 +4093,25 @@ describe('the shared compiler of a Turbopack build', () => {
     } finally {
       unjournal(generated);
       await server.stop();
+      rmSync(join(root, distDir), { recursive: true, force: true });
+    }
+  });
+
+  it("next build with a compiler in each worker (TACTIQL_NEXT_SHARED_COMPILER=0) writes the persisted manifest whole, though each worker that compiled exits with the build: the same file as tactiql persist writes", { timeout: compileLimit(20) }, async () => {
+    // With the shared compiler, "next build and next start (turbopack)" holds the same. Each worker
+    // writes the whole manifest after a compile that has operations, before it answers: none is
+    // left to the closing of its session as the worker exits.
+    const distDir = '.next-e2e-shared-manifest-0';
+    const manifest = 'persisted-operations.json';
+    rmSync(join(root, manifest), { force: true });
+    try {
+      await build('turbopack', distDir, { TACTIQL_NEXT_SHARED_COMPILER: '0' });
+      const written = readFileSync(join(root, manifest), 'utf8');
+      const persist = spawnSync(process.execPath, [tactiqlBin, 'persist', join(root, distDir, 'persist.json')], { cwd: root, encoding: 'utf8' });
+      expect(persist.status, persist.stderr).toBe(0);
+      expect(written).toBe(readFileSync(join(root, distDir, 'persist.json'), 'utf8'));
+      expect(readFileSync(join(root, distDir, 'tactiql', manifest), 'utf8')).toBe(written);
+    } finally {
       rmSync(join(root, distDir), { recursive: true, force: true });
     }
   });

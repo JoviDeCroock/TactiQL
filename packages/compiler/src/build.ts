@@ -679,13 +679,18 @@ export class BuildSession {
     this.snapshotTimer = undefined;
   }
 
-  close(): void {
+  /**
+   * Ends the session and its checker. `manifest: false` when nothing asks for the manifest after
+   * it (a process that ends): building it asks the checker for every operation of the project,
+   * seconds on a large one that the build compiled only part of.
+   */
+  close({ manifest = true }: { manifest?: boolean } = {}): void {
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
     this.prepared.clear();
     // The operations of modules the build did not bundle are the checker's to tell: a
     // manifest asked for after the build ended (Rollup's generateBundle) has them still.
-    if (this.compiler && this.config?.persisted && !this.failed) {
+    if (manifest && this.compiler && this.config?.persisted && !this.failed) {
       try {
         this.closedManifest = this.manifest();
       } catch {

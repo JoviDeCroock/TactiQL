@@ -250,19 +250,28 @@ graphs; a definition a server component fetches holds what client components rea
 data, so both must get the same documents. With webpack, every compiler Next.js makes
 shares one tactiql compiler. Turbopack runs `@tactiql/next/loader` in worker processes, one
 per core, and they all ask one tactiql compiler process of the build, which starts with the
-first module and ends with the build. That is on macOS and Linux: on Windows each worker
-compiles with a compiler of its own, and the build prints once `tactiql: on Windows each worker
-of Turbopack compiles with a compiler of its own: the shared compiler runs on macOS and Linux.`
-Where the build cannot make a directory for that process's socket (neither the temporary
-directory nor `/tmp` can be written in), `next.config` prints `tactiql: the shared compiler of
-this build cannot start (<why>); each worker compiles with a type checker of its own, and the
-build uses more memory.` Where the process cannot start for another reason (the directory open
-to other users, or too long for a socket's path while `/tmp` cannot be used either), each worker
-compiles with a compiler of its own, and the build prints once why: `tactiql: the shared
-compiler of this build did not start (<why>); this worker compiles with a type checker of its
-own, and the build uses more memory.` The output is the same either way.
-`TACTIQL_NEXT_SHARED_COMPILER=0` turns the shared compiler off: every worker compiles on its
-own, and the build says nothing of it. Both bundlers write the persisted
+first module and ends with the build, over a Unix socket in a directory only you can use. A
+socket's path takes at most 103 bytes. Where the socket goes, and what the build prints:
+
+| Case | Where the compiler process listens | What the build prints |
+| --- | --- | --- |
+| Default | A directory `withTactiql` makes in the temporary directory (`TMPDIR`), mode 0700, removed with the build | Nothing |
+| `TACTIQL_NEXT_COMPILER_DIR` set | That directory, made (mode 0700) when only its last part is missing | Nothing |
+| The socket's path longer than 103 bytes (a long `TMPDIR` or `TACTIQL_NEXT_COMPILER_DIR`) | `/tmp/tactiql-<uid>`, made with mode 0700 | Nothing |
+| `TMPDIR` cannot be written in | A directory `withTactiql` makes in `/tmp` | Nothing |
+| Neither `TMPDIR` nor `/tmp` can be written in | None: each worker compiles on its own | Once, from `next.config`: `tactiql: the shared compiler of this build cannot start (<why>); each worker compiles with a type checker of its own, and the build uses more memory.` |
+| The directory cannot be made (`TACTIQL_NEXT_COMPILER_DIR` whose parent is missing), is a link, belongs to another user or is open to the group or others (mode 0777) | None: each worker compiles on its own | Once: `tactiql: the shared compiler of this build did not start (<why>); this worker compiles with a type checker of its own, and the build uses more memory.`, where `<why>` names the directory and what is wrong with it |
+| The socket's path too long, and `/tmp/tactiql-<uid>` cannot be used either | None: each worker compiles on its own | The same line, with the path, its length in bytes, and what is wrong with `/tmp/tactiql-<uid>` |
+| Windows | None: each worker compiles on its own | Once: `tactiql: on Windows each worker of Turbopack compiles with a compiler of its own: the shared compiler runs on macOS and Linux.` |
+| `TACTIQL_NEXT_SHARED_COMPILER=0` | None: each worker compiles on its own | Nothing |
+
+A temporary directory open to others (mode 0777) is fine: the directory `withTactiql` makes in it
+is yours alone. The output is the same in every case; compiling on its own costs each worker a
+type checker of its own, so the build uses more memory. `TACTIQL_NEXT_SHARED_COMPILER=0` turns the
+shared compiler off: every worker compiles on its
+own, and the build says nothing of it. A `next dev` killed so that its server goes on running
+(a `SIGKILL` of `next dev` itself) leaves the compiler process to that server for a while: it
+ends, with its type checker, after a minute in which no worker asked it anything. Both bundlers write the persisted
 manifest, with the operations of both graphs: `next build` to `persisted.manifest` and to
 `<distDir>/tactiql/persisted-operations.json`, `next dev` to the second only (its path is
 `process.env.TACTIQL_MANIFEST`, see [Persisted operations](#persisted-operations)).
