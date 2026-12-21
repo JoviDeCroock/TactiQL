@@ -159,7 +159,16 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
           started = session.start(root ?? process.cwd(), { serve: false, production: production ?? process.env.NODE_ENV === 'production' });
           if (shared) starting.set(shared, started);
         }
-        await started;
+        try {
+          await started;
+        } catch (error) {
+          if (framework !== 'esbuild') for (const file of session.startupFiles) this.addWatchFile(file);
+          throw error;
+        } finally {
+          // Share the attempt only while it is running. After a failed
+          // start the next build must read the corrected files again.
+          if (shared && starting.get(shared) === started) starting.delete(shared);
+        }
         compiled.clear();
       }
       // esbuild only watches files from `transform` (below). Watch files are per build.

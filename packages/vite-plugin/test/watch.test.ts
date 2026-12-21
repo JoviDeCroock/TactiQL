@@ -46,6 +46,42 @@ interface Watcher {
 }
 
 describe('vite build --watch', { timeout: compileLimit(7) }, () => {
+  it('retries a failed first build when the schema alone is fixed', async () => {
+    const root = project('schema-retry');
+    const schema = join(root, 'schema.graphql');
+    const original = readFileSync(schema);
+    writeFileSync(schema, 'type Query {');
+    const watcher = (await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [tactiql()],
+      build: {
+        watch: viteBuildWatch,
+        minify: false,
+        lib: { entry: 'src/name.ts', formats: ['es'], fileName: 'app' },
+        rollupOptions: { external: [/^@tactiql\/runtime/] },
+      },
+    })) as unknown as Watcher;
+    const failures: string[] = [];
+    let built = false;
+    watcher.on('event', (event) => {
+      if (event.code === 'ERROR') failures.push(String(event.error));
+      if (event.code === 'BUNDLE_END') built = true;
+      void event.result?.close();
+    });
+    try {
+      await vi.waitFor(() => expect(failures[0]).toContain('Syntax Error'), { timeout: compileLimit(1) });
+      writeFileSync(schema, original);
+      await vi.waitFor(() => expect(built, failures.join('\n')).toBe(true), { timeout: compileLimit(1) });
+      const code = readdirSync(join(root, 'dist')).filter((name) => /\.m?js$/.test(name))
+        .map((name) => readFileSync(join(root, 'dist', name), 'utf8')).join('\n');
+      expect(code).toContain('queries_viewerQuery');
+    } finally {
+      await watcher.close();
+    }
+  });
+
   it('transforms a definition and a parent again when a reader, a child or the schema changes, or a module starts reading', async () => {
     const root = project('build-watch');
     // The compiler's watchdog of the checker (a thread), which closing the watcher ends.
