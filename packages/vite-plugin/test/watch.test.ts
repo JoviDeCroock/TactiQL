@@ -47,6 +47,7 @@ interface Watcher {
 
 describe('vite build --watch', { timeout: compileLimit(7) }, () => {
   it('retries a failed first build when the schema alone is fixed', async () => {
+    const watchdogs = liveWatchdogs();
     const root = project('schema-retry');
     const schema = join(root, 'schema.graphql');
     const original = readFileSync(schema);
@@ -79,6 +80,8 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
       expect(code).toContain('queries_viewerQuery');
     } finally {
       await watcher.close();
+      // The worker exits asynchronously. The next watch should see the original count.
+      await vi.waitFor(() => expect(liveWatchdogs()).toBe(watchdogs), { timeout: compileLimit(1) });
     }
   });
 
