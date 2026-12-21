@@ -688,6 +688,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('dataCopy.ts', 'Nested')).value).toBe('user 2');
     const action = await run('dataCopy.ts', 'Action');
     expect([action.value, action.sent.at(-1)]).toEqual([true, { operation: expect.stringMatching(/deleteTodoMutation$/), variables: { id: '2' } }]);
+    expect(documents('dataCopy.ts').dataCopy_MixedQuery).toMatch(/\by\b/);
     // One error, at the copy: not one for each property it copies.
     expect(errors('dataCopyErrors.ts')).toEqual(['9:21 TACTIQL1007', '13:21 TACTIQL1007']);
     const messages = compile('dataCopyErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
