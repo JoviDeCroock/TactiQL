@@ -108,6 +108,7 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
  * every change, as it does a module with operations.
  */
 type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[]; watchesEveryFile?: true };
+type Change = { file: string; event: 'create' | 'update' | 'delete' };
 
 
 /** What a module was last compiled to, as the build tool got it. */
@@ -125,8 +126,16 @@ export class BuildSession {
   config!: ResolvedConfig;
   compiler: Compiler | undefined;
   mode: BuildMode = { serve: false, production: false };
-  /** Whether a module reported an error since the build started: no manifest then. */
-  failed = false;
+  private buildFailed = false;
+  /** A schema edit can fail before the rest of the same batch reaches the checker. */
+  private interrupted: { error: unknown; changes: Change[] } | undefined;
+  /** Whether startup, a schema edit or a module failed. A failed build writes no manifest. */
+  get failed(): boolean {
+    return this.buildFailed || !!this.interrupted;
+  }
+  set failed(value: boolean) {
+    this.buildFailed = value;
+  }
   /** Files a watcher can follow even when startup fails before the compiler opens. */
   startupFiles: readonly string[] = [];
   /**
@@ -202,6 +211,7 @@ export class BuildSession {
     this.startedAt = Date.now();
     this.mode = mode;
     this.failed = true;
+    this.interrupted = undefined;
     this.configError = undefined;
     this.closedManifest = undefined;
     this.handed.clear();
@@ -246,7 +256,7 @@ export class BuildSession {
     this.failed = false;
     this.lastChanged = [];
     if (!this.compiler) return [];
-    const changes: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
+    const changes: Change[] = [];
     for (const [file, time] of this.seen) {
       const now = mtime(file);
       if (now === time) continue;
@@ -346,10 +356,16 @@ export class BuildSession {
    * is a change also when no watcher reported it (one that only watches the files a
    * build read).
    */
-  changed(reported: readonly { file: string; event: 'create' | 'update' | 'delete' }[]): string[] {
+  changed(reported: readonly Change[]): string[] {
     this.lastChanged = [];
     const compiler = this.compiler;
     if (!compiler) return [];
+    if (this.interrupted) {
+      // The next event may name only the schema, or nothing at all for rebuild().
+      const pending = new Map(this.interrupted.changes.map((change) => [change.file, change]));
+      for (const change of reported) pending.set(change.file, change);
+      reported = [...pending.values()];
+    }
     // A generated module deleted while the session runs (a clean of untracked files, a checkout): written
     // back, as a start writes it. The compiler cannot run without it, and a bundler keeps a module that
     // failed for it (Turbopack does, until the module itself changes) after it comes back.
@@ -358,7 +374,7 @@ export class BuildSession {
     // write from before the compiler started, after it did (macOS's events arrive up to seconds late under
     // load), or a save of the same bytes. A file it never took counts when it is there and was written since
     // the compiler started (a file moved in keeps its time: it is in the project's files when it is a module).
-    const changes = reported.filter((change) => this.differs(change.file));
+    const changes = reported.filter((change) => (this.interrupted && this.config.schema.includes(change.file)) || this.differs(change.file));
     const known = new Set(reported.map((change) => change.file));
     const membership = compiler.membership();
     for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
@@ -387,13 +403,6 @@ export class BuildSession {
     const deleted: string[] = [];
     let schema = false;
     for (const { file, event } of changes) {
-      this.takeAccount(file);
-      if (event === 'delete') {
-        this.forget(file);
-        this.seen.delete(file);
-      } else {
-        this.remember(file);
-      }
       if (this.config.schema.includes(file)) schema = true;
       // The checker only looks at files it was told about: a new file is otherwise
       // served uncompiled until the next restart.
@@ -407,7 +416,24 @@ export class BuildSession {
     // importers of one of them can find another caller, reader or writer, or lose one.
     const modules = [...updated, ...deleted].filter((file) => SOURCE.test(file));
     const reached = compiler.reachedFrom(modules);
-    if (schema) compiler.reloadSchema();
+    if (schema) {
+      try {
+        compiler.reloadSchema();
+        this.interrupted = undefined;
+      } catch (error) {
+        this.interrupted = { error, changes };
+        throw error;
+      }
+    }
+    for (const { file, event } of changes) {
+      this.takeAccount(file);
+      if (event === 'delete') {
+        this.forget(file);
+        this.seen.delete(file);
+      } else {
+        this.remember(file);
+      }
+    }
     if (created.length || updated.length || deleted.length) compiler.update({ created, changed: updated, deleted });
     for (const file of compiler.reachedFrom([...updated, ...created].filter((file) => SOURCE.test(file)))) reached.add(file);
     // A file that appears or disappears can change what any import resolves to (the
@@ -451,9 +477,11 @@ export class BuildSession {
       return undefined;
     }
     previous.close();
+    this.interrupted = undefined;
     if (file !== undefined) this.configError = undefined;
     this.config = config;
     this.compiler = compiler;
+    this.startupFiles = [...config.schema, config.tsconfig, ...config.configFiles];
     const handed = [...this.handed.keys()];
     this.handed.clear();
     this.dependents.clear();
@@ -538,6 +566,7 @@ export class BuildSession {
    * same file for the same sources; without the operations only tests start.
    */
   manifest(): string {
+    if (this.interrupted) throw this.interrupted.error;
     const compiler = this.compiler;
     if (!compiler && this.closedManifest !== undefined) return this.closedManifest;
     const operations = [...this.operations.values()].flat();
@@ -650,6 +679,7 @@ export class BuildSession {
   writeSnapshot(): boolean {
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
+    if (this.interrupted) return false;
     const compiler = this.compiler;
     const file = this.options.snapshot === false ? undefined : snapshotFile(this.config);
     if (!compiler || !file) return false;
@@ -722,6 +752,7 @@ export class BuildSession {
 
   /** Compiles a module without handing it out. */
   private compile(id: string, code: string): SessionResult | undefined {
+    if (this.interrupted) throw this.interrupted.error;
     const prepared = this.prepared.get(id);
     if (prepared) {
       this.prepared.delete(id);

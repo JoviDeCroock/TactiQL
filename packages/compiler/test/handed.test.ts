@@ -22,6 +22,48 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const FILES = ['graphql.ts', 'graphql.testing.ts', 'jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts', 'argErrors.tsx', 'ArgItem.tsx', 'ArgProps.tsx'];
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a session on %s', (backend) => {
+  it('keeps rejecting a broken or missing schema until it can load the entire edit', async () => {
+    const root = join(scratch, `${backend}-reload`);
+    mkdirSync(join(root, 'src'), { recursive: true });
+    for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(app, name), join(root, name));
+    for (const name of FILES.slice(0, 7)) cpSync(join(app, 'src', name), join(root, 'src', name));
+    const schema = join(root, 'schema.graphql');
+    const original = readFileSync(schema);
+    const child = join(root, 'src', 'label.ts');
+    const parent = join(root, 'src', 'Page.ts');
+    const code = "import { startQuery } from './graphql';\nimport { label } from './label';\nexport function Page() { return label(startQuery().todos({ limit: 1 })[0]!); }\n";
+    const label = (field: string) => `import type { Todo } from './graphql';\nexport function label(todo: Todo) { return todo.${field}; }\n`;
+    writeFileSync(parent, code);
+    writeFileSync(child, label('text'));
+    const session = new BuildSession({ config: { schema: 'schema.graphql', backend, persisted: true } });
+    await session.start(root, { serve: false, production: true });
+    try {
+      const read = () => session.transform(parent, code)!.operations[0]!.document;
+      expect(read()).toMatch(/\btext\b/);
+      writeFileSync(schema, 'type Query {');
+      writeFileSync(child, label('done'));
+      expect(() => session.changed([{ file: child, event: 'update' }, { file: schema, event: 'update' }])).toThrow('Syntax Error');
+      expect(session.failed).toBe(true);
+      expect(read).toThrow('Syntax Error');
+      expect(() => session.manifest()).toThrow('Syntax Error');
+      expect(() => session.rebuild()).toThrow('Syntax Error');
+
+      // The watcher reports only the fix. The reader changed in the failed batch.
+      writeFileSync(schema, original);
+      expect(session.changed([{ file: schema, event: 'update' }])).toContain(parent);
+      expect(read()).toMatch(/\bdone\b/);
+      rmSync(schema);
+      expect(() => session.rebuild()).toThrow('cannot read the schema file');
+      expect(() => session.rebuild()).toThrow('cannot read the schema file');
+      writeFileSync(schema, original);
+      session.rebuild();
+      expect(session.failed).toBe(false);
+      expect(read()).toMatch(/\bdone\b/);
+    } finally {
+      session.close();
+    }
+  }, compileLimit(2));
+
   it('reports a module whose related location moves with an edit of another file', async () => {
     const root = join(scratch, backend);
     rmSync(root, { recursive: true, force: true });
