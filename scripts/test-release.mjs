@@ -31,14 +31,14 @@ function typecheck(cwd, source, options = []) {
   ], { cwd, stdio: 'inherit' });
 }
 
-// The compiler brings graphql, Next.js brings React 19. Neither can supply a missing
-// import in an app that uses only the runtime with its own view library.
+// Install each binding at its lowest supported peer versions. The compiler and
+// the other bindings cannot supply a missing import in these smaller apps.
 function checkRuntime(binding, peers, exercise = '') {
   const cwd = mkdtempSync(join(tmpdir(), 'tactiql-' + binding + '-'));
   try {
     copyFileSync(join(app, `tactiql-runtime-${version}.tgz`), join(cwd, 'runtime.tgz'));
     install(cwd, {
-      '@tactiql/runtime': 'file:./runtime.tgz', '@urql/core': dependencies['@urql/core'],
+      '@tactiql/runtime': 'file:./runtime.tgz', '@urql/core': '6.0.3',
       typescript: dependencies.typescript, ...peers,
     });
     const source = `
@@ -101,7 +101,7 @@ try {
   `], production);
   console.log(`Loaded ${entries.length} entry points from ${version} and checked the React server entry.`);
   checkRuntime('react', {
-    react: '18.3.1', 'react-dom': '18.3.1', '@types/react': '18.3.33', '@types/react-dom': '18.3.7', urql: dependencies.urql,
+    react: '18.0.0', 'react-dom': '18.0.0', '@types/react': '18.3.33', '@types/react-dom': '18.3.7', urql: '5.0.0',
   }, `
     import { createElement } from 'react';
     import { renderToString } from 'react-dom/server';
@@ -110,8 +110,20 @@ try {
     const html = renderToString(hydrationStream().wrap(row));
     if (!html.includes('<b>loaded</b>')) throw new Error(html);
   `);
-  checkRuntime('preact', { preact: '10.29.8', '@urql/preact': dependencies['@urql/preact'] });
-  checkRuntime('signals', { '@preact/signals-core': dependencies['@preact/signals-core'] });
+  checkRuntime('preact', {
+    preact: '10.7.2', '@urql/preact': '5.0.0',
+    'preact-render-to-string': manifest(join(packages, 'runtime/node_modules/preact-render-to-string')).version,
+    // urql's document types also need to work when the app has graphql installed.
+    graphql: manifest(join(packages, 'compiler/node_modules/graphql')).version,
+  }, `
+    import { h } from 'preact';
+    import { renderToString } from 'preact-render-to-string';
+    import { Later } from '@tactiql/runtime/preact';
+    const row = h(Later, { fallback: 'error' }, h('b', null, 'loaded'));
+    const html = renderToString(row);
+    if (!html.includes('<b>loaded</b>')) throw new Error(html);
+  `);
+  checkRuntime('signals', { '@preact/signals-core': '1.9.0' });
 } finally {
   rmSync(app, { recursive: true, force: true });
 }

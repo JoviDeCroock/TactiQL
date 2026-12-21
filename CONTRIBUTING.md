@@ -48,8 +48,10 @@ the other tests read.
 - Run `pnpm test:release` to pack the packages and install the exact archives in
   an empty npm app. It verifies checksums, loads the native ESM and React server
   entries and checks the dedicated adapters on TypeScript 5.9. Three smaller
-  apps install just the runtime with React 18, Preact 10 or signals. This catches
-  imports that only resolve when a different adapter or the compiler is installed.
+  apps install the minimum supported peers for React, Preact and signals.
+  The React and Preact apps render a boundary, and the Preact app checks the urql
+  types with GraphQL 17 installed. This catches imports that only resolve when
+  a different adapter or the compiler is installed.
   CI also checks code generation, runs the compiler and type checker on each
   example, and builds the apps and documentation.
 
