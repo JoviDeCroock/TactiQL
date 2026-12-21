@@ -224,7 +224,7 @@ export class Later extends QueryBoundary {
     if (!error || !partFailures.has(error) || parts === (previous as { $parts?: readonly LaterPart[] } | undefined)?.$parts) return;
     if (laterStatus(parts, this.left).status !== 'failed') this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
   }
-  override render() {
+  override render(): ReactNode {
     const { error, attempt } = this.state;
     const { fallback, pending, children } = this.props;
     // A part's failure under another client (the Provider's changed) goes, as a boundary's does: its children start over.

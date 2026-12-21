@@ -2,7 +2,8 @@
  * `<Hydrate api={api}>`: sends what a server's client fetched to the browser. Renders the
  * client component `HydrateClient` with the results, which restores them into the tab's client.
  */
-import { cache, createElement, type ReactNode } from 'react';
+import * as React from 'react';
+import { createElement, type ReactNode } from 'react';
 import type { Client } from '@urql/core';
 // `@tactiql/next` puts Next.js's request store and `after()` here (see `request.ts`).
 import { afterResponse, currentRender, type RenderScope } from '@tactiql/runtime/request';
@@ -40,6 +41,10 @@ export type HydrateProps<A extends { readonly client: Client } = { readonly clie
        */
       directives: DirectivesOfApi<A> | false;
     });
+
+// React 18 loads this module for ordinary HTML streaming, without a server component
+// cache. Call the factory each time there, so no render ever shares another's identity.
+const { cache = <T>(make: () => T) => make } = React;
 
 /**
  * The render a server component is in: one object per React render (React's `cache()`
