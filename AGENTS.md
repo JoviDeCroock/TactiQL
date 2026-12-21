@@ -23,16 +23,25 @@ pnpm --filter tactiql-example-next test:e2e  # Next e2e, not in `pnpm test`; see
 
 ## Layout
 
-- `packages/compiler/src/`: schema codegen (`codegen.ts`), the analysis that follows reads
-  (`analyze.ts`, ~27k lines), linking into documents (`link.ts`), diagnostics with their fix
-  recipes (`diagnostics.ts`, the `registry`), the operations snapshot (`snapshot.ts`).
+- `packages/compiler/src/`: schema codegen (`codegen.ts`), the analysis that follows reads,
+  linking into documents (`link.ts`), diagnostics (`diagnostics.ts`) with the `registry` of
+  codes and their fix recipes (`registry-*.ts`, one file per range of codes), the operations
+  snapshot (`snapshot.ts`). The analysis is one class, `ModuleAnalysis`, built in layers: 24
+  files, about 38k lines in all, each holding one section and extending the one before it. The
+  header of `analyze.ts` lists them in order with what each holds; `analyze.ts` itself keeps the
+  top layer and the driver (`run`). To find a method, grep for it:
+  `git grep -n '  <name>(' packages/compiler/src`.
 - `packages/runtime/src/`: runs compiled operations on urql (`react.ts`, `preact.ts`,
   `signals.ts`; server rendering in `react-server.ts`, `hydrate*.ts`, `hydration.ts`; the fixture
   client in `testing.ts`).
-- `packages/cli/`: the `tactiql` command (`src/`), and `agents.md` plus `topics/`, the guide that
-  `tactiql agents` prints for agents working in an app.
+- `packages/cli/`: the `tactiql` command (`src/`, with the editor's language server, `tactiql
+  lsp`, in `src/lsp/`), and `agents.md` plus `topics/`, the guide that `tactiql agents` prints
+  for agents working in an app.
 - `packages/{vite-plugin,unplugin,next}`: the compiler in bundlers.
-- `examples/`: nine apps, each with tests; `docs/guide/`: the user guide; `docs/src/`: the docs
+- `packages/library-oracle/`: a test of the compiler, not published. Components hand a query's
+  data to real libraries (tables, forms, stores, lodash, charts), and the libraries render them
+  on recorded data, once with every field and once with what the compiler selects.
+- `examples/`: ten apps, each with tests; `docs/guide/`: the user guide; `docs/src/`: the docs
   site; `skills/`: skills for agents building apps; `scripts/test-changed.mjs`.
 
 ## The rule that matters most
@@ -40,10 +49,12 @@ pnpm --filter tactiql-example-next test:e2e  # Next e2e, not in `pnpm test`; see
 The compiler must never fetch less than the code reads without saying so. A read it cannot
 follow is a diagnostic (`TACTIQL1xxx`) with a fix, never a field that is silently missing at run
 time. Treat any change that makes a read untracked as a correctness bug, not an optimization.
-[`packages/compiler/SOUNDNESS.md`](packages/compiler/SOUNDNESS.md) lists every place
-`analyze.ts` takes a call's function from the checker, and
+[`packages/compiler/SOUNDNESS.md`](packages/compiler/SOUNDNESS.md) lists every place the
+analysis takes a call's function from the checker, as a row per method under a heading for its
+file (`analyze.ts` and each layer file with a site), and
 `packages/compiler/test/soundnessSites.test.ts` holds that table to the code: a new site, also one
 in a method that already has a row, changes the table's counts and needs a fixture that reaches it.
+A method that moves to another file takes its row to that file's heading, with the same count.
 
 ## Tests
 
@@ -57,6 +68,11 @@ in a method that already has a row, changes the table's counts and needs a fixtu
 - Tests under `examples/next` must also pass `next build`'s type check, not only `tsc`.
 - Run the Next e2e when `packages/next`, the runtime's server or hydration modules, the plugins or
   `examples/next` change.
+- After a change under `packages/compiler/src`, run `scaling.test.ts`, `editRequests.test.ts` and
+  `checkerRequests.test.ts` (in `packages/compiler/test/`) whole. They count what the compiler
+  asks the type checker; a count that went up is a finding to fix, not a number to record again.
+- The edit matrix (`pnpm test:matrix`) is not part of `pnpm test`: it takes hours. The cases it
+  found are held by `packages/compiler/test/editMatrixCut.test.ts`, which is.
 - A run defaults to at most four workers and half the cores. When several agents run full suites on one machine, set
   `TACTIQL_TEST_WORKERS=2`; never raise it above the default on a shared machine. On macOS wrap
   long runs in `caffeinate -i -s`: a sleep fails tests.
