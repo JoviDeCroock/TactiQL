@@ -2472,10 +2472,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('reports schema data a context types any at its provider, including a member or callback result', () => {
-    const errors = compile('contextAny.tsx').diagnostics;
-    expect(errors.map((d) => [d.line, d.code, d.recipe])).toEqual(
-      [21, 27, 33, 38, 43, 58, 78, 82].map((line) => [line, 'TACTIQL1160', 'type-context-value']),
-    );
+    const errors = [...compile('contextAny.tsx').diagnostics].sort((a, b) => a.line - b.line);
+    expect(errors.map((d) => [d.line, d.code, d.recipe])).toEqual([
+      ...[21, 27, 33, 38, 43, 58, 78, 82].map((line) => [line, 'TACTIQL1160', 'type-context-value']),
+      [99, 'TACTIQL1055', 'render-each-by-name'],
+    ]);
     expect(errors[0]!.message).toContain('Row');
     expect(errors[1]!.message).toContain('second');
     // A scalar in an untyped place loses no read. Other members still supply the reader's fields.
@@ -3022,8 +3023,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const diagnostics = failures(result.diagnostics);
     // Data given directly, nested in options, put into a list or returned by a callback.
     expect(diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual(
-      [7, 17, 32, 33, 34].map((line) => [line, 'TACTIQL1055', 'render-typed-component']));
+      [7, 17, 32, 33, 34, 55, 56, 57].map((line) => [line, 'TACTIQL1055', 'render-typed-component']));
     expect(result.operations.find((op) => op.name === 'foreignWidget_StepsQuery')!.document).toContain('text');
+    expect(result.operations.find((op) => op.name === 'foreignWidget_LabelsQuery')!.document).toContain('text');
     expect(diagnostics[0]!.message).toContain('"makeWidget" is typed any here (the module \'missing-widget-package\' it is imported from does not resolve)');
   });
 

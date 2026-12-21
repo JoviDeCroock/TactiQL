@@ -85,3 +85,19 @@ export function Plain() {
   const todo = startQuery().todo({ id: '9' });
   return element(Get.Provider, { value: () => todo?.text }, element(GetName));
 }
+
+const Locale = createContext<{ locale: string; setLocale: (next: string) => void } | null>(null);
+const { Provider: SupplyLocale } = Locale;
+export function Localized({ locale, setLocale }: { locale: any; setLocale: (next: string) => void }) {
+  return <SupplyLocale value={{ locale, setLocale }} />;
+}
+
+const View = createContext<{ item: { text: string } } | null>(null);
+const { Provider: SupplyView } = View;
+export function Hidden() {
+  const item: { text: string } = startQuery().todos({ limit: 2 })[0]!;
+  return <SupplyView value={{ item }}><ReadView /></SupplyView>;
+}
+function ReadView() {
+  return <i>{(useContext(View)?.item as any).author?.name}</i>;
+}

@@ -978,6 +978,7 @@ export abstract class Callbacks extends PackageForms {
   private spreadTagged(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): { fixed: readonly number[]; tagged: true } | undefined {
     const k = this.kind;
     const tag = this.skipOuter(node.tagName);
+    let provider: Sync.Type | undefined;
     // `<div>`, `<Item>` of a function declaration, `<Ctx.Provider>`, `<Ctx value={...}>`: what the checker names is what renders.
     if (tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) return undefined;
     // (A context's provider, also through a namespace import: no function of the project to choose from.)
@@ -986,6 +987,13 @@ export abstract class Callbacks extends PackageForms {
       const declaration = this.declarationOf(tag);
       // A parameter too (`list.map((Read) => <Read todo={todo} />)`): any component its callers pass, not the one its type names.
       if (!declaration || (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement && declaration.kind !== k.Parameter)) return undefined;
+      if (declaration.kind === k.BindingElement && declaration.getSourceFile().fileName === this.file) {
+        const binding = declaration as Ast.BindingElement;
+        const variable = binding.parent?.parent;
+        const source = variable?.kind === k.VariableDeclaration && (variable as Ast.VariableDeclaration).initializer;
+        if (source && binding.name && !binding.initializer && this.nameOfProperty(binding.propertyName ?? binding.name) === 'Provider' &&
+          this.isConstName(binding.name) && this.facts.isContext(this.typeAt(source))) provider = this.facts.providerValue(this.typeAt(tag));
+      }
       // A `const` declared without a value (`declare const Bar: <T>(props: BarProps<T>) => JSX.Element`, as recharts 3 declares
       // its components): only a declaration can be one, so it is the one component its type names, as a declared function is.
       // (Typed any or unknown it may still be any component.)
@@ -1010,8 +1018,11 @@ export abstract class Callbacks extends PackageForms {
     if (!this.carriedAt(node).length && !node.attributes.properties.some((attribute) => {
       const expression = attribute.kind === k.JsxSpreadAttribute ? (attribute as Ast.JsxSpreadAttribute).expression
         : (attribute as Ast.JsxAttribute).initializer?.kind === k.JsxExpression ? ((attribute as Ast.JsxAttribute).initializer as Ast.JsxExpression).expression : undefined;
-      return !!expression && (this.carriedAt(expression).length > 0 ||
-        (this.mayHoldSchema(expression) && !this.plainPropLiteral(expression)));
+      if (!expression) return false;
+      if (this.carriedAt(expression).length) return true;
+      if (provider && attribute.kind === k.JsxAttribute && this.nameOfProperty((attribute as Ast.JsxAttribute).name) === 'value' &&
+        this.plainSettings(expression, provider)) return false;
+      return this.mayHoldSchema(expression) && !this.plainPropLiteral(expression);
     })) return undefined;
     const found = this.functionsRun(tag);
     const fns = [...found.fns];
@@ -1087,6 +1098,37 @@ export abstract class Callbacks extends PackageForms {
     return { fixed: [0], tagged: true };
   }
 
+  /** A context's destructured Provider can pass scalar settings and setters.
+   * A structural view of a query object or a getter is not such a setting. */
+  private plainSettings(expression: Ast.Node, expected: Sync.Type): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind !== k.ObjectLiteralExpression) return false;
+    const { TypeFlags } = this.host.backend.sync;
+    const setter = (type: Sync.Type) => {
+      const calls = this.facts.callSignaturesOf(type);
+      return calls.length > 0 && !this.checker.getPropertiesOfType(type).length && !this.checker.getIndexInfosOfType(type).length &&
+        calls.every((s) => this.checker.getReturnTypeOfSignature(s).flags & TypeFlags.Void);
+    };
+    const target = this.withoutNullish(expected);
+    return (node as Ast.ObjectLiteralExpression).properties.every((property) => {
+      if (property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) return false;
+      const item = property as Ast.PropertyAssignment | Ast.ShorthandPropertyAssignment;
+      const name = this.nameOfProperty(item.name);
+      const field = name && this.facts.propertyType(target, name);
+      if (!field) return false;
+      const value = this.skipOuter(property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : item.name);
+      const given = this.typeAt(value);
+      if (this.primitiveType(field)) {
+        if (this.primitiveType(given)) return true;
+        if (!(given.flags & TypeFlags.Any)) return false;
+        const found = this.resolve(value);
+        return !found.targets.length && !found.why;
+      }
+      return setter(field) && setter(given);
+    });
+  }
+
   /** A tree of literals can pass plain UI options to an unknown component without passing query objects. */
   protected plainPropLiteral(expression: Ast.Node, depth = 0): boolean {
     const k = this.kind;
@@ -1100,6 +1142,26 @@ export abstract class Callbacks extends PackageForms {
       });
     }
     if (!depth) return false;
+    // A label such as <Message {...messages.title} /> is itself a value.
+    // An unknown component can inspect its props, so check those too.
+    if (node.kind === k.JsxSelfClosingElement) return (node as Ast.JsxSelfClosingElement).attributes.properties.every((attribute) => {
+      if (attribute.kind !== k.JsxSpreadAttribute) {
+        const init = (attribute as Ast.JsxAttribute).initializer;
+        if (!init || init.kind === k.StringLiteral) return true;
+        const value = init.kind === k.JsxExpression && (init as Ast.JsxExpression).expression;
+        return !!value && this.plainPropLiteral(value, depth + 1);
+      }
+      const spread = this.skipOuter((attribute as Ast.JsxSpreadAttribute).expression);
+      if (spread.kind === k.ObjectLiteralExpression) return this.plainPropLiteral(spread, depth + 1);
+      if (spread.kind !== k.Identifier && spread.kind !== k.PropertyAccessExpression) return false;
+      const type = this.typeAt(spread);
+      if (!(type.flags & this.host.backend.sync.TypeFlags.Object) || this.checker.getIndexInfosOfType(type).length ||
+        this.carriedAt(spread).length || this.mayHoldSchema(spread)) return false;
+      const found = this.resolve(spread);
+      if (found.targets.length || found.why) return false;
+      const properties = this.checker.getPropertiesOfType(type);
+      return properties.length > 0 && this.facts.typesOfSymbols(properties).every((field) => this.primitiveType(field));
+    });
     if (node.kind === k.ArrayLiteralExpression) return (node as Ast.ArrayLiteralExpression).elements.every(
       (element) => element.kind !== k.SpreadElement && this.plainPropLiteral(element, depth + 1));
     if (node.kind === k.ArrowFunction) {
