@@ -490,6 +490,13 @@ class Build {
       return undefined;
     }
     const result = this.session.transform(file, readFileSync(file, 'utf8'));
+    // A file the program leaves out (`Row.tsx` beside `Row.ts`: TypeScript takes the `.ts`) is no module: the session
+    // compiles nothing of it, and a cold build, which compiles the program's files, has nothing of it either.
+    if (!result && !this.session.compiler!.sourceFiles().includes(file)) {
+      this.outputs.delete(file);
+      this.held.delete(file);
+      return undefined;
+    }
     if (result) this.depends.set(file, { ...result.depends, operations: [...new Set(result.operations.flatMap((operation) => operation.dependencies))] });
     const held: Held = {
       output: describeResult(this.root, result),

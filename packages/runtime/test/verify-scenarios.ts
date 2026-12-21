@@ -11,6 +11,7 @@ import { setRuntimeGuard } from '../src/guard.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { createServer, gate, until, type Bindings, type View } from './scenarios.ts';
+import { lookUntil } from '../../../vitest.shared.ts';
 
 type Verify = (receiver: unknown, key: string, roots: readonly (string | readonly string[])[], paths: readonly string[], args: unknown) => string;
 
@@ -277,7 +278,10 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     // The second page was sent with done = false; the page callback now reads done = true.
     props.filter.done = true;
     release!();
-    expect(await Promise.race([more.then(() => 'settled'), new Promise((resolve) => setTimeout(resolve, 500, 'pending'))])).toBe('settled');
+    // Settles, not stays pending: looked for by lookUntil's rule (500 ms and 100 looks), not one race against a 500 ms timer.
+    let state = 'pending';
+    void more.then(() => (state = 'settled'));
+    expect(await lookUntil(() => state, (now) => now === 'settled', { timeout: 500, every: 5 })).toBe('settled');
     await until(() =>
       expect(view.text()).toMatch(/^error: tactiql: "todos_1" is read from the data of FilteredQuery with filter = \{"done":true\}, but FilteredQuery was started with \$filter = \{"done":false\}/),
     );

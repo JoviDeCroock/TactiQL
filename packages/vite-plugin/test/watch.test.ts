@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { liveWatchdogs } from '@tactiql/compiler';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
 import { viteBuildWatch } from './watching.ts';
 
@@ -46,6 +46,45 @@ interface Watcher {
 }
 
 describe('vite build --watch', { timeout: compileLimit(7) }, () => {
+  it('retries a failed first build when the schema alone is fixed', async () => {
+    const watchdogs = liveWatchdogs();
+    const root = project('schema-retry');
+    const schema = join(root, 'schema.graphql');
+    const original = readFileSync(schema);
+    writeFileSync(schema, 'type Query {');
+    const watcher = (await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [tactiql()],
+      build: {
+        watch: viteBuildWatch,
+        minify: false,
+        lib: { entry: 'src/name.ts', formats: ['es'], fileName: 'app' },
+        rollupOptions: { external: [/^@tactiql\/runtime/] },
+      },
+    })) as unknown as Watcher;
+    const failures: string[] = [];
+    let built = false;
+    watcher.on('event', (event) => {
+      if (event.code === 'ERROR') failures.push(String(event.error));
+      if (event.code === 'BUNDLE_END') built = true;
+      void event.result?.close();
+    });
+    try {
+      await vi.waitFor(() => expect(failures[0]).toContain('Syntax Error'), { timeout: compileLimit(1) });
+      writeFileSync(schema, original);
+      await vi.waitFor(() => expect(built, failures.join('\n')).toBe(true), { timeout: compileLimit(1) });
+      const code = readdirSync(join(root, 'dist')).filter((name) => /\.m?js$/.test(name))
+        .map((name) => readFileSync(join(root, 'dist', name), 'utf8')).join('\n');
+      expect(code).toContain('queries_viewerQuery');
+    } finally {
+      await watcher.close();
+      // The worker exits asynchronously. The next watch should see the original count.
+      await vi.waitFor(() => expect(liveWatchdogs()).toBe(watchdogs), { timeout: compileLimit(1) });
+    }
+  });
+
   it('transforms a definition and a parent again when a reader, a child or the schema changes, or a module starts reading', async () => {
     const root = project('build-watch');
     // The compiler's watchdog of the checker (a thread), which closing the watcher ends.
@@ -96,19 +135,18 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
     // change the watcher reported once the last build had started. Each build empties the
     // output directory first, so none may be running. The polling watcher sees an edit made
     // as a build ends: it watches a build's files before the build ends.
-    const deadline = begun + compileLimit(6);
+    // How long each wait for a rebuild may take: a rebuild takes about a second alone.
+    const wait = 20_000;
     const rebuilt = async (count = 1) => {
       const wanted = edited.after + count;
       const settled = () => builds.length >= wanted && builds.every((build) => build.ended) && builds.at(-1)!.changes === changes;
-      while (!settled()) {
-        if (failure) throw failure;
-        if (Date.now() > deadline) {
-          const waiting = builds.length < wanted ? `build ${builds.length + 1} of ${wanted} to start` : builds.some((build) => !build.ended) ? `build ${builds.length} to end` : 'a build after the last change';
-          throw new Error(`waited for ${waiting}${edited.file ? `, after the edit of ${edited.file}` : ''}:\n${journal.join('\n')}`);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
+      // A look every 20 ms, given up after `wait` ms and `wait / 20` looks (lookUntil's rule).
+      await lookUntil(() => !!failure || settled(), (done) => done, { timeout: wait, every: 20 });
       if (failure) throw failure;
+      if (!settled()) {
+        const waiting = builds.length < wanted ? `build ${builds.length + 1} of ${wanted} to start` : builds.some((build) => !build.ended) ? `build ${builds.length} to end` : 'a build after the last change';
+        throw new Error(`waited for ${waiting}${edited.file ? `, after the edit of ${edited.file}` : ''}:\n${journal.join('\n')}`);
+      }
     };
     const viewerQuery = () => /query queries_viewerQuery \{[^"]*/.exec(output())![0];
     const cardQuery = () => /query card_\w+ \{[^"]*/.exec(output())![0];

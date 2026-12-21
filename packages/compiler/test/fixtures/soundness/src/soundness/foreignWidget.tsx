@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { startQuery } from '../graphql';
 import { Widget } from './foreignFactory';
 
@@ -14,4 +15,22 @@ export function Styled({ width }: { width: number }) {
 export function WithOptions() {
   const todo = startQuery().todo({ id: '2' });
   return <Widget options={{ color: 'red', todo }} />;
+}
+
+export function Steps() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const items = useMemo(() => [{ label: todo.text }], [todo]);
+  return <Widget steps={{ current: 1, items }} locale={{ lang: 'en', setLocale: () => undefined }} />;
+}
+
+export function NestedData() {
+  const todo = startQuery().todos({ limit: 2 })[0]!;
+  const rows = useMemo(() => [{ todo }], [todo]);
+  const changed = useMemo<unknown[]>(() => [{ label: 'first' }], []);
+  changed.push(todo);
+  return <>
+    <Widget steps={{ rows }} />
+    <Widget steps={{ items: changed }} />
+    <Widget options={{ get: () => todo }} />
+  </>;
 }

@@ -9,6 +9,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { lookUntil } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Inside the package, so the project resolves the runtime, `@urql/core` and `graphql`. */
@@ -117,11 +118,7 @@ export function describeFailure(step: Step, documents: Record<Operation, string>
   return `after "${step.name}", ${step.operation} is: ${documents[step.operation] || '(missing)'}`;
 }
 
-/** Waits for a condition, polling; false on timeout. */
+/** Waits for a condition, a look every 50 ms; false once `timeout` ms and `timeout / 50` looks have passed (`lookUntil`). */
 export async function eventually(condition: () => boolean | Promise<boolean>, timeout = 20_000): Promise<boolean> {
-  for (const started = Date.now(); ;) {
-    if (await condition()) return true;
-    if (Date.now() - started > timeout) return false;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  return lookUntil(condition, (held) => held, { timeout, every: 50 });
 }

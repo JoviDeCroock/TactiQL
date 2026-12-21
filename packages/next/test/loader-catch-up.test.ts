@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import { closeSessions, sessionCount } from '../src/session-host.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 // Sessions in this process, where the test sees them: the shared compiler process has its own test (shared-compiler.test.ts).
@@ -40,6 +41,31 @@ function load(options: LoaderOptions, file: string): Promise<{ code?: string; er
 }
 
 describe('next dev: a worker compiling on its own', () => {
+  it('watches the broken schema for every waiting module and starts again once it is fixed', async () => {
+    const root = join(scratch, 'retry');
+    cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    linkRuntime(root);
+    const options: LoaderOptions = { root, config: { schema: 'schema.graphql' } };
+    const file = join(root, 'src', 'queries.ts');
+    const schema = join(root, 'schema.graphql');
+    const original = readFileSync(schema);
+    writeFileSync(schema, 'type Query {');
+    try {
+      for (const result of await Promise.all([load(options, file), load(options, join(root, 'src', 'name.ts'))])) {
+        expect(result.error).toContain('Syntax Error');
+        expect(result.files).toContain(schema);
+      }
+      expect(sessionCount(root)).toBe(0);
+      writeFileSync(schema, original);
+      const retry = await load(options, file);
+      expect(retry.error).toBeUndefined();
+      expect(retry.code).toContain('queries_viewerQuery');
+      expect(sessionCount(root)).toBe(1);
+    } finally {
+      await closeSessions();
+    }
+  }, compileLimit(1));
+
   it('the generated schema module deleted: the session writes it back as a start writes it, the module compiles as before, and so after it is written back again with the same bytes', async () => {
     const root = join(scratch, 'project');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });

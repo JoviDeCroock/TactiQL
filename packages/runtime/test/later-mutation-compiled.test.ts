@@ -14,6 +14,7 @@ import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { createDeferServer, gate, sdl } from './incremental.ts';
 import { until } from './scenarios.ts';
+import { lookUntil } from '../../../vitest.shared.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -157,7 +158,9 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         await tasks(10);
         const sentByRefetch = server.requests.length - before;
         comments.release();
-        await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 1500))]);
+        // A refetch that never settles shows as 'waiting' with the log, not as the test's timeout; one that settles
+        // late on a busy machine still counts: lookUntil gives up after 1.5 s and 150 looks.
+        await lookUntil(() => settled, (now) => now !== 'waiting', { timeout: 1_500, every: 10 });
         const lines = log.lines.join(' | ');
         expect([settled, sentByRefetch], `${lines}; screen ${view.text()}`).toEqual(['resolved', 1]);
         await until(() => expect(view.text()).toBe('renamed;hello'));

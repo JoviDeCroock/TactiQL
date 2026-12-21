@@ -19,7 +19,7 @@ import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isTemporaryKey, temporaryId, type OperationArtifact } from '../src/index.ts';
 import { waitingForKeys } from '../src/again.ts';
-import { gate, quiet, until, type View } from './scenarios.ts';
+import { gate, quiet, steady, until, type View } from './scenarios.ts';
 
 export interface AgainBindings {
   Provider: unknown;
@@ -207,11 +207,13 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
       const added = insert('three');
       await until(() => expect(view.text()).toBe('one: Adatwo: Gracewaiting;'));
       render(client, h('p', null, 'elsewhere'));
+      // Released as soon as the other screen shows: a list that left asks nothing, also before React
+      // lets go of its queries in the effects' cleanup (left-screen.ts makes that window every time).
       await until(() => expect(view.text()).toBe('elsewhere'));
       answer.release();
       await added;
       await until(() => expect(waitingForKeys()).toBe(0));
-      expect(asked(server)).toHaveLength(2);
+      await steady(() => expect(asked(server)).toEqual([{ id: 't1', keyed: true }, { id: 't2', keyed: true }]));
     });
   });
 

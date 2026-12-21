@@ -31,6 +31,12 @@
  * that comes first leaves the newer one on its way, and shareable. A patch (optimistic.ts)
  * takes a tick of this ledger too (`stamp`), so "sent after the patch" is asked of the same clock.
  *
+ * 4. A query whose every holder left the screen is not asked again (`holdOnScreen`). React
+ *    removes a component from the screen at a commit and lets go of its queries later, in the
+ *    passive cleanups: an ask again in between (a cache's after a mutation, a rule's) is kept
+ *    back, dropped at the key's teardown, and sent when a holder shows again (a boundary that
+ *    hid it shows it).
+ *
  * Installed by `tagRequests` before it wraps the client: its wrappers are the inner ones.
  */
 import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
@@ -125,6 +131,52 @@ interface Ledger {
   readonly restComing: (operation: Operation) => boolean;
   /** Whether urql holds the ask's key though its response ended (see `heldWhen`), and the ask is the app's refetch (`refetch()`, a poll, a `retry`). */
   readonly holds: (operation: Operation) => boolean;
+  /** Per key, the ask again kept back while every holder of the key is off the screen (see `holdOnScreen`). */
+  readonly away: Map<number, Operation>;
+  /** The ledger's own `reexecuteOperation`, without the check for holders off the screen. */
+  ask: (operation: Operation) => void;
+}
+
+/** What holds a query's key for the screen: a call site of `startQuery()` (`live` while committed), or a reader that is always live. */
+export interface Holder {
+  readonly live: boolean;
+  readonly request?: { readonly key: number } | undefined;
+}
+
+const holders = new WeakMap<Client, Set<Holder>>();
+
+/**
+ * Registers what holds a query's key for the screen, until the returned function lets go. While
+ * every holder of a key is registered and not `live` (its component left the screen at a commit,
+ * its queries not let go of yet), an ask again of the key is kept back: sent when one shows
+ * again (`shownAgain`), dropped at the key's teardown. A key no holder registered for is asked
+ * as before.
+ */
+export function holdOnScreen(client: Client, holder: Holder): () => void {
+  let set = holders.get(client);
+  if (!set) holders.set(client, (set = new Set()));
+  set.add(holder);
+  return () => void set.delete(holder);
+}
+
+/** Whether every registered holder of the key is off the screen (and there is one). */
+function leaving(client: Client, key: number): boolean {
+  let held = false;
+  for (const holder of holders.get(client) ?? []) {
+    if (holder.request?.key !== key) continue;
+    if (holder.live) return false;
+    held = true;
+  }
+  return held;
+}
+
+/** A holder of the key showed again (see `holdOnScreen`): the ask kept back while none was on screen is sent. */
+export function shownAgain(client: Client, key: number): void {
+  const ledger = ledgers.get(client);
+  const operation = ledger?.away.get(key);
+  if (!ledger || !operation || leaving(client, key)) return;
+  ledger.away.delete(key);
+  ledger.ask(operation);
 }
 
 const ledgers = new WeakMap<Client, Ledger>();
@@ -241,12 +293,14 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
   const ledger: Ledger = {
     tick: 0, sent: new WeakMap(), wrote: 0, writing: 0, latest: new Map(), onItsWay: new Map(), ways: new Map(), watchers: new Map(), changed: new Set(), streaming: new Map(), reread: new Map(), layered: new Map(), deferred: new Map(), leaning: new Map(), inFirst: new WeakSet(), readFirst: new Map(), owes, asked: new Map(), waiting: new Map(), passed: new Map(),
     reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded, restComing, holds: (operation) => held(client, operation.key) && refetches(operation),
-    forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false,
+    forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false, away: new Map(), ask: () => {},
   };
   ledgers.set(client, ledger);
   // What the client forwards to its exchanges, in order (urql forwards nothing of a key it has on its way).
   pipe(client.operations$, subscribe((operation: Operation) => {
     if (operation.kind === 'teardown') {
+      // Its holders left: what was kept back for them is not asked.
+      ledger.away.delete(operation.key);
       // An exchange holds this teardown until the answer is in (isolation.ts): still on its way.
       if (!withheld(client, operation.key)) forget(ledger, operation.key);
       return;
@@ -319,7 +373,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
       }),
     ));
   }) as Client['executeRequestOperation'];
-  client.reexecuteOperation = (operation: Operation) => {
+  ledger.ask = (operation: Operation) => {
     if (leans(ledger, operation, refetches)) return;
     // urql holds the key, nothing of it on its way, and would drop this ask: let go first (see `heldWhen`).
     if (operation.kind === 'query' && operation.context.requestPolicy !== 'network-only' && held(client, operation.key)) {
@@ -336,6 +390,11 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     }
     // A cache asking a query again from its own data (Graphcache, after a mutation): see `reread`.
     else if (policy !== 'cache-only') queueMicrotask(() => reread(client, ledger, operation));
+  };
+  client.reexecuteOperation = (operation: Operation) => {
+    // Every holder of the key left the screen at a commit that has not let go of it yet (rule 4).
+    if (operation.kind === 'query' && leaving(client, operation.key)) return void ledger.away.set(operation.key, operation);
+    ledger.ask(operation);
   };
   return view;
 }

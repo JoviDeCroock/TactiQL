@@ -47,6 +47,9 @@ tactiql agents [topic]             print the guide for coding agents, or one top
 `check --watch` follows what a dev server follows (the project's files, files created and
 deleted, the tsconfig and what it extends, the schema, the config and what it imports); a
 config that does not load is reported and the last one stays (`configError` in `--json`).
+Once the config loads, a missing or invalid schema keeps the watcher running. In
+`--json` that check reports `ok: false`, an `error` message and an empty `operations`
+list. When you fix the schema, the next check includes edits made while it was broken.
 Ctrl-C ends it, with exit code 1 when the last check had errors, else 0. It follows the file
 system's events, and once a second it also looks at the time of every file it knows: an event
 that comes late or never (a busy machine) delays a check by a second at most. On a volume that

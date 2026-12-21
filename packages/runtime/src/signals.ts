@@ -62,7 +62,7 @@ import { guardData, liveMocks, markStale, sentVariables, type MockedState } from
 import { toDocument, withTypenames, type OperationArtifact, type QueryErrorEntry, type RefetchOptions } from './index.ts';
 import * as optimism from './optimistic.ts';
 import { createPages, sameParam, type PagesRun, type PagesView } from './pages.ts';
-import { answeredSince, lastWrite } from './ledger.ts';
+import { answeredSince, holdOnScreen, lastWrite } from './ledger.ts';
 import { callDirectives, changedBy, onDirectivesChange, type DirectiveValues } from './directives.ts';
 import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, readingNow, refreshing as refreshingKey } from './reasons.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
@@ -615,8 +615,11 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
       publish({ data: show(client, key, result.data, watched.param, sent, result), loading: loadingNow, error: undefined, client, key, variables: sent, stale: false, errors: watched.errors, param: watched.param });
       letGoOfKept();
     };
+    // Holds its key for as long as it is subscribed: a call site that leaves with the same key does not keep an ask back from it (see `holdOnScreen`).
+    const onScreen = holdOnScreen(client, { live: true, request: { key } });
     const subscription = because(why, () => client.query(query, variables, context)).subscribe(received);
     watched.stop = () => {
+      onScreen();
       subscription.unsubscribe();
       unwatch();
     };

@@ -797,7 +797,7 @@ export abstract class ContextData extends TypedPositions {
    * `useMemo(() => value, deps)`: the value it computes (the provider re-provides it when
    * it changes), also through a `const` that holds it.
    */
-  private memoized(expression: Ast.Node): Ast.Node {
+  protected memoized(expression: Ast.Node): Ast.Node {
     const k = this.kind;
     let node = this.skipOuter(expression);
     if (node.kind === k.Identifier) {

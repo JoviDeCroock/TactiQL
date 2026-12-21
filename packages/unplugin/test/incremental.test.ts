@@ -13,7 +13,7 @@ import * as esbuild from 'esbuild';
 import { watch as rolldownWatch } from 'rolldown';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin, type RollupCache } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
 import tactiqlRollup from '../src/rollup.ts';
@@ -129,14 +129,18 @@ function builds(watcher: Watcher, output: () => string): () => Promise<string> {
     void event.result?.close();
   });
   return async () => {
-    // The first build starts by itself; later ones once the watcher sees the edit.
-    for (const started = Date.now(); ;) {
-      if (failure) throw failure;
+    // The first build starts by itself; later ones once the watcher sees the edit. Done once a
+    // build began after the edit and nothing started for a second after the last one ended (a
+    // second build of one edit comes within the watcher's polling interval); a look every 20 ms,
+    // given up after 60 s and 3,000 looks (lookUntil's rule).
+    const built = () => {
       const last = history.at(-1);
-      if (last?.ended && Date.now() - last.ended > 1000 && history.some((build) => build.started >= edited)) return output();
-      if (Date.now() - started > 60_000) throw new Error(`no build after ${edited}`);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+      return !!last?.ended && Date.now() - last.ended > 1000 && history.some((build) => build.started >= edited);
+    };
+    await lookUntil(() => !!failure || built(), (done) => done, { timeout: 60_000, every: 20 });
+    if (failure) throw failure;
+    if (!built()) throw new Error(`no build after ${edited}`);
+    return output();
   };
 }
 

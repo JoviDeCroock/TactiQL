@@ -86,6 +86,9 @@ const APP: readonly Row[] = [
   { member: 'locate', module: 'src/argErrors.tsx', kinds: ['a line added above everything'] },
   // An insert's diagnostic names a reader of the list in another module.
   { member: 'consumersOf', module: 'src/executors/listErrors.tsx', kinds: IMPORTERS },
+  // A module without operations whose diagnostic names a fragment of another module (TACTIQL1110 names the one a
+  // component it renders spreads): a file of that module's name renames the fragment and the diagnostic.
+  { member: 'moduleName', module: 'src/testing/fixtureErrors.tsx', kinds: NAMESAKE },
   // For the two orders alone: two operations of one name, whose error names their files in
   // the same order either way.
   { member: '(order)', module: 'src/callbacks/List.tsx', kinds: [] },
@@ -133,4 +136,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the edit matrix, cut, on %s'
       rmSync(cut, { recursive: true, force: true });
     }
   }, compileLimit(MEASURES.editMatrixCutSoundness.cpu)); // the soundness rows, the largest
+
+  // Every module's namesake made at once (the whole matrix's step) makes `src/namesake/columns.ts` and `columns.tsx`
+  // together: TypeScript leaves the `.tsx` out of the program, and neither the session nor a cold build has a module there.
+  it('compiles a namesake `.ts` and `.tsx` made at once as a cold build does', async () => {
+    const cut = cutOf(join(here, 'fixtures', 'app'), ['src/flows/columns.tsx', 'src/registry/columns.ts']);
+    try {
+      const { counts, findings } = await runMatrix({ backend, fixture: cut, kinds: [NAMESAKE[0]!], kindsOf: () => [] });
+      expect(findings.map((finding) => `${finding.module.slice(cut.length + 1)}: ${finding.edit}, step ${finding.step} (${finding.what})`)).toEqual([]);
+      expect(counts.steps).toBe(2);
+    } finally {
+      rmSync(cut, { recursive: true, force: true });
+    }
+  }, compileLimit(15));
 });

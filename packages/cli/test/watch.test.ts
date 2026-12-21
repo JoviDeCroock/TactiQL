@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,12 +21,13 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const BROKEN = "import type { User } from './graphql';\n\ndeclare function loadUser(): User;\n\nexport function untraceable() {\n  return loadUser().name;\n}\n";
 
 /** A watch running in a copy of the fixture, and what it printed. */
-function watching(name: string, json: boolean, options: readonly string[] = []) {
+function watching(name: string, json: boolean, options: readonly string[] = [], prepare?: (root: string) => void) {
   const root = join(scratch, name);
   cpSync(fixture, root, { recursive: true });
   linkRuntime(root);
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@tactiql/runtime', backend: 'typescript' }));
   rmSync(join(root, 'tactiql.config.ts'));
+  prepare?.(root);
   const child: ChildProcess = spawn(process.execPath, [bin, 'check', '--watch', ...(json ? ['--json'] : []), ...options], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
   let stdout = '';
   let stderr = '';
@@ -35,13 +36,13 @@ function watching(name: string, json: boolean, options: readonly string[] = []) 
   const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
   /** Waits until the output has what `found` looks for. */
   const until = async <T>(found: () => T | undefined, timeout = 90_000): Promise<T> => {
-    const deadline = Date.now() + timeout;
-    for (;;) {
-      const value = found();
-      if (value !== undefined) return value;
-      if (Date.now() > deadline) throw new Error(`Timed out.\nstdout:\n${stdout}\nstderr:\n${stderr}`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+    // lookUntil's rule: it gives up after `timeout` and as many looks every 100 ms, so a stall does not use the wait up.
+    const value = await lookUntil(found, (seen) => seen !== undefined || child.exitCode !== null, { timeout, every: 100 });
+    if (value === undefined) {
+      const reason = child.exitCode === null ? 'Timed out' : `Watch exited with ${child.exitCode}`;
+      throw new Error(`${reason}.\nstdout:\n${stdout}\nstderr:\n${stderr}`);
     }
+    return value;
   };
   const lines = () => stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown> & { ok: boolean; changed: string[]; diagnostics: { code: string; file: string }[] });
   return { root, child, exited, until, lines, output: () => ({ stdout, stderr }) };
@@ -104,6 +105,26 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
       const at = await watch.until(() => { const index = watch.lines().findIndex((line) => !line.ok); return index < 0 ? undefined : index; });
       expect(at).toBe(1);
       expect(watch.lines()[at]).toMatchObject({ changed: ['src/contact.ts'], diagnostics: [expect.objectContaining({ code: 'TACTIQL1001', file: 'src/contact.ts' })] });
+      // The schema is briefly incomplete while a tool replaces it. Even after
+      // a successful check, a failed reload used to escape the poll callback.
+      const schema = join(watch.root, 'schema.graphql');
+      const original = readFileSync(schema);
+      writeFileSync(schema, 'type Query {');
+      const failed = await watch.until(() => watch.lines()[at + 1]);
+      expect(failed).toMatchObject({
+        version: 1, ok: false, changed: ['schema.graphql'], operations: [],
+        error: expect.stringContaining('not GraphQL SDL'), diagnostics: [expect.objectContaining({ code: 'config', severity: 'error' })],
+      });
+      // An edit made while the schema was unreadable reaches the next check.
+      rmSync(contact);
+      writeFileSync(schema, original);
+      const fixed = await watch.until(() => watch.lines()[at + 2]);
+      expect(fixed).toMatchObject({ ok: true, diagnostics: [] });
+      expect(fixed.changed).toEqual(expect.arrayContaining(['src/contact.ts', 'schema.graphql']));
+      expect(fixed.operations).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'queries_viewerQuery' })]));
+      rmSync(schema);
+      const missing = await watch.until(() => watch.lines()[at + 3]);
+      expect(missing).toMatchObject({ ok: false, operations: [], error: expect.stringContaining('cannot read the schema file') });
       watch.child.kill('SIGINT');
       expect(await watch.exited).toBe(1);
       expect(watch.output().stderr).toBe('');
@@ -113,9 +134,11 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
   });
 
   it('prints what changed and a summary line; exits 0 when the last check had no errors', async () => {
-    const watch = watching('human', false);
+    const watch = watching('human', false, [], (root) => rmSync(join(root, 'schema.graphql')));
     try {
-      await watch.until(() => (/Checked the project: 0 error\(s\)/.test(watch.output().stderr) ? true : undefined));
+      await watch.until(() => (/cannot read the schema file/.test(watch.output().stderr) ? true : undefined));
+      writeFileSync(join(watch.root, 'schema.graphql'), readFileSync(join(fixture, 'schema.graphql')));
+      await watch.until(() => (/schema\.graphql changed: 0 error\(s\)/.test(watch.output().stderr) ? true : undefined));
       writeFileSync(join(watch.root, 'src', 'broken.ts'), BROKEN);
       await watch.until(() => (/src\/broken\.ts changed: 1 error\(s\)/.test(watch.output().stderr) ? true : undefined));
       expect(watch.output().stderr).toContain('error TACTIQL1001');

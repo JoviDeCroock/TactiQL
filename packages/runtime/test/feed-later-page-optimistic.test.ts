@@ -259,7 +259,7 @@ describe('a pages operation without shapes, on React and the document cache', ()
       server.release();
       await assigning;
       await settled();
-      expect(view.text()).toBe('First:-:-;Second:Ann Lee:review+build;');
+      await until(() => expect(view.text()).toBe('First:-:-;Second:Ann Lee:review+build;'));
     } finally {
       warn.mockRestore();
       stop();
@@ -300,7 +300,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await assigning;
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann Lee:review+build;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann Lee:review+build;'));
         expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann:review', 'Second:Ann Lee:review+build']);
       } finally {
         stop();
@@ -319,7 +319,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await assigning.catch(() => undefined);
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:-:-;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:-:-;'));
         expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann:review', 'Second:-:-']);
       } finally {
         stop();
@@ -342,7 +342,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         while (server.waiting()) server.release();
         await Promise.all([assigning, adding, removing]);
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('Second:Ann Lee:review+build;Third:-:-;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('Second:Ann Lee:review+build;Third:-:-;'));
         expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann:review', 'Second:Ann Lee:review+build']);
       } finally {
         stop();

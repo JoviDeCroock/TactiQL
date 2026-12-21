@@ -13,6 +13,7 @@ import { refetch } from '../../src/react.ts';
 import { lineOf, requestLog, resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
 import { until } from '../scenarios.ts';
+import { untilSteady } from '../../../../vitest.shared.ts';
 
 vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
@@ -79,6 +80,13 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     React = await import('react');
     ReactDOM = await import('react-dom/client');
   });
+  /** Looks until `check` passes, letting React work between looks, then checks again after a quiet `ms` (untilSteady). */
+  const steady = (check: () => void, ms = 50) =>
+    untilSteady(check, {
+      timeout: 5_000,
+      turn: () => React.act(async () => void (await quiet(2))),
+      quiet: () => React.act(async () => void (await quiet(ms))),
+    });
   afterEach(async () => {
     // A client a test left between its first part and the rest would take the next test's rest
     // (the tab's clients share what the page streams): the page loads, which ends its wait.
@@ -171,8 +179,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect({ text: container.textContent, requests: sentTo(server) }).toEqual({ text: 'first;viewer me;Loading comments…', requests: [] });
     await restCame();
     await loaded();
-    await quiet();
-    expect({ text: container.textContent, requests: sentTo(server), errors }).toEqual({ text: 'first;viewer me;hello', requests: [], errors: [] });
+    await steady(() => expect({ text: container.textContent, requests: sentTo(server), errors }).toEqual({ text: 'first;viewer me;hello', requests: [], errors: [] }));
   });
 
   it('the reader gone and back before the rest: the first part shows again (it is in the tab), nothing is asked, and the rest brings the part', async () => {
@@ -350,8 +357,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     await until(() => expect(container.textContent).toBe('second;viewer me;hiyo'));
     expect(sentTo(server)).toEqual(['TodoPageQuery {"id":"t2"}']);
     await show('t1');
-    await quiet();
-    expect({ text: container.textContent, requests: sentTo(server) }).toEqual({ text: 'first;viewer me;Loading comments…', requests: ['TodoPageQuery {"id":"t2"}'] });
+    await steady(() => expect({ text: container.textContent, requests: sentTo(server) }).toEqual({ text: 'first;viewer me;Loading comments…', requests: ['TodoPageQuery {"id":"t2"}'] }));
     await restCame(false);
     await loaded();
     await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
@@ -421,8 +427,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     const from = seen.texts.length;
     await restCame();
     await loaded();
-    await quiet();
-    expect({ text: container.textContent, shownSince: [...new Set(seen.texts.slice(from))], requests: sentTo(server) }).toEqual({ text: 'newer;viewer me;newest', shownSince: expect.not.arrayContaining(['first']), requests: ['TodoPageQuery {"id":"t1"}'] });
+    await steady(() => expect({ text: container.textContent, shownSince: [...new Set(seen.texts.slice(from))], requests: sentTo(server) }).toEqual({ text: 'newer;viewer me;newest', shownSince: expect.not.arrayContaining(['first']), requests: ['TodoPageQuery {"id":"t1"}'] }));
   });
 
   it('a poll in the window: its answer shows complete, the rest (older) takes nothing back, and only polls were asked', async () => {
@@ -436,8 +441,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       const opened = performance.now();
       await restCame();
       await loaded();
-      await quiet(100);
-      expect({ text: container.textContent, first: seen.texts.slice(from).filter((text) => text.startsWith('first')), said: 0 }).toEqual({ text: 'polled;viewer me;hello', first: [], said: 0 });
+      await steady(() => expect({ text: container.textContent, first: seen.texts.slice(from).filter((text) => text.startsWith('first')), said: 0 }).toEqual({ text: 'polled;viewer me;hello', first: [], said: 0 }), 100);
       // The rest asked nothing by itself: the request log says why each request since was sent, and
       // every one is a poll, at most one per interval of the time the window took (a slow machine
       // stretches it, and polls with it).
@@ -459,8 +463,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     await until(() => expect(container.textContent).toBe('newer;viewer me;hello'));
     await restCame();
     await loaded();
-    await quiet();
-    expect({ text: container.textContent, requests: sentTo(server) }).toEqual({ text: 'newer;viewer me;hello', requests: ['TodoPageQuery {"id":"t1"}'] });
+    await steady(() => expect({ text: container.textContent, requests: sentTo(server) }).toEqual({ text: 'newer;viewer me;hello', requests: ['TodoPageQuery {"id":"t1"}'] }));
   });
 
   it('a refetch() answered in the window, then the page loads without the rest: the refetch\'s answer is complete, nothing more is asked, nothing said', async () => {
@@ -472,8 +475,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     const said = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       await loaded();
-      await quiet(300);
-      expect({ text: container.textContent, requests: sentTo(server), said: tactiqlLines(said) }).toEqual({ text: 'first;viewer me;hello', requests: ['TodoPageQuery {"id":"t1"}'], said: [] });
+      await steady(() => expect({ text: container.textContent, requests: sentTo(server), said: tactiqlLines(said) }).toEqual({ text: 'first;viewer me;hello', requests: ['TodoPageQuery {"id":"t1"}'], said: [] }), 300);
     } finally {
       said.mockRestore();
     }

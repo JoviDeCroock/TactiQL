@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { BuildSession } from '@tactiql/compiler';
 import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
@@ -54,6 +54,9 @@ async function turbopack(root: string, mode: 'development' | 'production', optio
   }
 }
 
+// For a snapshot that must not be written: the session writes 300 ms after its last compile (scheduleSnapshot's
+// delay), so 800 ms covers the timer and the write on a quiet machine; a stall only delays a write, so it can make
+// such a check pass, never fail a right answer. A write that must come is looked for with lookUntil instead.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
 
 describe('the operations snapshot with Next.js', { timeout: compileLimit(4) }, () => {
@@ -67,8 +70,7 @@ describe('the operations snapshot with Next.js', { timeout: compileLimit(4) }, (
   it('next dev (Turbopack) keeps it current once its compiles settle', async () => {
     const root = project('dev');
     await turbopack(root, 'development');
-    const deadline = Date.now() + 30_000;
-    while (snapshot(root) === undefined && Date.now() < deadline) await settle();
+    await lookUntil(() => snapshot(root), (written) => written !== undefined, { timeout: 30_000, every: 100 });
     expect(snapshot(root)).toContain('# queries_viewerQuery · query');
   });
 
