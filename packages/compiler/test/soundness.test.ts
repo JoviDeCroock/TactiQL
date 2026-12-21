@@ -2402,7 +2402,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('reports schema data a context types any at its provider, including a member or callback result', () => {
     const errors = compile('contextAny.tsx').diagnostics;
     expect(errors.map((d) => [d.line, d.code, d.recipe])).toEqual(
-      [21, 27, 33, 38, 43, 58].map((line) => [line, 'TACTIQL1160', 'type-context-value']),
+      [21, 27, 33, 38, 43, 58, 78, 82].map((line) => [line, 'TACTIQL1160', 'type-context-value']),
     );
     expect(errors[0]!.message).toContain('Row');
     expect(errors[1]!.message).toContain('second');
@@ -2411,6 +2411,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.contextAny_WithScalarQuery).toMatch(/\btext\b/);
     expect(docs.contextAny_WithScalarQuery).toMatch(/\bdone\b/);
     expect(docs.contextAny_WithPairQuery).toMatch(/\bauthor\b[^}]*\bname\b/);
+    expect(docs.contextAny_PlainQuery).toMatch(/\btext\b/);
   });
 
   it('reports schema data copied by Object.assign into an object typed any, where it is copied', () => {

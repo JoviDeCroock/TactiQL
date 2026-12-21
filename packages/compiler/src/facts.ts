@@ -379,6 +379,17 @@ export class TypeFacts {
     return this.checker.getPropertiesOfType(type).some((property) => property.name === 'Provider');
   }
 
+  /** A provider can be named on its own: `const { Provider: Supply } = Get`. */
+  providerValue(type: Sync.Type): Sync.Type | undefined {
+    if (this.isContext(type)) return this.typeArguments(type)[0];
+    const symbol = type.getSymbol();
+    if (symbol?.name !== 'ProviderExoticComponent' && symbol?.name !== 'Provider') return undefined;
+    if (!symbol.declarations.length || !symbol.declarations.every((d) => isExternalPath(d.path))) return undefined;
+    // Preact's Provider<T>, or React's ProviderExoticComponent<ProviderProps<T>>.
+    const [arg] = this.typeArguments(type);
+    return arg && symbol.name === 'ProviderExoticComponent' ? this.propertyType(arg, 'value') : arg;
+  }
+
   /** What `defineQuery()` returns: it names the data its callback reads, but holds none. */
   isDefinition(type: Sync.Type): boolean {
     let known = this.definitions.get(type.id);

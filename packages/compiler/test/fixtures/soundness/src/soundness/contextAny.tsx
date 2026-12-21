@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, createElement as element, useContext, useMemo, type ReactNode } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
 const Row = createContext<any>(null);
@@ -66,4 +66,22 @@ function Caption() {
 export function WithPair() {
   const item = startQuery().todo({ id: '6' })!;
   return <Pair value={[item, item.text]}><Caption /></Pair>;
+}
+
+const Get = createContext<() => any>(() => null);
+const { Provider: Supply } = Get;
+function GetName() {
+  return <i>{useContext(Get)()?.author?.name}</i>;
+}
+export function Aliased() {
+  const todo = startQuery().todo({ id: '7' });
+  return <Supply value={() => todo}><GetName /></Supply>;
+}
+export function Factory() {
+  const todo = startQuery().todo({ id: '8' })!;
+  return element(Pick.Provider, { value: { get: () => todo } }, element(Read));
+}
+export function Plain() {
+  const todo = startQuery().todo({ id: '9' });
+  return element(Get.Provider, { value: () => todo?.text }, element(GetName));
 }

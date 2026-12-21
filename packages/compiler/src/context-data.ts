@@ -573,8 +573,17 @@ export abstract class ContextData extends TypedPositions {
     return undefined;
   }
 
-  private checkContextValue(element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): void {
+  private checkContextValue(element: CallLike): void {
     const k = this.kind;
+    if (this.isCallLike(element)) {
+      if (element.kind !== k.CallExpression || element.arguments.length < 2) return;
+      const name = this.typeAt(element.expression).getSymbol()?.name;
+      if (name !== 'createElement' && name !== 'h' && name !== 'jsx' && name !== 'jsxs' && name !== 'jsxDEV') return;
+      const tag = element.arguments[0]!;
+      const expected = this.facts.providerValue(this.typeAt(tag));
+      if (expected && this.isExternalCall(element)) this.checkProviderValue(tag, expected, element.arguments[1]!, true);
+      return;
+    }
     const tag = element.tagName;
     if (tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) return;
     const properties = element.attributes.properties;
@@ -583,9 +592,8 @@ export abstract class ContextData extends TypedPositions {
     const named = tag.kind === k.PropertyAccessExpression && (tag as Ast.PropertyAccessExpression).name.text === 'Provider'
       ? (tag as Ast.PropertyAccessExpression).expression : tag;
     // An alias or a namespace import still has the context's type.
-    const type = this.typeAt(named);
-    const [expected] = this.facts.typeArguments(type);
-    if (!expected || !this.facts.isContext(type)) return;
+    const expected = this.facts.providerValue(this.typeAt(named)) ?? (named !== tag ? this.facts.providerValue(this.typeAt(tag)) : undefined);
+    if (!expected) return;
     // A later value attribute overrides any value an earlier spread provided.
     for (let i = Math.max(0, value); i < properties.length; i++) {
       const attribute = properties[i]!;
@@ -594,19 +602,22 @@ export abstract class ContextData extends TypedPositions {
       const syntax = spread ? (attribute as Ast.JsxSpreadAttribute).expression : (attribute as Ast.JsxAttribute).initializer;
       if (!syntax) continue;
       const expression = syntax.kind === k.JsxExpression ? (syntax as Ast.JsxExpression).expression : syntax;
-      if (!expression) continue;
-      const source = this.typeAt(this.memoized(expression));
-      const given = spread ? this.facts.propertyType(source, 'value') : source;
-      if (!given) continue;
-      const lost = this.contextErasure(given, expected);
-      if (lost === undefined) continue;
-      if (this.diagnostics.some((d) => d.severity === 'error' && d.start >= expression.pos && d.end <= expression.end)) continue;
-      const action = lost.includes('()') ? 'Provide the query data itself and read it from a typed context' :
-        `Keep the query type in createContext, for example \`createContext<${this.checker.typeToString(this.withoutNullish(given))} | null>(null)\``;
-      this.report('error', codes.typedAny, expression,
-        `The context ${this.text(named)} types value${lost} as any. Its readers can read fields the query does not fetch. ${action}, or pass the data as a typed prop.`,
-        { recipe: 'type-context-value' });
+      if (expression) this.checkProviderValue(named, expected, expression, spread);
     }
+  }
+
+  private checkProviderValue(named: Ast.Node, expected: Sync.Type, expression: Ast.Node, props: boolean): void {
+    const source = this.typeAt(this.memoized(expression));
+    const given = props ? this.facts.propertyType(source, 'value') : source;
+    if (!given) return;
+    const lost = this.contextErasure(given, expected);
+    if (lost === undefined) return;
+    if (this.diagnostics.some((d) => d.severity === 'error' && d.start >= expression.pos && d.end <= expression.end)) return;
+    const action = lost.includes('()') ? 'Provide the query data itself and read it from a typed context' :
+      `Keep the query type in createContext, for example \`createContext<${this.checker.typeToString(this.withoutNullish(given))} | null>(null)\``;
+    this.report('error', codes.typedAny, expression,
+      `The context ${this.text(named)} types value${lost} as any. Its readers can read fields the query does not fetch. ${action}, or pass the data as a typed prop.`,
+      { recipe: 'type-context-value' });
   }
 
   /**
@@ -617,9 +628,7 @@ export abstract class ContextData extends TypedPositions {
   protected spreadContextReaders(calls: readonly CallLike[]): void {
     const k = this.kind;
     for (const node of calls) {
-      if (node.kind === k.JsxOpeningElement || node.kind === k.JsxSelfClosingElement) {
-        this.checkContextValue(node as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement);
-      }
+      this.checkContextValue(node);
       const named = this.providerNamed(node);
       const context = named && this.dataContext(named);
       if (!context) continue;
