@@ -1,7 +1,7 @@
 import { memo } from 'react';
-import { startQuery, type Todo } from '../graphql';
-import { byAuthor, byIdentity } from './memoCompare';
-import { Label } from './memoLabel';
+import { startQuery, type Sample, type Todo } from '../graphql';
+import { byAuthor, byDone, byIdentity, byY, sameTodo } from './memoCompare';
+import { Label, WholeText } from './memoLabel';
 type Props = { todo: Todo; flag: boolean };
 
 function Text({ todo }: Props) {
@@ -42,9 +42,18 @@ const noComparison = undefined;
 const WithoutAlias = make(Text, noComparison);
 const Receiver = make.call(byAuthor, Text, byIdentity);
 
+// The data itself is spread into props. Even a scalar equality reads a field.
+function Point(sample: Sample) { return <span>{sample.x}</span>; }
+const Whole = memo(WholeText, byDone);
+const X = memo(Point, byY);
+export const Same = memo(WholeText, sameTodo);
+
 export function List() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
+  const sample = startQuery().samples[0]!;
   return <>
+    <Whole {...todo} />
+    <X {...sample} />
     <Imported todo={todo} flag />
     <Member todo={todo} flag />
     <Either todo={todo} flag />

@@ -739,10 +739,14 @@ export abstract class Callbacks extends PackageForms {
       if (!inputs) continue;
       const { component, compare, indirect } = inputs;
       const data = new Map<string, Sync.Type[]>();
+      const spread = new Set<string>();
       // Use the component's props even if the comparator accepts a wider type, or has no body we can see.
       for (const signature of this.facts.callSignaturesOf(this.typeAt(indirect === 'bind' ? component : call))) {
         if (!signature.parameters.length) continue;
         for (const props of this.unionMembers([this.facts.parameterType(signature, 0)])) {
+          // <Row {...todo} /> with Row(props: Todo). Reading props.done is
+          // itself a field read, even when it is compared only by identity.
+          for (const type of this.facts.direct(props)) spread.add(type);
           // A whole object guarantees no field. A Pick or Omit already asks for its scalar fields at the
           // place the data is passed (spreadPassThrough), but its object fields still need a fragment.
           for (const slot of this.recordSlots(props)) data.set(slot.name, []);
@@ -753,7 +757,7 @@ export abstract class Callbacks extends PackageForms {
           }
         }
       }
-      if (!data.size) continue;
+      if (!data.size && !spread.size) continue;
       if (indirect) {
         this.memoProblems.set(memo.pos, this.report('error', codes.callbackUnbound, memo.expression,
           `Cannot follow the component and its comparator through memo.${indirect}(). Call memo directly: ` +
@@ -771,7 +775,7 @@ export abstract class Callbacks extends PackageForms {
             this.memoProblems.set(memo.pos, local);
             continue;
           }
-          blocked = this.comparatorUse(fn, data);
+          blocked = this.comparatorUse(fn, data, [...spread]);
           if (blocked) break;
         }
         if (!blocked) continue;
@@ -802,8 +806,9 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /** First use that may read inside a data prop. Equality can inspect the object itself, and other props are ordinary values. */
-  private comparatorUse(fn: FnNode, data: ReadonlyMap<string, Sync.Type[]>): Ast.Node | undefined {
+  private comparatorUse(fn: FnNode, data: ReadonlyMap<string, Sync.Type[]>, spread: readonly string[]): Ast.Node | undefined {
     const k = this.kind;
+    const readsField = (name: string | undefined) => spread.some((type) => name === undefined || !!this.schema.field(type, name));
     const props = new Set<string>();
     const values = new Map<string, string>();
     for (const parameter of fn.parameters) {
@@ -813,7 +818,7 @@ export abstract class Callbacks extends PackageForms {
       else if (name.kind === k.ObjectBindingPattern) {
         for (const element of (name as Ast.ObjectBindingPattern).elements) {
           const key = this.nameOfProperty(element.propertyName ?? element.name);
-          if (!key || element.dotDotDotToken) return element;
+          if (!key || element.dotDotDotToken || readsField(key)) return element;
           if (!data.has(key)) continue;
           if (element.name?.kind !== k.Identifier) return element;
           values.set((element.name as Ast.Identifier).text, key);
@@ -832,6 +837,10 @@ export abstract class Callbacks extends PackageForms {
           const member = value.parent && this.calleeMember(value.parent);
           if (props.has(name) && member && same(member.receiver, node)) {
             prop = member.name;
+            if (readsField(prop)) {
+              blocked = value.parent;
+              return;
+            }
             if (prop !== undefined && !data.has(prop)) return;
             value = this.outermost(value.parent!);
           }

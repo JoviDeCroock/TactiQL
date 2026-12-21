@@ -4195,6 +4195,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const expected = (edited = false) => [
       ...[12, 14, 15, 20, 22, 23, ...(edited ? [26] : []), 33, 34].map((line) => [line, 'TACTIQL1001', 'compare-a-prop']),
       [39, 'TACTIQL1055', 'call-directly'], [43, 'TACTIQL1055', 'call-directly'],
+      [47, 'TACTIQL1001', 'compare-a-prop'], [48, 'TACTIQL1001', 'compare-a-prop'],
     ];
     expect(diagnosticLines()).toEqual(expected());
     const imported = failures(compile(name).diagnostics)[0]!;
@@ -4213,6 +4214,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect(screenErrors()).toMatchObject([{ file: file(name), line: 26, recipe: 'compare-a-prop' }]);
       expect(failures(compile(screen).diagnostics)).toEqual(screenErrors());
       expect(diagnosticLines()).toEqual(expected(true));
+      compiler.update({ overlay: { [helper]: original.replace('return before === after', 'return before.done === after.done') } });
+      expect(screenErrors()).toMatchObject([{ file: file(name), line: 49, recipe: 'compare-a-prop' }]);
+      expect(failures(compile(screen).diagnostics)).toEqual(screenErrors());
     } finally {
       compiler.update({ overlay: { [helper]: original } });
     }
