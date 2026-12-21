@@ -17,3 +17,16 @@ export function Escape() {
   function get(): unknown { return todo; }
   return () => get();
 }
+
+export function Stored() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  let value: unknown;
+  value = todo;
+  const rows: unknown[] = [todo];
+  const box: { item: unknown } = { item: todo };
+  return [
+    (value as any).author?.name,
+    (rows[0] as any).author?.name,
+    (box.item as any).author?.name,
+  ];
+}

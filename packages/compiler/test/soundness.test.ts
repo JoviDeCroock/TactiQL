@@ -2366,11 +2366,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('typedGetters.ts', 'Alias')).value).toBe('todo 1');
   });
 
-  it('explains which use of an unknown getter result loses the fields', () => {
-    expect(compile('opaqueGetters.ts').diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual([
+  it('explains which use of an unknown getter result or stored value loses the fields', () => {
+    const diagnostics = [...compile('opaqueGetters.ts').diagnostics].sort((a, b) => a.line - b.line);
+    expect(diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual([
       [6, 'TACTIQL1351', 'name-the-fields'],
       [12, 'TACTIQL1007', 'type-with-fields'],
       [18, 'TACTIQL1007', 'type-with-fields'],
+      [28, 'TACTIQL1001', 'drop-the-cast'],
+      [29, 'TACTIQL1001', 'drop-the-cast'],
+      [30, 'TACTIQL1001', 'drop-the-cast'],
     ]);
   });
 

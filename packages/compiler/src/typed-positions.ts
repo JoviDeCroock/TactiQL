@@ -1031,10 +1031,15 @@ export abstract class TypedPositions extends FragmentOwners {
 
   /** Casts that hide an object from a later read, even when it passes through an alias first. */
   protected checkErasures(casts: readonly Ast.Node[]): void {
+    const { TypeFlags } = this.host.backend.sync;
     for (const cast of casts) {
       const target = this.typeAt(cast);
       const operand = (cast as Ast.AsExpression).expression;
-      if (this.primitiveType(target) && !this.primitiveType(this.typeAt(operand)) && this.resolve(operand).targets.length) {
+      // Reading a stored unknown as any hides the field even when we can trace
+      // the value back to a query. Calls are followed at their result in ensureConsumers.
+      const erased = (target.flags & TypeFlags.Any) && this.looselyTyped(this.typeAt(operand)) &&
+        this.skipOuter(operand).kind !== this.kind.CallExpression;
+      if ((erased || this.primitiveType(target)) && !this.primitiveType(this.typeAt(operand)) && this.resolve(operand).targets.length) {
         this.report('error', codes.untraceable, cast,
           `A cast hides schema data in "${this.shortText(operand)}" by typing it as ${this.checker.typeToString(target)}. ` +
           'The value is still an object, so reads of its fields cannot be followed. Pass it with its generated type or read the field you need first.',
