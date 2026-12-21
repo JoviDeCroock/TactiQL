@@ -451,6 +451,14 @@ A type built of such a `T` that no walk starts from (`pair: readonly [T, number]
 TACTIQL1007 at the call (`fieldlessParameterIn`, `genericUnboundSent.tsx`). This is also said where the body reads
 nothing of the data there. A record of `T` built before the call, not written out in it, is TACTIQL1007 too.
 
+Data whose schema objects a function gets as fragments of its members (`row: Pick<Todo, 'text' | 'author'>`, `props: {
+todo: Todo }`, a prop so typed) has no fragment for itself, so what code out of sight reads of it below a member is in
+none. Handed whole to a package's code that may read below a member (a path or key naming one, a key the compiler cannot
+read, a table's rows), it is TACTIQL1007 at the parameter (`memberHandOut`), or at the caller's data where a generic
+function of the project hands it on (`reachesMembers`). A class component's props so typed are its TACTIQL1001 there.
+Keys that name only other fields (`get(row, 'text')`) read what the type names, which is selected
+(`memberPathsHanded.tsx`).
+
 **Kept** (the declared type decides, and why that is sound):
 
 - The gates on `carriedAt` or `typeHolds` elsewhere in the analysis act on instantiated types in the module that owns
