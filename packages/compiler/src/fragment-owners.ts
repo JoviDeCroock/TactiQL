@@ -635,15 +635,24 @@ export abstract class FragmentOwners extends Provenance {
   /** memo comparators found, by function: why their parameters are not followed (see `comparatorWhy`). */
   private comparators = new Map<string, string | undefined>();
 
-  /**
-   * Whether all a function does with a prop typed with some of a schema type's fields is what the compiler follows, so that
-   * its slots one member down (see `projectedSlots`) hold all it reads there: the prop is read by member (`todo.author`,
-   * `const { author } = todo`), tested, or handed whole to a component or to a function of the project, and the function
-   * itself is not handed to a library as a later argument (memo's comparator, which the library calls with the props).
-   * Anything else (`get(todo, 'author.name')`, a table's `data: [row]`, a copy) takes the prop where the compiler does not
-   * follow it: the prop gets no slots, and its whole schema object is said where the data is passed (TACTIQL1007), as
-   * before such a prop had them. Only syntax: an alias of the prop (`const t = todo`) is taken out of sight too.
-   */
+  /** A package's memo, also called through another name (`const compareWith = memo`). */
+  protected memoComparator(call: Ast.CallExpression): Ast.Node | undefined {
+    const compare = call.arguments[1];
+    if (!compare) return undefined;
+    const declaration = this.signatureOf(call).declaration;
+    if (declaration?.kind !== this.kind.FunctionDeclaration || !isExternalPath(declaration.path)) return undefined;
+    const fn = declaration.resolve() as Ast.FunctionDeclaration | undefined;
+    return fn?.name?.text === 'memo' ? compare : undefined;
+  }
+
+  protected comparatorMessage(call: Ast.CallExpression, name?: string): string {
+    const component = this.skipOuter(call.arguments[0]!);
+    const shown = (this.isFnNode(component) && this.functionName(component)) || this.shortText(component);
+    return `${name ? `"${name}"` : 'it'} is memo's comparator, which React calls with the props of "${shown}", and the compiler does not add what a ` +
+      `comparator reads to the query. Compare the data by identity (before.todo === after.todo), or hand what it compares as a prop of its ` +
+      `own where the data is passed (authorId={todo.author?.id}) and compare that`;
+  }
+
   /**
    * Why a function's parameters hold data the compiler cannot trace when it is memo's comparator (`memo(Row, (before, after)
    * => ...)`, or a function of this module handed there by name): React calls it with the component's props, and what it
@@ -657,11 +666,7 @@ export abstract class FragmentOwners extends Provenance {
     const k = this.kind;
     const memoCall = (call: Ast.Node | undefined, argument: Ast.Node): Ast.CallExpression | undefined => {
       if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[1], argument)) return undefined;
-      // A package's memo, by the function the call runs, whatever name it is called by (`memo`, `React.memo`, `const wrap = memo`).
-      const declaration = this.signatureOf(call as Ast.CallExpression).declaration;
-      if (!declaration || !isExternalPath(declaration.path)) return undefined;
-      const declared = declaration.resolve() as Ast.FunctionDeclaration | undefined;
-      return declared?.name?.text === 'memo' ? call as Ast.CallExpression : undefined;
+      return this.memoComparator(call as Ast.CallExpression) ? call as Ast.CallExpression : undefined;
     };
     let argument: Ast.Node = fn;
     while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
@@ -686,17 +691,20 @@ export abstract class FragmentOwners extends Provenance {
       };
       fn.getSourceFile().forEachChild(find);
     }
-    const component = call ? (call as Ast.CallExpression).arguments[0] : undefined;
-    const shown = component ? this.functionName(this.skipOuter(component) as FnNode) ?? this.shortText(component) : undefined;
-    const why = call
-      ? `${name ? `"${name}"` : 'it'} is memo's comparator, which React calls with the props of "${shown}", and the compiler does not add what a ` +
-        `comparator reads to the query. Compare the data by identity (before.todo === after.todo), or hand what it compares as a prop of its ` +
-        `own where the data is passed (authorId={todo.author?.id}) and compare that`
-      : undefined;
+    const why = call && this.comparatorMessage(call, name);
     this.comparators.set(key, why);
     return why;
   }
 
+  /**
+   * Whether all a function does with a prop typed with some of a schema type's fields is what the compiler follows, so that
+   * its slots one member down (see `projectedSlots`) hold all it reads there: the prop is read by member (`todo.author`,
+   * `const { author } = todo`), tested, or handed whole to a component or to a function of the project, and the function
+   * itself is not handed to a library as a later argument (memo's comparator, which the library calls with the props).
+   * Anything else (`get(todo, 'author.name')`, a table's `data: [row]`, a copy) takes the prop where the compiler does not
+   * follow it: the prop gets no slots, and its whole schema object is said where the data is passed (TACTIQL1007), as
+   * before such a prop had them. Only syntax: an alias of the prop (`const t = todo`) is taken out of sight too.
+   */
   private projectionHeld(fn: FnNode, parameter: Ast.ParameterDeclaration, member: string): boolean {
     return !this.projectionBlock(fn, parameter, member);
   }
@@ -772,7 +780,7 @@ export abstract class FragmentOwners extends Provenance {
   }
 
   /** Whether a name is the one a declaration or a binding gives, or a property's name, not a use of a value. */
-  private isDeclarationName(node: Ast.Node): boolean {
+  protected isDeclarationName(node: Ast.Node): boolean {
     const k = this.kind;
     const parent = node.parent;
     if (!parent) return false;
@@ -868,6 +876,10 @@ export abstract class FragmentOwners extends Provenance {
     entry = null;
     this.entries.set(key, entry);
 
+    // An inline comparator would take the component's name and create a second fragment for the same prop.
+    const argument = this.outermost(fn);
+    if (argument.parent?.kind === this.kind.CallExpression && same((argument.parent as Ast.CallExpression).arguments[1], argument) &&
+        this.memoComparator(argument.parent as Ast.CallExpression)) return undefined;
     const callback = fn.body ? this.callbackOf(fn) : undefined;
     if (!fn.body || this.pagesOf(fn) || this.watchOf(fn) || this.refetchFromOf(fn) || (callback && !callback.bound) || this.reducerOf(fn)) return undefined;
     const { TypeFlags } = this.host.backend.sync;

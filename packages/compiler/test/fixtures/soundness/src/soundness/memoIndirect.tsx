@@ -24,6 +24,7 @@ const Serialized = memo(Text, (a, b) => JSON.stringify(a) === JSON.stringify(b))
 
 // Identity and ordinary props are safe. The inline comparator owns no fragment of its own.
 const Identity = memo(Text, byIdentity);
+const SameProps = memo(Text, Object.is);
 const Inline = memo(function Inline({ todo }: Props) {
   return <span>{todo.text}</span>;
 }, ({ todo: a }, { todo: b }) => Object.is(a, b));
@@ -39,6 +40,7 @@ export function List() {
     <Unknown todo={todo} flag />
     <Serialized todo={todo} flag />
     <Identity todo={todo} flag />
+    <SameProps todo={todo} flag />
     <Inline todo={todo} flag />
     <Plain label={todo.text} />
   </>;
