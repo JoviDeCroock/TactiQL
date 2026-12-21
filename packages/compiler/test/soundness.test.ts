@@ -4243,13 +4243,25 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const imported = failures(compile(name).diagnostics)[0]!;
     expect(imported.related?.[0]).toMatchObject({ file: helper, line: 6 });
     expect(imported.message).toMatch(/byAuthor.*Text.*identity/);
+    // A check of the screen sees the comparator of the component it uses, but
+    // none of the other (broken) wrappers in the same module.
+    const screen = 'memoScreen.tsx';
+    const screenErrors = () => failures(compiler.check([file(screen)]).diagnostics);
+    expect(screenErrors()).toEqual([]);
+    const first = compile(screen);
+    expect(failures(first.diagnostics)).toEqual([]);
+    expect(first.depends.files).toContain(helper);
     try {
       compiler.update({ overlay: { [helper]: original.replace('before.todo === after.todo', 'before.todo.done === after.todo.done') } });
+      expect(screenErrors()).toMatchObject([{ file: file(name), line: 26, recipe: 'compare-a-prop' }]);
+      expect(failures(compile(screen).diagnostics)).toEqual(screenErrors());
       expect(diagnosticLines()).toEqual(expected(true));
     } finally {
       compiler.update({ overlay: { [helper]: original } });
     }
     expect(diagnosticLines()).toEqual(expected());
+    expect(screenErrors()).toEqual([]);
+    expect(errors(screen)).toEqual([]);
   });
   it("follows or refuses a prop typed with some of a schema type's fields inside a package's type, a declaration file's, a container's or a library's", async () => {
     // Fixtures for a check that skips the types of libraries, which cannot hold the app's data: each of these holds it,

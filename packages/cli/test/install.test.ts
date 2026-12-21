@@ -97,6 +97,23 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
     expect(readdirSync(vendor)).toEqual(['earlier.tgz']);
   });
 
+  it('loads the Next.js config when npm omits development packages', () => {
+    const root = join(scratch, 'next-app');
+    mkdirSync(root);
+    const { next } = JSON.parse(readFileSync(join(repo, 'examples/next/package.json'), 'utf8')).dependencies;
+    writeFileSync(join(root, 'package.json'), JSON.stringify({
+      name: 'next-app', private: true, type: 'module',
+      dependencies: { next, react: '^19.0.0', 'react-dom': '^19.0.0' },
+      devDependencies: { '@tactiql/next': 'file:missing-previous-next.tgz' },
+    }));
+    writeFileSync(join(root, 'next.config.mjs'), "import { withTactiql } from '@tactiql/next';\nexport default withTactiql({});\n");
+    const install = run(process.execPath, [installer, '--built'], root, { npm_config_omit: 'dev', npm_config_ignore_scripts: 'true' });
+    expect(install.status, install.stderr).toBe(0);
+    // next start evaluates this file again on the production server.
+    const config = run(process.execPath, ['next.config.mjs'], root, { NODE_ENV: 'production' });
+    expect(config.status, config.stderr).toBe(0);
+  });
+
   it('installs, checks, builds with Vite and renders after npm ci --omit=dev', () => {
     const files: Record<string, string> = {
       'package.json': JSON.stringify({
@@ -124,7 +141,14 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
         include: ['vite.config.ts', 'tactiql.config.ts', 'build.ts'],
       }, null, 2),
       // The app also builds a worker with esbuild. No types for webpack, Rspack, Rollup or Bun are installed.
-      'build.ts': "import type { Plugin } from 'esbuild';\nimport tactiql from '@tactiql/unplugin/esbuild';\nexport const plugins: Plugin[] = [tactiql({ production: true })];\n",
+      'build.ts': [
+        "import type { Plugin } from 'esbuild';",
+        "import tactiql, { type TactiqlUnpluginOptions, type BuildOptions } from '@tactiql/unplugin/esbuild';",
+        "const base: BuildOptions = { config: 'tactiql.config.ts' };",
+        "const options: TactiqlUnpluginOptions = { ...base, production: true };",
+        "export const plugins: Plugin[] = [tactiql(options)];",
+        '',
+      ].join('\n'),
       'vite.config.ts': "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n  plugins: [react()],\n});\n",
       'src/client.ts': "import { cacheExchange, Client, fetchExchange } from 'urql';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });\n",
       'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport { Provider } from 'urql';\nimport { client } from './client';\n\ncreateRoot(document.getElementById('root')!).render(<Provider value={client}><p /></Provider>);\n",

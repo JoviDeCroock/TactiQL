@@ -28,8 +28,8 @@ const ENTRIES = [
 
 /** Public data: what the analysis computed under its own frame, read without running its code. */
 const DATA = [
-  'argumentSites', 'callbackFeeds', 'diagnostics', 'edits', 'feeds', 'file', 'fixtures', 'fragments', 'laterSites', 'moduleName',
-  'namesWritten', 'operations', 'structural', 'typeDispatched',
+  'argumentSites', 'callbackFeeds', 'diagnostics', 'edits', 'feeds', 'file', 'fixtures', 'fragments', 'importedMemos', 'laterSites',
+  'memoProblems', 'moduleName', 'namesWritten', 'operations', 'structural', 'typeDispatched',
 ] as const satisfies readonly (keyof ModuleAnalysis)[];
 
 /**

@@ -22,6 +22,9 @@ import { keyOf, same } from './node-keys.ts';
 import { isOwnPackagePath, tactiqlPackageOf } from './own-packages.ts';
 
 export abstract class FragmentSpreads extends Callbacks {
+  /** A memo call in another module can wrap a third module's fragment. Only its own comparison applies here. */
+  readonly importedMemos = new Map<string, Set<number>>();
+
   /** The handle of each `const` declared with `startQuery(definition, ...)` a helper is called on (see `definitionHelper`). */
   private readonly definitionHandles = new Map<string, string>();
   /** Helper arguments already compiled against a handle. */
@@ -349,6 +352,12 @@ export abstract class FragmentSpreads extends Callbacks {
       // `lazy(() => import('./Details'))`: the component the loader loads.
       const lazy = this.lazyComponent(node as Ast.CallExpression);
       if (lazy) return lazy === 'unread' ? undefined : lazy.fn;
+      const owner = node.getSourceFile().fileName;
+      if (owner !== this.file && this.memoInputs(node as Ast.CallExpression)) {
+        let sites = this.importedMemos.get(owner);
+        if (!sites) this.importedMemos.set(owner, (sites = new Set()));
+        sites.add(node.pos);
+      }
       for (const arg of (node as Ast.CallExpression).arguments) {
         // `useMemo(() => pick(kind))`: its value is what the function returns, not the function;
         // `lazy(() => import('./Item'))`: not the loader.

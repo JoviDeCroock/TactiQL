@@ -16,7 +16,7 @@ import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
 import { childColumns } from './children-columns.ts';
 import { START_PAGES } from './codegen.ts';
-import { codes, type RecipeId } from './diagnostics.ts';
+import { codes, type Diagnostic, type RecipeId } from './diagnostics.ts';
 import type { FeedOrigin } from './ir.ts';
 import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from './loader.ts';
 import { keyOf, same } from './node-keys.ts';
@@ -701,6 +701,30 @@ export abstract class Callbacks extends PackageForms {
     return fns;
   }
 
+  /** Calls which need a comparator check, including a partially applied memo. */
+  protected memoInputs(memo: Ast.CallExpression): { component: Ast.Node; compare: Ast.Node | undefined; indirect: 'bind' | 'call' | undefined } | undefined {
+    if (memo.arguments.length < 2) return undefined;
+    let component: Ast.Node = memo.arguments[0]!;
+    let compare = this.memoComparator(memo);
+    let indirect: 'bind' | 'call' | undefined;
+    if (!compare) {
+      const method = this.calleeMember(memo.expression)?.name;
+      if (method !== 'call' && method !== 'bind') return undefined;
+      const invoked = method === 'call' ? this.invokedBy(memo) : this.boundOf(memo);
+      if (!invoked?.args?.[0] || !this.facts.callSignaturesOf(this.typeAt(invoked.fn)).some((s) => this.isMemoSignature(s))) return undefined;
+      component = invoked.args[0];
+      compare = invoked.args[1];
+      // A bound component is absent from the later call. A callable receiver can be
+      // mistaken for the component by the walk of a library wrapper's arguments.
+      if (method === 'bind' || (invoked.self && !this.absentMemoArgument(invoked.self))) indirect = method;
+    }
+    if (!indirect && (!compare || this.absentMemoArgument(compare) || this.isObjectIs(compare))) return undefined;
+    return { component, compare, indirect };
+  }
+
+  /** A failed comparison by the position of its memo call, for a screen that imports this wrapper. */
+  readonly memoProblems = new Map<number, Diagnostic>();
+
   /**
    * React calls the comparator with the component's props on updates. Its reads have no spread in the component.
    * Check at memo itself: a function imported, aliased or picked at run time need not know it is a comparator.
@@ -711,22 +735,9 @@ export abstract class Callbacks extends PackageForms {
     for (const call of calls) {
       if (call.kind !== k.CallExpression) continue;
       const memo = call as Ast.CallExpression;
-      if (memo.arguments.length < 2) continue;
-      let component: Ast.Node = memo.arguments[0]!;
-      let compare = this.memoComparator(memo);
-      let indirect: 'bind' | 'call' | undefined;
-      if (!compare) {
-        const method = this.calleeMember(memo.expression)?.name;
-        if (method !== 'call' && method !== 'bind') continue;
-        const invoked = method === 'call' ? this.invokedBy(memo) : this.boundOf(memo);
-        if (!invoked?.args?.[0] || !this.facts.callSignaturesOf(this.typeAt(invoked.fn)).some((s) => this.isMemoSignature(s))) continue;
-        component = invoked.args[0];
-        compare = invoked.args[1];
-        // A bound component is absent from the later call. A callable receiver can be
-        // mistaken for the component by the walk of a library wrapper's arguments.
-        if (method === 'bind' || (invoked.self && !this.absentMemoArgument(invoked.self))) indirect = method;
-      }
-      if (!indirect && (!compare || this.absentMemoArgument(compare) || this.isObjectIs(compare))) continue;
+      const inputs = this.memoInputs(memo);
+      if (!inputs) continue;
+      const { component, compare, indirect } = inputs;
       const data = new Map<string, Sync.Type[]>();
       // Use the component's props even if the comparator accepts a wider type, or has no body we can see.
       for (const signature of this.facts.callSignaturesOf(this.typeAt(indirect === 'bind' ? component : call))) {
@@ -744,9 +755,9 @@ export abstract class Callbacks extends PackageForms {
       }
       if (!data.size) continue;
       if (indirect) {
-        this.report('error', codes.callbackUnbound, memo.expression,
+        this.memoProblems.set(memo.pos, this.report('error', codes.callbackUnbound, memo.expression,
           `Cannot follow the component and its comparator through memo.${indirect}(). Call memo directly: ` +
-          `\`memo(${this.shortText(component)}, compare)\`.`, { recipe: 'call-directly' });
+          `\`memo(${this.shortText(component)}, compare)\`.`, { recipe: 'call-directly' }));
         continue;
       }
       if (!compare) continue;
@@ -754,8 +765,12 @@ export abstract class Callbacks extends PackageForms {
       let blocked: Ast.Node | undefined;
       if (fns) {
         for (const fn of fns) {
-          if (fn.getSourceFile() === this.sourceFile && this.diagnostics.some((d) =>
-            d.recipe === 'compare-a-prop' && d.start >= fn.pos && d.end <= fn.end)) continue;
+          const local = fn.getSourceFile() === this.sourceFile && this.diagnostics.find((d) =>
+            d.recipe === 'compare-a-prop' && d.start >= fn.pos && d.end <= fn.end);
+          if (local) {
+            this.memoProblems.set(memo.pos, local);
+            continue;
+          }
           blocked = this.comparatorUse(fn, data);
           if (blocked) break;
         }
@@ -763,10 +778,10 @@ export abstract class Callbacks extends PackageForms {
       }
       const where = blocked?.getSourceFile();
       const reason = blocked ? 'Cannot follow this use of query data' : 'Cannot see every function this comparison may run';
-      this.report('error', codes.untraceable, compare, `${reason}. ${this.comparatorMessage(component, this.shortText(compare))}.`, {
+      this.memoProblems.set(memo.pos, this.report('error', codes.untraceable, compare, `${reason}. ${this.comparatorMessage(component, this.shortText(compare))}.`, {
         recipe: 'compare-a-prop',
         related: blocked && where ? [this.host.locate(where.fileName, blocked.getStart(where), blocked.end, 'The comparator uses the data here.')] : undefined,
-      });
+      }));
     }
   }
 

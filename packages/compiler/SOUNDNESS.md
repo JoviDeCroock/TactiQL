@@ -867,7 +867,7 @@ analysis.
 | `actionsOfUncached` | 1 | nodes | a declaration's kind and initializer |
 | `unbound` | 2 | nodes | the kind of a method's declaration |
 | `isUseAction` | 1 | path |  |
-| `functionFromExpression` | 1 | nodes | a declaration, followed to a function's code |
+| `functionFromExpression` | 1 | nodes | a declaration, followed to a function's code. For an imported memo wrapper the output also reads that call's comparator diagnostic, even when the fragment comes from another module. |
 | `transparentlyWrapped` | 3 | nodes | what a wrapper function returns |
 | `wrapperOf` | 1 | nodes | a const's initializer (a wrapper call) |
 | `isExternalCall` | 1 | path |  |

@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { startQuery, type Todo } from '../graphql';
 import { byAuthor, byIdentity } from './memoCompare';
-
+import { Label } from './memoLabel';
 type Props = { todo: Todo; flag: boolean };
 
 function Text({ todo }: Props) {
@@ -23,7 +23,7 @@ const Unknown = memo(Text, opaque);
 const Serialized = memo(Text, (a, b) => JSON.stringify(a) === JSON.stringify(b));
 
 // Identity and ordinary props are safe. The inline comparator owns no fragment of its own.
-const Identity = memo(Text, byIdentity);
+export const Identity = memo(Label, byIdentity);
 const SameProps = memo(Text, Object.is);
 const Inline = memo(function Inline({ todo }: Props) {
   return <span>{todo.text}</span>;
