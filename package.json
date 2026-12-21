@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "build": "tsc -b --singleThreaded",
-    "pack:release": "pnpm build && node scripts/pack-release.mjs",
+    "pack:release": "pnpm build --force && node scripts/pack-release.mjs",
     "test:release": "pnpm pack:release && node scripts/test-release.mjs",
     "test:browser": "pnpm build && pnpm --filter tactiql-example-session --filter tactiql-example-ssr --workspace-concurrency=1 run build && node scripts/test-browser.mjs",
     "typecheck": "tsc -b --singleThreaded && tsc --singleThreaded -p packages/runtime/tsconfig.test.json && tsc --singleThreaded -p packages/compiler/tsconfig.test.json && tsc --singleThreaded -p packages/cli/tsconfig.test.json && tsc --singleThreaded -p packages/library-oracle/tsconfig.test.json",

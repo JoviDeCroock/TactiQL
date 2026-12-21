@@ -65,8 +65,10 @@ the other tests read.
 Keep the six public packages on one version. When changing the checker, update
 the pinned `tsrs` dependency in the root and compiler together and test both
 backends. Pack from a clean checkout. To pack without installing the test app,
-run `pnpm pack:release`. The pack command checks the actual tarballs
-for matching dependencies, entry points, generated files and licenses. It writes
+run `pnpm pack:release`. This rebuilds every package from source and checks the
+tarballs for matching dependencies, entry points, generated files and licenses.
+If a previous build left files from deleted modules in a package’s `dist`,
+move the files the command names out of that directory and run it again. It writes
 the archives, `tactiql-build.json` and `SHA256SUMS` under `dist/release/<version>/`.
 Run `shasum -a 256 -c SHA256SUMS` there to check a copy. The build record
 identifies Node.js, pnpm and the source commit. A dirty checkout or a source
