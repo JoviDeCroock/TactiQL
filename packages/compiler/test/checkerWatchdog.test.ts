@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { channel } from 'node:diagnostics_channel';
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { setPriority, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -411,6 +412,37 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
       off.close();
     }
   }, compileLimit(8));
+
+  it('ends the rejected checker and its watchdog when a config edit fails after startup', async () => {
+    const config = resolveConfig({ root: app, schema: 'schema.graphql', tsconfig: 'tsconfig.failure.json', backend });
+    const compiler = await Compiler.create(config, undefined, { writes: false });
+    const before = liveWatchdogs();
+    // A restart that throws hands no compiler to the host. Observe the process
+    // Node starts during that synchronous call, while the first checker stays up.
+    const children: ChildProcess[] = [];
+    const observe = (event: unknown) => { children.push((event as { process: ChildProcess }).process); };
+    const started = channel('child_process');
+    try {
+      started.subscribe(observe);
+      try {
+        expect(() => compiler.restart({ ...config, runtime: './TodoList' })).toThrow('does not export');
+      } finally {
+        started.unsubscribe(observe);
+      }
+      expect(children).toHaveLength(1);
+      const child = children[0]!;
+      await vi.waitFor(() => {
+        expect(child.exitCode ?? child.signalCode).not.toBeNull();
+        expect(liveWatchdogs()).toBe(before);
+      }, { timeout: compileLimit(1) });
+      const file = join(app, 'src', 'TodoList.tsx');
+      expect(compiler.transform(file)?.operations[0]?.document).toContain('done');
+    } finally {
+      const watchdog = watchdogOf(compiler).watchdog;
+      compiler.close();
+      await watchdog?.close();
+    }
+  }, compileLimit(3));
 
   it('compiles without its watchdog where a worker thread cannot be started, and says so only under TACTIQL_DEBUG', async () => {
     // Node's permission model without --allow-worker: `new Worker` throws there, in a process of its own.
