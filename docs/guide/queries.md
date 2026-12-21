@@ -423,6 +423,12 @@ hook's query (`tactiql print` shows `# merges … (Greeting, read through Viewer
 names the provider's operation). Unlike state and refs, a provider gives its value again on
 every render, so it is never data of an older query.
 
+Keep the generated type on each part of the context that carries query data.
+For example, use `createContext<User | null>(null)` for a viewer.
+With `createContext<any>(null)` or a member such as `{ viewer: any }`, the reader can
+ask for `viewer.name` without the compiler seeing which query needs `name`.
+TACTIQL1160 points to the provider that hands over the data.
+
 ```tsx
 // src/ViewerProvider.tsx
 import { createContext, useMemo, type ReactNode } from 'react';

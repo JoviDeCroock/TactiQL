@@ -1001,6 +1001,17 @@ export const registry1100 = {
       'used (JSON.stringify, a library) is another matter: TACTIQL1096.',
     recipes: [
       {
+        id: 'type-context-value',
+        when: 'A provider gives query data to a context that types it or a member of its value as any',
+        title: 'Keep the query type in the context value',
+        before: 'const Session = createContext<any>(null);',
+        after: 'const Session = createContext<User | null>(null);',
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}\n" +
+          'function Name() {\n  return <b>{useContext(Session)?.name}</b>;\n}\n' +
+          'export function Page() {\n  const viewer = startQuery().viewer;\n  return <Session.Provider value={viewer}><Name /></Session.Provider>;\n}',
+        reads: ['User.name'],
+      },
+      {
         id: 'remove-any',
         when: 'Schema data is cast to any or to a type with any in it (any[], [any], Promise<any>), or a variable that holds it is annotated so',
         title: 'Leave out the annotation or the cast',

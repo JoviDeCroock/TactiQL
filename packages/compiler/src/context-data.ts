@@ -47,6 +47,8 @@ export abstract class ContextData extends TypedPositions {
   protected abstract pagesAround(node: Ast.Node): PagesMeta | undefined;
   /** The node a parenthesized or asserted expression is in, past the wrappers (in `BindingWrites`). */
   protected abstract skipOuterUp(node: Ast.Node | undefined): Ast.Node;
+  /** The members of each type, a union taken apart, without null and undefined (in `PackageForms`). */
+  protected abstract unionMembers(types: readonly Sync.Type[]): Sync.Type[];
 
   // ---------------------------------------------------------------------------
   // Schema data through context
@@ -480,6 +482,145 @@ export abstract class ContextData extends TypedPositions {
   }
 
   /**
+   * A context's readers see the type given to createContext. An `any` at a place holding query
+   * data erases it before a reader can select fields, even if a sibling is a typed data context.
+   * Match the two types at the same path. A scalar under `any` loses no fields.
+   */
+  private contextErasure(provided: Sync.Type, declared: Sync.Type, seen = new Set<string>(), outer: readonly number[] = []): string | undefined {
+    const { TypeFlags, IndexKind } = this.host.backend.sync;
+    if (provided.id === declared.id) return undefined;
+    const source = this.constraintOf(this.withoutNullish(provided));
+    const target = this.withoutNullish(declared);
+    if (source.id === target.id || !(source.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return undefined;
+    const key = `${source.id}:${target.id}`;
+    if (seen.has(key)) return undefined;
+    seen.add(key);
+    let enclosing = outer;
+    const below = (from: Sync.Type, to: Sync.Type, step: string): string | undefined => {
+      const lost = this.contextErasure(from, to, seen, enclosing);
+      return lost === undefined ? undefined : step + lost;
+    };
+    if (source.flags & TypeFlags.Union || target.flags & TypeFlags.Union) {
+      for (const from of this.unionMembers([source])) for (const to of this.unionMembers([target])) {
+        const lost = below(from, to, '');
+        if (lost !== undefined) return lost;
+      }
+      return undefined;
+    }
+    const erased = !!(target.flags & TypeFlags.Any);
+    // A tuple's number index is the union of every position. In [Todo, any] it
+    // would put a Todo in the untyped slot even when that slot holds a string.
+    if (!erased && this.checker.isTupleType(source) && this.checker.isTupleType(target)) {
+      const items = this.facts.typeArguments(source);
+      const slots = this.facts.typeArguments(target);
+      if (items.length === slots.length) {
+        for (const [i, item] of items.entries()) {
+          const lost = below(item, slots[i]!, `[${i}]`);
+          if (lost !== undefined) return lost;
+        }
+        return undefined;
+      }
+    }
+    if (this.facts.carried(source).length && (erased || this.anyStands(target, source))) return '';
+    if (!erased && (!(target.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.direct(target).length)) return undefined;
+    if (this.facts.isList(source)) {
+      const item = this.checker.getIndexTypeOfType(source, IndexKind.Number);
+      const as = erased ? target : this.checker.getIndexTypeOfType(target, IndexKind.Number);
+      return item && as ? below(item, as, '[]') : undefined;
+    }
+    // Promise<T> and Map<K, V> carry their arguments. Following every method of
+    // the library instead walks the DOM and an infinite chain of then() results.
+    // A recursive generic in the project can also grow a new type at every turn
+    // (Tree<T> has a next: Tree<T[]>). On re-entry check its arguments.
+    const alias = source.getAliasSymbol();
+    const symbol = alias ?? source.getSymbol();
+    const parameters = alias ? source.getAliasTypeArguments() : this.facts.typeArguments(source);
+    if (symbol && (this.libraryType(symbol) || (parameters.length && outer.includes(symbol.id)))) {
+      const into = target.getAliasSymbol() ? target.getAliasTypeArguments() : this.facts.typeArguments(target);
+      for (const [i, parameter] of parameters.entries()) {
+        const as = erased ? target : into[i];
+        const lost = as && below(parameter, as, '');
+        if (lost !== undefined) return lost;
+      }
+      return undefined;
+    }
+    if (symbol && parameters.length) enclosing = [...outer, symbol.id];
+    // A provider can give a function that hands the data back when a reader calls it.
+    for (const signature of this.facts.callSignaturesOf(source)) {
+      const result = this.checker.getReturnTypeOfSignature(signature);
+      const returns = erased ? [target] : this.facts.callSignaturesOf(target).map((s) => this.checker.getReturnTypeOfSignature(s));
+      for (const to of returns) {
+        const lost = below(result, to, '()');
+        if (lost !== undefined) return lost;
+      }
+    }
+    const [members, indexes] = this.facts.recordMembers(source);
+    for (const index of indexes) {
+      const into = erased ? [target] : this.checker.getIndexInfosOfType(target).map((info) => info.valueType);
+      for (const to of into) {
+        const lost = below(index.valueType, to, '[key]');
+        if (lost !== undefined) return lost;
+      }
+    }
+    if (!members.length) return undefined;
+    const fields = this.facts.typesOfSymbols(members);
+    for (const [i, member] of members.entries()) {
+      const to = erased ? target : this.facts.propertyType(target, member.name) ?? this.checker.getIndexTypeOfType(target, IndexKind.String);
+      if (!to) continue;
+      const lost = below(fields[i]!, to, '.' + member.name);
+      if (lost !== undefined) return lost;
+    }
+    return undefined;
+  }
+
+  private checkContextValue(element: CallLike): void {
+    const k = this.kind;
+    if (this.isCallLike(element)) {
+      if (element.kind !== k.CallExpression || element.arguments.length < 2) return;
+      const name = this.typeAt(element.expression).getSymbol()?.name;
+      if (name !== 'createElement' && name !== 'h' && name !== 'jsx' && name !== 'jsxs' && name !== 'jsxDEV') return;
+      const tag = element.arguments[0]!;
+      const expected = this.facts.providerValue(this.typeAt(tag));
+      if (expected && this.isExternalCall(element)) this.checkProviderValue(tag, expected, element.arguments[1]!, true);
+      return;
+    }
+    const tag = element.tagName;
+    if (tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) return;
+    const properties = element.attributes.properties;
+    const value = properties.findLastIndex((p) => p.kind === k.JsxAttribute && this.nameOfProperty((p as Ast.JsxAttribute).name) === 'value');
+    if (value === -1 && !properties.some((p) => p.kind === k.JsxSpreadAttribute)) return;
+    const named = tag.kind === k.PropertyAccessExpression && (tag as Ast.PropertyAccessExpression).name.text === 'Provider'
+      ? (tag as Ast.PropertyAccessExpression).expression : tag;
+    // An alias or a namespace import still has the context's type.
+    const expected = this.facts.providerValue(this.typeAt(named)) ?? (named !== tag ? this.facts.providerValue(this.typeAt(tag)) : undefined);
+    if (!expected) return;
+    // A later value attribute overrides any value an earlier spread provided.
+    for (let i = Math.max(0, value); i < properties.length; i++) {
+      const attribute = properties[i]!;
+      const spread = attribute.kind === k.JsxSpreadAttribute;
+      if (!spread && i !== value) continue;
+      const syntax = spread ? (attribute as Ast.JsxSpreadAttribute).expression : (attribute as Ast.JsxAttribute).initializer;
+      if (!syntax) continue;
+      const expression = syntax.kind === k.JsxExpression ? (syntax as Ast.JsxExpression).expression : syntax;
+      if (expression) this.checkProviderValue(named, expected, expression, spread);
+    }
+  }
+
+  private checkProviderValue(named: Ast.Node, expected: Sync.Type, expression: Ast.Node, props: boolean): void {
+    const source = this.typeAt(this.memoized(expression));
+    const given = props ? this.facts.propertyType(source, 'value') : source;
+    if (!given) return;
+    const lost = this.contextErasure(given, expected);
+    if (lost === undefined) return;
+    if (this.diagnostics.some((d) => d.severity === 'error' && d.start >= expression.pos && d.end <= expression.end)) return;
+    const action = lost.includes('()') ? 'Provide the query data itself and read it from a typed context' :
+      `Keep the query type in createContext, for example \`createContext<${this.checker.typeToString(this.withoutNullish(given))} | null>(null)\``;
+    this.report('error', codes.typedAny, expression,
+      `The context ${this.text(named)} types value${lost} as any. Its readers can read fields the query does not fetch. ${action}, or pass the data as a typed prop.`,
+      { recipe: 'type-context-value' });
+  }
+
+  /**
    * Spreads the reader fragments of a context, across the project, where each provider's
    * value comes from: query data, an object literal or `useMemo(() => ({ ... }), deps)`
    * holding it, a prop that is a fragment.
@@ -487,6 +628,7 @@ export abstract class ContextData extends TypedPositions {
   protected spreadContextReaders(calls: readonly CallLike[]): void {
     const k = this.kind;
     for (const node of calls) {
+      this.checkContextValue(node);
       const named = this.providerNamed(node);
       const context = named && this.dataContext(named);
       if (!context) continue;

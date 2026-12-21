@@ -4,6 +4,7 @@ import { MANIFESTS } from './own-packages.ts';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type GraphQLOutputType, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printArguments, printValue, type KeyFragment } from './print.ts';
 import MagicString, { SourceMap as SourceMapOf, type SourceMap } from 'magic-string';
@@ -1079,6 +1080,9 @@ export class Compiler implements AnalysisHost {
   /** `schema`: already built from this config's schema files (`tactiql codegen` builds it once). */
   static async create(config: ResolvedConfig, schema?: SchemaModel, options: CompilerOptions = {}): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
+    // A cached import only waits for a microtask. In a loop of builds Node would
+    // keep every exited checker and worker until the last synchronous build ends.
+    await nextTurn();
     return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later, config.root), options);
   }
 
