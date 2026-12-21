@@ -113,7 +113,13 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
         // In a dev server with hot updates, a module that holds live queries disposes them
         // when an update replaces it (see `TransformOptions.hot`).
         const serve = vite.command === 'serve';
-        await session.start(vite.root, { serve, production: vite.isProduction, hot: serve && vite.server.hmr !== false });
+        try {
+          await session.start(vite.root, { serve, production: vite.isProduction, hot: serve && vite.server.hmr !== false });
+        } catch (error) {
+          // A broken schema can stop the first build before any module is transformed.
+          for (const file of session.startupFiles) this.addWatchFile(file);
+          throw error;
+        }
         heard.clear();
       }
       // Watch files are per build. A build watches only the files it read, and a module it

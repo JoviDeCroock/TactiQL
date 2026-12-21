@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, RUNTIME_ENTRIES } from '../src/index.ts';
+import { Compiler, loadConfig, resolveConfig, RUNTIME_ENTRIES } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'tactiql-config-'));
@@ -21,6 +21,30 @@ function project(name: string, runtime: string): string {
   writeFileSync(join(root, 'src', 'runtime.ts'), runtime);
   return root;
 }
+
+describe('a config loaded again in a running process', () => {
+  it('reads edits to its imports after both successful and failed loads', async () => {
+    const root = join(scratch, 'reload');
+    mkdirSync(root);
+    const entry = join(root, 'tactiql.config.mjs');
+    const shared = join(root, 'settings.mjs');
+    writeFileSync(entry, "import schema from './settings.mjs';\nexport default { schema };\n");
+    const first = "export default 'first.graphql';\n";
+    writeFileSync(shared, first);
+    expect((await loadConfig(root)).schema).toEqual([join(root, 'first.graphql')]);
+    writeFileSync(shared, "console.log('loading project settings');\nexport default 'second.graphql';\n");
+    expect((await loadConfig(root)).schema).toEqual([join(root, 'second.graphql')]);
+    writeFileSync(shared, first);
+    expect((await loadConfig(root)).schema).toEqual([join(root, 'first.graphql')]);
+
+    // Node caches a module that threw on its very first import, too.
+    const broken = join(root, 'broken.mjs');
+    writeFileSync(broken, "throw new Error('incomplete config');\n");
+    await expect(loadConfig(root, broken)).rejects.toThrow('incomplete config');
+    writeFileSync(broken, "export default { schema: 'fixed.graphql' };\n");
+    expect((await loadConfig(root, broken)).schema).toEqual([join(root, 'fixed.graphql')]);
+  });
+});
 
 describe('runtime setting', () => {
   it('lists the entries of @tactiql/runtime when it names one that does not exist', () => {

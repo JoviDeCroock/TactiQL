@@ -42,9 +42,16 @@ beforeEach(() => {
   vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', '');
   vi.stubEnv('TACTIQL_NEXT_BUILD_PID', '');
 });
-afterEach(() => vi.unstubAllEnvs());
-afterAll(() => {
+// A simulated worker has a fresh module graph, but shares this process.
+// End its local sessions before a later test starts another set of workers.
+const closeWorkers: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  await Promise.all(closeWorkers.splice(0).map((close) => close()));
   for (const owner of owners) owner.kill('SIGKILL');
+  owners.clear();
+  vi.unstubAllEnvs();
+});
+afterAll(() => {
   for (const dir of [scratch, ...dirs]) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -68,6 +75,7 @@ function privateDir(): string {
 async function worker(): Promise<(file: string) => Promise<{ code?: string; error?: Error; warnings: string[] }>> {
   vi.resetModules();
   const loader = (await import('../src/loader.ts')).default;
+  closeWorkers.push((await import('../src/session-host.ts')).closeSessions);
   return (file) =>
     new Promise((resolve) => {
       const warnings: string[] = [];

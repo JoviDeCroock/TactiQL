@@ -104,7 +104,7 @@ interface Running {
 }
 
 /** One session per project and mode in this process, with the options it was made with. */
-const sessions = new Map<string, { options: string; running: Promise<Running> }>();
+const sessions = new Map<string, { options: string; session: BuildSession; running: Promise<Running> }>();
 
 /** How many sessions this process holds for a project (one per mode, whatever options it was called with). */
 export function sessionCount(root: string): number {
@@ -140,36 +140,45 @@ function mtime(file: string): number | undefined {
  * project side by side, each with its own idea of the project), and is made again with
  * `withTactiql`'s current ones when they changed.
  */
-async function runningFor({ options, current }: { options: LoaderOptions; current: boolean }, production: boolean): Promise<Running> {
+async function runningFor({ options, current, production }: CompileRequest, dependencies: string[]): Promise<Running> {
   const id = JSON.stringify([options.root, options.next?.distDir, production]);
   const key = JSON.stringify(options);
-  const known = sessions.get(id);
-  if (known && (known.options === key || !current)) return known.running;
-  if (known) void known.running.then((replaced) => replaced.close(), () => {});
-  {
+  let entry = sessions.get(id);
+  if (!entry || (current && entry.options !== key)) {
+    if (entry) void entry.running.then((replaced) => replaced.close(), () => {});
+    const session = new BuildSession({
+      ...(options.config !== undefined ? { config: options.config } : {}),
+      ...(options.verify !== undefined ? { verify: options.verify } : {}),
+      ...(options.buildManifest !== undefined ? { buildManifest: options.buildManifest } : {}),
+      ...(options.next !== undefined ? { next: options.next } : {}),
+      ...(options.snapshot !== undefined ? { snapshot: options.snapshot } : {}),
+    });
     const running = (async () => {
-      const session = new BuildSession({
-        ...(options.config !== undefined ? { config: options.config } : {}),
-        ...(options.verify !== undefined ? { verify: options.verify } : {}),
-        ...(options.buildManifest !== undefined ? { buildManifest: options.buildManifest } : {}),
-        ...(options.next !== undefined ? { next: options.next } : {}),
-        ...(options.snapshot !== undefined ? { snapshot: options.snapshot } : {}),
-      });
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
+      const times = new Map<string, number | undefined>();
+      for (const file of session.compiler!.sourceFiles()) times.set(file, mtime(file));
+      for (const file of session.schemaFiles) times.set(file, mtime(file));
       const atExit = () => session.close({ manifest: false });
       process.once('exit', atExit);
       const close = () => {
         process.off('exit', atExit);
         atExit();
       };
-      const times = new Map<string, number | undefined>();
-      for (const file of session.compiler!.sourceFiles()) times.set(file, mtime(file));
-      for (const file of session.schemaFiles) times.set(file, mtime(file));
       return { session, times, filesVersion: 0, manifest: undefined, close };
     })();
-    sessions.set(id, { options: key, running });
-    return running;
+    entry = { options: key, session, running };
+    sessions.set(id, entry);
+  }
+  try {
+    return await entry.running;
+  } catch (error) {
+    // Every waiting module needs the files that can fix this error. A newer
+    // config may have started while this one loaded, so only forget this attempt.
+    dependencies.push(...entry.session.startupFiles);
+    if (sessions.get(id) === entry) sessions.delete(id);
+    entry.session.close({ manifest: false });
+    throw error;
   }
 }
 
@@ -318,7 +327,7 @@ export async function compileModule(request: CompileRequest, { projectOnly = fal
   const reply: CompileReply = { dependencies: [], everyFile: false, contexts: [], warnings: [] };
   let running: Running;
   try {
-    running = await runningFor(request, request.production);
+    running = await runningFor(request, reply.dependencies);
   } catch (error) {
     trace(request, false);
     reply.error = thrown(error);

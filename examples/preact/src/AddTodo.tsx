@@ -5,7 +5,7 @@ export function AddTodo() {
   const mutation = startMutation();
   const [added, setAdded] = useState<string>();
 
-  async function onSubmit(event: SubmitEvent) {
+  async function onSubmit(event: Event) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const text = String(new FormData(form).get('text') ?? '');

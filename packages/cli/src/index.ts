@@ -177,6 +177,7 @@ const COMMANDS: Record<string, Command> = {
       '--watch checks the project again on every change (its files, the tsconfig, the schema, the config) and prints\n' +
       'what changed and a summary line; --json: one line per check, the envelope plus changed (the files) and\n' +
       'configError (a config that did not load: the last one is used). Ctrl-C ends it, exit code 1 if the last check had errors.\n' +
+      'A missing or invalid schema gives an error and no operations. Checking resumes when you fix the schema.\n' +
       'It follows the file system\'s events and also looks at every file\'s time once a second, for an event that comes late\n' +
       'or never. --poll [ms]: no file system events, only looking, every ms (1000 by default): for a network volume.\n' +
       '--fix applies the edits of every diagnostic that has a fix (a fix whose edits overlap another\'s waits for the\n' +
@@ -779,27 +780,33 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
       // The envelope of every other answer, so tools read one shape; `error` repeats the message.
       const kind = error instanceof UsageError ? error.kind : usage ? 'usage' : internal ? 'internal' : ended ? 'checker' : 'config';
       const file = error instanceof UsageError ? error.file : doingOf(error)?.file;
-      const diagnostic = {
-        code: kind,
-        severity: 'error',
-        title: kind === 'config' ? 'Config problem' : kind === 'usage' ? 'Usage problem' : kind === 'checker' ? 'The TypeScript checker process ended' : 'tactiql failed',
-        message: said,
-        help: kind === 'internal' ? 'This is a bug in tactiql: report it with the command and the message.'
-          : kind === 'checker' ? 'Run the command again; if the process ends at the same place, report it with the message.'
-          : 'Run "tactiql <command> --help" for the options.',
-        file: file ? context?.display(file) ?? file : null,
-        range: null,
-        related: [],
-      };
-      const durationMs = Math.round(performance.now() - (context?.started ?? started));
       const nearest = error instanceof UsageError ? error.nearest : undefined;
-      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: said, ...(nearest ? { nearest } : {}), diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
+      const failure = failedEnvelope(kind, said, file ? context?.display(file) ?? file : null, context?.started ?? started, nearest);
+      console.log(JSON.stringify(failure, null, 2));
     }
     // Where it was thrown only when asked: what it was doing is what a report needs.
     console.error(process.env.TACTIQL_DEBUG && process.env.TACTIQL_DEBUG !== '0' ? `${said}\n${(error as Error)?.stack ?? ''}` : said);
     // Config problems surface as errors from loading the config or the project.
     process.exitCode = 2;
   }
+}
+
+/** A failed command or a failed check while watching. Neither has operations to hand out. */
+function failedEnvelope(kind: string, said: string, file: string | null, started: number, nearest?: readonly string[]) {
+  const diagnostic = {
+    code: kind,
+    severity: 'error',
+    title: kind === 'config' ? 'Config problem' : kind === 'usage' ? 'Usage problem' : kind === 'checker' ? 'The TypeScript checker process ended' : 'tactiql failed',
+    message: said,
+    help: kind === 'internal' ? 'This is a bug in tactiql: report it with the command and the message.'
+      : kind === 'checker' ? 'Run the command again; if the process ends at the same place, report it with the message.'
+      : 'Run "tactiql <command> --help" for the options.',
+    file,
+    range: null,
+    related: [],
+  };
+  const durationMs = Math.round(performance.now() - started);
+  return { version: JSON_VERSION, ok: false, error: said, ...(nearest ? { nearest } : {}), diagnostics: [diagnostic], operations: [], durationMs };
 }
 
 /** The checker process ended (`CheckerEnded`): its message, with the module and place the compiler was at. */
@@ -1170,6 +1177,7 @@ async function run(
           },
           display: (file) => context.display(file),
           log: (message) => context.log(message),
+          failure: (message, started) => failedEnvelope('config', message, null, started),
           envelope: (result, ok, started) => ({
             version: JSON_VERSION,
             ok,
