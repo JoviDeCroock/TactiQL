@@ -1,7 +1,7 @@
 // @ts-expect-error: no such export, on purpose: a parameter typed by it is typed any
 import type { ComponentPropz } from 'react';
+import { createElement, memo } from 'react';
 import { startQuery, type Todo } from '../graphql';
-
 // Schema data handed to a function or component of the project at a place the checker types any: a written `any`, a
 // parameter with no type (implicit any), a type that does not resolve (the error type). What the body reads of it
 // cannot be followed back to the query, the same as for `show(todo: any)` called with it.
@@ -100,4 +100,51 @@ export function JsxSpreadTypedHeld() {
   if (!todo) return null;
   const props = { todo };
   return <TypedRow {...props} />;
+}
+
+function readName(get: () => any) {
+  return get().author?.name;
+}
+
+export function Result() {
+  const todo = startQuery().todo({ id: '12' })!;
+  return readName(() => todo);
+}
+
+function ViaProp({ source }: { source: any }) {
+  return <i>{source.get().done}</i>;
+}
+
+export function ResultProp() {
+  const todo = startQuery().todo({ id: '13' })!;
+  const source = { get: () => todo };
+  return <ViaProp {...{ source }} />;
+}
+
+export function ViaMethod() {
+  const todo = startQuery().todo({ id: '14' })!;
+  return <ViaProp source={{ get() { return todo; } }} />;
+}
+
+export function ScalarResult() {
+  const todo = startQuery().todo({ id: '15' })!;
+  return <ViaProp source={{ get: () => ({ done: todo.done }) }} />;
+}
+
+const Cached = memo(ViaProp);
+export function Indirect() {
+  const todo = startQuery().todo({ id: '16' })!;
+  const a = readName.call(null, () => todo);
+  const b = createElement(ViaProp, { source: { get: () => todo } });
+  return <>{a}{b}<Cached source={{ get: () => todo }} /></>;
+}
+
+function Unchecked({ item }: { item: any }) {
+  return <b>{item.text}</b>;
+}
+
+export function UnknownSpread() {
+  const todo = startQuery().todo({ id: '17' })!;
+  const item: unknown = todo;
+  return <Unchecked {...{ item }} />;
 }

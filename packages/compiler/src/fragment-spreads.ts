@@ -2457,11 +2457,13 @@ export abstract class FragmentSpreads extends Callbacks {
     if (node.kind === this.kind.CallExpression) this.formReturned(node as Ast.CallExpression, inputs);
     if (node.kind === this.kind.CallExpression && receiver) this.genericItemCallbacks(node as Ast.CallExpression, receiver);
     if (node.kind === this.kind.CallExpression) this.unreadArguments(node as Ast.CallExpression);
-    if (!relevant.length) return;
+    // Callback arguments and getter properties are left out of the fragment inputs.
+    // Their results can still hand query data to a parameter that types it any.
+    if (!relevant.length && (this.isCallLike(node) ? !node.arguments?.length || this.isExternalCallLike(node) : !inputs.length || this.isIntrinsicTag(node.tagName))) return;
+    // (A call of each function a list or object holds is no call of the one the checker names.)
+    const fn = slot && !slot.param ? undefined : this.calleeFunction(node);
 
     if (relevant.length) {
-      // (A call of each function a list or object holds is no call of the one the checker names.)
-      const fn = slot && !slot.param ? undefined : this.calleeFunction(node);
       const entry = fn && this.host.entryFor(fn);
       const slotAt = (index: number, path: readonly string[]) =>
         entry?.slots.find((slot) => slot.index === index && slot.path.length === path.length && slot.path.every((segment, at) => segment === path[at]));
@@ -2517,6 +2519,21 @@ export abstract class FragmentSpreads extends Callbacks {
         this.sinkInput(input, reaches ? context : { node, fn: undefined, entry: undefined });
       }
     }
+    if (fn?.body) this.checkErasedArguments(node, fn, inputs);
+  }
+
+  private checkErasedArguments(node: CallLike, fn: FnNode, inputs: readonly Input[]): void {
+    for (const input of inputs) this.checkErasedArgument(node, fn, input.expression, input.index, input.name);
+    if (!this.isCallLike(node)) return;
+    // callInputs takes object literals apart and leaves function literals to
+    // the callback analysis. Check those and the members it does not list.
+    const k = this.kind;
+    node.arguments?.forEach((argument, index) => {
+      if (this.isFunctionLiteral(argument)) this.checkErasedArgument(node, fn, argument, index);
+      const literal = this.skipOuter(argument);
+      if (literal.kind === k.ObjectLiteralExpression && (literal as Ast.ObjectLiteralExpression).properties.some((p) =>
+        p.kind === k.MethodDeclaration || p.kind === k.GetAccessor)) this.checkErasedArgument(node, fn, argument, index);
+    });
   }
 
   /**

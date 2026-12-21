@@ -40,6 +40,10 @@ export abstract class TypedPositions extends FragmentOwners {
   protected abstract importNote(type: string, file: string): string;
   /** Whether an expected type (a type parameter's constraint) names no fields: `any`, `unknown`, `never`, `object` or a primitive (in `PackageForms`). */
   protected abstract isLoose(expected: Sync.Type): boolean;
+  /** Query data in a value the checker types loosely (in `PackageForms`). */
+  protected abstract looseData(expression: Ast.Node): readonly string[];
+  /** The members of each type, a union taken apart, without null and undefined (in `PackageForms`). */
+  protected abstract unionMembers(types: readonly Sync.Type[]): Sync.Type[];
   /** Whether values of a type are strings, numbers, booleans, bigints, symbols, enums, null or undefined. */
   protected abstract primitiveType(type: Sync.Type): boolean;
   /** Whether an expression that is not schema data may be an object holding some (in `Callbacks`). */
@@ -544,7 +548,7 @@ export abstract class TypedPositions extends FragmentOwners {
   }
 
   /** `<div>`, `<my-element>`: an element of the DOM, not a component. */
-  private isIntrinsicTag(tag: Ast.Node): boolean {
+  protected isIntrinsicTag(tag: Ast.Node): boolean {
     return tag.kind === this.kind.Identifier && /^[a-z]|-/.test((tag as Ast.Identifier).text);
   }
 
@@ -613,6 +617,165 @@ export abstract class TypedPositions extends FragmentOwners {
     // `createContext` does not resolve) is not a missing one: that would send the reader to the wrong file.
     const exported = this.checker.getExportsOfModule(module).some((symbol) => symbol.name === named.getText());
     return exported ? `what the module ${from} exports as "${named.getText()}" is typed any` : `the module ${from} has no export "${named.getText()}"`;
+  }
+
+  /**
+   * Where the declared type of a context or parameter replaces query data with
+   * any. Compare corresponding members: a scalar under any loses no fields, and
+   * a typed sibling does not account for a second, untyped copy of the data.
+   */
+  protected erasedDataPath(
+    provided: Sync.Type,
+    declared: Sync.Type,
+    values: (() => readonly Ast.Node[]) | undefined,
+    seen = new Set<string>(),
+    outer: readonly number[] = [],
+  ): string | undefined {
+    const { TypeFlags, IndexKind } = this.host.backend.sync;
+    if (provided.id === declared.id) return undefined;
+    // The checker has forgotten an unknown's origin. Look back through the
+    // values at this member before ruling out an object passed as unknown.
+    if (provided.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive) && declared.flags & TypeFlags.Any) {
+      return values?.().some((value) => this.looseData(value).length) ? '' : undefined;
+    }
+    const source = this.constraintOf(this.withoutNullish(provided));
+    const target = this.withoutNullish(declared);
+    if (source.id === target.id || !(source.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return undefined;
+    const key = `${source.id}:${target.id}`;
+    if (seen.has(key)) return undefined;
+    seen.add(key);
+    let enclosing = outer;
+    const below = (from: Sync.Type, to: Sync.Type, step: string, origins?: () => readonly Ast.Node[]): string | undefined => {
+      const lost = this.erasedDataPath(from, to, origins, seen, enclosing);
+      return lost === undefined ? undefined : step + lost;
+    };
+    if (source.flags & TypeFlags.Union || target.flags & TypeFlags.Union) {
+      for (const from of this.unionMembers([source])) for (const to of this.unionMembers([target])) {
+        const lost = below(from, to, '', values);
+        if (lost !== undefined) return lost;
+      }
+      return undefined;
+    }
+    const erased = !!(target.flags & TypeFlags.Any);
+    if (!erased && !(target.flags & (TypeFlags.Object | TypeFlags.Intersection))) return undefined;
+    // At a function type without any properties, only the return value
+    // can expose a field to the callee. Ignore differences in arguments.
+    if (!erased && this.facts.callSignaturesOf(target).length && !this.checker.getPropertiesOfType(target).length &&
+        !this.checker.getIndexInfosOfType(target).length) {
+      for (const to of this.facts.callSignaturesOf(target)) {
+        const result = this.checker.getReturnTypeOfSignature(to);
+        if (result.isTypeParameter() || this.primitiveType(result)) continue;
+        for (const from of this.facts.callSignaturesOf(source)) {
+          const lost = below(this.checker.getReturnTypeOfSignature(from), result, '()');
+          if (lost !== undefined) return lost;
+        }
+      }
+      return undefined;
+    }
+    // A tuple's number index is the union of every position. In [Todo, any] it
+    // would put a Todo in the untyped slot even when that slot holds a string.
+    if (!erased && this.checker.isTupleType(source) && this.checker.isTupleType(target)) {
+      const items = this.facts.typeArguments(source);
+      const slots = this.facts.typeArguments(target);
+      if (items.length === slots.length) {
+        for (const [i, item] of items.entries()) {
+          const lost = below(item, slots[i]!, `[${i}]`);
+          if (lost !== undefined) return lost;
+        }
+        return undefined;
+      }
+    }
+    if (this.facts.carried(source).length && (erased || this.anyStands(target, source))) return '';
+    if (!erased && this.facts.direct(target).length) return undefined;
+    if (this.facts.isList(source)) {
+      const item = this.checker.getIndexTypeOfType(source, IndexKind.Number);
+      const as = erased ? target : this.checker.getIndexTypeOfType(target, IndexKind.Number);
+      return item && as ? below(item, as, '[]') : undefined;
+    }
+    // Promise<T> and Map<K, V> carry their arguments. Following every method of
+    // the library instead walks the DOM and an infinite chain of then() results.
+    // A recursive generic in the project can also grow a new type at every turn
+    // (Tree<T> has a next: Tree<T[]>). On re-entry check its arguments.
+    const alias = source.getAliasSymbol();
+    const symbol = alias ?? source.getSymbol();
+    const parameters = alias ? source.getAliasTypeArguments() : this.facts.typeArguments(source);
+    if (symbol && (this.libraryType(symbol) || (parameters.length && outer.includes(symbol.id)))) {
+      const into = target.getAliasSymbol() ? target.getAliasTypeArguments() : this.facts.typeArguments(target);
+      for (const [i, parameter] of parameters.entries()) {
+        const as = erased ? target : into[i];
+        const lost = as && below(parameter, as, '');
+        if (lost !== undefined) return lost;
+      }
+      return undefined;
+    }
+    if (symbol && parameters.length) enclosing = [...outer, symbol.id];
+    // A callback hands the data back to its caller.
+    for (const signature of this.facts.callSignaturesOf(source)) {
+      const result = this.checker.getReturnTypeOfSignature(signature);
+      const returns = erased ? [target] : this.facts.callSignaturesOf(target).map((s) => this.checker.getReturnTypeOfSignature(s));
+      for (const to of returns) {
+        const lost = below(result, to, '()');
+        if (lost !== undefined) return lost;
+      }
+    }
+    const [members, indexes] = this.facts.recordMembers(source);
+    for (const index of indexes) {
+      const into = erased ? [target] : this.checker.getIndexInfosOfType(target).map((info) => info.valueType);
+      for (const to of into) {
+        const lost = below(index.valueType, to, '[key]');
+        if (lost !== undefined) return lost;
+      }
+    }
+    if (!members.length) return undefined;
+    const fields = this.facts.typesOfSymbols(members);
+    for (const [i, member] of members.entries()) {
+      const field = fields[i]!;
+      if (field.flags & TypeFlags.Any || this.primitiveType(field)) continue;
+      const to = erased ? target : this.facts.propertyType(target, member.name) ?? this.checker.getIndexTypeOfType(target, IndexKind.String);
+      if (!to) continue;
+      const origins = values && (() => values().flatMap((value) => this.propertyValues(value, member.name).values));
+      const lost = below(field, to, '.' + member.name, origins);
+      if (lost !== undefined) return lost;
+    }
+    return undefined;
+  }
+
+  /**
+   * A callback's result or a member of an object can carry query data even
+   * when the input itself has no fragment slot. Check it against the type
+   * the function's body sees, also for an indirect call or an element.
+   */
+  protected checkErasedArgument(node: CallLike, fn: FnNode, expression: Ast.Node, index: number, prop?: string): void {
+    const { TypeFlags } = this.host.backend.sync;
+    const parameter = fn.parameters[index];
+    if (!parameter || parameter.dotDotDotToken) return;
+    const callback = this.isFunctionLiteral(expression);
+    if (!callback && (this.carriedAt(expression).length || this.primitiveType(this.typeAt(expression)))) return;
+    const own = this.withoutNullish(this.typeAt(parameter));
+    const target = prop === undefined || own.flags & TypeFlags.Any ? own : this.facts.propertyType(own, prop);
+    if (!target || !(target.flags & (TypeFlags.Any | TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return;
+    // Many callbacks return a scalar or the parameter's own T. Rule those out
+    // once at the parameter before asking for the type of each arrow.
+    if (callback && target.flags & TypeFlags.Object && this.facts.callSignaturesOf(target).every((s) => {
+      const result = this.checker.getReturnTypeOfSignature(s);
+      return result.isTypeParameter() || this.primitiveType(result);
+    })) return;
+    const given = this.typeAt(expression);
+    if (!(given.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union | TypeFlags.Unknown | TypeFlags.NonPrimitive))) return;
+    const lost = this.erasedDataPath(given, target, () => [expression]);
+    if (lost === undefined) return;
+    if (this.diagnostics.some((d) => d.severity === 'error' && (
+      d.start >= expression.pos && d.end <= expression.end ||
+      parameter.getSourceFile().fileName === this.file && d.start >= parameter.pos && d.end <= parameter.end
+    ))) return;
+    const callee = this.isCallLike(node) ? this.functionName(fn) ?? this.shortText(node.expression) : '<' + this.shortText(node.tagName) + '>';
+    const where = prop ?? (parameter.name.kind === this.kind.Identifier ? this.foreignText(parameter.name) : 'props');
+    const returned = lost.includes('()');
+    const action = returned ? 'Read the needed fields in the callback and return those, or pass the data as a typed prop.' :
+      'Use the generated type for the data, or pass only the fields needed.';
+    this.report('error', codes.typedAny, expression,
+      `"${callee}" receives query data at "${where}${lost}" typed any. Reads there cannot be followed back to the query. ${action}`,
+      { recipe: returned ? 'return-read-fields' : 'type-parameter' });
   }
 
   /**

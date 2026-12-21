@@ -2366,6 +2366,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       '9:29 TACTIQL1160[type-parameter]', '18:26 TACTIQL1160[type-parameter]', '27:27 TACTIQL1160[type-parameter]',
       '36:33 TACTIQL1160[type-parameter]', '45:35 TACTIQL1160[type-parameter]', '60:24 TACTIQL1160[fix-type]',
       '69:25 TACTIQL1160[fix-type]', '79:19 TACTIQL1160[annotate-parameter]',
+      '111:19 TACTIQL1160[return-read-fields]', '121:23 TACTIQL1160[return-read-fields]', '126:27 TACTIQL1160[return-read-fields]',
+      '137:33 TACTIQL1160[return-read-fields]', '139:34 TACTIQL1160[return-read-fields]', '149:25 TACTIQL1160[type-parameter]',
+      '138:36 TACTIQL1160[return-read-fields]',
     ]);
     const why = reported.map((d) => d.message);
     expect(why[0]).toMatch(/^"todo" is schema data \(Todo\) passed as "todo" to "\{ todo \}" of <AnyProps>, which is typed any,/);
@@ -2374,6 +2377,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(why[5]).toMatch(/which the checker types any \(Missing: "Missing" names no type\)/);
     expect(why[6]).toMatch(/which the checker types any \(ComponentPropz<typeof AnyProps>: the module 'react' has no export "ComponentPropz"\)/);
     expect(why[7]).toMatch(/which has no type \(implicit any\), .* Give "todo" the type of what it is handed: Todo/);
+    expect(why[8]).toContain('"get()" typed any');
+    expect(why[10]).toContain('"source.get()" typed any');
     const docs = reportedDocuments('anyPlaces.tsx');
     for (const name of ['JsxDestructured', 'JsxWhole', 'JsxSpread', 'JsxChild', 'JsxMember', 'CallMember', 'CallErrorType', 'JsxErrorType', 'CallImplicit']) {
       expect(docs[`anyPlaces_${name}Query`], name).not.toMatch(/\b(text|done)\b/);
@@ -2381,6 +2386,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // A component typed with its props, handed the data in a spread: followed.
     expect(docs.anyPlaces_JsxSpreadTypedQuery).toMatch(/\btext\b/);
     expect(docs.anyPlaces_JsxSpreadTypedHeldQuery).toMatch(/\btext\b/);
+    expect(docs.anyPlaces_ScalarResultQuery).toMatch(/\bdone\b/);
   });
 
   it('follows a component made by memo() or forwardRef() renamed by a const and picked by a condition, as a plain function, and says TACTIQL1055 at each branch it cannot see into', () => {

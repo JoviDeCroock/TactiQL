@@ -1057,6 +1057,14 @@ export const registry1100 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'return-read-fields',
+        when: 'A parameter types the result of a callback that returns query data as any',
+        title: 'Read the fields before returning from the callback',
+        before: 'function text(get: () => any) { return get().text; }\nexport function Page() {\n  const todo = startQuery().todo({ id: "1" });\n  return todo && <p>{text(() => todo)}</p>;\n}',
+        after: 'function text(get: () => string) { return get(); }\nexport function Page() {\n  const todo = startQuery().todo({ id: "1" });\n  return todo && <p>{text(() => todo.text)}</p>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'type-parameter',
         when: 'A parameter that gets schema data is typed any',
         title: 'Type the parameter with the generated type',

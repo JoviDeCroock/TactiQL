@@ -1214,6 +1214,7 @@ export abstract class Callbacks extends PackageForms {
       if (!call) {
         // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
         for (const input of this.callInputs(site).inputs) {
+          if (fn.body) this.checkErasedArgument(site, fn, input.expression, input.index, input.name);
           if (input.spread) {
             this.spreadEachSpread(site, fn, entry, input);
             continue;
@@ -1244,6 +1245,9 @@ export abstract class Callbacks extends PackageForms {
         if (!parameter || (index >= fn.parameters.length && !parameter.dotDotDotToken)) continue;
         let declared = this.constraintOf(this.typeAt(parameter));
         if (parameter.dotDotDotToken) declared = this.facts.isList(declared) ? this.listItemTypes(declared)[0] ?? declared : declared;
+        if (fn.body) for (const arg of argumentsFor(fn, index)) {
+          if (arg.kind !== k.SpreadElement) this.checkErasedArgument(call, fn, arg, index);
+        }
         // A parameter typed `any` of one of them (`flag ? show : showAny`): TACTIQL1160, as where it is called by name (see `sinkInput`).
         if (declared.flags & this.host.backend.sync.TypeFlags.Any && fn.body) {
           for (const arg of argumentsFor(fn, index)) {
