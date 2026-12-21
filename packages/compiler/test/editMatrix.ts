@@ -764,6 +764,7 @@ async function editProject(where: MatrixFinding['where'], root: string, scratch:
     const tools = new Map<Tool, Map<string, Held>>(TOOLS.map((tool) => [tool, new Map(build.held)]));
     compare(where, '(none)', 0, tools, build.snapshotText(), build.checks([]), baseline, counts, report);
     for (const edit of edits) {
+      if (where === 'whole project' && process.env.TACTIQL_MATRIX_TRACE) console.log(`  ${backend} ${where}: ${edit.name}`);
       const touched = new Map<string, string | null>();
       for (const step of edit.steps) for (const { file } of step) if (!touched.has(file)) touched.set(file, existsSync(file) ? readFileSync(file, 'utf8') : null);
       const advance = async (writes: readonly Write[], step: MatrixFinding['step']) => {
@@ -897,8 +898,9 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
         counts.entangled.push(...group.map(rel));
         if (!options.placeOnly) inWhole.push(...editsIn(group, (file) => file, new Set(listSources(whole))));
       }
-      if (process.env.TACTIQL_MATRIX_TRACE) console.log(`  ${group.map(rel).join(' ')}: ${placed ? 'own' : 'whole'} ${(performance.now() - began).toFixed(0)} ms, ${placed} modules, context ${context.size}`);
-      options.onGroup?.(++done, groups.length);
+      done++;
+      if (process.env.TACTIQL_MATRIX_TRACE) console.log(`  ${backend} ${done}/${groups.length} ${group.map(rel).join(' ')}: ${placed ? 'own' : 'whole'} ${(performance.now() - began).toFixed(0)} ms, ${placed} modules, context ${context.size}`);
+      options.onGroup?.(done, groups.length);
     }
     // What reaches a module other than through imports: each kind of edit in every module at once.
     const files = new Set(listSources(whole));

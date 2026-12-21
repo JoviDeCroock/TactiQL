@@ -11,5 +11,7 @@ export default defineConfig({
     include: ['packages/compiler/test/*.matrix.ts'],
     ...sharedTestOptions,
     fileParallelism: false,
+    // The test can keep the worker busy for hours before Vitest flushes its console.
+    disableConsoleIntercept: !!process.env.TACTIQL_MATRIX_TRACE,
   },
 });
