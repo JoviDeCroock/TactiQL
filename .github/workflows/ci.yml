@@ -66,5 +66,10 @@ jobs:
           pnpm --filter 'tactiql-example-*' --filter '!tactiql-example-next' --workspace-concurrency=1 run typecheck
           pnpm --filter 'tactiql-example-*' --filter '!tactiql-example-next' --workspace-concurrency=1 run --if-present build
           pnpm docs:build
+      - name: Run the built session and streaming apps in Chromium
+        if: matrix.check == 'Packages and examples'
+        run: |
+          pnpm exec playwright-core install --with-deps --only-shell chromium
+          node scripts/test-browser.mjs
       - name: Check for changes to tracked files
         run: git diff --exit-code HEAD
