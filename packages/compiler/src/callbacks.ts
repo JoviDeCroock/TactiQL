@@ -1076,18 +1076,44 @@ export abstract class Callbacks extends PackageForms {
     return { fixed: [0], tagged: true };
   }
 
-  /** A style or options object made entirely of primitives cannot pass query objects to an unknown component. */
-  private plainPropLiteral(expression: Ast.Node): boolean {
+  /** A tree of literals can pass plain UI options to an unknown component without passing query objects. */
+  private plainPropLiteral(expression: Ast.Node, depth = 0): boolean {
     const k = this.kind;
     const node = this.skipOuter(expression);
-    if (node.kind !== k.ObjectLiteralExpression) return false;
-    return (node as Ast.ObjectLiteralExpression).properties.every((property) => {
-      const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
-        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
-      if (!value) return false;
-      const bare = this.skipOuter(value);
-      return this.primitiveOnly(bare) || this.primitiveType(this.typeAt(bare));
-    });
+    if (depth > 8) return false;
+    if (node.kind === k.ObjectLiteralExpression) {
+      return (node as Ast.ObjectLiteralExpression).properties.every((property) => {
+        const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+        return !!value && this.plainPropLiteral(value, depth + 1);
+      });
+    }
+    if (!depth) return false;
+    if (node.kind === k.ArrayLiteralExpression) return (node as Ast.ArrayLiteralExpression).elements.every(
+      (element) => element.kind !== k.SpreadElement && this.plainPropLiteral(element, depth + 1));
+    if (node.kind === k.ArrowFunction) {
+      // A placeholder callback such as setLocale: () => undefined cannot hand out the data.
+      const fn = node as Ast.ArrowFunction;
+      if (fn.parameters.length) return false;
+      if (fn.body.kind === k.Block) return (fn.body as Ast.Block).statements.length === 0;
+      const body = this.skipOuter(fn.body);
+      return this.primitiveOnly(body) || this.isGlobalObject(body, 'undefined');
+    }
+    if (this.primitiveOnly(node) || this.primitiveType(this.typeAt(node))) return true;
+    if (node.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.getSourceFile().fileName !== this.file || declaration.kind !== k.VariableDeclaration) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    // A local constant used only here cannot have had data added to it elsewhere.
+    if (!variable.initializer || variable.name.kind !== k.Identifier ||
+        !this.isConstName(variable.name) || this.isModuleLevel(variable)) return false;
+    const init = this.skipOuter(variable.initializer);
+    const literal = init.kind === k.CallExpression && this.libraryHook(init as Ast.CallExpression) === 'useMemo'
+      ? this.skipOuter(this.memoized(init)) : init;
+    if (literal.kind !== k.ArrayLiteralExpression && literal.kind !== k.ObjectLiteralExpression) return false;
+    const symbol = this.symbolAt(variable.name);
+    const uses = symbol && this.referencesTo(symbol).map((ref) => ref.resolve()).filter((use) => !same(use, variable.name));
+    return uses?.length === 1 && same(uses[0], node) && this.plainPropLiteral(literal, depth + 1);
   }
 
   /** The expression a JSX element passes a prop in: its last attribute of that name, else the last spread (`{...props}`). */

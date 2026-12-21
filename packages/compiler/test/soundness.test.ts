@@ -2928,11 +2928,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(operations.find((operation) => operation.name === 'nestedCallbacks_GenericQuery')!.document).toContain('note(locale: "en")');
   });
 
-  it('names the untyped factory and its import when the component gets data directly or in options, and accepts a plain style', () => {
-    const diagnostics = failures(compile('foreignWidget.tsx').diagnostics);
-    expect(diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual([
-      [6, 'TACTIQL1055', 'render-typed-component'], [16, 'TACTIQL1055', 'render-typed-component'],
-    ]);
+  it('names an untyped component factory when the props carry data and accepts plain options', () => {
+    const result = compile('foreignWidget.tsx');
+    const diagnostics = failures(result.diagnostics);
+    // Data given directly, nested in options, put into a list or returned by a callback.
+    expect(diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual(
+      [7, 17, 32, 33, 34].map((line) => [line, 'TACTIQL1055', 'render-typed-component']));
+    expect(result.operations.find((op) => op.name === 'foreignWidget_StepsQuery')!.document).toContain('text');
     expect(diagnostics[0]!.message).toContain('"makeWidget" is typed any here (the module \'missing-widget-package\' it is imported from does not resolve)');
   });
 
