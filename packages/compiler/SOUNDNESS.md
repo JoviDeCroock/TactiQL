@@ -446,11 +446,14 @@ What the walk leaves (`unfollowedByType`):
 - Handed to code out of sight: what a library names of it (`get`'s path, `pick`'s keys) is selected on the caller's
   data; anything else is TACTIQL1352.
 - Kept by a hook or a type guard: nothing is read, nothing is said.
-- Any other use under a `T` whose constraint names no field: TACTIQL1007.
+- Any other use (`Map.groupBy(rows, …)`, the data in a tuple the function returns, a callback's result): the rest of the
+  analysis, which follows what the function returns to the caller's data (`heldCallbacks.ts`, `deeperFlows.ts`).
 
-A type built of such a `T` that no walk starts from (`pair: readonly [T, number]`, `Map<string, T>`, `Set<T>`):
-TACTIQL1007 at the call (`fieldlessParameterIn`, `genericUnboundSent.tsx`). This is also said where the body reads
-nothing of the data there. A record of `T` built before the call, not written out in it, is TACTIQL1007 too.
+A type built of such a `T` that no walk starts from (`pair: readonly [T, number]`, `Map<string, T>`, `Set<T>`), where
+the function's declared result names no `T` and the data there is not `any` (TACTIQL1160): TACTIQL1007 at the call
+(`fieldlessParameterIn`, `genericUnboundSent.tsx`). This is also said where the body reads nothing of the data there. A
+record of `T` built before the call, not written out in it, is TACTIQL1007 too. A function that returns its `T`
+(`swap(pair)`, `identity<Shelf>(shelf)`) hands the data back to the caller, where what is read of it is followed.
 
 Data whose schema objects a function gets as fragments of its members (`row: Pick<Todo, 'text' | 'author'>`, `props: {
 todo: Todo }`, a prop so typed) has no fragment for itself, so what code out of sight reads of it below a member is in
