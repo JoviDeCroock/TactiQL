@@ -909,8 +909,10 @@ analysis.
 | `spreadTagged` | 5 | mixed | a wrapper const's initializer and the functions it runs (nodes); whether a member a tag names is declared only in a package or a declaration file (path): the one component its type names (`<table.FlexRender>`) |
 | `plainPropLiteral` | 1 | path | only for a declaration in this module, checks the initializer and uses of a local constant passed in component options |
 | `memberImplementations` | 1 | nodes | the class or interface around a member's declarations |
+| `classReceiver` | 1 | nodes | whether the name declares a class, and its modifiers |
 | `classMethodCall` | 2 | nodes | the class around a member's declarations |
 | `builtinMemberWrites` | 1 | own |  |
+| `createdObject` | 1 | path | whether a local constant holds an object made by Object.create |
 | `staysLocal` | 2 | own |  |
 | `writtenMembers` | 1 | nodes | a const's initializer |
 | `providedFunctionContexts` | 1 | nodes | a const's initializer (`createContext`) |

@@ -60,6 +60,8 @@ export interface Member {
   local?: Lazy<boolean>;
   /** For a write the index took from a call by how it is spelled (`Object.assign(r, ...)`): whether it is the built-in's. */
   builtin?: Lazy<boolean>;
+  /** A dynamic write to an object allocated by Object.create, even if it escapes. */
+  created?: Lazy<boolean>;
 }
 
 /** The functions callers bind to a callback parameter, as far as the compiler can find them. */

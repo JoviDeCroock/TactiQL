@@ -551,13 +551,21 @@ export abstract class FragmentSpreads extends Callbacks {
     if (node.kind === k.NewExpression) {
       // `new Circle()`: the member of that name of the class, or of the nearest class of the project it extends,
       // and what the project writes there afterwards (`r.render = f`, `Circle.prototype.render = f`, a prototype set).
-      const found = this.classMember(this.classesOf(this.skipOuter((node as Ast.NewExpression).expression)), name);
+      const classes = this.classesOf(this.skipOuter((node as Ast.NewExpression).expression));
+      const found = this.classMember(classes, name);
       if (found) {
         // `render = (todo) => ...`: a field each instance holds itself, which nothing written onto a prototype reaches.
         const own = found !== 'unknown' && !Array.isArray(found) && (found as Ast.Node).parent?.kind === k.PropertyDeclaration;
         const written = this.writtenMembers(node as Ast.NewExpression, name, depth, binding, own);
         if (found === 'unknown') return { ...none, unknown: node };
-        return { ...none, values: [...(Array.isArray(found) ? found : [found as Ast.Node]), ...written.values], unknown: written.unknown, definite: !written.values.length && !written.unknown };
+        // A constructor (including one reached through super) can replace the instance.
+        // Its methods need not be the ones the class declares.
+        let unknown = written.unknown;
+        for (const cls of classes) {
+          unknown ??= cls.members.find((member) => member.kind === k.Constructor &&
+            this.returnedExpressions(member as Ast.ConstructorDeclaration)?.some((expression) => this.skipOuter(expression).kind !== k.ThisKeyword));
+        }
+        return { ...none, values: [...(Array.isArray(found) ? found : [found as Ast.Node]), ...written.values], unknown, definite: !written.values.length && !unknown };
       }
     }
     if (node.kind === k.CallExpression) {
@@ -1798,7 +1806,7 @@ export abstract class FragmentSpreads extends Callbacks {
   }
 
   /** The expressions a function with a body returns, when every way out of it is a `return` of one. */
-  protected returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration): Ast.Node[] | undefined {
+  protected returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration | Ast.ConstructorDeclaration): Ast.Node[] | undefined {
     const k = this.kind;
     const body = fn.body;
     if (!body) return undefined;

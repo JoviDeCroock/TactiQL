@@ -910,7 +910,7 @@ export abstract class Callbacks extends PackageForms {
     // (`const r: Renderer = make()`), what every implementation of its type does.
     let found = this.dispatchesByType(call.expression) ? this.memberImplementations(call.expression)! : this.functionsCalled(call.expression);
     // (Not past a write the receiver was followed to: what it puts there need not be an implementation of the type, `{ get: () => f }`.)
-    const patched = !!found.unknown && !!this.memberWrite(this.skipOuter(found.unknown));
+    const patched = !!found.unknown && (found.unknown.kind === this.kind.Constructor || !!this.memberWrite(this.skipOuter(found.unknown)));
     if (!patched && (found.unknown || (!found.fns.length && !found.params.length))) {
       // (Where both stop, the place following the receiver stopped at names what to change.)
       // (A value written onto the member, `r.render = external`, is no implementation of the type: it stays unknown.)
@@ -1378,6 +1378,20 @@ export abstract class Callbacks extends PackageForms {
     const local = unknown.getSourceFile().fileName === this.file;
     const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"${local ? '' : ` (${this.host.position(unknown)})`}`;
     const returned = this.skipOuter(unknown);
+    if (returned.kind === this.kind.Constructor) {
+      this.report('error', codes.callbackUnbound, calleeNode,
+        `The constructor at ${what} can return a different object, so the compiler cannot see which method "${callee}" runs or add its reads to the query. ` +
+        'Initialize the instance in the constructor and let it return normally, or call the function that reads the data by name.',
+        { recipe: 'declare-method-in-class' });
+      return;
+    }
+    if (same(this.calleeMember(calleeNode)?.receiver, unknown) && this.isLoose(this.withoutNullish(this.typeAt(unknown)))) {
+      this.report('error', codes.callbackUnbound, calleeNode,
+        `The type of ${what} does not say which method "${callee}" runs. A cast can hide a different implementation and its reads. ` +
+        'Create an instance of the class that declares the method, or call the function that reads the data by name.',
+        { recipe: 'declare-method-in-class' });
+      return;
+    }
     // A member written onto a value, or a prototype set on one, with what the compiler does not follow (see `writtenMembers`).
     const written = this.memberWrite(returned);
     // `C.prototype.render = f` in a function given `C: any`: the class it writes onto cannot be told.
@@ -1475,7 +1489,12 @@ export abstract class Callbacks extends PackageForms {
     });
     if (!typed.length) return undefined;
     const receiver = this.constraintOf(this.withoutNullish(this.typeAt(member.receiver)));
-    if (this.isLoose(receiver)) return undefined;
+    // A cast can give a loose object the type of a class without giving it
+    // the class's methods. What the checker names then need not be what runs.
+    if (this.isLoose(receiver)) {
+      const methods = typed.filter((declaration): declaration is FnNode => this.isFnNode(declaration) && !!declaration.body);
+      return methods.length ? { fns: methods, params: [], unknown: member.receiver } : undefined;
+    }
     const key = `${keyOf(callee)}`;
     // A call that gets every implementation of the project depends on modules it does not reach through imports, which may add
     // or drop one (see `Compiler.dependencyOf`).
@@ -1486,7 +1505,11 @@ export abstract class Callbacks extends PackageForms {
     if (this.implementations.has(key)) return dispatched(this.implementations.get(key));
     // Once per member and receiver type in the project: every call of `render` on a `Cell` shares the answer.
     const inTest = this.host.testOnlyForDispatch(this.file);
-    const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}:${inTest}`;
+    // A copy may escape and stand in for an instance. A write to the copy
+    // cannot change the named class itself, even when the copy is typed any.
+    const dynamic = this.host.membersNamed(ANY_MEMBER);
+    const distinct = dynamic.some((write) => write.created?.()) && this.classReceiver(member.receiver);
+    const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}:${inTest}:${distinct}`;
     const name = member.name;
     const known = this.host.implementationsByType.get(byType, name, () => {
       const out: Passed = { fns: [], params: [] };
@@ -1508,7 +1531,8 @@ export abstract class Callbacks extends PackageForms {
       // A class or object only test files make never reaches code other modules run (outside tests: a test's own call sees them).
       // (Also what a built-in writes under a name the compiler cannot tell: `Object.defineProperty(r, key, ...)`; not
       // a write onto an object that never leaves its binding, which only a call on that binding sees: see `writtenMembers`.)
-      const candidates = [...this.host.membersNamed(name), ...this.host.membersNamed(ANY_MEMBER)].filter((candidate) => !typed.some((declaration) => same(declaration, candidate.member)) &&
+      const candidates = [...this.host.membersNamed(name), ...dynamic].filter((candidate) => !(distinct && candidate.created?.()) &&
+        !typed.some((declaration) => same(declaration, candidate.member)) &&
         (inTest || !this.host.testOnlyForDispatch(candidate.holder.getSourceFile().fileName)) && !candidate.local?.());
       this.prefetchTypes(candidates.filter((candidate) => !candidate.isStatic && candidate.holder.kind !== k.ClassExpression).map((candidate) => candidate.holder));
       const holders = candidates.map((candidate) => this.holderType(candidate));
@@ -1553,6 +1577,15 @@ export abstract class Callbacks extends PackageForms {
     });
     this.implementations.set(key, known);
     return dispatched(known);
+  }
+
+  /** Object.create returns a new object, never the named class itself. */
+  private classReceiver(receiver: Ast.Node): boolean {
+    const k = this.kind;
+    if (receiver.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(receiver);
+    return declaration?.kind === k.ClassDeclaration && !isExternalPath(declaration.getSourceFile().fileName) &&
+      !(declaration as Ast.ClassDeclaration).modifiers?.some((m) => m.kind === k.Decorator || m.kind === k.DeclareKeyword);
   }
 
   /**
@@ -1641,7 +1674,9 @@ export abstract class Callbacks extends PackageForms {
           for (const write of this.builtinMemberWrites(node as Ast.CallExpression, false)) {
             const global = this.globalWrite(node as Ast.CallExpression);
             const stays = this.stays(write.entry.holder);
-            add(write.name, { ...write.entry, builtin: global, local: framed(() => !global() || stays()) });
+            const entry = { ...write.entry, builtin: global, local: framed(() => !global() || stays()) };
+            if (write.name === ANY_MEMBER) entry.created = this.createdObject(entry.holder);
+            add(write.name, entry);
           }
         }
         node.forEachChild(visit);
@@ -1750,6 +1785,22 @@ export abstract class Callbacks extends PackageForms {
   private globalWrite(call: Ast.CallExpression): Lazy<boolean> {
     let answer: boolean | undefined;
     return framed(() => (answer ??= this.builtinMemberWrites(call).length > 0));
+  }
+
+  private createdObject(holder: Ast.Node): Lazy<boolean> {
+    const check = () => {
+      const k = this.kind;
+      const node = this.skipOuter(holder);
+      const declared = node.kind === k.Identifier && this.declarationOf(node);
+      if (!declared || declared.kind !== k.VariableDeclaration || declared.getSourceFile().fileName !== this.file) return false;
+      const { name, initializer } = declared as Ast.VariableDeclaration;
+      if (!initializer || name.kind !== k.Identifier || !this.isConstName(name)) return false;
+      const made = this.skipOuter(initializer);
+      const member = made.kind === k.CallExpression && this.calleeMember((made as Ast.CallExpression).expression);
+      return !!member && member.name === 'create' && this.isGlobalObject(member.receiver, 'Object');
+    };
+    let answer: boolean | undefined;
+    return framed(() => (answer ??= check()));
   }
 
   private stays(holder: Ast.Node): Lazy<boolean> {

@@ -2155,6 +2155,48 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('keptFnAdvice.ts', 'KeyInRef')).value).toBe('false');
   });
 
+  it('distinguishes a fresh instance from copied methods even when a constructor or cast changes the receiver', () => {
+    const name = 'rowFactoryCaller.tsx';
+    const caller = file(name);
+    const owner = file('rowFactory.ts');
+    const source = readFileSync(owner, 'utf8');
+    const page = readFileSync(caller, 'utf8');
+    const compiler = compilerOf(name);
+    const problems = () => failures(compiler.check([caller]).diagnostics);
+    const clean = () => {
+      expect(problems()).toEqual([]);
+      expect(Object.values(documents(name)).join('\n')).toMatch(/\btext\b/);
+    };
+    clean();
+    try {
+      compiler.update({ overlay: { [owner]: source.replace('row: Row) {}', 'row: Row) { return copy(other); }') } });
+      expect(problems()).toMatchObject([
+        { code: 'TACTIQL1001', message: expect.stringContaining('RowFactory.make().build') },
+        { code: 'TACTIQL1055', recipe: 'declare-method-in-class', message: expect.stringContaining('constructor') },
+      ]);
+      const cast = page.replace('{ RowFactory,', '{ copy, other, RowFactory,')
+        .replace('RowFactory.make().captionFor', '(copy(other) as RowFactory).captionFor');
+      compiler.update({ overlay: { [caller]: cast, [owner]: source } });
+      expect(problems()).toMatchObject([{ code: 'TACTIQL1055', recipe: 'declare-method-in-class', message: expect.stringContaining('captionFor') }]);
+      // Copying the same descriptors in a second statement does not write
+      // onto the factory. The copy may still reach a call through an alias.
+      const copied = source.replace(', Object.getOwnPropertyDescriptors(source))', ');\n  Object.defineProperties(result, Object.getOwnPropertyDescriptors(source))');
+      compiler.update({ overlay: { [owner]: copied, [caller]: page } });
+      clean();
+      compiler.update({ overlay: { [caller]: cast } });
+      expect(problems()).toMatchObject([{ code: 'TACTIQL1055', message: expect.stringContaining('captionFor') }]);
+      // The write target alone changes. The compiler must check the call
+      // again even though the factory and caller are identical.
+      compiler.update({ overlay: { [caller]: page, [owner]: copied.replace('Object.create(Object.getPrototypeOf(source))', 'RowFactory as any') } });
+      expect(problems().some((d) => d.code === 'TACTIQL1055' && d.message.includes('captionFor'))).toBe(true);
+      compiler.update({ overlay: { [caller]: page, [owner]: copied.replace("new RowFactory({ id: 'plain' })", 'copy(other) as RowFactory') } });
+      expect(problems().some((d) => d.code === 'TACTIQL1055' && d.message.includes('captionFor'))).toBe(true);
+    } finally {
+      compiler.update({ overlay: { [caller]: page, [owner]: source } });
+    }
+    clean();
+  }, compileLimit(1));
+
   it('makes a call that runs every implementation a type admits depend on modules it does not import', () => {
     // A subclass in a module the caller does not reach can add an override (was: not a dependency, so watch mode kept the old query).
     const caller = compile('dispatchCaller.ts');

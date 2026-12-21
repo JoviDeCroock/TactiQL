@@ -40,7 +40,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   /** Where the data in an expression comes from, kept by expression; a value that depends on itself is cut as a cycle (in `Resolution`). */
   protected abstract resolve(node: Ast.Node): Value;
   /** The expressions a function with a body returns, when every way out of it is a `return` of one (in `FragmentSpreads`). */
-  protected abstract returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration): Ast.Node[] | undefined;
+  protected abstract returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration | Ast.ConstructorDeclaration): Ast.Node[] | undefined;
   /** For what a call returns (`resolveCall`): every function a callee that does not name its function may be, with `unknown` where the compiler cannot follow it; undefined for a callee that names its function (in `Callbacks`). */
   protected abstract valueCallees(call: Ast.CallExpression): { fns: readonly FnNode[]; unknown?: Ast.Node } | undefined;
   /** How the binding a declaration name introduces is written after it is declared (in `BindingWrites`). */
