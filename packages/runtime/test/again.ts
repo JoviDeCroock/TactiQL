@@ -16,7 +16,6 @@
  */
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { buildSchema, execute, parse } from 'graphql';
-import { pipe, subscribe } from 'wonka';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isTemporaryKey, temporaryId, type OperationArtifact } from '../src/index.ts';
 import { waitingForKeys } from '../src/again.ts';
@@ -72,19 +71,6 @@ const setAuthor: OperationArtifact = {
 
 type Todo = { __typename: 'Todo'; id: string; text: string };
 type Request = { operation: string; variables: Record<string, unknown> };
-
-/**
- * How many of the client's queries are open: started and not torn down yet, as the client's
- * operations show them (urql tears a query down once nothing subscribes to it any more).
- */
-function openQueries(client: Client): () => number {
-  const open = new Set<number>();
-  pipe(client.operations$, subscribe((operation) => {
-    if (operation.kind === 'query') open.add(operation.key);
-    else if (operation.kind === 'teardown') open.delete(operation.key);
-  }));
-  return () => open.size;
-}
 
 function createServer() {
   const server = {
@@ -216,17 +202,14 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
       const answer = gate();
       server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
       const client = server.client();
-      const open = openQueries(client);
       render(client, h(List, null));
       await until(() => expect(view.text()).toBe('one: Adatwo: Grace'));
       const added = insert('three');
       await until(() => expect(view.text()).toBe('one: Adatwo: Gracewaiting;'));
       render(client, h('p', null, 'elsewhere'));
+      // Released as soon as the other screen shows: a list that left asks nothing, also before React
+      // lets go of its queries in the effects' cleanup (left-screen.ts makes that window every time).
       await until(() => expect(view.text()).toBe('elsewhere'));
-      // React shows the new tree when it commits and lets go of the list's queries in the effects'
-      // cleanup after that, on a busy machine after the mutation's answer: urql's document cache asks
-      // a query still open again when a mutation returns its type. Unmounted is when none is open.
-      await until(() => expect(open()).toBe(0));
       answer.release();
       await added;
       await until(() => expect(waitingForKeys()).toBe(0));

@@ -1315,7 +1315,8 @@ query ProfileQuery($signedIn: Boolean!) { viewer @include(if: $signedIn) { id na
 `startQuery({ pollInterval: 30_000 })` refetches every 30 seconds while the component is
 mounted and the page is visible, one request at a time; a refetch that fails is ignored and
 the data stays. A page that becomes visible again after an interval passed refetches at
-once. It starts over when the variables change and stops when the component unmounts.
+once. It starts over when the variables change, waits while a Suspense boundary hides the
+component, and stops at the commit that removes it: no tick asks after the other screen shows.
 
 `startPages(page, next, { pollInterval })` polls a feed the same way. Each tick asks for
 every loaded page again, as after a mutation: the list stays on screen until they are in,
