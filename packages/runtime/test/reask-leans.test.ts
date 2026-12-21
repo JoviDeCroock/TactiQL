@@ -316,3 +316,32 @@ describe.each(caches)('%s: the request an ask again leaned on torn down while th
     }
   }, compileLimit(1));
 });
+
+describe('document cache: a load of the key while its first request is on its way', () => {
+  it('shares that request, also when it fails: urql forwards nothing more of a key with no result yet', async () => {
+    const server = createServer();
+    // The first request of this test is held: the fixture holds every request after its first.
+    server.requests = 1;
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, afterCacheExchange(), fetchExchange], fetch: server.fetch, preferGetMethod: false });
+    const log = requestLog(client);
+    connect(client);
+    const request = createRequest(toDocument(definition.artifact), {});
+    const seen: (OperationResult | undefined)[] = [undefined, undefined];
+    const readers = [
+      pipe(client.executeQuery(request, { requestPolicy: 'network-only' }), subscribe((result) => void (seen[0] = result))),
+    ];
+    try {
+      await until(() => expect(server.held.map((each) => each.request)).toEqual([2]));
+      readers.push(pipe(client.executeQuery(request), subscribe((result) => void (seen[1] = result))));
+      await sleep(30);
+      server.release(2, true);
+      await until(() => expect(seen.map((result) => !!result?.error)).toEqual([true, true]));
+      await sleep(30);
+      expect(server.requests - 1, log.lines.join('\n')).toBe(1);
+    } finally {
+      for (const each of server.held.splice(0)) each.release();
+      log.stop();
+      for (const each of readers) each.unsubscribe();
+    }
+  }, compileLimit(1));
+});

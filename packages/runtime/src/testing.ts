@@ -294,7 +294,9 @@ export interface RequestEntry {
    * or when the cache asked by itself and then sent nothing (Graphcache's loop guard): tactiql
    * asked instead, in an entry of its own (`stale`, cause `dropped`, `after` this one);
    * `superseded` when it went to the network and its answer came after the answer to a request
-   * of the same query and variables sent later: dropped, it showed nowhere (see ledger.ts).
+   * of the same query and variables sent later: dropped, it showed nowhere (see ledger.ts). An
+   * entry the cache answered stays `cache` when the rest of what answered it is dropped so (what
+   * a server's render sent, its rest older than a poll's answer): this tab sent nothing for it.
    */
   outcome?: 'network' | 'cache' | 'failed' | 'cancelled' | 'superseded';
   /** For people: free to change between versions. */
@@ -704,6 +706,13 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     const tag = tagOf(operation);
     const entry = tag && !cleared.has(tag.id) ? (byId.get(tag.id) as { outcome?: RequestEntry['outcome']; detail?: string } | undefined) : undefined;
     if (!entry) return;
+    // An entry the cache answered (what a server's render sent, its rest coming after a newer answer)
+    // was no request of this tab: it stays `cache`, and says its rest was dropped (once, a response in parts too).
+    if (entry.outcome === 'cache') {
+      const dropped = 'its rest came after a request sent later: not shown';
+      if (!entry.detail?.includes(dropped)) entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}${dropped}`;
+      return;
+    }
     entry.outcome = 'superseded';
     entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}answered after a request sent later: not shown`;
     if (print) settle(entry as RequestEntry);
