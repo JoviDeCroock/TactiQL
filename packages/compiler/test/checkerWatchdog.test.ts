@@ -306,6 +306,20 @@ describe('the watchdog over a stand-in checker', () => {
     expect(liveWatchdogs()).toBe(before);
   });
 
+  it('takes a tick when the host evaluates code as an ES module', { timeout: compileLimit(1) }, () => {
+    // The worker inherits --input-type from an editor or script using Node's stdin or -e.
+    const url = new URL('../src/checker-watchdog.ts', import.meta.url).href;
+    const script = [
+      `import { Watchdog, DEFAULT_LIMITS } from ${JSON.stringify(url)};`,
+      `const watchdog = new Watchdog(process.pid, { limits: DEFAULT_LIMITS, manual: true, onError(error) { throw error; } });`,
+      `watchdog.tick();`,
+      `while (!watchdog.taken()) await new Promise(resolve => setTimeout(resolve, 10));`,
+      `await watchdog.close();`,
+    ].join('\n');
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: compileLimit(1) });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it('lets a worker that fails go: says so once, tells its compiler, releases its count, and its close still settles', { timeout: compileLimit(2) }, async () => {
     const before = liveWatchdogs();
     const said: string[] = [];
