@@ -101,6 +101,16 @@ interface Tag extends Omit<RequestTag, 'id'> {
 
 let ambient: Why | undefined;
 
+/**
+ * An ask again kept back while its screen was hidden (see `holdOnScreen` in ledger.ts), sent as
+ * the screen shows again: its reason stays what asked it (a mutation, an event), and the request
+ * log's `detail` says it waited.
+ */
+export function sentWhenShown(operation: Operation): void {
+  const tag = tagOf(operation) as Tag | undefined;
+  if (tag) tag.detail = `${tag.detail ? `${tag.detail}, ` : ''}kept back while its screen was hidden, sent when it showed again`;
+}
+
 /** Runs `start` with operations it starts tagged with this reason. */
 export function because<T>(why: Why, start: () => T): T {
   const before = ambient;

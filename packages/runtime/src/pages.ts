@@ -10,8 +10,8 @@
 import { CombinedError, createRequest, stringifyVariables, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, readCache, requestPolicyOf } from './client.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
-import { because, currentReason, refreshing as refreshingKey, requestOnItsWay, tagOf, watchRefreshing, type RequestTag } from './reasons.ts';
-import { answeredSince, holdOnScreen, lastWrite } from './ledger.ts';
+import { because, currentReason, sentWhenShown, refreshing as refreshingKey, requestOnItsWay, tagOf, watchRefreshing, type RequestTag } from './reasons.ts';
+import { answeredSince, holdOnScreen, lastWrite, shownAgain } from './ledger.ts';
 import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, PreviousPages, QueryErrorEntry } from './index.ts';
@@ -229,6 +229,12 @@ interface Feed {
   replaced?: Omit<RequestTag, 'id'>;
   /** Mounted: its pages are subscribed and it may send requests. */
   active: boolean;
+  /**
+   * False from the commit that removes or hides the feed's call site until one shows it again:
+   * an ask again of its pages is kept back meanwhile (see `holdOnScreen`). Undefined for a feed
+   * outside rendering (`api.live()`), which is always on screen.
+   */
+  onScreen?: boolean;
   /** Stops its registration for optimistic updates (see `watch`), while a committed render shows it. */
   unwatch?: () => void;
   /** Its `pollInterval`'s timer, while a committed render shows it with its data (see `poll`). */
@@ -1060,8 +1066,8 @@ export function createPages(host: PagesHost) {
 
   const subscribe = (feed: Feed, page: Page, context: Partial<OperationContext>) => {
     const request = createRequest(feed.query, page.variables);
-    // A page holds its key for as long as it is subscribed (see `holdOnScreen`): an ask again of it is never kept back.
-    const holding = holdOnScreen(feed.client, { live: true, request });
+    // A page holds its key for as long as it is subscribed, on screen while its feed is (see `holdOnScreen`).
+    const holding = holdOnScreen(feed.client, { get live() { return feed.onScreen !== false; }, request });
     const asked = feed.client.executeQuery(request, context).subscribe((answer) => {
       // Another reader's cache read that missed answers nothing this page asked (see `readCache`).
       if (missedElsewhere(answer, requestPolicyOf(feed.client, request, context.requestPolicy))) return;
@@ -1973,6 +1979,13 @@ export function createPages(host: PagesHost) {
       return () => {};
     }, [site, current]);
 
+    // On screen from the commit that shows it to the one that removes or hides it (see `onScreen`).
+    host.useLayoutEffect(() => {
+      current.onScreen = true;
+      // Shown again (a boundary that hid it shows it): what was kept back for its pages is asked.
+      for (const page of current.pages) shownAgain(current.client, page.key, sentWhenShown);
+      return () => void (current.onScreen = false);
+    }, [current]);
     host.useLayoutEffect(() => {
       current.callbacks = rendered.callbacks;
       // `partial` too is the committed render's: what the pages keep of an answer with errors.

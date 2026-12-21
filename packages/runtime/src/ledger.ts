@@ -170,12 +170,16 @@ function leaving(client: Client, key: number): boolean {
   return held;
 }
 
-/** A holder of the key showed again (see `holdOnScreen`): the ask kept back while none was on screen is sent. */
-export function shownAgain(client: Client, key: number): void {
+/**
+ * A holder of the key showed again (see `holdOnScreen`): the ask kept back while none was on
+ * screen is sent, `mark`ed first (the request log says it waited, see `sentWhenShown`).
+ */
+export function shownAgain(client: Client, key: number, mark?: (operation: Operation) => void): void {
   const ledger = ledgers.get(client);
   const operation = ledger?.away.get(key);
   if (!ledger || !operation || leaving(client, key)) return;
   ledger.away.delete(key);
+  mark?.(operation);
   ledger.ask(operation);
 }
 

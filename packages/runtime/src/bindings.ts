@@ -55,7 +55,7 @@ import {
 } from './client.ts';
 import { isRestored, sharedRender, streams } from './hydration.ts';
 import { answeredSince, holdOnScreen, lastWrite, now as tickNow, shownAgain } from './ledger.ts';
-import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, isPartError, isRestoredPart, peeking, readingNow, refreshing as refreshingKey, restComing, restoredBySsr, tagOf, tagRequests, watchRefreshing, whenRead, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, answerOrAsk, because, becauseUnless, sentWhenShown, currentReason, isPartError, isRestoredPart, peeking, readingNow, refreshing as refreshingKey, restComing, restoredBySsr, tagOf, tagRequests, watchRefreshing, whenRead, type RequestCause } from './reasons.ts';
 import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
@@ -286,6 +286,35 @@ function queryContext(client: Client, artifact: OperationArtifact, requestPolicy
   return context;
 }
 
+/** What holds a key of a call site for the screen (see `QuerySite.holders`). */
+interface KeyHolder {
+  live: boolean;
+  readonly request: { readonly key: number };
+  /** Lets go of its registration (`holdOnScreen`). */
+  release: () => void;
+}
+
+/** The call site's holder of the key on the client, registered on first use. */
+function holderOf(site: QuerySite, client: Client, key: number): KeyHolder {
+  site.holders ??= new WeakMap();
+  let byKey = site.holders.get(client);
+  if (!byKey) site.holders.set(client, (byKey = new Map()));
+  let holder = byKey.get(key);
+  if (!holder) {
+    const made: KeyHolder = { live: site.live && site.request?.client === client && site.request.key === key, request: { key }, release: () => {} };
+    made.release = holdOnScreen(client, made);
+    byKey.set(key, (holder = made));
+  }
+  return holder;
+}
+
+/** The call site no longer holds the key: its query of the key is let go of. */
+function letGoOfKey(site: QuerySite, client: Client, key: number): void {
+  const byKey = site.holders?.get(client);
+  byKey?.get(key)?.release();
+  byKey?.delete(key);
+}
+
 /** A request `refetch` can run again. */
 interface Fetch {
   artifact: OperationArtifact;
@@ -340,6 +369,12 @@ interface QuerySite {
    * client (see `QueryOwner`) is not hydrating.
    */
   hydrating: number | undefined;
+  /**
+   * Per client, a holder of each key the call site's queries hold for the screen (see
+   * `holdOnScreen`): the request committed last is live; one whose variables changed is not,
+   * from the commit that left it until the passive cleanup lets go of its query.
+   */
+  holders?: WeakMap<Client, Map<number, KeyHolder>>;
   /** What was handed out of `good`: the data with any optimistic overlays applied. */
   handed: unknown;
   /** Renders the call site again, when overlays change what it shows. */
@@ -1402,15 +1437,25 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       committed.add(client);
       site.live = true;
       site.request = request;
-      // A holder of its request until the passive cleanup lets go of its query (below).
-      holdOnScreen(client, site);
-      // Shown again (a boundary that hid it shows it): what was kept back while it was off the screen is asked.
-      if (request) shownAgain(client, request.key);
-      // Off the screen from this commit on: an ask again of its request is kept back until the
-      // passive cleanup lets go of its query (see `holdOnScreen`), or until it shows again.
-      return () => void (site.live = false);
+      // A holder of its request's key until the passive cleanup lets go of its query (below).
+      const holder = request ? holderOf(site, client, request.key) : undefined;
+      if (holder) {
+        holder.live = true;
+        // Shown again (a boundary that hid it shows it): what was kept back while it was off the screen is asked.
+        shownAgain(client, holder.request.key, sentWhenShown);
+      }
+      // Off the screen from this commit on, or its variables changed: an ask again of the key is
+      // kept back until the passive cleanup lets go of its query (see `holdOnScreen`), or until it shows again.
+      return () => {
+        site.live = false;
+        if (holder) holder.live = false;
+      };
     }, [site, client, query, key, context, skipped]);
-    hooks.useEffect(() => holdOnScreen(client, site), [site, client]);
+    hooks.useEffect(() => {
+      if (skipped) return () => {};
+      holderOf(site, client, key);
+      return () => letGoOfKey(site, client, key);
+    }, [site, client, key, skipped]);
     // Mounted call sites register for optimistic updates as they commit.
     useLayoutEffect(
       () =>
