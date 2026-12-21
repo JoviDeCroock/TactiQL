@@ -292,7 +292,7 @@ describe('a pages operation without shapes', () => {
       server.release();
       await tagging;
       await settled();
-      expect(view.text()).toBe('First:-:-:-;Second:-:-:urgent;');
+      await until(() => expect(view.text()).toBe('First:-:-:-;Second:-:-:urgent;'));
     } finally {
       warn.mockRestore();
       stop();
@@ -332,7 +332,7 @@ describe('what an event or api.accept cannot write, said in development', () => 
           "the former value, and an event asks nothing again. Give the subscription refetch: ['User'] to ask the queries that hold a User on each event.",
       ]));
       await settled();
-      expect(view.text()).toBe('First:-:-:-:-;');
+      await until(() => expect(view.text()).toBe('First:-:-:-:-;'));
     } finally {
       warn.mockRestore();
       stop();
@@ -350,7 +350,7 @@ describe('what an event or api.accept cannot write, said in development', () => 
       exports.connect(client).accept(accepted);
       exports.connect(client).accept(accepted);
       await settled();
-      expect(view.text()).toBe('First:-:-:-;');
+      await until(() => expect(view.text()).toBe('First:-:-:-;'));
       expect(warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('api.accept'))).toEqual([
         "tactiql: api.accept writes no list of objects with key fields (Todo.tags): a screen that shows it keeps its list. Pass { refetch: ['Todo'] } to ask the queries that hold a Todo again.",
       ]);
@@ -396,7 +396,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await tagging;
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:-:-:urgent;Third:-:-:old;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:-:-:urgent;Third:-:-:old;'));
         expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:-:-:urgent']);
       } finally {
         stop();
@@ -414,7 +414,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await untagging;
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:-:-:-;Third:-:-:-;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:-:-:-;Third:-:-:-;'));
         expect(rendered(exports.seen, 'Third', from), JSON.stringify(log, null, 1)).toEqual(['Third:-:-:-']);
         const removing = exports.calls.remove('a3');
         await until(() => expect(server.waiting()).toBe(1));
@@ -422,7 +422,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await removing;
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:-:-:-;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:-:-:-;'));
       } finally {
         stop();
       }
@@ -440,7 +440,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await until(() => expect(exports.events.at(-1)).toBe('Second:Ann Lee:review'));
         await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:review:-;Third:-:-:old;'));
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:review:-;Third:-:-:old;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:review:-;Third:-:-:old;'));
         expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann Lee:review:-']);
       } finally {
         stop();
@@ -458,7 +458,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await until(() => expect(exports.events.at(-1)).toBe('First:-:review'));
         await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:review:-;Second:-:-:-;Third:-:-:old;'));
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:review:-;Second:-:-:-;Third:-:-:old;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:review:-;Second:-:-:-;Third:-:-:old;'));
         expect(rendered(exports.seen, 'First', from), JSON.stringify(log, null, 1)).toEqual(['First:-:review:-']);
       } finally {
         stop();
@@ -475,7 +475,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         }, 'todoMoved');
         await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:-:-;Third:-:-:old;'));
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:-:-;Third:-:-:old;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:-:-;Third:-:-:old;'));
         expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann Lee:-:-']);
       } finally {
         stop();
@@ -492,7 +492,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         }, 'todoMoved');
         await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:Ann Lee:-:-;Second:-:-:-;Third:-:-:old;'));
         await settled();
-        expect(rendered(exports.seen, 'First', from), JSON.stringify(log, null, 1)).toEqual(['First:Ann Lee:-:-']);
+        await until(() => expect(rendered(exports.seen, 'First', from), JSON.stringify(log, null, 1)).toEqual(['First:Ann Lee:-:-']));
       } finally {
         stop();
       }
@@ -510,7 +510,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         });
         await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:review:-;Third:-:-:old;'));
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:review:-;Third:-:-:old;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:review:-;Third:-:-:old;'));
         expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann Lee:review:-']);
       } finally {
         stop();

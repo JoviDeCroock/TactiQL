@@ -9,7 +9,7 @@ import { dirname, join, relative } from 'node:path';
 import * as esbuild from 'esbuild';
 import { watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import tactiqlRollup from '../src/rollup.ts';
 import { tactiql } from '../src/index.ts';
@@ -18,7 +18,6 @@ import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watc
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** TypeScript's order: what the compiler resolves an import to is what the bundle holds. */
 const EXTENSIONS = ['.ts', '.tsx', '.d.ts', '.js', '.jsx'];
 const manifestOf = (root: string) => {
@@ -116,12 +115,8 @@ async function rollupLive(root: string): Promise<Live> {
     reports++;
     reported.add(relative(root, id));
   });
-  /** Whether a build starts within `ms`. */
-  const starts = async (since: number, ms: number) => {
-    const deadline = Date.now() + ms;
-    while (builds === since && Date.now() < deadline) await sleep(100);
-    return builds !== since;
-  };
+  /** Whether a build starts within `ms` and `ms / 100` looks (lookUntil's rule). */
+  const starts = (since: number, ms: number) => lookUntil(() => builds !== since, (started) => started, { timeout: ms, every: 100 });
   let before = 0;
   return {
     async served() {
