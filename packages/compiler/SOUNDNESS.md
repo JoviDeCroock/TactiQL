@@ -423,6 +423,43 @@ the values and not written there, such as a `resolver`, a function given to a me
 props or is called elsewhere too, or a function that gives it the data) keeps TACTIQL1352 at the data, naming where it
 went. Fixtures: `libraries/src/libraries/forms.tsx` and `formsOut.tsx`, against the real package.
 
+## Data a generic function of the project takes: where it came from, not its declared type
+
+Inside a function of the project generic in what it takes (`<T>`, `<T extends object>`), the data's declared type is
+`T`, which names no field of the schema type the caller handed it. So what the body does with the data is decided by
+where the data came from, the caller's query, and never by `T`. `followGeneric` walks the body from each place the data
+arrives (`genericEffects`) and selects what it reads on the caller's data. A use the walk cannot follow is said, not left
+to the declared type.
+
+| Where the function takes the data | Where the walk starts | Pinned by |
+| --- | --- | --- |
+| `x: T`, `items: readonly T[]`, `...items: T[]` | the parameter (`genericFlow`) | `genericHelpers.ts`, `genericUnbound.tsx` |
+| `make: () => T`, `source: { make: () => T }`, `() => Promise<T>` | each call, each awaited call (`calledFlow`) | `genericMade.tsx`, `genericMadeSaid.tsx` |
+| `x: Promise<T>` | each `await x` (`awaitedFlow`) | `genericUnboundSent.tsx` |
+| `byId: Record<string, T>`, written out in the call | each value read, `byId[id]`, `Object.values(byId)` (`valuesFlow`) | `genericUnbound.tsx` |
+| a component's prop or an object's member typed `T` or `T[]` (`{ item: T }`, `{ row: T }`) | each read of that member (`heldFlow`) | `genericUnbound.tsx` |
+| a class component's props (`this.props.todo`) | the class's own TACTIQL1001, where the walk finds a use | `genericClassProps.tsx` |
+
+What the walk leaves (`unfollowedByType`):
+
+- Handed to code out of sight: what a library names of it (`get`'s path, `pick`'s keys) is selected on the caller's
+  data; anything else is TACTIQL1352.
+- Kept by a hook or a type guard: nothing is read, nothing is said.
+- Any other use under a `T` whose constraint names no field: TACTIQL1007.
+
+A type built of such a `T` that no walk starts from (`pair: readonly [T, number]`, `Map<string, T>`, `Set<T>`):
+TACTIQL1007 at the call (`fieldlessParameterIn`, `genericUnboundSent.tsx`). This is also said where the body reads
+nothing of the data there. A record of `T` built before the call, not written out in it, is TACTIQL1007 too.
+
+**Kept** (the declared type decides, and why that is sound):
+
+- The gates on `carriedAt` or `typeHolds` elsewhere in the analysis act on instantiated types in the module that owns
+  the data. Data typed by a `T` exists only inside generic bodies, and the walk above decides those for each caller.
+- Under a constraint that names fields (`<T extends { text: string }>`), the body can read only those fields through `T`.
+  Uses the walk leaves there select the constraint's fields.
+- Data typed loosely (`unknown`, `object`) goes to the loose walk (`followLoose`). `any` is TACTIQL1160. A cast is
+  TACTIQL1215 or selects what it casts to.
+
 ## The write rule: what is followed and what is assumed
 
 An argument of a query is computed where the query starts. A write between that and the read that lands on the
