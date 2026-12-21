@@ -176,8 +176,8 @@ const COMMANDS: Record<string, Command> = {
       'Exit code 0: no errors. 1: there are errors. 2: usage or config problem.\n' +
       '--watch checks the project again on every change (its files, the tsconfig, the schema, the config) and prints\n' +
       'what changed and a summary line; --json: one line per check, the envelope plus changed (the files) and\n' +
-      'configError (a config that did not load: the last one is used). Ctrl-C ends it, exit code 1 if the last check had errors.\n' +
-      'A missing or invalid schema gives an error and no operations. Checking resumes when you fix the schema.\n' +
+      'configError if a config edit failed (ok is false, operations use the previous config). Ctrl-C exits with 1 on errors.\n' +
+      'An unreadable initial config or schema gives an error and no operations. Checking resumes when you fix the file.\n' +
       'It follows the file system\'s events and also looks at every file\'s time once a second, for an event that comes late\n' +
       'or never. --poll [ms]: no file system events, only looking, every ms (1000 by default): for a network volume.\n' +
       '--fix applies the edits of every diagnostic that has a fix (a fix whose edits overlap another\'s waits for the\n' +
@@ -838,7 +838,7 @@ function internalMessage(command: string | undefined, error: unknown, context: C
 
 const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
 
-async function load(context: Context, file: string | undefined): Promise<ResolvedConfig> {
+function configPath(context: Context, file: string | undefined): string {
   const path = file ? resolve(context.cwd, file) : CONFIG_FILES.map((name) => join(context.cwd, name)).find((candidate) => existsSync(candidate));
   if (!path) {
     // A monorepo root: the config is in an app's package, where `tactiql` is installed too.
@@ -861,6 +861,11 @@ async function load(context: Context, file: string | undefined): Promise<Resolve
     );
   }
   if (!existsSync(path)) throw new UsageError(`The config file ${path} does not exist.`, 'config', path);
+  return path;
+}
+
+async function load(context: Context, file: string | undefined): Promise<ResolvedConfig> {
+  const path = configPath(context, file);
   try {
     context.config = await loadConfig(context.cwd, path);
   } catch (error) {
@@ -1164,7 +1169,7 @@ async function run(
         if (options.fix) throw new UsageError('--fix and --watch do not go together: run check --fix once, then --watch.');
         const poll = options.poll === undefined ? undefined : Number(options.poll);
         if (poll !== undefined && !(Number.isInteger(poll) && poll >= 50)) throw new UsageError(`--poll takes a number of milliseconds, at least 50 (got "${options.poll}").`);
-        await load(context, options.config);
+        const path = configPath(context, options.config);
         const watching = context;
         return checkWatch({
           json: context.json,
@@ -1185,7 +1190,7 @@ async function run(
             operations: result.operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id, file: context.display(operation.file) })),
             durationMs: Math.round(performance.now() - started),
           }),
-        }, { poll });
+        }, path, { poll });
       }
       if (options.poll !== undefined) throw new UsageError('--poll goes with --watch: tactiql check --watch --poll.');
       const { fixed, suggested } = options.fix ? await fixProject(context, options.config, args) : { fixed: undefined, suggested: undefined };

@@ -44,12 +44,16 @@ tactiql lsp --stdio                the language server for an editor: diagnostic
 tactiql agents [topic]             print the guide for coding agents, or one topic (--topics, --all)
 ```
 
-`check --watch` follows what a dev server follows (the project's files, files created and
-deleted, the tsconfig and what it extends, the schema, the config and what it imports); a
-config that does not load is reported and the last one stays (`configError` in `--json`).
-Once the config loads, a missing or invalid schema keeps the watcher running. In
-`--json` that check reports `ok: false`, an `error` message and an empty `operations`
-list. When you fix the schema, the next check includes edits made while it was broken.
+`check --watch` follows the project's files, including additions and deletions, the
+tsconfig and what it extends, the schema, the config and what it imports. If the
+config file exists but can’t load at startup, or the schema is missing or invalid,
+the watcher keeps running. In `--json` that check reports `ok: false`, an `error`
+message and an empty `operations` list. The next check after a fix includes any
+edits made while the file was broken.
+
+If a later config edit fails, the watcher keeps checking with the last config that
+loaded. Each result includes `ok: false` and `configError` until the new config loads.
+If the edit points to a new schema file, creating that file retries the config.
 Ctrl-C ends it, with exit code 1 when the last check had errors, else 0. It follows the file
 system's events, and once a second it also looks at the time of every file it knows: an event
 that comes late or never (a busy machine) delays a check by a second at most. On a volume that

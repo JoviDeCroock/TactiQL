@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Compiler, loadConfig, resolveConfig, RUNTIME_ENTRIES } from '../src/index.ts';
+import { BuildSession, Compiler, loadConfig, resolveConfig, RUNTIME_ENTRIES } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'tactiql-config-'));
@@ -23,6 +23,28 @@ function project(name: string, runtime: string): string {
 }
 
 describe('a config loaded again in a running process', () => {
+  it('watches the JavaScript file a relative require loads, even when a TypeScript sibling exists', async () => {
+    const root = join(realpathSync(scratch), 'commonjs');
+    mkdirSync(root);
+    writeFileSync(join(root, 'package.json'), '{"type":"commonjs"}');
+    writeFileSync(join(root, 'tactiql.config.js'), "module.exports = { schema: require('./settings') };\n");
+    const shared = join(root, 'settings.js');
+    const session = new BuildSession();
+    try {
+      await expect(session.start(root, { serve: true, production: false })).rejects.toThrow('settings');
+      expect(session.startupFiles).toContain(shared);
+    } finally {
+      session.close({ manifest: false });
+    }
+    writeFileSync(shared, "module.exports = 'first.graphql';\n");
+    writeFileSync(join(root, 'settings.ts'), "export default 'other.graphql';\n");
+    const first = await loadConfig(root);
+    expect(first.configFiles).toContain(shared);
+    expect(first.schema).toEqual([join(root, 'first.graphql')]);
+    writeFileSync(shared, "module.exports = 'second.graphql';\n");
+    expect((await loadConfig(root)).schema).toEqual([join(root, 'second.graphql')]);
+  });
+
   it('reads edits to its imports after both successful and failed loads', async () => {
     const root = join(scratch, 'reload');
     mkdirSync(root);

@@ -4,7 +4,7 @@
  * The watchers poll (see the Vite plugin's `watching.ts`); `os-events.test.ts` runs them on the
  * operating system's file events.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
@@ -14,6 +14,40 @@ import { compiler, DONE, editTodo, scratch, until, watch } from './webpack-proje
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe.each(['webpack', 'rspack'] as const)('%s watch mode', (tool) => {
+  it('keeps watching a broken schema without emitting uncompiled modules', { timeout: compileLimit(3) }, async () => {
+    const { root, compiler: created } = compiler(tool, `${tool}-schema-retry`);
+    const file = join(root, 'schema.graphql');
+    const schema = readFileSync(file);
+    const bundle = join(root, 'dist', 'main.js');
+    writeFileSync(file, 'type Query {');
+    const builds: { fatal?: string; error?: string }[] = [];
+    const watching = created.watch(webpackWatch, (error, stats) => {
+      builds.push(error ? { fatal: error.message } : stats?.hasErrors() ? { error: stats.toString({ all: false, errors: true }) } : {});
+    });
+    const next = async (index: number) => {
+      expect(await until(() => builds.length > index), JSON.stringify(builds)).toBe(true);
+      expect(builds[index]!.fatal).toBeUndefined();
+      return builds[index]!.error;
+    };
+    try {
+      // The generated module does not exist until the first successful build.
+      expect(await next(0)).toContain('Syntax Error');
+      expect(existsSync(bundle)).toBe(false);
+      writeFileSync(file, schema);
+      expect(await next(1)).toBeUndefined();
+      const original = readFileSync(bundle, 'utf8');
+      expect(original).toContain('app_todoLinesQuery');
+      writeFileSync(file, 'type Query {');
+      expect(await next(2)).toContain('Syntax Error');
+      expect(readFileSync(bundle, 'utf8')).toBe(original);
+      writeFileSync(file, schema);
+      expect(await next(3)).toBeUndefined();
+      expect(readFileSync(bundle, 'utf8')).toContain('app_todoLinesQuery');
+    } finally {
+      await new Promise<void>((resolve) => watching.close(resolve));
+    }
+  });
+
   it('builds again after an edit of a fragment, and that build has the field in the query that spreads it', { timeout: compileLimit(3) }, async () => {
     const { root, compiler: created } = compiler(tool, `${tool}-watch`);
     const watching = watch(created, root, webpackWatch);

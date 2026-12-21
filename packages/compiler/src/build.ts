@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './builtins.ts';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { sourceText } from './source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
-import { configModules, findConfigFile, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
+import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
@@ -138,6 +139,8 @@ export class BuildSession {
   }
   /** Files a watcher can follow even when startup fails before the compiler opens. */
   startupFiles: readonly string[] = [];
+  private retryDirectory: string | undefined;
+  private retryTimer: ReturnType<typeof setInterval> | undefined;
   /**
    * How the session says what is not a module's diagnostic (a config that does not load
    * while a dev server runs): plugins set their tool's logger.
@@ -145,6 +148,8 @@ export class BuildSession {
   log: (message: string) => void = (message) => console.warn(message);
   /** Why the config file did not load at its last change, while the last one that did is used; undefined when it did. */
   configError: string | undefined;
+  /** Files read by a failed config edit. The live compiler may know none of them yet. */
+  private retryConfig = new Map<string, number | undefined>();
   /** The files the last `changed` (or `rebuild`) found changed, for a tool that says what it checks again. */
   lastChanged: string[] = [];
   /**
@@ -209,12 +214,14 @@ export class BuildSession {
 
   /** Loads the config, generates the schema module and starts the compiler. */
   async start(root: string, mode: BuildMode): Promise<void> {
+    clearInterval(this.retryTimer);
     if (this.compiler) this.close({ manifest: false });
     this.startedAt = Date.now();
     this.mode = mode;
     this.failed = true;
     this.interrupted = undefined;
     this.configError = undefined;
+    this.retryConfig.clear();
     this.closedManifest = undefined;
     this.handed.clear();
     this.dependents.clear();
@@ -230,8 +237,7 @@ export class BuildSession {
     try {
       this.config = typeof config === 'object' ? resolveConfig(config, real, this.options.next) : await loadConfig(real, config, this.options.next);
     } catch (error) {
-      const file = typeof config === 'object' ? undefined : findConfigFile(real, config);
-      this.startupFiles = file ? configModules(file) : [];
+      this.startupFiles = typeof config === 'object' ? [] : configInputs(real, config);
       throw error;
     }
     this.startupFiles = [...this.config.schema, this.config.tsconfig, ...this.config.configFiles];
@@ -270,6 +276,37 @@ export class BuildSession {
 
   get schemaFiles(): readonly string[] {
     return this.config.schema;
+  }
+
+  /**
+   * Rollup and Rolldown can only watch files that exist. Watching the project's
+   * directory instead would rebuild on every write to dist. Give the bundler
+   * one file outside the project that changes when a missing input appears.
+   */
+  watchStartupFiles(): readonly string[] {
+    clearInterval(this.retryTimer);
+    const missing = this.startupFiles.filter((file) => mtime(file) === undefined);
+    if (!missing.length) return this.startupFiles;
+    if (!this.retryDirectory) {
+      try {
+        this.retryDirectory = mkdtempSync(join(tmpdir(), 'tactiql-watch-'));
+        writeFileSync(join(this.retryDirectory, 'retry'), '');
+      } catch (error) {
+        this.log(`tactiql: could not watch for missing files: ${(error as Error).message}`);
+        return this.startupFiles;
+      }
+    }
+    const retry = join(this.retryDirectory, 'retry');
+    this.retryTimer = setInterval(() => {
+      if (!missing.some((file) => mtime(file) !== undefined)) return;
+      clearInterval(this.retryTimer);
+      try {
+        writeFileSync(retry, String(Date.now()));
+      } catch (error) {
+        this.log(`tactiql: could not notify the watcher: ${(error as Error).message}`);
+      }
+    }, 250).unref();
+    return [...this.startupFiles.filter((file) => !missing.includes(file)), retry];
   }
 
   /**
@@ -368,6 +405,18 @@ export class BuildSession {
       for (const change of reported) pending.set(change.file, change);
       reported = [...pending.values()];
     }
+    // The edit may have selected a schema that has not been generated yet,
+    // or an import outside the project. A watcher can report only a wake-up
+    // file, or poll without reporting anything at all.
+    const retry = new Set<string>();
+    for (const [file, before] of this.retryConfig) {
+      const now = mtime(file);
+      if (before === now) continue;
+      retry.add(file);
+      if (!reported.some((change) => change.file === file)) {
+        reported = [...reported, { file, event: now === undefined ? 'delete' : before === undefined ? 'create' : 'update' }];
+      }
+    }
     // A generated module deleted while the session runs (a clean of untracked files, a checkout): written
     // back, as a start writes it. The compiler cannot run without it, and a bundler keeps a module that
     // failed for it (Turbopack does, until the module itself changes) after it comes back.
@@ -376,7 +425,7 @@ export class BuildSession {
     // write from before the compiler started, after it did (macOS's events arrive up to seconds late under
     // load), or a save of the same bytes. A file it never took counts when it is there and was written since
     // the compiler started (a file moved in keeps its time: it is in the project's files when it is a module).
-    const changes = reported.filter((change) => (this.interrupted && this.config.schema.includes(change.file)) || this.differs(change.file));
+    const changes = reported.filter((change) => retry.has(change.file) || (this.interrupted && this.config.schema.includes(change.file)) || this.differs(change.file));
     const known = new Set(reported.map((change) => change.file));
     const membership = compiler.membership();
     for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
@@ -385,7 +434,7 @@ export class BuildSession {
     this.lastChanged = changes.map((change) => change.file);
     this.prepared.clear();
     const config = this.config.configFiles;
-    if (config.length && changes.some((change) => config.includes(change.file))) {
+    if (config.length && changes.some((change) => config.includes(change.file) || this.retryConfig.has(change.file))) {
       const restarted = this.restart(config[0]!);
       if (restarted) return restarted;
     }
@@ -467,7 +516,7 @@ export class BuildSession {
     const previous = this.compiler!;
     const began = Date.now();
     let compiler: Compiler;
-    let config: ResolvedConfig;
+    let config: ResolvedConfig | undefined;
     try {
       config = file === undefined ? this.config : reloadConfig(file, { next: this.options.next, previous: this.config });
       compiler = previous.restart(config);
@@ -475,15 +524,24 @@ export class BuildSession {
     } catch (error) {
       this.configError = (error as Error).message;
       this.log(`${(error as Error).message}\ntactiql: keeping the last config that loaded.`);
+      if (file !== undefined) {
+        const inputs = config ? [...config.schema, config.tsconfig, ...config.configFiles] : configInputs(this.config.root, file);
+        this.retryConfig = new Map(inputs.map((path) => [path, mtime(path)]));
+        this.startupFiles = [...new Set([...this.config.schema, this.config.tsconfig, ...this.config.configFiles, ...inputs])];
+      }
       for (const known of this.config.configFiles) this.remember(known);
       return undefined;
     }
     previous.close();
     this.interrupted = undefined;
-    if (file !== undefined) this.configError = undefined;
+    if (file !== undefined) {
+      this.configError = undefined;
+      this.retryConfig.clear();
+      clearInterval(this.retryTimer);
+    }
     this.config = config;
     this.compiler = compiler;
-    this.startupFiles = [...config.schema, config.tsconfig, ...config.configFiles];
+    this.startupFiles = [...new Set([...config.schema, config.tsconfig, ...config.configFiles, ...this.retryConfig.keys()])];
     const handed = [...this.handed.keys()];
     this.handed.clear();
     this.dependents.clear();
@@ -743,6 +801,15 @@ export class BuildSession {
    * seconds on a large one that the build compiled only part of.
    */
   close({ manifest = true }: { manifest?: boolean } = {}): void {
+    clearInterval(this.retryTimer);
+    if (this.retryDirectory) {
+      try {
+        rmSync(this.retryDirectory, { recursive: true, force: true });
+      } catch (error) {
+        this.log(`tactiql: could not remove ${this.retryDirectory}: ${(error as Error).message}`);
+      }
+      this.retryDirectory = undefined;
+    }
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
     this.snapshotWrite = undefined;

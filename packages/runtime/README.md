@@ -2,8 +2,10 @@
 
 Runs the operations the TactiQL compiler writes, on [urql](https://github.com/urql-graphql/urql): `startQuery`, `startMutation`, `startPages`, `QueryBoundary` and the rest, re-exported by the schema module `tactiql init` generates. `@tactiql/runtime/react` for React, `@tactiql/runtime/preact` for Preact, `@tactiql/runtime` without hooks, `@tactiql/runtime/signals` for queries as signals, `@tactiql/runtime/testing` for tests.
 
+From your npm app, use the [TactiQL checkout](https://github.com/JoviDeCroock/NoGQL) at `../TactiQL` to install the runtime with the matching compiler and CLI.
+
 ```sh
-npm install @tactiql/runtime urql @urql/core
+node ../TactiQL/scripts/install.mjs
 ```
 
 Keep the runtime and its urql dependencies in the app's production dependencies.
