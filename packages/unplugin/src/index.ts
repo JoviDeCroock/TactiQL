@@ -146,23 +146,29 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
     compiler.hooks.watchClose.tap('tactiql', close);
   }
 
-  /** Throwing from webpack's or Rspack's make hook ends the watch before it
-   * registers dependencies. Fail the compilation and withhold its output instead. */
-  function failedStart(context: UnpluginBuildContext, error: unknown, rollupWatch?: boolean): void {
+  /** The current build's modules can't list inputs only the failed config read. */
+  function watchInputs(context: UnpluginBuildContext, rollupWatch?: boolean) {
     const native = watchWebpack && context.getNativeBuildContext?.();
     if (native && (native.framework === 'webpack' || native.framework === 'rspack') && native.compilation) {
       for (const file of session.startupFiles) {
         if (existsSync(file)) native.compilation.fileDependencies.add(file);
         else native.compilation.missingDependencies.add(file);
       }
-      unavailable = true;
-      native.compilation.errors.push(error instanceof Error ? error : new Error(String(error)));
-      return;
+      return native.compilation;
     }
     if (framework !== 'esbuild') {
       for (const file of rollupWatch ? session.watchStartupFiles() : session.startupFiles) context.addWatchFile(file);
     }
-    throw error;
+    return undefined;
+  }
+
+  /** Throwing from webpack's or Rspack's make hook ends the watch before it
+   * registers dependencies. Fail the compilation and withhold its output instead. */
+  function failedStart(context: UnpluginBuildContext, error: unknown, rollupWatch?: boolean): void {
+    const compilation = watchInputs(context, rollupWatch);
+    if (!compilation) throw error;
+    unavailable = true;
+    compilation.errors.push(error instanceof Error ? error : new Error(String(error)));
   }
 
   return {
@@ -206,6 +212,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
         compiled.clear();
       }
       // esbuild only watches files from `transform` (below). Watch files are per build.
+      if (session.configError) watchInputs(this, rollupWatch);
       if (framework !== 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
       // Rollup and Rolldown watch only the files a build read, and a module they do not
       // bundle can feed a definition or context they do: the project's directories too.
@@ -341,7 +348,7 @@ export const tactiql: UnpluginInstance<TactiqlUnpluginOptions | undefined, false
               registered = true;
               return {
                 ...result,
-                watchFiles: [...(result.watchFiles ?? []), ...session.watchProjectFiles()],
+                watchFiles: [...(result.watchFiles ?? []), ...session.watchProjectFiles(), ...(session.configError ? session.startupFiles : [])],
                 watchDirs: [...(result.watchDirs ?? []), ...esbuildWatchDirectories(session.watchDirectories(true))],
               };
             });

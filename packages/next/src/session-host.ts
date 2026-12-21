@@ -134,6 +134,15 @@ function mtime(file: string): number | undefined {
   }
 }
 
+/** A config and its imports need not be sources in the TypeScript project. */
+function inputTimes(session: BuildSession): Map<string, number | undefined> {
+  const compiler = session.compiler!;
+  const times = new Map<string, number | undefined>();
+  for (const file of compiler.sourceFiles()) times.set(file, mtime(file));
+  for (const file of compiler.configFiles()) times.set(file, mtime(file));
+  return times;
+}
+
 /**
  * The project's session. Called with other options than it was made with, it stays when those
  * are only what a call carries (the first ones win: a process never runs two sessions of a
@@ -156,9 +165,7 @@ async function runningFor({ options, current, production }: CompileRequest, depe
     const running = (async () => {
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
-      const times = new Map<string, number | undefined>();
-      for (const file of session.compiler!.sourceFiles()) times.set(file, mtime(file));
-      for (const file of session.schemaFiles) times.set(file, mtime(file));
+      const times = inputTimes(session);
       const atExit = () => session.close({ manifest: false });
       process.once('exit', atExit);
       const close = () => {
@@ -201,7 +208,13 @@ function catchUp(running: Running): void {
     running.filesVersion++;
     if (!changes.some((known) => known.file === change.file)) changes.push(change);
   }
-  if (changes.length) running.session.changed(changes);
+  const { session } = running;
+  const previous = session.compiler;
+  if (changes.length || session.configError) session.changed(changes);
+  if (session.compiler !== previous) {
+    running.times = inputTimes(session);
+    running.filesVersion++;
+  }
 }
 
 /**
@@ -348,6 +361,7 @@ export async function compileModule(request: CompileRequest, { projectOnly = fal
       running.filesVersion++;
     }
     reply.dependencies = [...result.dependencies];
+    if (session.configError) reply.dependencies.push(...session.startupFiles);
     // A module with operations also holds the reads of modules that only start running them
     // (a new reader of a definition), and a module that searched its importers or looked a
     // member up by name can be changed by a module that starts importing, calling or writing

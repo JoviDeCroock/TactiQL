@@ -7,7 +7,7 @@
  * event that comes late or never (a busy machine, a network volume) costs at most that long.
  */
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { BuildSession, formatDiagnostic, type CheckResult, type Diagnostic, type ResolvedConfig } from '@tactiql/compiler';
 
 /** What the watch needs of the CLI's context. */
@@ -36,9 +36,8 @@ const IGNORED = /(^|[\\/])(node_modules|\.git|dist|\.next[^\\/]*|\.vite|coverage
  * Checks the project and keeps checking it after each change. Resolves when the watch ends
  * with the exit code: 1 when the last check had errors, 0 otherwise.
  */
-export async function checkWatch(context: WatchContext, options: WatchOptions = {}): Promise<number> {
-  const config = context.config;
-  const session = new BuildSession(config.configFiles[0] ? { config: config.configFiles[0] } : {});
+export async function checkWatch(context: WatchContext, configFile: string, options: WatchOptions = {}): Promise<number> {
+  const session = new BuildSession({ config: configFile });
   // `--json` keeps stderr for failures to run: a config that does not load is in the line (`configError`).
   session.log = (message) => {
     if (!context.json) context.log(message);
@@ -64,6 +63,7 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
     last = now;
     errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').length;
     const warnings = result.diagnostics.length - errors;
+    if (configError) errors++;
     if (context.json) {
       const line = { ...context.envelope(result, errors === 0, started), changed: changed.map((file) => context.display(file)), ...(configError ? { configError } : {}) };
       process.stdout.write(JSON.stringify(line) + '\n');
@@ -95,11 +95,9 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
     else session.rebuild();
     // Modules created since, and all of them after the config restarted the session.
     session.watchProjectFiles();
-    const configError = session.lastChanged.some((file) => session.config.configFiles.includes(file)) ? session.configError : undefined;
     const changed = session.lastChanged.filter((file) => file !== session.config.output);
-    if (changed.length || configError) check(changed, configError);
+    if (changed.length) check(changed, session.configError);
   };
-  const root = config.root;
   let stopped = options.signal?.aborted ?? false;
   let wake: (() => void) | undefined;
   const stop = () => {
@@ -110,24 +108,31 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
   else process.once('SIGINT', stop);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let watcher: FSWatcher | undefined;
-  try {
-    if (options.poll === undefined) watcher = watch(root, { recursive: true }, (_, name) => {
-      if (!name) return;
-      const file = join(root, name.toString());
-      if (IGNORED.test(relative(root, file).split(sep).join('/')) || file === context.config.output) return;
-      // A directory's own events: what changed in it is reported for its files.
-      if (isDirectory(file)) return;
-      pending.set(file, existsSync(file) ? 'update' : 'delete');
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = undefined;
-        wake?.();
-      }, 80);
-    });
-    watcher?.on('error', () => watcher?.close());
-  } catch {
-    // No recursive watch on this platform: looking finds the changes, more slowly.
-  }
+  let watched: string | undefined;
+  const watchProject = (root: string) => {
+    if (options.poll !== undefined || watched === root) return;
+    watcher?.close();
+    watched = root;
+    try {
+      const active = watch(root, { recursive: true }, (_, name) => {
+        if (!name) return;
+        const file = join(root, name.toString());
+        if (IGNORED.test(relative(root, file).split(sep).join('/')) || file === context.config.output) return;
+        // A directory's own events: what changed in it is reported for its files.
+        if (isDirectory(file)) return;
+        pending.set(file, existsSync(file) ? 'update' : 'delete');
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = undefined;
+          wake?.();
+        }, 80);
+      });
+      active.on('error', () => active.close());
+      watcher = active;
+    } catch {
+      // No recursive watch on this platform: looking finds the changes, more slowly.
+    }
+  };
   const poll = setInterval(() => {
     if (!timer) wake?.();
   }, options.poll ?? 1000);
@@ -145,12 +150,13 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
         try {
           if (!session.compiler) {
             pending.clear();
-            await session.start(root, { serve: false, production: false });
+            await session.start(dirname(configFile), { serve: false, production: false });
             session.watchProjectFiles();
             check(retry);
           } else {
             flush();
           }
+          watchProject(session.config.root);
           failed = undefined;
         } catch (error) {
           if (!session.failed || !(error instanceof Error) || !error.message.startsWith('tactiql:') ||

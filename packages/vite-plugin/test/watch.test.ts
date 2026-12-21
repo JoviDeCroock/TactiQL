@@ -185,6 +185,16 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
       edit(root, 'schema.graphql', 'type Settings {', 'type Settings {\n  id: ID!');
       await rebuilt(2);
       expect(/settings \{[^}]*/.exec(viewerQuery())![0]).toContain(' id\\n');
+
+      // The config still in use has no dependency on this new helper.
+      // Creating just the helper must switch the build to the edited config.
+      edit(root, 'tactiql.config.ts', 'export default {', "import keyFields from './keys.mjs';\nexport default { keyFields,");
+      await rebuilt();
+      expect(viewerQuery()).toContain(' id\\n');
+      edited = { file: 'keys.mjs', after: started() };
+      writeFileSync(join(root, edited.file), 'export default false;\n');
+      await rebuilt();
+      expect(viewerQuery()).not.toContain(' id\\n');
     } finally {
       await watcher.close();
     }

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { readSourceText } from './source-text.ts';
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -532,8 +533,26 @@ function configModules(file: string, versions?: Map<string, string>, missing = f
     }
     const specifiers = text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g);
     const before = queue.length;
-    for (const [, specifier] of specifiers) {
+    for (const [source, specifier] of specifiers) {
       const base = resolve(dirname(module), specifier!);
+      if (source.startsWith('require')) {
+        // Node resolves require('./settings') to settings.js even with a
+        // settings.ts next to it. Follow the file it actually loaded.
+        try {
+          const path = createRequire(module).resolve(specifier!);
+          if (existsSync(path)) {
+            if (!path.endsWith('.node')) queue.push(path);
+            continue;
+          }
+        } catch {
+          // A failed startup must watch for the missing helper to appear.
+        }
+        if (missing) {
+          if (!existsSync(base)) queue.push(base);
+          queue.push(base + '.js', base + '.json', join(base, 'index.js'), join(base, 'index.json'), join(base, 'package.json'));
+        }
+        continue;
+      }
       // TypeScript's: `./shared.js` names `./shared.ts`.
       const stem = base.replace(/\.[cm]?js$/, '');
       const found = [base, ...['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.json'].map((extension) => stem + extension), join(base, 'index.ts'), join(base, 'index.js')]
