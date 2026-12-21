@@ -3,7 +3,8 @@
  * against a real GraphQL executor behind urql's document cache.
  */
 import { Client, CombinedError, cacheExchange, createRequest, fetchExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as clock from '../src/clock.ts';
 import { connect, preloaded, type CompiledDefinition, type WatchState } from '../src/client.ts';
 import { toDocument, unguarded, type OperationArtifact } from '../src/index.ts';
 import { createServer, until } from './scenarios.ts';
@@ -115,6 +116,49 @@ describe('connect(client)', () => {
     server.fail = 1;
     await api.preload(todos, 5);
     expect(preloaded(client, key(5))).toBeUndefined();
+  });
+
+  it('a later network answer replaces an unused preload’s success or failure', async () => {
+    const server = createServer();
+    const client = server.client();
+    const api = connect(client);
+    const { key } = createRequest(toDocument(todos.artifact), { limit: 3 });
+    server.partialFailure = true;
+    await api.preload(todos, 3);
+    expect(preloaded(client, key)).toBe('failed');
+    server.partialFailure = false;
+    await api.fetch(todos, 3);
+    // The next render can use its own policy after the successful retry.
+    expect(preloaded(client, key)).toBeUndefined();
+    await api.preload(todos, 3);
+    expect(preloaded(client, key)).toBe('ready');
+    server.partialFailure = true;
+    await expect(api.fetch(todos, 3)).rejects.toThrow(CombinedError);
+    // A network-only render must not read the error out of the cache as a fresh preload.
+    expect(preloaded(client, key)).toBeUndefined();
+  });
+
+  it('a new preload retires expired keys even when nobody mounted and the clock later moves back', async () => {
+    const server = createServer();
+    const client = server.client();
+    const api = connect(client);
+    const key = (limit: number) => createRequest(toDocument(todos.artifact), { limit }).key;
+    const start = clock.now();
+    const time = vi.spyOn(clock, 'now').mockReturnValue(start);
+    try {
+      await api.preload(todos, 1);
+      await api.preload(todos, 2);
+      time.mockReturnValue(start + 10_000);
+      await api.preload(todos, 1); // Refreshing this key must not hide the expired one behind it.
+      time.mockReturnValue(start + 30_000);
+      await api.preload(todos, 3);
+      expect(preloaded(client, key(1))).toBe('ready');
+      time.mockReturnValue(start + 1_000);
+      expect(preloaded(client, key(2))).toBeUndefined();
+      expect(preloaded(client, key(3))).toBeUndefined();
+    } finally {
+      time.mockRestore();
+    }
   });
 
   it('starts no request for a watch its listener stopped or moved on while it was loading', async () => {
