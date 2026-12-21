@@ -75,6 +75,8 @@ export async function startServer({ production = false, dist = join(root, 'dist'
   const server: Server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://x');
+      // These responses read or set the visitor's cookie. Assets can be shared.
+      if (['/', '/graphql', '/sign-in', '/sign-out'].includes(url.pathname)) res.setHeader('cache-control', 'private, no-store');
       if (url.pathname === '/graphql') return await graphql(req, res);
       if (url.pathname === '/sign-in') {
         const name = /^\w+$/.test(url.searchParams.get('name') ?? '') ? url.searchParams.get('name') : 'ada';

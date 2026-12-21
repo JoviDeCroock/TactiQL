@@ -597,6 +597,10 @@ If the visitor leaves, abort both the React render and the api’s outstanding
 queries. Pass an `AbortSignal` to `connect` and abort it when the response closes.
 A mutation that has already started runs to completion.
 
+The example sends `Cache-Control: private, no-store` on its HTML, GraphQL
+responses and sign-in and sign-out redirects. These depend on the visitor’s
+cookie. Keep that header when serving the app behind a proxy.
+
 ```tsx example ssr
 // src/entry-server.tsx
 import { Writable } from 'node:stream';

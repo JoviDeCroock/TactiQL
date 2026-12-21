@@ -86,7 +86,7 @@ src/App.tsx:79:91: comment.body
     arrives with part App_Row_Comments (<Later>), after the first part
 ```
 
-Then [`server/index.ts`](server/index.ts#L45-L114): in development Vite renders the entry
+Then [`server/index.ts`](server/index.ts#L45-L116): in development Vite renders the entry
 (`ssrLoadModule`), in production the built one. `/sign-in?name=ada` and `/sign-out` set the
 cookie. [`server/graphql.ts`](server/graphql.ts#L75-L111) is the endpoint. It answers `@defer`
 in parts. Only the tests record who asked and which requests were cancelled.

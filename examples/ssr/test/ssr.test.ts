@@ -243,7 +243,9 @@ describe('a page rendered on the server, hydrated in the browser', () => {
       await page.waitUntilComplete();
       await until(() => (text(page, '#viewer') ?? '').startsWith('Signed out') && hydrated(page, '#more'), () => consoleOf(page));
       // The page as the server sent it: its viewer is null, and no "Ada" but the sign-in link's.
-      const html = await (await fetch(`${server.url}/`)).text();
+      const response = await fetch(`${server.url}/`);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      const html = await response.text();
       expect(html).toContain('Signed out');
       expect(html.split('Ada')).toHaveLength(2);
       expect(html).toContain('>Ada</a>');
