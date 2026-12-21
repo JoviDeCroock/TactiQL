@@ -206,6 +206,8 @@ interface Logged {
   credentials: boolean;
   /** The member it was sent as, if any. */
   member?: string;
+  /** When the server took it (`Date.now()`). */
+  at: number;
   /** For an answer in parts (`@defer`): the payloads sent so far. */
   payloads?: number;
 }
@@ -4556,7 +4558,9 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it('renders server components with the data of the operations it sends, by id', async () => {
     await clear(server);
+    const began = Date.now();
     const html = await (await fetch(`${server.url}/todos/t1`)).text();
+    const ended = Date.now();
     // Server component, then a client component given a snapshot, then live readers, then the streamed boundary.
     expect(html).toContain('<h1 id="title">Write the compiler</h1>');
     expect(html).toMatch(/<p id="author"><img src="https:\/\/i.pravatar.cc\/32\?u=ada"[^>]*\/> by <!-- -->Ada<\/p>/);
@@ -4568,9 +4572,12 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(html).toContain('<li><img class="avatar" src="https://i.pravatar.cc/16?u=grace" alt="Grace" width="16" height="16"/>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
     expect(html).toMatch(/<p id="open-loading">.*<ul id="open"><li>Write the compiler<\/li>/s);
     // The page waits for the todo before it starts the other two side by side: those arrive in either order.
-    const [first, ...rest] = calls(await log(server));
-    expect(first).toEqual({ operation: 'queries_todoByIdQuery', variables: { id: 't1' }, persisted: true });
-    expect(rest.sort((a, b) => a.operation.localeCompare(b.operation))).toEqual([
+    // Each request whole on failure (who sent it, when): a request sent twice says by itself whose it was.
+    const entries = await log(server);
+    const said = JSON.stringify({ began, ended, entries: entries.map(({ query: _query, ...entry }) => entry) });
+    const [first, ...rest] = calls(entries);
+    expect(first, said).toEqual({ operation: 'queries_todoByIdQuery', variables: { id: 't1' }, persisted: true });
+    expect(rest.sort((a, b) => a.operation.localeCompare(b.operation)), said).toEqual([
       { operation: 'queries_commentsOfQuery', variables: { id: 't1' }, persisted: true },
       { operation: 'queries_slowOpenTodosQuery', variables: {}, persisted: true },
     ]);
