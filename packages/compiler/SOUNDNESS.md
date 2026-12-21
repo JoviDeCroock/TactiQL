@@ -846,7 +846,7 @@ analysis.
 | `madeFunction` | 1 | own |  |
 | `dispatchedMethods` | 1 | identity |  |
 | `calledFunctions` | 6 | nodes | a const's initializer and a function's body |
-| `isDirectCall` | 1 | nodes | a declaration's parents |
+| `directCallee` | 1 | nodes | a variable's initializer, or the declaration itself |
 | `isCallResult` | 1 | own |  |
 | `calleesOf` | 2 | nodes | the body of the function a call runs |
 | `isSignalMember` | 2 | nodes | the class around a member's declaration |

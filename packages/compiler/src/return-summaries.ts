@@ -24,6 +24,7 @@ import type { Lazy } from './text-reads.ts';
 export abstract class ReturnSummaries extends BindingWrites {
   /** Whether the symbols of all callees were fetched (see `callersOf`). */
   private calleesFetched = false;
+  private callsByTarget?: ReadonlyMap<string, readonly (Ast.CallExpression | Ast.TaggedTemplateExpression)[]> | null;
   /** Whether an object type has properties holding schema data, by type id. */
   private holding = new Map<number, boolean>();
   /** For `copyOf`: by type id. */
@@ -527,7 +528,7 @@ export abstract class ReturnSummaries extends BindingWrites {
    * not change (see `calledFunctions`).
    */
   private callsFunction(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode): boolean {
-    if (this.isDirectCall(call, fn)) return true;
+    if (same(this.directCallee(call), fn)) return true;
     return !!this.calledFunctions(this.calleeOf(call))?.some((other) => same(other, fn));
   }
 
@@ -615,32 +616,24 @@ export abstract class ReturnSummaries extends BindingWrites {
     return value.kind === k.Identifier ? fromDeclaration(this.declarationOf(value)) : this.calledFunctions(value, depth + 1);
   }
 
-  /** Whether a call names a function directly (through imports), the way its module finds its call sites. */
-  private isDirectCall(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode): boolean {
+  /** What a call names directly, including through an import. */
+  private directCallee(call: Ast.CallExpression | Ast.TaggedTemplateExpression): Ast.Node | undefined {
     const k = this.kind;
     const symbol = this.calleeTarget(this.calleeOf(call), 'literal')?.symbol;
     const declaration = (symbol?.valueDeclaration ?? symbol?.declarations[0])?.resolve();
-    if (!declaration) return false;
+    if (!declaration) return undefined;
     let target: Ast.Node | undefined = declaration;
     if (declaration.kind === k.VariableDeclaration) {
       const initializer = (declaration as Ast.VariableDeclaration).initializer;
       target = initializer && this.skipOuter(initializer);
     }
-    return same(target, fn);
+    return target;
   }
 
-  /**
-   * Name of the consumer fragments of a direct call of `fn` in this module:
-   * `<Module>_<function>_<callee>`, with an ordinal when the function calls it more
-   * than once. Only syntax goes into it, so both modules compute the same name in any
-   * order. Undefined when the call is not direct.
-   */
-  /**
-   * The calls of this module that run `fn` the way `consumerBase` accepts, with their
-   * consumer base names, in source order.
-   */
-  callersOf(fn: FnNode): { base: string; start: number }[] {
-    const k = this.kind;
+  /** On the second lookup, index the possible targets once. A module with
+   * many queries used to resolve every call again for every function. */
+  private consumerCallsFor(fn: FnNode): readonly (Ast.CallExpression | Ast.TaggedTemplateExpression)[] {
+    if (this.callsByTarget) return this.callsByTarget.get(keyOf(fn)) ?? [];
     const calls = this.consumerCalls();
     if (!this.calleesFetched) {
       this.calleesFetched = true;
@@ -648,15 +641,43 @@ export abstract class ReturnSummaries extends BindingWrites {
         const name = this.nameNodeOf(this.calleeOf(call));
         return name ? [name] : [];
       }));
+      return calls;
     }
-    const out: { base: string; start: number }[] = [];
+    // A recursive lookup must not see a partial index.
+    if (this.callsByTarget === null) return calls;
+    this.callsByTarget = null;
+    const index = new Map<string, (Ast.CallExpression | Ast.TaggedTemplateExpression)[]>();
     for (const call of calls) {
+      const add = (target: Ast.Node | undefined) => {
+        if (!target || !this.isFnNode(target)) return;
+        const key = keyOf(target);
+        const list = index.get(key);
+        if (!list) index.set(key, [call]);
+        else if (list.at(-1) !== call) list.push(call);
+      };
+      // Include every way consumerBase can reach a function. It still
+      // decides which branch names the call or whether the use is a read.
+      if (call.kind === this.kind.CallExpression) add(this.definitionUse(call as Ast.CallExpression)?.fn);
+      add(this.directCallee(call));
+      for (const target of this.calledFunctions(this.calleeOf(call)) ?? []) add(target);
+    }
+    this.callsByTarget = index;
+    return index.get(keyOf(fn)) ?? [];
+  }
+
+  /** The calls of this module that run `fn`, with their consumer base names, in source order. */
+  callersOf(fn: FnNode): { base: string; start: number }[] {
+    const out: { base: string; start: number }[] = [];
+    for (const call of this.consumerCallsFor(fn)) {
       const base = this.consumerBase(call, fn);
       if (base) out.push({ base, start: call.pos });
     }
     return out;
   }
 
+  /** The name of the consumer fragment of a direct call of `fn`:
+   * `<Module>_<function>_<callee>`, with an ordinal when the function calls it more
+   * than once. Both modules compute the same name in any order. */
   consumerBase(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode): string | undefined {
     // A definition is run by passing it, not by calling it: named after the definition.
     const use = this.isFunctionLiteral(fn) && call.kind === this.kind.CallExpression && this.definitionUse(call as Ast.CallExpression);

@@ -507,18 +507,24 @@ export function page() {
     }
   }, compileLimit(1));
 
-  it('resolves imported query aliases in a batch during a full check', async () => {
+  it('resolves imported query aliases in a batch and finds their callers in linear work', async () => {
     const aliases = Array.from({ length: 32 }, (_, i) => `open${i}`);
     const { compiler } = await compilerFor({
       'queries.ts': `import { ${aliases.map((name) => `startQuery as ${name}`).join(', ')} } from './graphql';\n` +
-        aliases.map((name, i) => `export function query${i}() { return ${name}().viewer?.name; }`).join('\n'),
+        aliases.map((name, i) => `export function query${i}() { return ${name}().viewer; }`).join('\n') +
+        `\nexport function names() { return [${aliases.map((_, i) => `query${i}()?.name`).join(', ')}]; }\n`,
     });
     try {
       const individual = countRequests(compiler, 'getAliasedSymbol');
-      const result = compiler.check();
-      expect(result.diagnostics).toEqual([]);
-      expect(result.operations).toHaveLength(aliases.length);
+      const work = await countCalls(['consumerBase'], () => {
+        const result = compiler.check();
+        expect(result.diagnostics).toEqual([]);
+        expect(result.operations).toHaveLength(aliases.length);
+        for (const operation of result.operations) expect(operation.document).toMatch(/\bname\b/);
+      });
       expect(individual.requests).toBeLessThan(4);
+      // One scan of the calls per query made 2,112 visits for these 32 queries.
+      expect(work.consumerBase).toBeLessThan(6 * aliases.length);
     } finally {
       compiler.close();
     }
