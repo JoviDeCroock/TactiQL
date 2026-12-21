@@ -9,11 +9,12 @@ from what the server sent.
 
 ## Read these first
 
-1. [`src/entry-server.tsx`](src/entry-server.tsx#L15-L19): the page for one request. Its api
+1. [`src/entry-server.tsx`](src/entry-server.tsx#L15-L27): the page for one request. Its api
    is made here, with the visitor's cookie, never at module level: a client kept between
    requests would answer this visitor from the cache of the last one. `hydrationStream()` throws
-   when a request renders with a client another request rendered with.
-   [`respond`](src/entry-server.tsx#L22-L62) pipes React's stream through `html.into(...)`,
+   when a request renders with a client another request rendered with. If the visitor leaves,
+   the response closes and the api’s signal stops its outstanding queries.
+   [`respond`](src/entry-server.tsx#L30-L75) pipes React's stream through `html.into(...)`,
    which writes the scripts `<Hydrate>` sends ahead of each flush of HTML. A crawler gets
    `onAllReady` instead of `onShellReady`: the whole page in one flush. A render that throws
    above every boundary is a 500, with nothing of the render in it.
@@ -85,10 +86,10 @@ src/App.tsx:79:91: comment.body
     arrives with part App_Row_Comments (<Later>), after the first part
 ```
 
-Then [`server/index.ts`](server/index.ts#L45-L111): in development Vite renders the entry
+Then [`server/index.ts`](server/index.ts#L45-L116): in development Vite renders the entry
 (`ssrLoadModule`), in production the built one. `/sign-in?name=ada` and `/sign-out` set the
-cookie. [`server/graphql.ts`](server/graphql.ts#L73-L103) is the endpoint. It answers `@defer`
-in parts and logs who asked: the server's render or the browser.
+cookie. [`server/graphql.ts`](server/graphql.ts#L75-L111) is the endpoint. It answers `@defer`
+in parts. Only the tests record who asked and which requests were cancelled.
 
 ## Run it, and its tests
 

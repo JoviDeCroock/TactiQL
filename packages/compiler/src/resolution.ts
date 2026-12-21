@@ -1775,7 +1775,7 @@ export abstract class Resolution extends ContextData {
   }
 
   /** The state or store a diagnostic at `node` is about (see `groupKept`). */
-  private keptHolderOf(node: Ast.Node): KeptHolder | undefined {
+  protected keptHolderOf(node: Ast.Node): KeptHolder | undefined {
     const k = this.kind;
     const component = this.classComponentReading(node);
     if (component) return component;

@@ -1,7 +1,7 @@
 import { Provider } from '@tactiql/runtime/preact';
 import { Suspense } from 'preact/compat';
 import { Notes } from './Notes';
-import { me, session, token } from './session';
+import { login, me, token } from './session';
 
 function Header() {
   const name = me.data.value?.name;
@@ -15,14 +15,14 @@ function Header() {
   );
 }
 
-/** Components run on the session's client: the Provider gets the signal's value. */
+/** A new client and a fresh form on every sign-in. */
 export function App() {
-  const client = session.value;
+  const current = login.value;
   return (
     <>
       <Header />
-      {client ? (
-        <Provider value={client}>
+      {current ? (
+        <Provider key={current.key} value={current.client}>
           <Suspense fallback={<p>Loading…</p>}>
             <Notes />
           </Suspense>

@@ -2064,7 +2064,8 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   // first Next.js's own line that it listens, then a first answer of /graphql, which compiles
   // that route first and may take as long as the server keeps making progress (its output).
   await until(() => child.exitCode !== null || /Ready in/.test(output), 120_000, () => `next ${command} printed no "Ready in":\n${output}`);
-  await untilProgress(async () => child.exitCode !== null || (await fetch(`${server.url}/graphql`)).ok, () => output, { quiet: 60_000, cap: 180_000 - (Date.now() - started) });
+  const readyStatus = options.plain ? 405 : 200;
+  await untilProgress(async () => child.exitCode !== null || (await fetch(`${server.url}/graphql`)).status === readyStatus, () => output, { quiet: 60_000, cap: 180_000 - (Date.now() - started) });
   if (child.exitCode !== null) {
     await server.stop();
     // Another process took the port between the check and the start: once more, on another.
@@ -3770,6 +3771,12 @@ describe('the operations snapshot the example commits', () => {
               const html = await response.text();
               expect(response.status, `${bundler} ${path}: ${html.slice(0, 500)}`).toBe(200);
             });
+          }
+          // A normal run serves GraphQL without the tests' log and controls.
+          for (const method of ['GET', 'PATCH', 'DELETE']) {
+            const response = await fetch(server.url + '/graphql', { method });
+            expect(response.status, method).toBe(405);
+            expect(response.headers.get('allow')).toBe('POST');
           }
           // Turbopack writes once a worker's compiles settle (300 ms after its last loader call), which
           // the loader traces: each worker whose calls scheduled a write wrote after the last of them.

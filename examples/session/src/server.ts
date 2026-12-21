@@ -52,7 +52,7 @@ export const localFetch: typeof fetch = async (_input, init) => {
   const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
   const token = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '';
   const user = users[token];
-  requests.push({ user: user?.name ?? 'nobody', operation: body.operationName });
+  if (import.meta.env.MODE === 'test') requests.push({ user: user?.name ?? 'nobody', operation: body.operationName });
   const result = user
     ? await graphql({ schema, source: body.query, rootValue, contextValue: { user }, variableValues: body.variables })
     : { errors: [{ message: 'Not signed in' }] };

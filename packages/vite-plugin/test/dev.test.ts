@@ -4,7 +4,7 @@
  * its readers, a component on its children) must be transformed again when that one
  * changes, also when it starts depending on it.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, createServerModuleRunner, type Plugin, type ViteDevServer } from 'vite';
@@ -111,7 +111,16 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       expect(await document(server, 'card.ts')).not.toContain('email');
       edit(root, 'contact.ts', 'return user?.name;', 'return user?.email;');
       expect(await until(() => document(server, 'queries.ts'), 'email')).toContain('email');
+      // Vite reports two different saves that kept the same modification
+      // time. Each save can also be reported by more than one environment.
+      const reportBadge = () => {
+        const path = join(root, 'src', 'badge.ts');
+        const saved = new Date('2024-01-02T03:04:05Z');
+        utimesSync(path, saved, saved);
+        server.watcher.emit('change', path);
+      };
       edit(root, 'badge.ts', '${user.name}', '${user.email}');
+      reportBadge();
       expect(await until(() => document(server, 'card.ts'), 'email')).toContain('email');
 
       // A module that did not run the definition starts to: it was not a dependency of it.
@@ -125,6 +134,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
         '}',
         'export function badge',
       ].join('\n'));
+      reportBadge();
       expect(await until(() => document(server, 'queries.ts'), 'handle')).toContain('handle');
     } finally {
       await server.close();

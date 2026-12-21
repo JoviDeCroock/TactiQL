@@ -25,6 +25,7 @@ import { pipe, subscribe } from 'wonka';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact } from '../src/index.ts';
 import { gate, steady, until, type View } from './scenarios.ts';
+import { requestLog } from '../src/testing.ts';
 
 export interface LeftScreenBindings {
   Provider: unknown;
@@ -32,6 +33,7 @@ export interface LeftScreenBindings {
   startQuery: unknown;
   startMutation: unknown;
   startSubscription: unknown;
+  startPages: unknown;
 }
 
 export interface LeftScreenHooks {
@@ -39,10 +41,13 @@ export interface LeftScreenHooks {
   useLayoutEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
   /** React's `<Activity>`, where the view library has one. */
   Activity?: unknown;
+  /** Preact sets up the hooks of a tree its Suspense boundary showed again: its query asks as it mounts. */
+  remountsShown?: boolean;
 }
 
 const schema = buildSchema(`
-  type Query { node(id: ID!): Node todos: [Todo!]! }
+  type Query { node(id: ID!): Node todos: [Todo!]! todoPages(first: Int!, after: String): TodoPage! }
+  type TodoPage { items: [Todo!]! next: String }
   interface Node { id: ID! }
   type Todo implements Node { id: ID! text: String! author: String! }
   type Mutation { addTodo(text: String!): Todo! }
@@ -60,6 +65,12 @@ const detailsQuery: OperationArtifact = {
   kind: 'query', name: 'left_DetailsQuery', id: 'left-details',
   document: 'query left_DetailsQuery($id: ID!) { node(id: $id) { __typename id ... on Todo { __typename author id } } }',
   typenames: ['Todo'],
+};
+/** A feed's pages of the todos (`startPages`): one page holds them all. */
+const feedQuery: OperationArtifact = {
+  kind: 'query', name: 'left_FeedQuery', id: 'left-feed',
+  document: 'query left_FeedQuery($first: Int!, $after: String) { todoPages(first: $first, after: $after) { __typename items { __typename id text } next } }',
+  typenames: ['Todo', 'TodoPage'],
 };
 const addTodo: OperationArtifact = {
   kind: 'mutation', name: 'left_AddMutation', id: 'left-add',
@@ -110,6 +121,7 @@ function createServer() {
   let added = 0;
   const rootValue = {
     todos: () => server.todos,
+    todoPages: () => ({ items: server.todos, next: null }),
     node: ({ id }: { id: string }) => server.todos.find((todo) => todo.id === id) ?? null,
     addTodo: ({ text }: { text: string }) => {
       const todo = { id: `n${++added}`, text, author: 'Linus' };
@@ -200,6 +212,17 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       ? h(bindings.QueryBoundary, { key: todo.id, pending: 'waiting;' }, h(Details, { todo, poll }))
       : h('p', { key: todo.id }, `${todo.text};`))));
   }
+  /** The todos as a feed (`startPages`), one page. */
+  function Feed() {
+    type Page = { items: { id: string; text: string }[]; next: string | null };
+    const feed = (bindings.startPages as (...args: unknown[]) => { pages: Page[] })(
+      feedQuery,
+      (after: string | null = null) => [{ first: 10, after }, after],
+      (data: unknown) => (data as { todoPages: Page }).todoPages,
+      (page: unknown) => (page as Page).next ?? undefined,
+    );
+    return h('div', null, ...feed.pages.flatMap((page) => page.items).map((todo) => h('p', { key: todo.id }, `${todo.text};`)));
+  }
   /** A component that stays: it starts the mutation, and holds the subscription. */
   function Writer() {
     seen.mutate = (bindings.startMutation as () => Mutate)();
@@ -227,6 +250,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
   const LIST = 'left_ListQuery {}';
   const T1 = 'left_DetailsQuery {"id":"t1"}';
   const T2 = 'left_DetailsQuery {"id":"t2"}';
+  const FEED = 'left_FeedQuery {"after":null,"first":10}';
 
   let timers: ReturnType<typeof pollTimers> | undefined;
   afterEach(() => {
@@ -330,6 +354,62 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       const server = createServer();
       await leave(server, h(List, null), 'one: Adatwo: Grace', () => () => server.push({ id: 't1', text: 'one!' }));
     });
+
+    it("a mutation's result while a feed shows asks its page again (what the next test counts on)", async () => {
+      const server = createServer();
+      const answer = gate();
+      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      render(server.client(), h(Writer, null), h(Feed, null));
+      await until(() => expect(view.text()).toBe('one;two;'));
+      await steady(() => expect(queried(server)).toEqual([FEED]));
+      const settled = seen.mutate(addTodo, 'addTodo', { text: 'three' });
+      answer.release();
+      await settled;
+      await until(() => expect(view.text()).toBe('one;two;three;'));
+      await steady(() => expect(queried(server)).toEqual([FEED, FEED]));
+    });
+
+    it("a mutation's result: a feed's page is not asked again", async () => {
+      const server = createServer();
+      const answer = gate();
+      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      await leave(server, h(Feed, null), 'one;two;', () => {
+        void seen.mutate(addTodo, 'addTodo', { text: 'three' });
+        return () => answer.release();
+      });
+    });
+
+    it("a query whose variables change in the commit: its former variables' query is not asked again", async () => {
+      const server = createServer();
+      const client = server.client();
+      const open = openQueries(client);
+      const answer = gate();
+      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const trace: string[] = [];
+      let from = Infinity;
+      // The second Details moves from t1 to t2, which the first one shows already: the move asks nothing.
+      const tree = (id: string, onCommit: () => void) => render(client, h(Writer, null),
+        h(Details, { todo: { id: 't2', text: 'kept' } }), h(Details, { todo: { id, text: 'moved' } }), h(Elsewhere, { key: id, trace, onCommit }));
+      tree('t1', () => {});
+      await until(() => expect(view.text()).toBe('kept: Gracemoved: Adaelsewhere'));
+      await steady(() => expect(queried(server).sort()).toEqual([T1, T2]));
+      const settled = seen.mutate(addTodo, 'addTodo', { text: 'three' });
+      tree('t2', () => {
+        from = server.requests.length;
+        answer.release();
+      });
+      await settled;
+      await until(() => expect(view.text()).toBe('kept: Gracemoved: Graceelsewhere'));
+      await until(() => expect(trace.filter((step) => step === 'passive')).toHaveLength(2));
+      await until(() => expect(open()).toBe(1));
+      // t1, which the commit left, is not asked again; t2, which both show, is. (Preact asks t2 a
+      // second time, the moved call site's own load of its new variables while the mutation's ask
+      // of t2 is on its way: another wasted request, not this one.)
+      await steady(() => {
+        expect(queried(server, from)).not.toContain(T1);
+        expect(queried(server, from)).toContain(T2);
+      });
+    });
   });
 
   describe('what a screen that is shown keeps', () => {
@@ -389,6 +469,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       tree(1);
       await until(() => expect(view.text()).toContain('hidden;'));
       const from = server.requests.length;
+      const log = requestLog(client);
       const settled = seen.mutate(addTodo, 'addTodo', { text: 'three' });
       answer.release();
       await settled;
@@ -400,6 +481,13 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       await until(() => expect(view.text()).toContain('one;two;'));
       await until(() => expect(view.text()).toBe('one;two;three;'));
       await steady(() => expect(asked(server, from)).toEqual(['left_AddMutation {"text":"three"}', LIST]));
+      // The request log: the mutation asked it, and it went out when the screen showed again (in
+      // Preact, the list mounts again as it shows, and asks for that reason).
+      if (hooks.remountsShown) expect(log.sent).toEqual(['mutation addTodo (call)', 'query left_ListQuery (mount)']);
+      else {
+        expect(log.sent).toEqual(['mutation addTodo (call)', 'query left_ListQuery (mutation: addTodo) after 1']);
+        expect(log.at(-1)).toMatchObject({ reason: 'mutation', after: 1, detail: expect.stringContaining('kept back while its screen was hidden, sent when it showed again') });
+      }
     });
 
     it('a screen a boundary hides while it suspends again and that is torn down hidden asks nothing of what a mutation changed', async () => {

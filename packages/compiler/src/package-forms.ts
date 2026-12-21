@@ -14,7 +14,7 @@ import type { Ast, Sync } from './backend.ts';
 import { isExternalPath, isLanguageLibPath, ITEM_CALLBACKS, ROW_MEMBERS, takesAsValue } from './builtins.ts';
 import type { ChildInstance, ChildProp } from './children-columns.ts';
 import { codes, type RecipeId } from './diagnostics.ts';
-import { CALL_DEPTH, checkBody, type Builtin, type EffectKey, type Effects, type GenericFn, type LooseRelations, type Relations, type Unresolved } from './generic-effects.ts';
+import { CALL_DEPTH, checkBody, type Builtin, type Called, type EffectKey, type Effects, type GenericFn, type LooseRelations, type Relations, type Unresolved } from './generic-effects.ts';
 import type { FragmentIR, SelectionSet } from './ir.ts';
 import { holderStarts } from './loose-flows.ts';
 import { nearestNames } from './nearest-names.ts';
@@ -65,6 +65,8 @@ export abstract class PackageForms extends ReturnSummaries {
   protected abstract rowTargets(value: Value): readonly Target[];
   /** The component a tag names, and whether it is a package's: a function without a body, or (with no function the checker names) a class or bodiless function declared in a package, as AG Grid's `AgGridReact` is (in `FragmentSpreads`). */
   protected abstract tagComponent(element: Ast.JsxOpeningLikeElement): { fn: FnNode | undefined; packaged: boolean };
+  /** `libraryKeys` (in `Callbacks`): what a call out of sight names of the data at an input, the data as `input.held` gives it. */
+  protected abstract libraryKeysOf(input: Input, context: SinkContext): boolean;
   /** The recipe of TACTIQL1007 for a reason `unseen` gives (in `Callbacks`). */
   protected abstract unseenRecipe(reason: string): RecipeId<'TACTIQL1007'>;
 
@@ -2647,6 +2649,456 @@ export abstract class PackageForms extends ReturnSummaries {
   }
 
   /**
+   * Where a function of the project takes, at `index`, a function that returns data at a position of one of its own type
+   * parameters (`make: () => T`, `() => readonly T[]`, `() => Promise<T>`), or an object with a method that does
+   * (`source: { make: () => T }`): the data is what its body gets where it calls that function (`make()`, `await make()`,
+   * `source.make()`), walked from there as data given at `x: T` is (see `genericEffects`).
+   */
+  protected calledFlow(fn: FnNode, index: number): { index: number; items: boolean; called: Called } | undefined {
+    // It goes by the function's declaration alone, and every call of the function asks (each member of a tuple's or a
+    // list's type is fetched to find one that makes the data), so it is asked once per function and position.
+    let byIndex = this.calledFlows.get(fn);
+    if (!byIndex) this.calledFlows.set(fn, (byIndex = new Map()));
+    if (byIndex.has(index)) return byIndex.get(index) ?? undefined;
+    const found = this.calledFlowUncached(fn, index);
+    byIndex.set(index, found ?? null);
+    return found;
+  }
+
+  private readonly calledFlows = new Map<FnNode, Map<number, { index: number; items: boolean; called: Called } | null>>();
+
+  private calledFlowUncached(fn: FnNode, index: number): { index: number; items: boolean; called: Called } | undefined {
+    const parameter = fn.parameters[index];
+    if (!fn.body || !parameter || parameter.dotDotDotToken || parameter.name.kind !== this.kind.Identifier || !fn.typeParameters?.length ||
+        isExternalPath(fn.getSourceFile().fileName)) return undefined;
+    const own = (type: Sync.Type) => type.isTypeParameter() && fn.typeParameters!.some((declared) => this.typeAt(declared.name).id === type.id);
+    const type = this.withoutNullish(this.typeAt(parameter));
+    const members = this.facts.callSignaturesOf(type).length ? [undefined] : this.checker.getPropertiesOfType(type).map((property) => property.name);
+    for (const member of members) {
+      for (const how of ['call', 'await'] as const) {
+        const called: Called = member === undefined ? how : `${how}.${member}`;
+        const returned = this.calledReturn(parameter, called);
+        // What is awaited is what the call returns: a member that is not called with no arguments is awaited by none.
+        if (!returned && how === 'call') break;
+        if (!returned) continue;
+        if (own(returned)) return { index, items: false, called };
+        const items = this.facts.isList(returned) ? this.listItemTypes(returned) : [];
+        if (items.length === 1 && own(this.withoutNullish(items[0]!))) return { index, items: true, called };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Where a function of the project takes, at `index`, a promise of data at a position of one of its own type parameters
+   * (`x: Promise<T>`, `Promise<readonly T[]>`): the data is what its body gets where it awaits it (`await x`), walked from
+   * there as data given at `x: T` is (see `calledStarts`).
+   */
+  private awaitedFlow(fn: FnNode, index: number): { index: number; items: boolean; called: Called } | undefined {
+    const parameter = fn.parameters[index];
+    if (!fn.body || !parameter || parameter.dotDotDotToken || parameter.name.kind !== this.kind.Identifier || !fn.typeParameters?.length ||
+        isExternalPath(fn.getSourceFile().fileName)) return undefined;
+    const own = (type: Sync.Type) => type.isTypeParameter() && fn.typeParameters!.some((declared) => this.typeAt(declared.name).id === type.id);
+    const held = this.calledReturn(parameter, 'awaited');
+    if (!held) return undefined;
+    if (own(held)) return { index, items: false, called: 'awaited' };
+    const items = this.facts.isList(held) ? this.listItemTypes(held) : [];
+    return items.length === 1 && own(this.withoutNullish(items[0]!)) ? { index, items: true, called: 'awaited' } : undefined;
+  }
+
+  /**
+   * The name of a type parameter of a function of the project, one whose constraint names no field, that the type `at`
+   * is built of where the function takes data at `index` (by prop or member `name`) and no walk takes it there: a tuple
+   * (`pair: readonly [T, number]`), a Map or Set of T, an object holding one (`{ pair: [T, number] }`). What its body
+   * reads of the data there goes by T, which names nothing, so the caller cannot tell what to fetch. Undefined where a
+   * walk takes the position (`row: T`, `items: readonly T[]`, `make: () => T`, `x: Promise<T>`, `byId: Record<string,
+   * T>`, `{ row: T }`), which decides there, where the constraint names fields (`<T extends { text: string }>`), where the
+   * function returns that type parameter (the call's result is followed where it is read), and at `T` itself.
+   */
+  protected fieldlessParameterIn(fn: FnNode, at: Sync.Type, index: number, name: string | undefined): string | undefined {
+    if (!fn.body || !fn.typeParameters?.length || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+    if (name !== undefined ? this.heldFlow(fn, name, index) :
+      this.genericFlow(fn, index, true) || this.calledFlow(fn, index) || this.awaitedFlow(fn, index) || this.valuesFlow(fn, index)) return undefined;
+    const type = this.withoutNullish(at);
+    // (`T` itself, by name or below a member the walks above do not start from: an explicit type argument decides it,
+    // `identity<Shelf>({ items })`. A function that hands the data back, `swap(pair)` returning `[B, A]`: what the call
+    // returns is followed where it is read, see return-summaries.ts.)
+    if (type.isTypeParameter() || this.facts.callSignaturesOf(type).length) return undefined;
+    const returned = this.checker.getReturnTypeOfSignature(this.facts.declaredSignature(fn));
+    const mentions = (each: Sync.Type, parameter: number, depth: number): boolean =>
+      this.typeMentions(each, parameter, 0) || (depth < 3 && !!(each.flags & this.host.backend.sync.TypeFlags.Object) && !each.isTypeReference() &&
+        !this.facts.callSignaturesOf(each).length &&
+        this.checker.getPropertiesOfType(each).some((property) => {
+          const member = this.facts.propertyType(each, property.name);
+          return !!member && mentions(this.withoutNullish(member), parameter, depth + 1);
+        }));
+    for (const declared of fn.typeParameters) {
+      const parameter = this.typeAt(declared.name);
+      if (!mentions(type, parameter.id, 0) || mentions(this.withoutNullish(returned), parameter.id, 0)) continue;
+      const base = this.checker.getBaseConstraintOfType(parameter);
+      if (base && this.checker.getPropertiesOfType(base).length) continue;
+      return declared.name.text;
+    }
+    return undefined;
+  }
+
+  /**
+   * A parameter of a function of this module whose schema data the function gets as fragments of its members, by its name
+   * (`row` of `row: Pick<Todo, 'text' | 'author'>` or `props: { todo: Todo }`, see `recordSlots`), or a prop taken out
+   * of the props object that has them one member down (`{ todo }: { todo: Pick<Todo, 'author'> }`, see `projectedSlots`):
+   * those members (`author`, `todo`). Also a member taken out in the body (`const { todo } = props`, `props.todo`). Empty
+   * for anything else.
+   */
+  protected abstract memberSlotsOf(expression: Ast.Node): readonly string[];
+
+  /**
+   * The members of `input` (see `memberSlotsOf`) that a package's code it is handed whole may read below, out of sight:
+   * all of them, unless every other argument of the call is a key written out (`get(row, 'text')`, `pick(row, ['text'])`)
+   * and none names one of them. Undefined where nothing of it is lost: not such data, not a package's code, a hook or a
+   * type guard (which read nothing of it), or keys that name no such member.
+   */
+  protected memberHandOut(input: Input, node: CallLike): { at: Ast.Node; members: readonly string[] } | undefined {
+    const k = this.kind;
+    if (input.spread || !this.packageCode(node)) return undefined;
+    const found = this.memberSlotsIn(input.expression, 0);
+    if (!found) return undefined;
+    const members = found.members;
+    if (node.kind !== k.CallExpression) return found;
+    const call = node as Ast.CallExpression;
+    if (this.looseRelations(0).handed(call) === 'quiet') return undefined;
+    const keys: string[] = [];
+    for (const [at, argument] of call.arguments.entries()) {
+      if (at === input.index) continue;
+      const value = this.skipOuter(argument);
+      const each = value.kind === k.ArrayLiteralExpression ? [...(value as Ast.ArrayLiteralExpression).elements] : [value];
+      const written = each.map((element) => this.literalKey(element));
+      if (!each.length || written.some((key) => key === undefined)) return found;
+      keys.push(...(written as string[]));
+    }
+    return keys.length && keys.every((key) => !members.includes(key.split('.')[0]!)) ? undefined : found;
+  }
+
+  /** `memberSlotsOf` of the expression, or of the first such data an object or a list written there holds (`{ data: [row] }`). */
+  private memberSlotsIn(expression: Ast.Node, depth: number): { at: Ast.Node; members: readonly string[] } | undefined {
+    const k = this.kind;
+    const plain = this.skipOuter(expression);
+    if (depth < 4 && plain.kind === k.ObjectLiteralExpression) {
+      for (const property of (plain as Ast.ObjectLiteralExpression).properties) {
+        const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+        const found = value && this.memberSlotsIn(value, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (depth < 4 && plain.kind === k.ArrayLiteralExpression) {
+      for (const element of (plain as Ast.ArrayLiteralExpression).elements) {
+        const found = this.memberSlotsIn(element, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    const members = this.memberSlotsOf(plain);
+    return members.length ? { at: plain, members } : undefined;
+  }
+
+  /** TACTIQL1007 at data whose members have fragments of their own, handed whole to `reader`, out of sight (see `memberHandedOut`). */
+  protected reportMemberHandedOut(expression: Ast.Node, members: readonly string[], reader: string): void {
+    if (this.reportedKeys.has(keyOf(expression))) return;
+    this.reportedKeys.add(keyOf(expression));
+    const text = this.shortText(expression);
+    const named = members.map((member) => `"${member}"`).join(', ');
+    this.report('error', codes.slotNotTraceable, expression,
+      `"${text}" is handed whole to ${reader}, which the compiler does not follow, and the function reads the schema data of ${named} in it ` +
+        `through ${members.length > 1 ? 'fragments of their own' : 'a fragment of its own'}, so a field ${reader} reads there (a path, a key) is not fetched. ` +
+        `Read the fields by member (${text}.${members[0]}...) where the compiler follows each read, or hand ${reader} the member itself (${text}.${members[0]}).`,
+      { recipe: 'read-by-member' });
+  }
+
+  /**
+   * The first use a generic function's walk finds that may reach one of `members` of the data it is given (object fields
+   * the caller cannot select into from there): a read whose first step names one or is a key the call gives; a use handed
+   * to a call beside keys that name one by a path, or keys the compiler cannot read; any other use the walk leaves.
+   * Undefined where every use reads other fields by names written out, which the data's type selects.
+   */
+  private reachesMembers(walked: Effects, members: readonly string[], call: CallLike, fn: FnNode): Ast.Node | undefined {
+    const k = this.kind;
+    for (const read of walked.reads) {
+      const first = read.path[0];
+      // (A key the call gives, `viewOf(todo, 'text')`: the names it can be there.)
+      const names = !first ? undefined : 'names' in first ? first.names : call.kind === k.CallExpression ? this.boundKey(first, call as Ast.CallExpression, fn) : undefined;
+      if (!names || names.some((name) => members.includes(name))) return read.at;
+    }
+    for (const each of walked.unresolved) {
+      if (each.kind !== 'shape') return each.at;
+      let use = each.at;
+      while (use.parent && this.isWrapper(use.parent)) use = use.parent;
+      const call = use.parent;
+      if (call?.kind !== k.CallExpression || !(call as Ast.CallExpression).arguments.some((argument) => same(argument, use))) return each.at;
+      const keys: string[] = [];
+      for (const argument of (call as Ast.CallExpression).arguments) {
+        if (same(argument, use)) continue;
+        const value = this.skipOuter(argument);
+        const written = (value.kind === k.ArrayLiteralExpression ? [...(value as Ast.ArrayLiteralExpression).elements] : [value]).map((element) => this.literalKey(element));
+        if (!written.length || written.some((key) => key === undefined)) return each.at;
+        keys.push(...(written as string[]));
+      }
+      if (!keys.length || keys.some((key) => members.includes(key.split('.')[0]!))) return each.at;
+    }
+    return undefined;
+  }
+
+  /** The members of an object type that hold a whole schema object, or a list of them (`author` of `Omit<Todo, 'note'>`). */
+  private objectMembersOf(type: Sync.Type): readonly string[] {
+    const object = this.withoutNullish(type);
+    return this.checker.getPropertiesOfType(object).filter((property) => {
+      const member = this.facts.propertyType(object, property.name);
+      const held = member && this.withoutNullish(member);
+      return !!held && (this.facts.isList(held) ? this.listItemTypes(held) : [held]).some((item) => this.facts.direct(this.withoutNullish(item)).length > 0);
+    }).map((property) => property.name);
+  }
+
+  /** How a message names what a call or an element runs: `pick`, `<List>`. */
+  private genericCalleeName(call: CallLike): string {
+    return this.isCallLike(call) ? this.text(call.expression) : `<${this.shortText((call as Ast.JsxOpeningLikeElement).tagName)}>`;
+  }
+
+  /**
+   * Where a component of the project takes, as its prop `name`, data at a position of one of its own type parameters
+   * (`{ item: T }`, `{ items: readonly T[] }`), or a function as member `name` of its parameter `index` (`show({ row:
+   * todo })` of `({ row }: { row: T })`): what its body reads of that member, walked as data given at `x: T` is.
+   */
+  protected heldFlow(fn: FnNode, name: string, index = 0): { index: number; items: boolean; called: Called } | undefined {
+    const props = fn.parameters[index];
+    if (!fn.body || !props || props.dotDotDotToken || !fn.typeParameters?.length || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+    const own = (type: Sync.Type) => type.isTypeParameter() && fn.typeParameters!.some((declared) => this.typeAt(declared.name).id === type.id);
+    const called: Called = `held.${name}`;
+    const held = this.calledReturn(props, called);
+    if (!held) return undefined;
+    if (own(held)) return { index, items: false, called };
+    const items = this.facts.isList(held) ? this.listItemTypes(held) : [];
+    return items.length === 1 && own(this.withoutNullish(items[0]!)) ? { index, items: true, called } : undefined;
+  }
+
+  /**
+   * Where a function of the project takes, at `index`, a record of data at a position of one of its own type parameters
+   * (`byId: Record<string, T>`): the data is each value it reads (`byId[id]`, `Object.values(byId)`), walked from there.
+   */
+  protected valuesFlow(fn: FnNode, index: number): { index: number; items: boolean; called: Called } | undefined {
+    const parameter = fn.parameters[index];
+    if (!fn.body || !parameter || parameter.dotDotDotToken || parameter.name.kind !== this.kind.Identifier || !fn.typeParameters?.length ||
+        isExternalPath(fn.getSourceFile().fileName)) return undefined;
+    const value = this.calledReturn(parameter, 'values');
+    return value?.isTypeParameter() && fn.typeParameters.some((declared) => this.typeAt(declared.name).id === value.id) ? { index, items: false, called: 'values' } : undefined;
+  }
+
+  /** How a function is called (see `Called`), and the member of the parameter it is, if one. */
+  private calledParts(called: Called): { how: 'call' | 'await' | 'awaited' | 'values' | 'held'; member: string | undefined } {
+    if (called === 'awaited' || called === 'values') return { how: called, member: undefined };
+    const dot = called.indexOf('.');
+    return dot < 0 ? { how: called as 'call' | 'await', member: undefined } : { how: called.slice(0, dot) as 'call' | 'await' | 'held', member: called.slice(dot + 1) };
+  }
+
+  /**
+   * What calling a parameter typed as a function of no parameters returns (`make: () => T`: T), or its member's (`source:
+   * { make: () => T }`), awaited for `await` (of `() => Promise<T>`, T; undefined where it returns no promise). Undefined
+   * for any other parameter.
+   */
+  protected calledReturn(parameter: Ast.ParameterDeclaration, called: Called): Sync.Type | undefined {
+    const { how, member } = this.calledParts(called);
+    let type = this.withoutNullish(this.typeAt(parameter));
+    // (A promise of the type parameter, by its type argument: the checker awaits `Promise<T>` to `Awaited<T>`, not T.)
+    const promised = (promise: Sync.Type) => {
+      const name = promise.getSymbol()?.name;
+      if (!promise.isTypeReference() || (name !== 'Promise' && name !== 'PromiseLike')) return undefined;
+      const [argument] = this.checker.getTypeArguments(promise);
+      return argument && this.withoutNullish(argument);
+    };
+    if (how === 'awaited') return promised(type);
+    if (how === 'held') {
+      const held = member === undefined ? undefined : this.facts.propertyType(type, member);
+      return held && this.withoutNullish(held);
+    }
+    if (how === 'values') {
+      const { IndexKind } = this.host.backend.sync;
+      if (this.facts.callSignaturesOf(type).length || this.checker.getPropertiesOfType(type).length) return undefined;
+      const value = this.checker.getIndexTypeOfType(type, IndexKind.String);
+      return value && this.withoutNullish(value);
+    }
+    if (member !== undefined) {
+      const property = this.checker.getPropertiesOfType(type).find((each) => each.name === member);
+      if (!property) return undefined;
+      type = this.withoutNullish(this.checker.getTypeOfSymbol(property));
+    }
+    const signatures = this.facts.callSignaturesOf(type);
+    if (signatures.length !== 1 || signatures[0]!.parameters.length) return undefined;
+    const returned = this.withoutNullish(this.checker.getReturnTypeOfSignature(signatures[0]!));
+    if (how === 'call') return returned;
+    return promised(returned);
+  }
+
+  /**
+   * Where the walk of a function's body from what a function it is given returns starts (see `calledFlow`): each call of the
+   * parameter, or of its member, with no arguments (`make()`, `source.make()`), or each await of one (`await make()`). Any
+   * other use (handed on, kept, called with arguments or not awaited) lets the data go where the walk does not follow, and is
+   * said; a read of another member of the object (`source.id`) is not one.
+   */
+  protected calledStarts(parameter: Ast.ParameterDeclaration, items: boolean, called: Called): { starts: { node: Ast.Node; role: 'item' | 'list' | 'box' }[]; unfollowed: Unresolved[] } {
+    const k = this.kind;
+    const { how, member } = this.calledParts(called);
+    const starts: { node: Ast.Node; role: 'item' | 'list' | 'box' }[] = [];
+    const unfollowed: Unresolved[] = [];
+    const role = items ? 'list' : 'item';
+    if (how === 'held') {
+      // Below a member of the parameter: its reads of that member, the names a pattern binds it to, and the object holding
+      // it handed on whole (see loose-flows.ts).
+      const fn = parameter.parent as FnNode;
+      const found = holderStarts(fn as GenericFn, fn.parameters.indexOf(parameter), [member!], role,
+        { kind: this.kind, uses: (name) => this.usesOf(name), isConst: (name) => this.isConstName(name) });
+      starts.push(...found.starts);
+      if (found.unfollowed) unfollowed.push({ at: found.unfollowed, why: 'it takes apart the object that holds the data where the compiler does not follow it', kind: 'unfollowed' });
+      return { starts, unfollowed };
+    }
+    const outer = (node: Ast.Node): Ast.Node => {
+      let at = node;
+      while (at.parent && (at.parent.kind === k.ParenthesizedExpression || at.parent.kind === k.NonNullExpression)) at = at.parent;
+      return at;
+    };
+    for (const use of this.usesOf(parameter.name as Ast.Identifier)) {
+      if (use === parameter.name) continue;
+      let at = outer(use);
+      if (how === 'awaited') {
+        if (at.parent?.kind === k.AwaitExpression) starts.push({ node: at.parent, role });
+        else unfollowed.push({ at: use, why: 'it uses the promise of the data other than by awaiting it where it reads what it holds', kind: 'shape' });
+        continue;
+      }
+      if (how === 'values') {
+        const parent = at.parent;
+        // `byId[id]`, `byId.first`: one value; `Object.values(byId)`: a list of them; `for (const id in byId)`: its keys only.
+        if ((parent?.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, at)) ||
+            (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, at))) {
+          starts.push({ node: parent, role });
+        } else if (parent?.kind === k.CallExpression && (parent as Ast.CallExpression).arguments.length === 1 &&
+            this.builtinCalled(parent as Ast.CallExpression)?.name === 'Object.values' && !items) {
+          starts.push({ node: parent, role: 'list' });
+        } else if (!(parent?.kind === k.ForInStatement && same((parent as Ast.ForInStatement).expression, at))) {
+          unfollowed.push({ at: use, why: 'it uses the record of the data other than by reading its values', kind: 'shape' });
+        }
+        continue;
+      }
+      if (member !== undefined) {
+        const access = at.parent?.kind === k.PropertyAccessExpression && (at.parent as Ast.PropertyAccessExpression).expression === at
+          ? at.parent as Ast.PropertyAccessExpression : undefined;
+        const name = access?.name.kind === k.Identifier ? (access.name as Ast.Identifier).text : undefined;
+        if (access && name !== undefined && name !== member && !(this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(access))).length)) continue;
+        if (!access || name !== member) {
+          unfollowed.push({ at: use, why: 'it uses the object that makes the data other than by calling its method where it reads what it returns', kind: 'shape' });
+          continue;
+        }
+        at = outer(access);
+      }
+      const call = at.parent?.kind === k.CallExpression && (at.parent as Ast.CallExpression).expression === at && !(at.parent as Ast.CallExpression).arguments.length
+        ? at.parent : undefined;
+      let made: Ast.Node | undefined = call;
+      if (made && how === 'await') {
+        let awaited: Ast.Node = made;
+        while (awaited.parent?.kind === k.ParenthesizedExpression) awaited = awaited.parent;
+        made = awaited.parent?.kind === k.AwaitExpression ? awaited.parent : undefined;
+      }
+      if (made) starts.push({ node: made, role });
+      else unfollowed.push({ at: use, why: 'it uses the function that makes the data other than by calling it where it reads what it returns', kind: 'shape' });
+    }
+    return { starts, unfollowed };
+  }
+
+  /**
+   * A function handed to a function of the project where it takes one that makes its data (see `calledFlow`), or an object
+   * written out with such a method (`{ make: () => todo }`, also a const of the module that holds one): what each return
+   * of the function holds (`jsonOf(() => todo)`) is followed through the body from where it is called, as if handed itself
+   * at `x: T` (see `followGeneric`): what the body reads of it is selected, and what it hands whole to code that reads
+   * every field, or to a place typed to take anything, is said, at what the function returns.
+   */
+  protected followCalledGeneric(call: Ast.CallExpression): void {
+    const k = this.kind;
+    // (Asked of the checker only where an argument may be a function or an object written out with one: a function
+    // literal, an object literal, or a name declared as either in the project.)
+    const written = (node: Ast.Node): boolean => {
+      const value = this.skipOuter(node);
+      if (this.isFunctionLiteral(value) || value.kind === k.ObjectLiteralExpression) return true;
+      if (value.kind !== k.Identifier) return false;
+      const declared = this.declarationOf(value);
+      if (declared?.kind === k.FunctionDeclaration) return true;
+      const initializer = declared?.kind === k.VariableDeclaration ? (declared as Ast.VariableDeclaration).initializer : undefined;
+      return !!initializer && (this.isFunctionLiteral(this.skipOuter(initializer)) || this.skipOuter(initializer).kind === k.ObjectLiteralExpression);
+    };
+    if (!call.arguments.some(written)) return;
+    // (The function the checker resolves the call to, as for what a call returns: a generic one of the project, with its code.)
+    const signature = this.signatureOf(call);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    if (!declaration || isExternalPath(declaration.path)) return;
+    const resolved = declaration.resolve();
+    const named = resolved && this.isFnNode(resolved) ? this.implementationOf(resolved) ?? resolved : undefined;
+    if (!named?.body || !named.typeParameters?.length) return;
+    // (A callee that does not name its function, `const run = flag ? jsonOf : keysOf`: every function it may be, each walked.)
+    const callees = this.namesItsFunction(call, named) ? [named] : this.followedFunctions(call.expression);
+    for (const fn of callees ?? []) if (fn.typeParameters?.length) this.followCalledInto(call, fn);
+  }
+
+  /** `followCalledGeneric` for one function the call may run. */
+  private followCalledInto(call: Ast.CallExpression, fn: FnNode): void {
+    const k = this.kind;
+    const functionsOf = (node: Ast.Node): FnNode[] => {
+      const value = this.skipOuter(node);
+      return this.isFunctionLiteral(value) ? [value as FnNode] : value.kind === k.Identifier ? this.followedFunctions(value) ?? [] : [];
+    };
+    const objectOf = (node: Ast.Node): Ast.ObjectLiteralExpression | undefined => {
+      const value = this.skipOuter(node);
+      if (value.kind === k.ObjectLiteralExpression) return value as Ast.ObjectLiteralExpression;
+      const declared = value.kind === k.Identifier ? this.declarationOf(value) : undefined;
+      const initializer = declared?.kind === k.VariableDeclaration && this.isConstName((declared as Ast.VariableDeclaration).name)
+        ? (declared as Ast.VariableDeclaration).initializer : undefined;
+      return initializer && this.skipOuter(initializer).kind === k.ObjectLiteralExpression ? this.skipOuter(initializer) as Ast.ObjectLiteralExpression : undefined;
+    };
+    const leaves = (at: Ast.Node, into: Ast.Node[]): Ast.Node[] => {
+      const inner = this.skipOuter(at);
+      if (inner.kind === k.ConditionalExpression) {
+        leaves((inner as Ast.ConditionalExpression).whenTrue, into);
+        leaves((inner as Ast.ConditionalExpression).whenFalse, into);
+      } else if (inner.kind === k.BinaryExpression && [k.QuestionQuestionToken, k.BarBarToken].includes((inner as Ast.BinaryExpression).operatorToken.kind)) {
+        leaves((inner as Ast.BinaryExpression).left, into);
+        leaves((inner as Ast.BinaryExpression).right, into);
+      } else into.push(inner);
+      return into;
+    };
+    for (const [index, argument] of call.arguments.entries()) {
+      if (argument.kind === k.SpreadElement) break;
+      const flow = this.calledFlow(fn, index);
+      if (!flow) continue;
+      const { member } = this.calledParts(flow.called);
+      let fns: FnNode[] = [];
+      if (member === undefined) fns = functionsOf(argument);
+      else {
+        for (const property of objectOf(argument)?.properties ?? []) {
+          const key = property.kind === k.SpreadAssignment ? undefined : (property as Ast.PropertyAssignment).name;
+          const name = key?.kind === k.Identifier || key?.kind === k.StringLiteral ? (key as Ast.Identifier).text : undefined;
+          if (name !== member) continue;
+          if (property.kind === k.MethodDeclaration) fns.push(property as unknown as FnNode);
+          else if (property.kind === k.PropertyAssignment) fns.push(...functionsOf((property as Ast.PropertyAssignment).initializer));
+          else if (property.kind === k.ShorthandPropertyAssignment) fns.push(...functionsOf(key!));
+        }
+      }
+      for (const made of fns) {
+        for (const returned of this.returnsOf(made).flatMap((each) => leaves(each, []))) {
+          // (Also data whose schema objects have fragments of their own, or a class component's props typed with some of a
+          // schema type's fields: what the body hands on of it is said, see `followGeneric`.)
+          if (!this.carriedAt(returned).length && !this.memberSlotsOf(returned).length && !this.untracedProjection(returned)) continue;
+          this.followGeneric({ index, name: undefined, expression: returned, spread: false }, call, fn, call, flow);
+        }
+      }
+    }
+  }
+
+  /**
    * Schema data handed to a function of the project at a position of its type parameters (see `genericFlow`): the fields
    * its body reads of the data, by literal keys and by the keys this call passes for its other parameters (`pluck(todos,
    * 'done')` reads done of each todo; `pluck(todos, 'text')` elsewhere, text there), selected here, also when the result
@@ -2654,26 +3106,51 @@ export abstract class PackageForms extends ReturnSummaries {
    * of it. True when the body's every use of the data is accounted for and nothing of it leaves the function: then nothing
    * else needs to see the data here. A key this call gives that the compiler cannot tell is TACTIQL1013.
    */
-  protected followGeneric(input: Input, call: Ast.CallExpression, fn: FnNode, readAt: Ast.Node = call, given?: { index: number; items: boolean }): boolean {
-    const flow = given ?? this.genericFlow(fn, input.index, true);
+  protected followGeneric(input: Input, call: CallLike, fn: FnNode, readAt: Ast.Node = call, given?: { index: number; items: boolean; called?: Called }): boolean {
+    const flow: { index: number; items: boolean; called?: Called } | undefined = given ?? this.genericFlow(fn, input.index, true) ?? this.awaitedFlow(fn, input.index);
     if (!flow) return false;
     // Handed by a spread (`pick(...args)`): which key lands at which parameter is not followed, and that is said. (Not a
     // list spread into the rest parameter, `pluck('title', ...rows)` of `...items: T[]`: its items are the rest's.)
     const rest = fn.parameters.findIndex((parameter) => !!parameter.dotDotDotToken);
-    const intoRest = rest >= 0 && input.index >= rest && call.arguments.every((arg, at) => arg.kind !== this.kind.SpreadElement || at >= rest);
-    if (!intoRest && call.arguments.some((arg) => arg.kind === this.kind.SpreadElement)) {
+    const args = call.kind === this.kind.CallExpression ? (call as Ast.CallExpression).arguments : [];
+    const intoRest = rest >= 0 && input.index >= rest && args.every((arg, at) => arg.kind !== this.kind.SpreadElement || at >= rest);
+    if (!intoRest && args.some((arg) => arg.kind === this.kind.SpreadElement)) {
       this.report('error', codes.slotNotTraceable, input.expression,
-        `"${this.text(call.expression)}" is given "${this.text(input.expression)}" in a spread, and the compiler does not follow which key each of its ` +
+        `"${this.genericCalleeName(call)}" is given "${this.text(input.expression)}" in a spread, and the compiler does not follow which key each of its ` +
           'parameters gets from one, so what it reads of the data is not fetched. Pass the arguments one by one.',
         { recipe: 'type-with-fields' });
       return true;
     }
-    const effects = fn.getSourceFile().fileName === this.file ? this.genericEffects(fn, flow.index, flow.items, 0) : this.host.genericEffectsFor(fn, flow.index, flow.items, 0);
-    if (!effects) return false;
-    const targets = this.resolve(input.expression).targets;
+    const called = flow.called;
+    const walked = fn.getSourceFile().fileName === this.file ? this.genericEffects(fn, flow.index, flow.items, 0, called) : this.host.genericEffectsFor(fn, flow.index, flow.items, 0, called);
+    if (!walked) return false;
+    const value = this.resolve(input.expression);
+    const targets = value.targets;
     const typenames = this.carriedAt(input.expression);
+    // Data the compiler cannot trace to a query (`this.props.todo` of a class component): what the body does with it is
+    // read where the compiler cannot add it, said as the read itself is (TACTIQL1001 with the reason), where the body uses it.
+    // (Also such data typed with some of a schema type's fields, `Omit<Todo, 'note'>`, see `untracedProjection`, where a use
+    // may reach one of its object fields: the others the type names are selected where the data is passed.)
+    if (!targets.length && (typenames.length ? (value.why || this.keptHolderOf(input.expression)?.kind === 'class') && (walked.reads.length || walked.unresolved.length)
+      : this.untracedProjection(input.expression) && !!this.reachesMembers(walked, this.objectMembersOf(this.typeAt(input.expression)), call, fn))) {
+      this.untraceable(input.expression, value.why);
+      return true;
+    }
+    // Data whose schema objects the caller gets as fragments of its members (`todo` of `{ todo }: { todo: Pick<Todo, 'text' |
+    // 'author'> }`, see `memberSlotsOf`), where the body hands it on out of sight (`get(row, 'author.name')`): what is read
+    // there below a member is in no fragment, so that is said, as where the caller hands it to the package itself.
+    if (!targets.length) {
+      const members = this.memberSlotsOf(input.expression);
+      const first = members.length ? this.reachesMembers(walked, members, call, fn) : undefined;
+      if (first) {
+        this.reportMemberHandedOut(input.expression, members, `"${this.genericCalleeName(call)}" ("${this.shortText(first)}", ` +
+          `${first.getSourceFile().fileName === this.file ? `line ${this.lineOf(first)}` : this.host.position(first)})`);
+        return true;
+      }
+    }
     if (!targets.length || !typenames.length) return false;
-    const callee = this.text(call.expression);
+    const { effects, said } = this.unfollowedByType(walked, input, call, fn, flow, targets, typenames);
+    const callee = this.genericCalleeName(call);
     const paths: string[][] = [];
     // Reads whose every step is a name written in the body (`x.author`): the analysis before this one follows them.
     const named = new Set<string[]>();
@@ -2683,7 +3160,7 @@ export abstract class PackageForms extends ReturnSummaries {
       let each: string[][] = [[]];
       const wide: (readonly string[] | undefined)[] = [];
       for (const step of read.path) {
-        const names = this.boundKey(step, call, fn);
+        const names = call.kind === this.kind.CallExpression ? this.boundKey(step, call as Ast.CallExpression, fn) : 'names' in step ? step.names : undefined;
         if (!names) {
           this.report('error', codes.computedKey, input.expression,
             `Cannot tell which field "${callee}" reads on "${this.text(input.expression)}". Pass a literal field name or a union of field names, or pass an object with the fields it needs.`,
@@ -2781,8 +3258,68 @@ export abstract class PackageForms extends ReturnSummaries {
           `"${this.text(input.expression)}" there is not fetched. Read the fields before the call, or have one function read them.`,
         { recipe: 'type-with-fields' });
     }
-    if (escapes.length || key || whole || loose || (unfollowed && !leave)) return true;
+    if (said || escapes.length || key || whole || loose || (unfollowed && !leave)) return true;
     return !leave && !effects.unresolved.length && !effects.transfers.length;
+  }
+
+  /**
+   * The uses a walk of a generic function leaves to the rest of the analysis (`Unresolved` of kind `shape`), which sees
+   * there only the declared type, `T`: what a place typed by a type parameter reads cannot be selected from its type, so
+   * each is decided here by where the data came from, the caller's. Handed to code out of sight (a package's function,
+   * a function declared without a body): one that only keeps or compares it says nothing (`useState`, a type guard);
+   * one that names keys of its type parameter in the same call (`get(x, 'author.name')`, `pick(x, ['text'])`) selects
+   * them on the caller's data as `libraryKeys` does for the data itself (only in this module, whose nodes it reports at);
+   * any other may read any field, TACTIQL1352. Any other use stays with the rest of the analysis, which follows it
+   * where the data goes on (a function of the language, what the function returns, a callback's result). The effects
+   * without the uses decided here, and whether anything was said.
+   */
+  private unfollowedByType(effects: Effects, input: Input, call: CallLike, fn: FnNode, flow: { index: number; items: boolean; called?: Called },
+    targets: readonly Target[], typenames: readonly string[]): { effects: Effects; said: boolean } {
+    const k = this.kind;
+    const shapes = effects.unresolved.filter((each) => each.kind === 'shape');
+    if (!shapes.length) return { effects, said: false };
+    const callee = this.genericCalleeName(call);
+    const data = this.text(input.expression);
+    const where = (at: Ast.Node) => at.getSourceFile().fileName === this.file ? `line ${this.lineOf(at)}` : this.host.position(at);
+    const decided = new Set<Unresolved>();
+    let said = false;
+    const handed = this.looseRelations(0).handed;
+    for (const shape of shapes) {
+      let use = shape.at;
+      while (use.parent && this.isWrapper(use.parent)) use = use.parent;
+      const inner = use.parent;
+      if (!inner || (inner.kind !== k.CallExpression && inner.kind !== k.NewExpression)) continue;
+      const index = ((inner as Ast.CallExpression).arguments ?? []).findIndex((argument) => same(argument, use));
+      if (index < 0) continue;
+      // (A package's function, or one the project declares without a body, `declare function send(value: unknown): void`.)
+      const name = this.skipOuter((inner as Ast.CallExpression).expression);
+      const declared = name.kind === k.Identifier ? this.declarationOf(name) : undefined;
+      const outOfSight = this.packageCode(inner as CallLike) || (declared?.kind === k.FunctionDeclaration && !(declared as Ast.FunctionDeclaration).body);
+      if (!outOfSight) continue;
+      const how = handed(inner as Ast.CallExpression);
+      decided.add(shape);
+      if (how === 'quiet') continue;
+      // The item itself, in this module: what the call names of it, on the caller's data.
+      if (inner.kind === k.CallExpression && same(this.skipOuter(use), shape.at) && use.getSourceFile().fileName === this.file) {
+        const given = this.typeAt(input.expression);
+        const list = this.facts.isList(this.withoutNullish(this.typeAt(use)));
+        const type = flow.items && !list ? this.listItem(this.withoutNullish(given)) ?? given : given;
+        const held = { index, name: undefined, expression: use, spread: false, held: { targets, type, text: this.shortText(use) } } as Input;
+        const context = { node: inner as CallLike, fn: undefined, entry: undefined };
+        if (this.libraryKeysOf(held, context)) {
+          said = true;
+          continue;
+        }
+      }
+      const reader = how ?? `"${this.shortText((inner as Ast.CallExpression).expression)}"`;
+      this.report('error', codes.libraryAny, input.expression,
+        `"${data}" is ${typenames.join(' | ')} data that "${callee}" hands to ${reader} ("${this.shortText(shape.at)}", ${where(shape.at)}), code out of ` +
+          'sight that may read any field of it, and the compiler cannot see which: only the fields the code names are fetched, so a field it reads ' +
+          `would be missing at run time. Hand "${callee}" the fields it needs as a plain object, or read them before the call.`,
+        { recipe: 'hand-the-fields' });
+      said = true;
+    }
+    return { effects: decided.size ? { ...effects, unresolved: effects.unresolved.filter((each) => !decided.has(each)) } : effects, said };
   }
 
   /**
@@ -2790,11 +3327,11 @@ export abstract class PackageForms extends ReturnSummaries {
    * stored outside the function, said at the store when it is in this module; put into a container or handed to a
    * function the caller passes, said at the call, naming what it passes there.
    */
-  private reportEscape(escape: Unresolved, input: Input, call: Ast.CallExpression, fn: FnNode): void {
-    const callee = this.text(call.expression);
+  private reportEscape(escape: Unresolved, input: Input, call: CallLike, fn: FnNode): void {
+    const callee = this.genericCalleeName(call);
     const data = this.text(input.expression);
     if (escape.parameter !== undefined) {
-      const given = call.arguments[escape.parameter];
+      const given = call.kind === this.kind.CallExpression ? (call as Ast.CallExpression).arguments[escape.parameter] : undefined;
       const parameter = fn.parameters[escape.parameter];
       const passed = given ? this.text(given) : parameter?.initializer ? this.shortText(parameter.initializer) : 'nothing';
       const name = parameter ? this.shortText(parameter.name) : `#${escape.parameter + 1}`;
@@ -2962,32 +3499,79 @@ export abstract class PackageForms extends ReturnSummaries {
    * What a function of this module does with data at parameter `index` of a type parameter (`items` true: a list of it), as
    * `checkBody` finds it, symbolic in the keys its other parameters are given. Kept per function: each call binds it.
    */
-  genericEffects(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined {
-    const id = `${keyOf(fn)}:${index}:${items}`;
+  genericEffects(fn: FnNode, index: number, items: boolean, depth: number, called?: Called): Effects | undefined {
+    const id = `${keyOf(fn)}:${index}:${items}${called ? `:${called}` : ''}`;
     const known = this.genericSummaries.get(id);
-    // Too deep, here or in a summary kept from a call nearer its own (its height): said the same whichever call came
-    // first, and marked so that no summary holding it is kept.
-    if (depth + (known?.height ?? 0) > CALL_DEPTH) {
+    // Too deep: said at the function past the depth, and marked so that no summary holding it is kept.
+    if (depth > CALL_DEPTH) {
       return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it hands the data on through more functions than the compiler follows', kind: 'unfollowed', capped: true }] };
     }
-    if (known) return known;
     // Being walked (a function that calls itself with the data): not followed.
     if (known === null) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'unfollowed' }], recursive: fn };
+    // A summary kept from a call nearer its own whose chain passes the depth from here (its height) is walked again, as a
+    // walk that met none meets it: the function said past the depth is the same whichever call came first and whatever
+    // summaries were kept. The summary stays.
+    if (known && depth + (known.height ?? 0) <= CALL_DEPTH) return known;
     this.genericSummaries.set(id, null);
-    // The type one item of the data has: the parameter's, or its list's items'.
-    const given = fn.parameters[index] ? this.withoutNullish(this.typeAt(fn.parameters[index]!)) : undefined;
+    // The type one item of the data has: the parameter's, or its list's items'. (A function it is given, `make: () => T`:
+    // what the function returns, awaited where it returns a promise of it.)
+    const parameter = fn.parameters[index];
+    const given = parameter ? called ? this.calledReturn(parameter, called) : this.withoutNullish(this.typeAt(parameter)) : undefined;
     const item = given && (items ? this.listItemTypes(given)[0] : given);
     const itemId = item && this.withoutNullish(item).isTypeParameter() ? this.withoutNullish(item).id : undefined;
+    const found = called && parameter ? this.calledStarts(parameter, items, called) : undefined;
+    // (What awaiting the call gives is typed `Awaited<T>`: that type is an item too, or a list of them.)
+    const awaitedIds = new Set(called && ['await', 'awaited'].includes(this.calledParts(called).how) && found ? found.starts.map((start) => {
+      const type = this.withoutNullish(this.typeAt(start.node));
+      return (items ? this.listItemTypes(type)[0] : type)?.id;
+    }) : []);
     let height = 0;
-    const effects = checkBody(fn, this.bodyRelations(fn, depth, (node) => itemId !== undefined && this.withoutNullish(this.typeAt(node)).id === itemId,
-      (each) => height = Math.max(height, each)), { index, items });
+    const walked = checkBody(fn, this.bodyRelations(fn, depth, (node) => {
+      if (itemId === undefined) return false;
+      const id = this.withoutNullish(this.typeAt(node)).id;
+      return id === itemId || awaitedIds.has(id);
+    },
+      (each) => height = Math.max(height, each)), { index, items, ...(found ? { starts: found.starts } : {}) });
+    const effects = found?.unfollowed.length ? this.handedMaker(walked, found.unfollowed, items, depth, (each) => height = Math.max(height, each)) : walked;
     if (effects.unresolved.some((each) => each.capped)) {
-      this.genericSummaries.delete(id);
+      if (known) this.genericSummaries.set(id, known);
+      else this.genericSummaries.delete(id);
       return effects;
     }
     const kept = { ...effects, height };
     this.genericSummaries.set(id, kept);
     return kept;
+  }
+
+  /**
+   * The effects of a walk from what a function a function is given returns (see `calledStarts`), with each other use of
+   * that function: one handed on whole to a function of the project that takes it the same way (`outer(make)` calling
+   * `inner(make)`, which calls `make()`), what that function does with the data, where it only reads it by names and keeps
+   * none of it; any other, said (`unfollowed`).
+   */
+  private handedMaker(walked: Effects, others: readonly Unresolved[], items: boolean, depth: number, grew: (height: number) => void): Effects {
+    const k = this.kind;
+    const reads = [...walked.reads];
+    const unresolved = [...walked.unresolved];
+    for (const other of others) {
+      let at: Ast.Node = other.at;
+      while (at.parent?.kind === k.ParenthesizedExpression) at = at.parent;
+      const call = at.parent?.kind === k.CallExpression && (at.parent as Ast.CallExpression).expression !== at ? at.parent as Ast.CallExpression : undefined;
+      const index = call ? call.arguments.indexOf(at as Ast.Expression) : -1;
+      const fn = call && index >= 0 && !call.arguments.some((arg) => arg.kind === k.SpreadElement) ? this.onlyFunctionCalled(call) : undefined;
+      const flow = fn ? this.calledFlow(fn, index) : undefined;
+      const inner = fn && flow && flow.items === items && !this.calledParts(flow.called).member
+        ? fn.getSourceFile().fileName === this.file ? this.genericEffects(fn, index, items, depth + 1, flow.called) : this.host.genericEffectsFor(fn, index, items, depth + 1, flow.called)
+        : undefined;
+      if (!inner || inner.transfers.length || inner.reads.some((read) => read.path.some((step) => !('names' in step)))) {
+        unresolved.push(other);
+        continue;
+      }
+      grew((inner.height ?? 0) + 1);
+      reads.push(...inner.reads);
+      unresolved.push(...inner.unresolved);
+    }
+    return { ...walked, reads, unresolved };
   }
 
   /**
@@ -3043,6 +3627,16 @@ export abstract class PackageForms extends ReturnSummaries {
           const type = this.withoutNullish(this.typeAt(parameter));
           const items = this.facts.isList(type) ? this.listItemTypes(type) : [];
           return !type.isTypeParameter() && !items.some((item) => this.withoutNullish(item).isTypeParameter());
+        });
+      },
+      typedCallback: (owner, callee, at) => {
+        const found = this.functionsCalled(callee);
+        if (found.unknown || found.fns.some((each) => !!each.body)) return false;
+        const signatures = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(callee)));
+        return signatures.length > 0 && signatures.every((signature) => {
+          if (at >= signature.parameters.length) return false;
+          const type = this.withoutNullish(this.facts.parameterType(signature, at));
+          return type.isTypeParameter() && !!owner.typeParameters?.some((declared) => this.typeAt(declared.name).id === type.id);
         });
       },
       callbackParameter: (owner, call, at) => {
@@ -3211,11 +3805,12 @@ export abstract class PackageForms extends ReturnSummaries {
   looseEffects(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined {
     const id = `${keyOf(fn)}:${index}:${path.join('.')}:${items}`;
     const known = this.looseSummaries.get(id);
-    if (depth + (known?.height ?? 0) > CALL_DEPTH) {
+    // As in `genericEffects`: past the depth said where a walk that met no kept summary says it.
+    if (depth > CALL_DEPTH) {
       return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it hands the data on through more functions than the compiler follows', kind: 'unfollowed', capped: true }] };
     }
-    if (known) return known;
     if (known === null) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'unfollowed' }], recursive: fn };
+    if (known && depth + (known.height ?? 0) <= CALL_DEPTH) return known;
     if (!fn.body) return undefined;
     this.looseSummaries.set(id, null);
     const role = items ? 'list' : 'item';
@@ -3231,7 +3826,8 @@ export abstract class PackageForms extends ReturnSummaries {
       ? { ...effects, unresolved: [...effects.unresolved, { at: found.unfollowed, why: 'it takes apart the object that holds the data where the compiler does not follow it', kind: 'unfollowed' as const }] }
       : effects;
     if (all.unresolved.some((each) => each.capped)) {
-      this.looseSummaries.delete(id);
+      if (known) this.looseSummaries.set(id, known);
+      else this.looseSummaries.delete(id);
       return all;
     }
     const kept = { ...all, height };
@@ -3240,7 +3836,7 @@ export abstract class PackageForms extends ReturnSummaries {
   }
 
   /** What the walk of data typed loosely asks about the code it is handed to (see `LooseRelations`). */
-  private looseRelations(depth: number): LooseRelations {
+  protected looseRelations(depth: number): LooseRelations {
     const k = this.kind;
     return {
       handed: (call) => {

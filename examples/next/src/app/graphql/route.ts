@@ -14,6 +14,11 @@ export async function POST(request: Request): Promise<Response> {
   return respond(await execute(await request.json(), authorization));
 }
 
+// Only the end-to-end tests inspect other requests or control the mock server.
+function postOnly(): Response {
+  return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+}
+
 /**
  * The operations answered so far, for the tests: `GET /graphql`, and `DELETE /graphql` starts over.
  * `GET /graphql?state`: whether the comments are held or failing, and the todos as they stand.
@@ -21,6 +26,7 @@ export async function POST(request: Request): Promise<Response> {
 export async function GET(request: Request): Promise<Response> {
   // Never prerendered: what was asked so far (also with Cache Components, which refuse \`dynamic\`).
   await connection();
+  if (process.env.TACTIQL_E2E !== '1') return postOnly();
   return Response.json(new URL(request.url).searchParams.has('state') ? inspect() : log());
 }
 
@@ -29,6 +35,7 @@ export async function GET(request: Request): Promise<Response> {
  * `PATCH /graphql?fail` fails them, `PATCH /graphql?release` lets them go as they are.
  */
 export function PATCH(request: Request): Response {
+  if (process.env.TACTIQL_E2E !== '1') return postOnly();
   const { searchParams } = new URL(request.url);
   if (searchParams.has('hold')) hold();
   else if (searchParams.has('fail')) fail();
@@ -37,6 +44,7 @@ export function PATCH(request: Request): Response {
 }
 
 export function DELETE(): Response {
+  if (process.env.TACTIQL_E2E !== '1') return postOnly();
   clearLog();
   return new Response(null, { status: 204 });
 }

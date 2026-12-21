@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './builtins.ts';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, type Dirent, type Stats } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { sourceText } from './source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
+import { writeManifestFile } from './manifest-file.ts';
 import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
@@ -149,7 +150,7 @@ export class BuildSession {
   /** Why the config file did not load at its last change, while the last one that did is used; undefined when it did. */
   configError: string | undefined;
   /** Files read by a failed config edit. The live compiler may know none of them yet. */
-  private retryConfig = new Map<string, number | undefined>();
+  private retryConfig = new Map<string, string | undefined>();
   /** The files the last `changed` (or `rebuild`) found changed, for a tool that says what it checks again. */
   lastChanged: string[] = [];
   /**
@@ -162,8 +163,8 @@ export class BuildSession {
   private watchingSharedReads = false;
   /** The operations each compiled module contains, so a module that changes replaces its own. */
   private operations = new Map<string, readonly LinkedOperation[]>();
-  /** Modification times of the files the compiler has read, to find changes between builds. */
-  private seen = new Map<string, number>();
+  /** File stamps of the files the compiler has read, to find changes between builds. */
+  private seen = new Map<string, string>();
   /** When the compiler started reading the project (`start`, a restart): a file written before is as it read it. */
   private startedAt = -Infinity;
   /**
@@ -180,7 +181,7 @@ export class BuildSession {
    */
   private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
   /** The manifest when the compiler closed (see `close`). */
-  private closedManifest: string | undefined;
+  private closedManifest: { text: string } | { error: unknown } | undefined;
   /** Where packages the project imports would appear (see `Compiler.missingPackages`). */
   private missing: string[] = [];
   /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
@@ -265,12 +266,12 @@ export class BuildSession {
     this.lastChanged = [];
     if (!this.compiler) return [];
     const changes: Change[] = [];
-    for (const [file, time] of this.seen) {
-      const now = mtime(file);
-      if (now === time) continue;
+    for (const [file, stamp] of this.seen) {
+      const now = fileStamp(file);
+      if (now === stamp) continue;
       changes.push({ file, event: now === undefined ? 'delete' : 'update' });
     }
-    for (const directory of this.missing) if (mtime(directory) !== undefined) changes.push({ file: directory, event: 'create' });
+    for (const directory of this.missing) if (statOf(directory)) changes.push({ file: directory, event: 'create' });
     return this.changed(changes);
   }
 
@@ -285,7 +286,7 @@ export class BuildSession {
    */
   watchStartupFiles(): readonly string[] {
     clearInterval(this.retryTimer);
-    const missing = this.startupFiles.filter((file) => mtime(file) === undefined);
+    const missing = this.startupFiles.filter((file) => !statOf(file));
     if (!missing.length) return this.startupFiles;
     if (!this.retryDirectory) {
       try {
@@ -298,7 +299,7 @@ export class BuildSession {
     }
     const retry = join(this.retryDirectory, 'retry');
     this.retryTimer = setInterval(() => {
-      if (!missing.some((file) => mtime(file) !== undefined)) return;
+      if (!missing.some((file) => statOf(file))) return;
       clearInterval(this.retryTimer);
       try {
         writeFileSync(retry, String(Date.now()));
@@ -410,7 +411,7 @@ export class BuildSession {
     // file, or poll without reporting anything at all.
     const retry = new Set<string>();
     for (const [file, before] of this.retryConfig) {
-      const now = mtime(file);
+      const now = fileStamp(file);
       if (before === now) continue;
       retry.add(file);
       if (!reported.some((change) => change.file === file)) {
@@ -526,7 +527,7 @@ export class BuildSession {
       this.log(`${(error as Error).message}\ntactiql: keeping the last config that loaded.`);
       if (file !== undefined) {
         const inputs = config ? [...config.schema, config.tsconfig, ...config.configFiles] : configInputs(this.config.root, file);
-        this.retryConfig = new Map(inputs.map((path) => [path, mtime(path)]));
+        this.retryConfig = new Map(inputs.map((path) => [path, fileStamp(path)]));
         this.startupFiles = [...new Set([...this.config.schema, this.config.tsconfig, ...this.config.configFiles, ...inputs])];
       }
       for (const known of this.config.configFiles) this.remember(known);
@@ -628,7 +629,10 @@ export class BuildSession {
   manifest(): string {
     if (this.interrupted) throw this.interrupted.error;
     const compiler = this.compiler;
-    if (!compiler && this.closedManifest !== undefined) return this.closedManifest;
+    if (!compiler && this.closedManifest) {
+      if ('error' in this.closedManifest) throw this.closedManifest.error;
+      return this.closedManifest.text;
+    }
     const operations = [...this.operations.values()].flat();
     if (compiler) for (const file of compiler.sourceFiles()) if (!this.operations.has(file)) operations.push(...compiler.operationsOf(file));
     return manifestText(operations, this.config.root);
@@ -650,30 +654,21 @@ export class BuildSession {
     return undefined;
   }
 
-  /**
-   * Writes the manifest, when persisted operations are on: to `buildManifest`, and to the
-   * configured path unless this is a development build with a `buildManifest` (see
-   * `BuildOptions`). A file that already holds it is left alone.
-   */
-  writeManifest(): void {
+  /** The build's own manifest, and the configured one unless a dev server has its own. */
+  manifestOutputs(): string[] {
     const configured = this.config.persisted?.manifest;
-    if (!configured) return;
+    if (!configured) return [];
     const own = this.options.buildManifest && resolve(this.config.root, this.options.buildManifest);
-    const files = [own, (!own || (this.mode.production && !this.mode.serve)) && configured].filter((file): file is string => !!file);
+    if (!own || own === configured) return [configured];
+    return this.mode.production && !this.mode.serve ? [own, configured] : [own];
+  }
+
+  /** Writes the persisted operations. A file that already holds the manifest is left alone. */
+  writeManifest(): void {
+    const files = this.manifestOutputs();
     if (!files.length) return;
     const text = this.manifest();
-    for (const file of files) {
-      let current: string | undefined;
-      try {
-        current = readFileSync(file, 'utf8');
-      } catch {}
-      if (current === text) continue;
-      mkdirSync(dirname(file), { recursive: true });
-      // Whole or not at all, for a server reading it while it is written.
-      const temporary = `${file}.${process.pid}.tmp`;
-      writeFileSync(temporary, text);
-      renameSync(temporary, file);
-    }
+    for (const file of files) writeManifestFile(file, text);
   }
 
   /**
@@ -818,9 +813,11 @@ export class BuildSession {
     // manifest asked for after the build ended (Rollup's generateBundle) has them still.
     if (manifest && this.compiler && this.config?.persisted && !this.failed) {
       try {
-        this.closedManifest = this.manifest();
-      } catch {
-        // Two operations share a name: asking for the manifest again says so.
+        this.closedManifest = { text: this.manifest() };
+      } catch (error) {
+        // After closing, only bundled modules remain in this.operations. A
+        // second attempt from just those modules could hide a conflict.
+        this.closedManifest = { error };
       }
     }
     this.compiler?.close();
@@ -902,8 +899,8 @@ export class BuildSession {
   }
 
   private remember(file: string): void {
-    const time = mtime(file);
-    if (time !== undefined) this.seen.set(file, time);
+    const stamp = fileStamp(file);
+    if (stamp !== undefined) this.seen.set(file, stamp);
   }
 
   /** Takes the project's files as the compiler read them, and the files it reads besides, into account (see `accounted`). */
@@ -938,13 +935,18 @@ export class BuildSession {
    * them is the project's files and packages, which `changed` looks at.
    */
   private differs(file: string): boolean {
-    if (this.missing.includes(file) || isDirectory(file)) return true;
+    const stat = statOf(file);
+    if (this.missing.includes(file) || stat?.isDirectory()) return true;
     const text = plainText(file);
     const held = this.compiler!.sourceTextOf(file);
     if (held !== undefined && held !== text) return true;
     const before = this.accounted.get(file);
-    if (before !== undefined) return text === undefined || digestText(text) !== before;
-    return text !== undefined && !((mtime(file) ?? Infinity) < this.startedAt);
+    if (before === undefined) return text !== undefined && !((stat?.mtimeMs ?? Infinity) < this.startedAt);
+    if (text === undefined || digestText(text) !== before) return true;
+    // Saving identical bytes should cost one read, even across many polls.
+    // Use the stamp from before the read so an intervening edit is seen too.
+    if (stat && this.seen.has(file)) this.seen.set(file, fileStamp(stat)!);
+    return false;
   }
 }
 
@@ -952,11 +954,11 @@ function digestText(text: string): string {
   return createHash('sha256').update(text).digest('base64');
 }
 
-function isDirectory(file: string): boolean {
+function statOf(file: string): Stats | undefined {
   try {
-    return statSync(file).isDirectory();
+    return statSync(file);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -1015,10 +1017,12 @@ function realpath(path: string): string {
   }
 }
 
-function mtime(file: string): number | undefined {
-  try {
-    return statSync(file).mtimeMs;
-  } catch {
-    return undefined;
-  }
+/**
+ * Which files a watcher should read again. Restoring a tree can keep the
+ * modification times and sizes, even when a reader selects a different field.
+ * A replacement changes the inode, an in-place edit the change time.
+ */
+export function fileStamp(file: string | Stats): string | undefined {
+  const stat = typeof file === 'string' ? statOf(file) : file;
+  return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 }

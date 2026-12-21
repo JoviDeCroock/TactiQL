@@ -48,7 +48,7 @@ import { compiledEntryImports } from './compiled-entries.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
-import type { Effects } from './generic-effects.ts';
+import type { Called, Effects } from './generic-effects.ts';
 import { forgetWalks } from './scope.ts';
 import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
 import { fieldsReadBy, SharedFields, type Fields } from './shared-fields.ts';
@@ -492,7 +492,8 @@ export function manifestText(operations: Iterable<LinkedOperation>, root?: strin
     if (other && other.id !== operation.id) {
       // Named in the order of their files, whatever order the operations came in.
       const [first, second] = [name(other.file), name(operation.file)].sort();
-      throw new Error(`tactiql: two operations are named "${operation.name}" (${first} and ${second}). Rename one of the functions or modules.`);
+      throw Object.assign(new Error(`tactiql: two operations are named "${operation.name}" (${first} and ${second}). Rename one of the functions or modules.`),
+        { code: codes.duplicateName });
     }
     named.set(operation.name, operation);
   }
@@ -3236,7 +3237,7 @@ export class Compiler implements AnalysisHost {
         return compiler.returnedUse(fn);
       },
       returnedValues: (fn, name, depth) => (analyses.add(fileOf(fn)), compiler.returnedValues(fn, name, depth)),
-      genericEffectsFor: (fn, index, items, depth) => (analyses.add(fileOf(fn)), compiler.genericEffectsFor(fn, index, items, depth)),
+      genericEffectsFor: (fn, index, items, depth, called) => (analyses.add(fileOf(fn)), compiler.genericEffectsFor(fn, index, items, depth, called)),
       looseEffectsFor: (fn, index, path, items, depth) => (analyses.add(fileOf(fn)), compiler.looseEffectsFor(fn, index, path, items, depth)),
       // Asked after `membersNamed` for the same name, which records the modules writing one.
       writesByType: compiler.writesByType,
@@ -4025,8 +4026,8 @@ export class Compiler implements AnalysisHost {
     return this.analysisOf(fn.getSourceFile().fileName)?.returnedValues(fn, name, depth);
   }
 
-  genericEffectsFor(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined {
-    return this.analysisOf(fn.getSourceFile().fileName)?.genericEffects(fn, index, items, depth);
+  genericEffectsFor(fn: FnNode, index: number, items: boolean, depth: number, called?: Called): Effects | undefined {
+    return this.analysisOf(fn.getSourceFile().fileName)?.genericEffects(fn, index, items, depth, called);
   }
 
   looseEffectsFor(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined {

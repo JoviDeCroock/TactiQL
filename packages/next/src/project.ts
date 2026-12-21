@@ -4,12 +4,11 @@
  * or deleted from it changes modules that were compiled before: the compiler must be told,
  * and the bundler must compile those modules again. Turbopack's workers share no memory, and
  * webpack's watcher only reports the files a build read, so each looks for itself: every
- * look stats the project's directories and reads again only those whose modification time
- * changed (a file created, deleted or renamed in a directory changes it).
+ * look stats the project's directories and reads again only those whose stamp changed.
  */
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import type { BuildSession } from '@tactiql/compiler';
+import { fileStamp, type BuildSession } from '@tactiql/compiler';
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
 const DECLARATION = /\.d\.[cm]?ts$/;
@@ -21,7 +20,7 @@ export interface FileChange {
 }
 
 interface Directory {
-  mtime: number | undefined;
+  stamp: string | undefined;
   /** Source files directly in it, by name. */
   files: Set<string>;
   /** Directories directly in it, by path. */
@@ -30,14 +29,6 @@ interface Directory {
 
 /** Build output, caches and dependencies: nothing there is a module the project writes. */
 const skipped = (name: string) => name.startsWith('.') || name === 'node_modules';
-
-function mtime(path: string): number | undefined {
-  try {
-    return statSync(path).mtimeMs;
-  } catch {
-    return undefined;
-  }
-}
 
 export class ProjectFiles {
   /**
@@ -70,15 +61,15 @@ export class ProjectFiles {
 
   /** Looks at a directory and those in it; `changes` undefined records what is there without reporting it. */
   private look(path: string, changes: FileChange[] | undefined): void {
-    const now = mtime(path);
+    const now = fileStamp(path);
     let directory = this.listing.get(path);
     if (now === undefined) {
       if (directory) this.forget(path, changes);
       return;
     }
-    if (!directory) this.listing.set(path, (directory = { mtime: undefined, files: new Set(), directories: new Set() }));
-    if (directory.mtime !== now) {
-      directory.mtime = now;
+    if (!directory) this.listing.set(path, (directory = { stamp: undefined, files: new Set(), directories: new Set() }));
+    if (directory.stamp !== now) {
+      directory.stamp = now;
       const files = new Set<string>();
       const directories = new Set<string>();
       let entries: import('node:fs').Dirent[] = [];

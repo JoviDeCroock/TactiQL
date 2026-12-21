@@ -4,7 +4,7 @@
  * With `--poll` it has no file system events and finds an edit by looking.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -148,13 +148,20 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
   });
 
   it('prints what changed and a summary line; exits 0 when the last check had no errors', async () => {
+    const saved = new Date('2024-01-02T03:04:05Z');
+    const good = JSON.stringify({ schema: 'schema.graphql' });
     const watch = watching('human', false, [], (root) => {
-      writeFileSync(join(root, 'tactiql.config.json'), '{ "schema": ');
+      const config = join(root, 'tactiql.config.json');
+      writeFileSync(config, good.slice(0, -1) + ' ');
+      utimesSync(config, saved, saved);
       rmSync(join(root, 'schema.graphql'));
     });
     try {
       await watch.until(() => (/could not be loaded/.test(watch.output().stderr) ? true : undefined));
-      writeFileSync(join(watch.root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
+      const config = join(watch.root, 'tactiql.config.json');
+      writeFileSync(config + '.new', good);
+      utimesSync(config + '.new', saved, saved);
+      renameSync(config + '.new', config);
       await watch.until(() => (/cannot read the schema file/.test(watch.output().stderr) ? true : undefined));
       writeFileSync(join(watch.root, 'schema.graphql'), readFileSync(join(fixture, 'schema.graphql')));
       await watch.until(() => (/schema\.graphql changed: 0 error\(s\)/.test(watch.output().stderr) ? true : undefined));

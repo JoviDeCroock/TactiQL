@@ -66,7 +66,8 @@ function install(args) {
   const built = args.includes('--built');
   if (!built) {
     run('npx', ['--yes', packageManager, 'install', '--frozen-lockfile'], repo);
-    run('npx', ['--yes', packageManager, 'build'], repo);
+    // The checkout may have build output from a different revision.
+    run('npx', ['--yes', packageManager, 'build', '--force'], repo);
   }
 
   // Source builds can have the same version. New paths make npm refresh the files and integrity hashes.

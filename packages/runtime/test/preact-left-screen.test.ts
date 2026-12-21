@@ -54,5 +54,5 @@ const view: View = {
 };
 
 describe('a screen that left the tree (Preact)', () => {
-  leftScreenScenarios(view, bindings as never, { useEffect, useLayoutEffect } as never);
+  leftScreenScenarios(view, bindings as never, { useEffect, useLayoutEffect, remountsShown: true } as never);
 });

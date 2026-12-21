@@ -238,7 +238,7 @@ export async function execute(body: Body, authorization: string | null = null): 
   if (body.documentId !== undefined) entry.documentId = body.documentId;
   const member = memberOf(authorization)?.name;
   if (member !== undefined) entry.member = member;
-  state.log.push(entry);
+  if (process.env.TACTIQL_E2E === '1') state.log.push(entry);
   if (/slow/i.test(operation) || /slow/i.test(JSON.stringify(body.variables ?? {}))) await new Promise((resolve) => setTimeout(resolve, 300));
   let document: DocumentNode;
   try {

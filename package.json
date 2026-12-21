@@ -5,8 +5,9 @@
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "build": "tsc -b --singleThreaded",
-    "pack:release": "pnpm build && node scripts/pack-release.mjs",
+    "pack:release": "pnpm build --force && node scripts/pack-release.mjs",
     "test:release": "pnpm pack:release && node scripts/test-release.mjs",
+    "test:browser": "pnpm build && pnpm --filter tactiql-example-session --filter tactiql-example-ssr --workspace-concurrency=1 run build && node scripts/test-browser.mjs",
     "typecheck": "tsc -b --singleThreaded && tsc --singleThreaded -p packages/runtime/tsconfig.test.json && tsc --singleThreaded -p packages/compiler/tsconfig.test.json && tsc --singleThreaded -p packages/cli/tsconfig.test.json && tsc --singleThreaded -p packages/library-oracle/tsconfig.test.json",
     "test": "pnpm typecheck && vitest run",
     "test:changed": "node scripts/test-changed.mjs",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "playwright-core": "1.66.1",
     "typescript": "7.1.1-rc",
     "tsrs": "7.1.0-rc.1",
     "vitest": "^5.1.2"

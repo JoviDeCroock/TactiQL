@@ -49,7 +49,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  reset();
+  reset({ recordRequests: true });
   vi.restoreAllMocks();
 });
 
@@ -124,6 +124,23 @@ async function signIn(browser: Browser, name: string): Promise<BrowserPage> {
 }
 
 describe('a page rendered on the server, hydrated in the browser', () => {
+  it('gives the renderer the local GraphQL origin behind a reverse proxy', async () => {
+    const app = await startServer({
+      production: true,
+      dist,
+      async render({ origin, res }) {
+        res.end(origin);
+      },
+    });
+    try {
+      const page = stream(app.url, { host: 'dashboard.example' });
+      await page.done;
+      expect(page.text()).toBe(app.url);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('a signed-in visitor: the server asks each query once as them, the browser asks nothing; then the page is live', async () => {
     const browser = newBrowser();
     try {
@@ -170,6 +187,38 @@ describe('a page rendered on the server, hydrated in the browser', () => {
     expect(asked('server')).toHaveLength(3);
   });
 
+  it.each([
+    ['before the shell', 'viewer', 'queries_viewerQuery'],
+    ['while comments stream', 'comments', 'queries_latestQuery'],
+  ] as const)('closes the GraphQL request when the visitor leaves %s', async (_when, part, operation) => {
+    const held = gate();
+    const started = gate();
+    state[part] = () => {
+      started.release();
+      return held.promise;
+    };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const visitor = new AbortController();
+    const response = fetch(server.url, {
+      headers: { cookie: 'user=ada', 'user-agent': part === 'viewer' ? 'crawler' : 'visitor' },
+      signal: visitor.signal,
+    });
+    try {
+      await started.promise;
+      if (part === 'comments') expect((await response).status).toBe(200);
+      visitor.abort();
+      await response.catch(() => {});
+      // The held resolver has not answered. The endpoint must already
+      // have seen the connection close, even for a multipart response.
+      await until(() => state.requests.some(r => r.operation === operation && r.cancelled), () => JSON.stringify(state.requests));
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      visitor.abort();
+      held.release();
+      errors.mockRestore();
+    }
+  }, compileLimit(1));
+
   it('a crawler gets the whole page in one flush, every part in it', async () => {
     const comments = gate();
     state.comments = () => comments.promise;
@@ -194,7 +243,9 @@ describe('a page rendered on the server, hydrated in the browser', () => {
       await page.waitUntilComplete();
       await until(() => (text(page, '#viewer') ?? '').startsWith('Signed out') && hydrated(page, '#more'), () => consoleOf(page));
       // The page as the server sent it: its viewer is null, and no "Ada" but the sign-in link's.
-      const html = await (await fetch(`${server.url}/`)).text();
+      const response = await fetch(`${server.url}/`);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      const html = await response.text();
       expect(html).toContain('Signed out');
       expect(html.split('Ada')).toHaveLength(2);
       expect(html).toContain('>Ada</a>');

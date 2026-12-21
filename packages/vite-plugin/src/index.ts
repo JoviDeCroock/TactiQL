@@ -1,6 +1,6 @@
-import { realpathSync, statSync, unwatchFile, watchFile } from 'node:fs';
+import { realpathSync, unwatchFile, watchFile } from 'node:fs';
 import { relative, isAbsolute } from 'node:path';
-import { BuildSession, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
+import { BuildSession, fileStamp, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
 import type { EnvironmentModuleNode, FSWatcher, Plugin, ResolvedConfig, ViteDevServer } from 'vite';
 
 export type TactiqlPluginOptions = BuildOptions;
@@ -31,7 +31,7 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
 
   /** Tells the compiler about a change once; returns the modules whose output changes with it. */
   function changed(file: string, event: ChangeEvent): string[] {
-    const stamp = `${event}@${event === 'delete' ? '' : mtime(file)}`;
+    const stamp = `${event}@${event === 'delete' ? '' : fileStamp(file)}`;
     const last = heard.get(file);
     if (last?.stamp === stamp) return last.affected;
     const affected = session.changed([{ file, event }]);
@@ -64,7 +64,7 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
       outside.add(file);
       const watcher = server.watcher;
       watchFile(file, { interval: 300, persistent: false }, (now, before) => {
-        if (now.mtimeMs !== before.mtimeMs) watcher.emit(now.mtimeMs ? 'change' : 'unlink', file);
+        if (fileStamp(now) !== fileStamp(before)) watcher.emit(now.nlink ? 'change' : 'unlink', file);
       });
     }
   }
@@ -241,14 +241,6 @@ function realpath(path: string): string {
     return realpathSync(path);
   } catch {
     return path;
-  }
-}
-
-function mtime(file: string): number | undefined {
-  try {
-    return statSync(file).mtimeMs;
-  } catch {
-    return undefined;
   }
 }
 

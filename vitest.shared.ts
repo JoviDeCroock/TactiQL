@@ -83,17 +83,17 @@ export async function untilSteady(
  * A count may go down. When one goes up for a reason, measure the test alone and record both numbers again.
  */
 export const MEASURES = {
-  soundnessSites: { cpu: 50, requests: 138_071 },
-  scopeSoundness: { cpu: 32, requests: 96_537 },
-  scopeWalksSoundness: { cpu: 31, modules: 524 },
-  scopeReasonsSoundness: { cpu: 45, modules: 524 },
-  namesInCodeSoundness: { cpu: 40, modules: 524 },
-  editMatrixCutSoundness: { cpu: 112, modules: 524 },
+  soundnessSites: { cpu: 50, requests: 142_851 },
+  scopeSoundness: { cpu: 32, requests: 101_246 },
+  scopeWalksSoundness: { cpu: 31, modules: 534 },
+  scopeReasonsSoundness: { cpu: 45, modules: 534 },
+  namesInCodeSoundness: { cpu: 40, modules: 534 },
+  editMatrixCutSoundness: { cpu: 112, modules: 534 },
   readsSoundness: { cpu: 12, requests: 10 },
-  textReadsSoundness: { cpu: 36, requests: 96_538 },
-  editRequestsSoundness: { cpu: 121, requests: 471_450 },
+  textReadsSoundness: { cpu: 36, requests: 101_247 },
+  editRequestsSoundness: { cpu: 121, requests: 494_671 },
   editSequenceSeeded: { cpu: 455, modules: 495 },
-  oracleGenerated: { cpu: 12, requests: 49_237 },
+  oracleGenerated: { cpu: 12, requests: 49_062 },
 } as const satisfies Record<string, { cpu: number; requests: number } | { cpu: number; modules: number }>;
 
 const defaultLimit = compileLimit(24);

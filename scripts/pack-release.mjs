@@ -57,16 +57,20 @@ function verify(name, archive) {
       assert.equal(range, version, `${name} depends on ${dependency}@${range}`);
     }
   }
-  // tsc -b can leave JavaScript from a deleted source file. Reject a mixed build.
+  // Even a forced build leaves output from deleted sources. Check both
+  // directions so an old declaration or map cannot travel with the release.
+  const expected = new Set();
   for (const file of files) {
-    if (file.startsWith('dist/') && file.endsWith('.js')) {
-      requireFile('src/' + file.slice(5, -3) + '.ts');
-    }
     if (file.startsWith('src/') && file.endsWith('.ts') && !file.endsWith('.d.ts')) {
       const stem = 'dist/' + file.slice(4, -3);
-      requireFile(stem + '.js');
-      requireFile(stem + '.d.ts');
+      for (const extension of ['.js', '.js.map', '.d.ts', '.d.ts.map']) {
+        requireFile(stem + extension);
+        expected.add(stem + extension);
+      }
     }
+  }
+  for (const file of files) {
+    if (file.startsWith('dist/') && !file.endsWith('/')) assert(expected.has(file), `${name} has unexpected build output: ${file}`);
   }
 }
 
