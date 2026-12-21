@@ -536,14 +536,18 @@ class Build {
 
 type Cold = { outputs: Outputs; snapshot: string; depends: Build['depends']; checks: Checks };
 
-async function coldBuild(root: string, backend: BackendName, scratch: string, config: MatrixConfig, inspect?: (session: BuildSession) => void): Promise<Cold> {
+async function coldBuild(root: string, backend: BackendName, scratch: string, config: MatrixConfig, options: {
+  inspect?: (session: BuildSession) => void;
+  scoped?: readonly string[];
+} = {}): Promise<Cold> {
   const build = new Build(root, backend, join(scratch, 'cold.operations.graphql'), config);
   try {
     await build.start();
-    inspect?.(build.session);
+    options.inspect?.(build.session);
     const snapshot = build.snapshotText();
-    // Every module's scoped check: an edit's undoing compares with this build, whichever files it wrote.
-    return { outputs: build.outputs, snapshot, depends: build.depends, checks: build.checks(listSources(root)) };
+    // Undo can ask the baseline about any file. For a step, make the same
+    // scoped checks, in the same order, as the session we compare it with.
+    return { outputs: build.outputs, snapshot, depends: build.depends, checks: build.checks(options.scoped ?? listSources(root)) };
   } finally {
     build.close();
   }
@@ -562,7 +566,7 @@ const ANCHOR = join('src', 'matrixAnchor.ts');
 /** A fixture project's schema. */
 export const schemaOf = (fixture: string) => buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
 
-export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (type: string) => readonly string[]): string | undefined {
+export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (type: string) => readonly string[], includeSingles = false): string | undefined {
   const query = schema.getQueryType();
   if (!query) return undefined;
   const literal = (named: GraphQLNamedType): string | undefined => {
@@ -639,7 +643,24 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
     }
     return lines;
   };
-  return [`import { startQuery } from './graphql';`, '', '/** What the whole project reads (written by the edit matrix). */', 'export function useMatrixAnchor() {', '  const query = startQuery();', ...block(query.name, 'query', '  '), '}', ''].join('\n');
+  // A mutation configured to leave refetching to the document cache
+  // carries only what spares a query another request. A list in the
+  // same query would force it to refetch, even for these single objects.
+  const singles: string[] = [];
+  if (includeSingles) for (const [name, edge] of reached) {
+    if (!edge || edge.parent !== query.name || edge.list) continue;
+    const type = schema.getType(name) as GraphQLObjectType;
+    const plain = fieldsOf(name).filter((key) => {
+      const field = type.getFields()[key]!;
+      return !field.args.length && !isListType(isNonNullType(field.type) ? field.type.ofType : field.type);
+    });
+    if (plain.length) singles.push(
+      '', `export function useMatrixRead${name}() {`,
+      `  const value = startQuery().${edge.access};`,
+      ...plain.map((key) => `  void value?.${key};`), '}',
+    );
+  }
+  return [`import { startQuery } from './graphql';`, '', '/** What the whole project reads (written by the edit matrix). */', 'export function useMatrixAnchor() {', '  const query = startQuery();', ...block(query.name, 'query', '  '), '}', ...singles, ''].join('\n');
 }
 
 // ---------------------------------------------------------------------------------------
@@ -745,7 +766,7 @@ async function editProject(where: MatrixFinding['where'], root: string, scratch:
     for (const edit of edits) {
       const touched = new Map<string, string | null>();
       for (const step of edit.steps) for (const { file } of step) if (!touched.has(file)) touched.set(file, existsSync(file) ? readFileSync(file, 'utf8') : null);
-      const advance = async (writes: readonly Write[], step: MatrixFinding['step'], cold: () => Promise<Pick<Cold, 'outputs' | 'snapshot' | 'checks'>>) => {
+      const advance = async (writes: readonly Write[], step: MatrixFinding['step']) => {
         const events = writeAll(writes);
         const affected = build.session.changed(events);
         // Each module compiled once in this step, for whichever tool asks first.
@@ -762,11 +783,14 @@ async function editProject(where: MatrixFinding['where'], root: string, scratch:
         }
         counts.steps++;
         const snapshot = build.snapshotText();
-        compare(where, edit.name, step, tools, snapshot, build.checks(writes.map(({ file }) => file)), await cold(), counts, report);
+        const scoped = writes.map(({ file }) => file);
+        const checks = build.checks(scoped);
+        const cold = step === 'undone' ? baseline : await coldBuild(root, backend, scratch, config, { scoped });
+        compare(where, edit.name, step, tools, snapshot, checks, cold, counts, report);
       };
       let index = 0;
-      for (const step of edit.steps) await advance(step, ++index, () => coldBuild(root, backend, scratch, config));
-      await advance([...touched].map(([file, text]) => ({ file, text })), 'undone', async () => baseline);
+      for (const step of edit.steps) await advance(step, ++index);
+      await advance([...touched].map(([file, text]) => ({ file, text })), 'undone');
     }
   } finally {
     build.close();
@@ -803,8 +827,13 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
     const { groups, shared } = groupsOf(whole);
     const rel = (file: string) => relative(whole, file);
     let anchor: string | undefined;
-    const full = await coldBuild(whole, backend, scratch, config, (session) => {
-      anchor = anchorModule(schema, (type) => session.compiler!.sharedFields(type));
+    let withSingles: string | undefined;
+    const full = await coldBuild(whole, backend, scratch, config, {
+      inspect(session) {
+        const fields = (type: string) => session.compiler!.sharedFields(type);
+        anchor = anchorModule(schema, fields);
+        if (anchor) withSingles = anchorModule(schema, fields, true);
+      },
     });
     counts.anchored = anchor !== undefined;
     counts.groups = groups.length;
@@ -827,29 +856,36 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
     for (const [index, group] of groups.entries()) {
       if (options.groups && !options.groups(index)) continue;
       const began = performance.now();
-      // The group alone, then with the groups of the files its outputs depend on (a lookup by
-      // name, the readers of a context) and of the modules its operations name (those holding a
-      // list a mutation inserts into): the first whose project compiles each of the group's
-      // modules as the whole project does.
+      // Try the modules named in the linked operations before all their
+      // dependencies. A method lookup may have consulted hundreds of files
+      // to find the few whose fragments an operation uses. Every attempt
+      // must still match each module's output in the full project.
       const context = new Set(group);
+      const linked = new Set(group);
       for (const file of group) {
         const depends = full.depends.get(file);
-        for (const other of [...(depends?.files ?? []), ...(depends?.importersOf ?? []), ...(depends?.operations ?? [])]) for (const member of groupOf.get(other) ?? []) context.add(member);
+        for (const other of depends?.operations ?? []) for (const member of groupOf.get(other) ?? []) linked.add(member);
+        for (const other of [...(depends?.files ?? []), ...(depends?.importersOf ?? [])]) for (const member of groupOf.get(other) ?? []) context.add(member);
       }
-      let placed = false;
-      // With the module that reads what the whole project reads, then, with the other groups, without it
-      // (it holds lists a mutation may insert into, which the operation names).
-      const attempts = [{ members: group, anchored: true }];
-      if (context.size > group.length) attempts.push({ members: [...context], anchored: true }, { members: [...context], anchored: false });
-      for (const { members, anchored } of attempts) {
+      for (const file of linked) context.add(file);
+      let placed = 0;
+      const attempts = [{ members: group, body: anchor }];
+      if (linked.size > group.length && linked.size < context.size) attempts.push({ members: [...linked], body: anchor });
+      if (withSingles !== anchor) attempts.push({ members: group, body: withSingles });
+      if (context.size > group.length) {
+        attempts.push({ members: [...context], body: anchor });
+        // The extra module may itself hold a list a mutation inserts into.
+        if (anchor) attempts.push({ members: [...context], body: undefined });
+      }
+      for (const { members, body } of attempts) {
         const root = copyFixture(fixture, [...shared, ...members].map(rel));
-        if (anchored && anchor !== undefined) writeFileSync(join(root, ANCHOR), anchor);
+        if (body !== undefined) writeFileSync(join(root, ANCHOR), body);
         try {
           const there = (file: string) => join(root, rel(file));
           const cold = await coldBuild(root, backend, scratch, config);
           const same = group.every((file) => cold.outputs.get(there(file))?.split('<root>').join('') === full.outputs.get(file)?.split('<root>').join(''));
           if (!same) continue;
-          placed = true;
+          placed = members.length;
           if (members !== group) counts.grown.push(...group.map(rel));
           if (!options.placeOnly) await editProject('group', root, scratch, backend, editsIn(group, there, new Set(listSources(root))), cold, counts, report, config);
           break;
@@ -861,7 +897,7 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
         counts.entangled.push(...group.map(rel));
         if (!options.placeOnly) inWhole.push(...editsIn(group, (file) => file, new Set(listSources(whole))));
       }
-      if (process.env.TACTIQL_MATRIX_TRACE) console.log(`  ${group.map(rel).join(' ')}: ${placed ? 'own' : 'whole'} ${(performance.now() - began).toFixed(0)} ms, context ${context.size}`);
+      if (process.env.TACTIQL_MATRIX_TRACE) console.log(`  ${group.map(rel).join(' ')}: ${placed ? 'own' : 'whole'} ${(performance.now() - began).toFixed(0)} ms, ${placed} modules, context ${context.size}`);
       options.onGroup?.(++done, groups.length);
     }
     // What reaches a module other than through imports: each kind of edit in every module at once.
