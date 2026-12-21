@@ -801,6 +801,25 @@ export abstract class TypedPositions extends FragmentOwners {
     });
   }
 
+  /** Calls handing a function a possible getter of query data, with the body it may read the data in. */
+  readonly getterReaders: { file: string; site: number; start: number; end: number }[] = [];
+
+  /** A callback can return data to the callee without taking any data itself.
+   * There is then no parameter fragment to link the caller to a failed read. */
+  protected noteGetterReader(node: CallLike, fn: FnNode, declared: Sync.Type): void {
+    if (!fn.body) return;
+    const file = fn.getSourceFile().fileName;
+    const last = this.getterReaders.at(-1);
+    if (last && last.site === node.pos && last.start === fn.body.pos && last.file === file) return;
+    const type = this.withoutNullish(this.constraintOf(declared));
+    const { TypeFlags } = this.host.backend.sync;
+    if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return;
+    // The body already checks the actual reads. A non-scalar result is enough
+    // to visit it, without expanding the result types of every client method.
+    if (!this.facts.callSignaturesOf(type).some((s) => !this.primitiveType(this.checker.getReturnTypeOfSignature(s)))) return;
+    this.getterReaders.push({ file, site: node.pos, start: fn.body.pos, end: fn.body.end });
+  }
+
   /**
    * A callback's result or a member of an object can carry query data even
    * when the input itself has no fragment slot. Check it against the type
@@ -827,6 +846,18 @@ export abstract class TypedPositions extends FragmentOwners {
     if (callback && target.flags & TypeFlags.Object && this.scalarResults(target)) return;
     const given = item ?? this.typeAt(expression);
     if (!(given.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union | TypeFlags.Unknown | TypeFlags.NonPrimitive))) return;
+    this.noteGetterReader(node, fn, target);
+    // A spread in JSX, createElement, .call or .apply can pass an entire
+    // props object here instead of one input per property.
+    if (prop === undefined && (!this.isCallLike(node) || node.arguments?.[index] !== expression) &&
+        target.flags & TypeFlags.Object && !this.facts.callSignaturesOf(target).length && !this.facts.isList(target)) {
+      const members = this.checker.getPropertiesOfType(target);
+      this.facts.prefetchCallbacks(target, members);
+      for (const member of members) {
+        const type = this.facts.propertyType(target, member.name);
+        if (type) this.noteGetterReader(node, fn, type);
+      }
+    }
     const lost = this.erasedDataPath(given, target, () => [expression], this.overwrittenKeys(expression));
     if (lost === undefined) return;
     if (this.diagnostics.some((d) => d.severity === 'error' && (

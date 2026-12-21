@@ -2303,6 +2303,7 @@ export abstract class Callbacks extends PackageForms {
         const declared = this.facts.propertyType(type, property.name);
         const held = declared && this.withoutNullish(declared);
         if (!held) continue;
+        this.noteGetterReader(call, target, held);
         if (!this.fixedDataParameters(held).length) {
           // An object of functions held in it (`menu({ todo, actions: removal })`, `deep({ more: { actions } })`): checked the same way.
           if (depth < 4 && held.flags & TypeFlags.Object && !this.facts.callSignaturesOf(held).length && !this.facts.isList(held) && !this.facts.carried(held).length) {

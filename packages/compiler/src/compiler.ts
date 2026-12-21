@@ -5670,18 +5670,35 @@ export class Compiler implements AnalysisHost {
       entered(analysis.file);
       // The spread links the component, which need not be the module that gave it a comparator.
       // Record the dependency even when the comparator is safe now. Its next edit can change that.
-      const comparisons: Diagnostic[] = [];
+      const imported: Diagnostic[] = [];
       for (const [file, sites] of analysis.importedMemos) {
         const owner = this.analyze(file);
         if (!owner) continue;
         entered(owner.file);
         for (const site of sites) {
           const problem = owner.memoProblems.get(site);
-          if (problem) comparisons.push(problem);
+          if (problem) imported.push(problem);
         }
       }
+      // Only include reads inside a function this module gives a getter to.
+      // A broken sibling in the same file need not be part of this screen.
+      const readers = analysis.getterReaders.filter((reader) => reader.file !== analysis.file);
+      const seen = new Set<string>();
+      for (const { file, start, end } of readers) {
+        const key = file + ':' + start;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const owner = this.analyze(file);
+        if (!owner) continue;
+        entered(owner.file);
+        for (const problem of owner.diagnostics) {
+          if (problem.start < start || problem.end > end) continue;
+          if (problem.code === codes.callbackReturn || problem.code === codes.untraceable && problem.recipe === 'pass-as-parameter') imported.push(problem);
+        }
+        for (const next of owner.getterReaders) if (next.site >= start && next.site < end) readers.push(next);
+      }
       return [
-        ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...comparisons, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
+        ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...imported, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
         ...this.casingDiagnostics(analysis), ...this.linkDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
       ];
     }))];

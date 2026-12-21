@@ -4264,6 +4264,30 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[8]!.message).toMatch(/"AliasedGet" hands "todo" to get\(\) \(memoComparedAliased\.tsx:48:74\), which the compiler does not follow/);
     expect(flat(reportedDocuments('memoComparedAliased.tsx').memoComparedAliased_ComparatorByIdentityQuery!)).toMatch(/fragment memoComparedAliased_ComparedSameRow_todo on Todo \{ __typename text \}/);
   });
+  it('checks where an imported component reads the result of a getter passed by this screen', () => {
+    const screen = 'getterScreen.tsx';
+    const reader = file('getterReader.tsx');
+    const compiler = compilerOf(screen);
+    const source = readFileSync(reader, 'utf8');
+    const problems = () => failures(compiler.check([file(screen)]).diagnostics);
+    // Other reads an untraceable field in this module too, but this screen never renders it.
+    expect(problems()).toEqual([]);
+    expect(failures(compile(screen).diagnostics)).toEqual([]);
+    try {
+      compiler.update({ overlay: { [reader]: source.replace("get() === get() ? 'same' : 'different'", 'get().author?.name') } });
+      expect(problems()).toMatchObject([{ file: reader, line: 8, code: 'TACTIQL1001', recipe: 'pass-as-parameter' }]);
+      expect(failures(compile(screen).diagnostics)).toEqual(problems());
+      // Now the component forwards the getter to Other. Only its read matters.
+      compiler.update({ overlay: { [reader]: source.replace("get() === get() ? 'same' : 'different'", 'Other({ get })') } });
+      expect(problems()).toMatchObject([{ file: reader, line: 4, code: 'TACTIQL1001', recipe: 'pass-as-parameter' }]);
+      expect(failures(compile(screen).diagnostics)).toEqual(problems());
+    } finally {
+      compiler.update({ overlay: { [reader]: source } });
+    }
+    expect(problems()).toEqual([]);
+    expect(failures(compile(screen).diagnostics)).toEqual([]);
+  }, compileLimit(1));
+
   it("checks indirect memo comparators at the call, also after editing only the imported comparator", () => {
     const name = 'memoIndirect.tsx';
     const helper = file('memoCompare.ts');
