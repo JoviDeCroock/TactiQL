@@ -454,6 +454,7 @@ export class ModuleAnalysis extends FragmentSpreads {
     this.checkUntypedTags(calls);
     this.checkUndeclaredProps(calls);
     this.checkIndirectCalls(calls);
+    this.checkMemoComparators(calls);
     this.checkWholeReads(calls);
     for (const fn of this.functions) this.spreadDefaults(fn);
     // Callers may ask for these after this module is done; their reads belong here.

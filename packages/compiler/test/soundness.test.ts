@@ -4160,6 +4160,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ]);
     expect(flat(reportedDocuments('pickedPropsUnfollowed.tsx').pickedPropsUnfollowed_PickedComparatorQuery!)).toMatch(/fragment pickedPropsUnfollowed_ComparedRow_todo_author on User \{ __typename name \}/);
   });
+  it("refuses such a prop taken out of the props object below a function written above it that hands it on out of sight", () => {
+    // Found by AN's probes of group C. Was: each compiled clean with `author { __typename }`, author.name not fetched: the
+    // gate looked at a use of the name only once the walk had reached the props taken apart below it.
+    expect(errors('pickedPropsAhead.tsx')).toEqual(['16:37 TACTIQL1007', '28:38 TACTIQL1007', '38:38 TACTIQL1007', '48:41 TACTIQL1007']);
+  });
   it("refuses memo's comparator reading schema data, and a memo component renamed by a const given a prop it reads out of sight", () => {
     // The comparator, inline, with typed parameters or named, also of memo called by another name: each read (TACTIQL1001),
     // with what to compare instead; one that compares by identity reads nothing. The renamed component: said where the data is passed (TACTIQL1007), naming
@@ -4175,6 +4180,26 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[4]!.message).toMatch(/"sameAuthorId" is memo's comparator, which React calls with the props of "ComparedNamedRow"/);
     expect(diagnostics[8]!.message).toMatch(/"AliasedGet" hands "todo" to get\(\) \(memoComparedAliased\.tsx:48:74\), which the compiler does not follow/);
     expect(flat(reportedDocuments('memoComparedAliased.tsx').memoComparedAliased_ComparatorByIdentityQuery!)).toMatch(/fragment memoComparedAliased_ComparedSameRow_todo on Todo \{ __typename text \}/);
+  });
+  it("checks indirect memo comparators at the call, also after editing only the imported comparator", () => {
+    const name = 'memoIndirect.tsx';
+    const helper = file('memoCompare.ts');
+    const original = readFileSync(helper, 'utf8');
+    const compiler = compilerOf(name);
+    const diagnosticLines = () => failures(compile(name).diagnostics).map((d) => [d.line, d.code, d.recipe]);
+    // Import, member, conditional, local alias, unknown function and passing the props whole to a library.
+    const expected = [12, 14, 15, 20, 22, 23].map((line) => [line, 'TACTIQL1001', 'compare-a-prop']);
+    expect(diagnosticLines()).toEqual(expected);
+    const imported = failures(compile(name).diagnostics)[0]!;
+    expect(imported.related?.[0]).toMatchObject({ file: helper, line: 6 });
+    expect(imported.message).toMatch(/byAuthor.*Text.*identity/);
+    try {
+      compiler.update({ overlay: { [helper]: original.replace('before.todo === after.todo', 'before.todo.done === after.todo.done') } });
+      expect(diagnosticLines()).toEqual([...expected, [26, 'TACTIQL1001', 'compare-a-prop']]);
+    } finally {
+      compiler.update({ overlay: { [helper]: original } });
+    }
+    expect(diagnosticLines()).toEqual(expected);
   });
   it("follows or refuses a prop typed with some of a schema type's fields inside a package's type, a declaration file's, a container's or a library's", async () => {
     // Fixtures for a check that skips the types of libraries, which cannot hold the app's data: each of these holds it,
