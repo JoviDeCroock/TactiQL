@@ -226,7 +226,8 @@ beforeAll(async () => {
   `;
   const results = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: examples, env: { ...process.env, NODE_ENV: 'development' }, encoding: 'utf8' }));
   for (const [name, list] of Object.entries(results)) rendered.set(name, list as never);
-}, compileLimit(9));
+  // (29 s of CPU alone, tsc and the builds included: every Vite example is loaded, type-checked and built here.)
+}, compileLimit(29));
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
