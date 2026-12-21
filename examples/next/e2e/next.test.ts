@@ -3746,8 +3746,13 @@ describe('the operations snapshot the example commits', () => {
         rmSync(trace, { force: true });
         const server = await step(`${bundler} next dev ready`, () => serve('dev', bundler, `.next-e2e-plain-${bundler}`, { plain: true, env: { TACTIQL_NEXT_LOADER_TRACE: trace } }));
         try {
+          // Each page read to its end: /todos/t1 streams a Suspense boundary, whose modules compile after the status came.
           for (const path of ['/', '/todos/t1']) {
-            await step(`${bundler} ${path} answered`, async () => expect((await fetch(server.url + path)).status, `${bundler} ${path}`).toBe(200));
+            await step(`${bundler} ${path} answered`, async () => {
+              const response = await fetch(server.url + path);
+              const html = await response.text();
+              expect(response.status, `${bundler} ${path}: ${html.slice(0, 500)}`).toBe(200);
+            });
           }
           // Turbopack writes once a worker's compiles settle (300 ms after its last loader call), which
           // the loader traces: each worker whose calls scheduled a write wrote after the last of them.
