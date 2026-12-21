@@ -162,7 +162,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it.runIf(on('buildWatch'))('vite build --watch builds the new document', { timeout: compileLimit(3) }, async () => {
+  // A vite build, a change and the rebuild it watches for: 3.1 s user + sys CPU alone on tsrs (Dec 21).
+  it.runIf(on('buildWatch'))('vite build --watch builds the new document', { timeout: compileLimit(4) }, async () => {
     const root = depsProject(`build-watch-${backend}`);
     let code = '';
     let failure: unknown;

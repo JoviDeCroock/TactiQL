@@ -665,7 +665,8 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
       session.close();
       rmSync(dev, { recursive: true, force: true });
     }
-  }, compileLimit(2));
+    // A dev session saving the snapshot after each edit: 4.3 s user + sys CPU alone on typescript, 3.3 on tsrs (Dec 21).
+  }, compileLimit(5));
 
   it('is the same whatever order the operations come in, and after a rebuild', async () => {
     const result = compiler.check();
@@ -946,7 +947,8 @@ describe("every example's committed snapshot", () => {
     } finally {
       compiler.close();
     }
-  }, compileLimit(4));
+    // A cold check of the example and one without its test modules: up to 9.0 s user + sys CPU alone for next, 3.4 for todos (Dec 21).
+  }, compileLimit(10));
 });
 
 describe('the bound of a list, in the snapshot and in tactiql diff', () => {
