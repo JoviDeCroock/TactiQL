@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './builtins.ts';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { sourceText } from './source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
-import { configModules, findConfigFile, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
+import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
@@ -138,6 +139,8 @@ export class BuildSession {
   }
   /** Files a watcher can follow even when startup fails before the compiler opens. */
   startupFiles: readonly string[] = [];
+  private retryDirectory: string | undefined;
+  private retryTimer: ReturnType<typeof setInterval> | undefined;
   /**
    * How the session says what is not a module's diagnostic (a config that does not load
    * while a dev server runs): plugins set their tool's logger.
@@ -207,6 +210,7 @@ export class BuildSession {
 
   /** Loads the config, generates the schema module and starts the compiler. */
   async start(root: string, mode: BuildMode): Promise<void> {
+    clearInterval(this.retryTimer);
     if (this.compiler) this.close({ manifest: false });
     this.startedAt = Date.now();
     this.mode = mode;
@@ -228,8 +232,7 @@ export class BuildSession {
     try {
       this.config = typeof config === 'object' ? resolveConfig(config, real, this.options.next) : await loadConfig(real, config, this.options.next);
     } catch (error) {
-      const file = typeof config === 'object' ? undefined : findConfigFile(real, config);
-      this.startupFiles = file ? configModules(file) : [];
+      this.startupFiles = typeof config === 'object' ? [] : configInputs(real, config);
       throw error;
     }
     this.startupFiles = [...this.config.schema, this.config.tsconfig, ...this.config.configFiles];
@@ -268,6 +271,37 @@ export class BuildSession {
 
   get schemaFiles(): readonly string[] {
     return this.config.schema;
+  }
+
+  /**
+   * Rollup and Rolldown can only watch files that exist. Watching the project's
+   * directory instead would rebuild on every write to dist. Give the bundler
+   * one file outside the project that changes when a missing input appears.
+   */
+  watchStartupFiles(): readonly string[] {
+    clearInterval(this.retryTimer);
+    const missing = this.startupFiles.filter((file) => mtime(file) === undefined);
+    if (!missing.length) return this.startupFiles;
+    if (!this.retryDirectory) {
+      try {
+        this.retryDirectory = mkdtempSync(join(tmpdir(), 'tactiql-watch-'));
+        writeFileSync(join(this.retryDirectory, 'retry'), '');
+      } catch (error) {
+        this.log(`tactiql: could not watch for missing files: ${(error as Error).message}`);
+        return this.startupFiles;
+      }
+    }
+    const retry = join(this.retryDirectory, 'retry');
+    this.retryTimer = setInterval(() => {
+      if (!missing.some((file) => mtime(file) !== undefined)) return;
+      clearInterval(this.retryTimer);
+      try {
+        writeFileSync(retry, String(Date.now()));
+      } catch (error) {
+        this.log(`tactiql: could not notify the watcher: ${(error as Error).message}`);
+      }
+    }, 250).unref();
+    return [...this.startupFiles.filter((file) => !missing.includes(file)), retry];
   }
 
   /**
@@ -729,6 +763,15 @@ export class BuildSession {
    * seconds on a large one that the build compiled only part of.
    */
   close({ manifest = true }: { manifest?: boolean } = {}): void {
+    clearInterval(this.retryTimer);
+    if (this.retryDirectory) {
+      try {
+        rmSync(this.retryDirectory, { recursive: true, force: true });
+      } catch (error) {
+        this.log(`tactiql: could not remove ${this.retryDirectory}: ${(error as Error).message}`);
+      }
+      this.retryDirectory = undefined;
+    }
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
     this.prepared.clear();
