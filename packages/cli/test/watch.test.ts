@@ -78,9 +78,13 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
       const failed = await watch.until(() => watch.lines().find((line) => line.configError));
       expect(failed.configError).toContain('could not be loaded');
       expect(failed.changed).toEqual(['tactiql.config.json']);
-      // Followed when it loads again: keyFields: false leaves id out of the query.
-      writeFileSync(config, JSON.stringify({ ...JSON.parse(good), keyFields: false }));
-      const followed = await watch.until(() => watch.lines().find((line) => line.changed.includes('tactiql.config.json') && !line.configError));
+      // The new config names a schema that has not been generated yet.
+      // Creating it alone must retry the config. keyFields: false leaves id out.
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(good), schema: 'next.graphql', keyFields: false }));
+      const waiting = await watch.until(() => watch.lines().find((line) => String(line.configError).includes('next.graphql')));
+      expect(viewer(waiting)!.id).toBe(viewer(first)!.id);
+      writeFileSync(join(watch.root, 'next.graphql'), readFileSync(join(watch.root, 'schema.graphql')));
+      const followed = await watch.until(() => watch.lines().find((line) => line.changed.includes('next.graphql') && !line.configError));
       expect(viewer(followed)!.id).not.toBe(viewer(first)!.id);
 
       watch.child.kill('SIGINT');
@@ -122,8 +126,18 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
       expect(fixed).toMatchObject({ ok: true, diagnostics: [] });
       expect(fixed.changed).toEqual(expect.arrayContaining(['src/contact.ts', 'schema.graphql']));
       expect(fixed.operations).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'queries_viewerQuery' })]));
+      // Replacing a config can take two polls. While it's gone the old
+      // operations are available, but this is not a successful check.
+      const config = join(watch.root, 'tactiql.config.json');
+      const good = readFileSync(config);
+      rmSync(config);
+      const removed = await watch.until(() => watch.lines()[at + 3]);
+      expect(removed).toMatchObject({ ok: false, configError: expect.stringContaining('tactiql.config.json'), operations: fixed.operations });
+      writeFileSync(config, good);
+      const restored = await watch.until(() => watch.lines()[at + 4]);
+      expect(restored).toMatchObject({ ok: true, changed: ['tactiql.config.json'], operations: fixed.operations });
       rmSync(schema);
-      const missing = await watch.until(() => watch.lines()[at + 3]);
+      const missing = await watch.until(() => watch.lines()[at + 5]);
       expect(missing).toMatchObject({ ok: false, operations: [], error: expect.stringContaining('cannot read the schema file') });
       watch.child.kill('SIGINT');
       expect(await watch.exited).toBe(1);
@@ -134,8 +148,13 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
   });
 
   it('prints what changed and a summary line; exits 0 when the last check had no errors', async () => {
-    const watch = watching('human', false, [], (root) => rmSync(join(root, 'schema.graphql')));
+    const watch = watching('human', false, [], (root) => {
+      writeFileSync(join(root, 'tactiql.config.json'), '{ "schema": ');
+      rmSync(join(root, 'schema.graphql'));
+    });
     try {
+      await watch.until(() => (/could not be loaded/.test(watch.output().stderr) ? true : undefined));
+      writeFileSync(join(watch.root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
       await watch.until(() => (/cannot read the schema file/.test(watch.output().stderr) ? true : undefined));
       writeFileSync(join(watch.root, 'schema.graphql'), readFileSync(join(fixture, 'schema.graphql')));
       await watch.until(() => (/schema\.graphql changed: 0 error\(s\)/.test(watch.output().stderr) ? true : undefined));
