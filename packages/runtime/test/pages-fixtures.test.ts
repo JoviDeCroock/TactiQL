@@ -4,13 +4,12 @@
  * one value in two arguments. Page one has rows on one request; More after the last page
  * sends nothing; the printed fixtures type-check.
  */
-import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SchemaModel, schemaTable, screenFixtureOf } from '../../compiler/src/index.ts';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 import { mockClientOf, requestLog, type SchemaTable } from '../src/testing.ts';
 import { build, scratch } from './compiled-project.ts';
 import { quiet, until } from './scenarios.ts';
@@ -25,7 +24,6 @@ const { Provider } = await import('../src/react.ts');
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
 
 const sdl = /* GraphQL */ `
 type Query {
@@ -312,12 +310,7 @@ describe('a feed\'s printed fixture, pasted', () => {
       "export const wrong: number = 'not a number';",
       '',
     ].join('\n'));
-    let output = '';
-    try {
-      output = execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.json')], { cwd: root, encoding: 'utf8' });
-    } catch (error) {
-      output = String((error as { stdout?: string }).stdout ?? error);
-    }
+    const output = tscDiagnostics(root, ['-p', join(root, 'tsconfig.json')]);
     const errors = output.split('\n').filter((line) => line.startsWith('src/'));
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatch(/^src\/printed\.ts\(\d+,14\): error TS2322/);

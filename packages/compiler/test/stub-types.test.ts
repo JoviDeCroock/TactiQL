@@ -8,15 +8,13 @@
  * program. A stub's `@tactiql/runtime/signals` declares only what the runtime exports, typed as
  * the runtime types it.
  */
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
 const runtime = join(here, '..', '..', 'runtime', 'src', 'react.ts');
 const fixtures = join(here, 'fixtures');
 const scratch = join(here, `.stub-types-${process.pid}`);
@@ -63,12 +61,7 @@ it('declares insert and remove of mutations and subscriptions as the runtime doe
     compilerOptions: { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, skipLibCheck: true, types: [], allowImportingTsExtensions: true },
     include: ['check.ts', 'stub-*.d.ts'],
   }));
-  let output = '';
-  try {
-    output = execFileSync(process.execPath, [tsc, '-p', join(scratch, 'tsconfig.json')], { cwd: scratch, encoding: 'utf8' });
-  } catch (error) {
-    output = String((error as { stdout?: string }).stdout ?? error);
-  }
+  const output = tscDiagnostics(scratch, ['-p', join(scratch, 'tsconfig.json')]);
   // Only check.ts: the runtime's own sources are typechecked by its build.
   const problems = output.split('\n').flatMap((line) => {
     const at = /^check\.ts\((\d+),/.exec(line);
@@ -119,12 +112,7 @@ it("declares the signals runtime's types as the runtime does, in every fixture t
     },
     include: ['check.ts', 'stub-*.d.ts'],
   }));
-  let output = '';
-  try {
-    output = execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
-  } catch (error) {
-    output = String((error as { stdout?: string }).stdout ?? error);
-  }
+  const output = tscDiagnostics(dir, ['-p', join(dir, 'tsconfig.json')]);
   const problems = output.split('\n').flatMap((line) => {
     const at = /^check\.ts\((\d+),/.exec(line);
     return at ? [`${what.get(Number(at[1])) ?? `line ${at[1]}`}: ${line.replace(/^check\.ts\(\d+,\d+\): /, '')}`] : [];

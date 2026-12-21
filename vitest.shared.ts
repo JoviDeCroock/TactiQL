@@ -1,4 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
 
 export function testWorkers(env = process.env.TACTIQL_TEST_WORKERS, cores = availableParallelism()): number {
   const limit = Math.max(1, Math.floor(cores / 2));
@@ -7,6 +9,20 @@ export function testWorkers(env = process.env.TACTIQL_TEST_WORKERS, cores = avai
     return Math.max(1, Math.min(count, limit));
   }
   return Math.min(4, limit);
+}
+
+/**
+ * Some test projects include deliberately invalid code. Read their diagnostics in the same
+ * file(line,column) format on every terminal. A crash or a failed invocation must fail the
+ * test even when the caller only checks errors from one source file.
+ */
+export function tscDiagnostics(cwd: string, args: string[], tsc = join(import.meta.dirname, 'node_modules/typescript/bin/tsc')): string {
+  const { status, signal, error, stdout, stderr } = spawnSync(process.execPath, [tsc, ...args, '--pretty', 'false'], { cwd, encoding: 'utf8' });
+  if (error) throw error;
+  if (status === 0) return stdout;
+  const reported = (status === 1 || status === 2) && /\(\d+,\d+\): error TS\d+:/.test(stdout);
+  if (reported && !/^error TS\d+:/m.test(stdout)) return stdout;
+  throw new Error(`tsc in ${cwd} failed (${signal ?? status})\n${stdout}${stderr}`);
 }
 
 // Timeouts catch hangs. Scaling tests measure CPU time and checker requests separately. `times`: a test that does the
