@@ -69,7 +69,9 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     const url = `http://localhost/${framework}/same`;
     const current = clientOf(url);
     const stray = clientOf(url);
-    connect(signal<Client | null>(current));
+    const session = signal<Client | null>(current);
+    connect(session);
+    clear.push(() => { session.value = null; });
     await show(stray);
     await show(stray);
     const warnings = warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('connect(signal)'));
@@ -85,7 +87,9 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     await show(current);
     // Another endpoint, with a connect(signal) of its own: two sessions on purpose.
     const billing = clientOf(`http://localhost/${framework}/billing`);
-    connect(signal<Client | null>(billing));
+    const other = signal<Client | null>(billing);
+    connect(other);
+    clear.push(() => { other.value = null; });
     await show(billing);
     // A client of an endpoint no signal holds.
     await show(clientOf(`http://localhost/${framework}/public`));
