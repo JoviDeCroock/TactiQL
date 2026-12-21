@@ -2368,6 +2368,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(problems.map((d) => [d.line, d.code, d.recipe])).toEqual([
       ...[14, 15, 16, 17, 18, 19, 38, 39].map((line) => [line, 'TACTIQL1160', 'return-read-fields']),
       ...[40, 41].map((line) => [line, 'TACTIQL1160', 'type-parameter']),
+      [55, 'TACTIQL1160', 'remove-any'],
     ]);
     expect(reportedDocuments('getterUnknown.ts').getterUnknown_ScalarQuery).toMatch(/\btext\b/);
   });

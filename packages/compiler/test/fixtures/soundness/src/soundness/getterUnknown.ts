@@ -42,3 +42,16 @@ export function Containers() {
     pair([todo as unknown, 1 as unknown]),
   ];
 }
+
+interface Factory<T> {
+  (): T;
+  tag: string;
+}
+
+export function Readers() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const get: Factory<typeof todo> = Object.assign(() => todo, { tag: 'latest' });
+  const maybe: Factory<typeof todo | null> = get;
+  const hidden: Factory<any> = get;
+  return [maybe.tag, hidden().done];
+}

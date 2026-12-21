@@ -634,6 +634,7 @@ export abstract class TypedPositions extends FragmentOwners {
   protected checkAnnotatedValues(values: readonly Ast.Node[]): void {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
+    const factories = new Map<number, 'once' | 'plain' | 'check'>();
     for (const value of values) {
       const parent = value.parent;
       if (!parent) continue;
@@ -653,7 +654,22 @@ export abstract class TypedPositions extends FragmentOwners {
       const target = this.checker.getContextualType(value as Ast.Expression);
       if (target?.isTypeParameter() && given.flags & TypeFlags.Intersection &&
         (given as Sync.UnionOrIntersectionType).getTypes().some((part) => part.id === target.id)) continue;
-      if (target && this.erasedDataPath(given, target, () => [value]) !== undefined) this.anyInside(value);
+      if (!target || target.id === given.id) continue;
+      // Code generators assign one factory to a different type per model.
+      // If even any loses nothing from this value, expanding every factory
+      // method again for each model cannot find an erased field.
+      if (value.kind === k.Identifier && given.flags & TypeFlags.Object &&
+        this.facts.callSignaturesOf(given).length && this.checker.getPropertiesOfType(given).length) {
+        const state = factories.get(given.id);
+        if (state === 'plain') continue;
+        if (!state) factories.set(given.id, 'once');
+        else if (state === 'once') {
+          const plain = this.erasedDataPath(given, this.checker.getAnyType(), () => [], undefined, new Set(), [], true) === undefined;
+          factories.set(given.id, plain ? 'plain' : 'check');
+          if (plain) continue;
+        }
+      }
+      if (this.erasedDataPath(given, target, () => [value]) !== undefined) this.anyInside(value);
     }
   }
 
@@ -669,12 +685,16 @@ export abstract class TypedPositions extends FragmentOwners {
     overwritten?: ReadonlySet<string>,
     seen = new Set<string>(),
     outer: readonly number[] = [],
+    typeOnly = false,
   ): string | undefined {
     const { TypeFlags, IndexKind } = this.host.backend.sync;
     if (provided.id === declared.id) return undefined;
     // The checker has forgotten an unknown's origin. Look back through the
     // values at this member before ruling out an object passed as unknown.
     if (provided.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive) && declared.flags & TypeFlags.Any) {
+      // An unknown whose origin matters rules out a type-only answer. Two
+      // factories with the same type can return different values here.
+      if (typeOnly && values) return '';
       for (const value of values?.() ?? []) {
         if (this.carriedAt(value).length || this.looseData(value).length) return '';
         // The unknown can hide the whole container (including a function).
@@ -713,7 +733,7 @@ export abstract class TypedPositions extends FragmentOwners {
     seen.add(key);
     let enclosing = outer;
     const below = (from: Sync.Type, to: Sync.Type, step: string, origins?: () => readonly Ast.Node[]): string | undefined => {
-      const lost = this.erasedDataPath(from, to, origins, step ? undefined : overwritten, seen, enclosing);
+      const lost = this.erasedDataPath(from, to, origins, step ? undefined : overwritten, seen, enclosing, typeOnly);
       return lost === undefined ? undefined : step + lost;
     };
     if (source.flags & TypeFlags.Union || target.flags & TypeFlags.Union) {
@@ -740,6 +760,7 @@ export abstract class TypedPositions extends FragmentOwners {
     if (this.facts.carried(source).length && (erased || this.anyStands(target, source))) return '';
     if (!erased && this.facts.direct(target).length) return undefined;
     if (this.facts.isList(source)) {
+      if (typeOnly && this.checker.isTupleType(source)) return '';
       const item = this.checker.getIndexTypeOfType(source, IndexKind.Number);
       const as = erased ? target : this.checker.getIndexTypeOfType(target, IndexKind.Number);
       const origins = values && (() => values().flatMap((value) => this.propertyValues(value, ELEMENT).values));

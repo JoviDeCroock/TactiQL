@@ -454,6 +454,25 @@ export function page() {
     }
   }, compileLimit(1));
 
+  it('does not expand the same factory for each model a generator assigns it to', async () => {
+    const models = Array.from({ length: 48 }, (_, i) => `export const model${i}: Factory<{ field${i}?: string }> = make;`);
+    const { compiler } = await compilerFor({
+      'Models.ts': `interface Factory<T> {
+  (): { build(): T };
+  extend(): Factory<T & { marker?: boolean }>;
+}
+declare const make: Factory<{}>;
+${models.join('\n')}`,
+    });
+    try {
+      const counts = countEditRequests(compiler, { expandBatches: true });
+      expect(compiler.check().diagnostics).toEqual([]);
+      expect(counts.get('getReturnTypeOfSignature') ?? 0).toBeLessThan(12);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
   it('asks once about a type parameter shared by the options of many generated hooks', async () => {
     const calls = Array.from({ length: 48 }, (_, i) => `run({ load: () => ({ k${i}: ${i} }) })`);
     const { compiler } = await compilerFor({
