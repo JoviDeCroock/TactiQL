@@ -506,7 +506,7 @@ An entry means tactiql started an operation, not that an HTTP request was sent. 
 answer it, and a component that suspends starts its operation again as the render starts
 over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, tactiql's own
 read of the cache, and data a server's render sent: what `<Hydrate>` restores and what a streamed
-part's script brings, `detail` `sent by the server's render`, since this tab sent nothing for it) or `failed` (no data, with errors or without: the call failed) once its
+part's script brings, `detail` `sent by the server's render`, since this tab sent nothing for it, also when the rest of that response comes after a newer answer and is dropped) or `failed` (no data, with errors or without: the call failed) once its
 answer arrives, `cancelled` when urql let go of it, or of every request of its query and
 variables, before any answer (a request it sent was aborted; an exchange that sends it on
 regardless turns it into `network` once the answer comes), and `superseded` when it went to the network and its answer came after the

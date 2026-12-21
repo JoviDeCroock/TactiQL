@@ -436,6 +436,10 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       const { server, log, container, restCame, loaded } = await hydrateShell();
       server.todos[0]!.text = 'polled';
       await until(() => expect(container.textContent).toBe('polled;viewer me;hello'));
+      // The mounts were answered with what the server's render sent: this tab sent no request for them,
+      // also once the rest of that response, older than the poll's answer, is dropped.
+      const mounts = () => log.sent.filter((line) => line.endsWith('(mount)'));
+      expect(mounts()).toEqual([]);
       const sent = log.sent.length;
       const from = seen.texts.length;
       const opened = performance.now();
@@ -445,6 +449,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       // The rest asked nothing by itself: the request log says why each request since was sent, and
       // every one is a poll, at most one per interval of the time the window took (a slow machine
       // stretches it, and polls with it).
+      expect(mounts(), log.lines.join('\n')).toEqual([]);
       const since = log.sent.slice(sent);
       expect(since.filter((line) => line !== 'query TodoPageQuery (refetch: poll)')).toEqual([]);
       expect(since.length).toBeLessThanOrEqual(Math.floor((performance.now() - opened) / 40) + 1);
