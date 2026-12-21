@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -17,7 +18,7 @@ it('passes, run by Vitest with the tactiql plugin', () => {
     encoding: 'utf8',
     env: { ...process.env, NODE_ENV: 'test', VITEST: undefined, VITEST_POOL_ID: undefined, VITEST_WORKER_ID: undefined },
   });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const output = stripVTControlCharacters(`${result.stdout}\n${result.stderr}`);
   expect(output, output).toMatch(/Tests\s+13 passed \(13\)/);
   expect(result.status).toBe(0);
 });
