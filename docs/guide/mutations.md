@@ -1027,8 +1027,9 @@ export function Retitle({ id }: { id: string }) {
   entry lists the readers left alone (`skipped`, with the rule's words: `patched`, `holds
   none of its objects`). A component's query stops being a reader at the commit that removes
   the component: a mutation that settles as the other screen shows asks nothing for it, also
-  before React runs the effects' cleanups. One that a Suspense boundary hides while it suspends
-  again keeps what it shows, and is asked once it shows again:
+  before React runs the effects' cleanups. A screen React hides and keeps (a Suspense boundary
+  that suspends again, `<Activity mode="hidden">`) keeps what it shows, and is asked again when
+  it is shown, not while hidden:
 
   | The reader | is asked again | `cause.rule` |
   | --- | --- | --- |

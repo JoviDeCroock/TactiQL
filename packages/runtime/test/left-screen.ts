@@ -10,12 +10,14 @@
  * render for longer than React's time slice, so React's scheduler yields after the commit and
  * runs the passive cleanups in a later task, and that screen releases what arrives in its
  * layout effect (in the commit). The server's answers come in microtasks (a response whose
- * text is a resolved promise), so they are all in before that later task. `window()` says the
- * order held: committed, then the result, then the passive effects.
+ * text is a resolved promise), so they are all in before that later task. The first test says
+ * the order held: committed, then the result, then the passive effects. A poll's timer is run
+ * by hand (`pollTimers`), in that commit.
  *
  * The same scenarios run in React and Preact (`react-left-screen.test.ts`,
- * `preact-left-screen.test.ts`). Preact runs every cleanup of a removed component as it
- * unmounts it, in the commit: it has no such window, and its runs say so.
+ * `preact-left-screen.test.ts`). Preact (11) runs a removed component's layout cleanups as it
+ * unmounts it and defers its passive ones until after paint, as React does: a poll that comes
+ * due in between asked there too. Its mutation cases passed before the fix as well.
  */
 import { Client, cacheExchange, fetchExchange, subscriptionExchange, type Exchange } from '@urql/core';
 import { buildSchema, execute, parse } from 'graphql';
@@ -144,6 +146,41 @@ const spin = () => {
   while (performance.now() < end);
 };
 
+/** A poll's interval: an hour, so no tick of it comes due by itself in a test. */
+const POLL = 3_600_000;
+
+/**
+ * Drives the poll's timer by hand: a timer of at least half `POLL` is kept, not started, and
+ * `fire()` runs the ones not cleared. Every other timer runs as usual.
+ */
+function pollTimers() {
+  const set = globalThis.setTimeout;
+  const clear = globalThis.clearTimeout;
+  const pending = new Map<object, () => void>();
+  globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    if (typeof delay !== 'number' || delay < POLL / 2) return set(callback, delay, ...args);
+    const handle = {};
+    pending.set(handle, () => callback(...args));
+    return handle;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((handle?: unknown) => {
+    if (!(typeof handle === 'object' && handle !== null && pending.delete(handle))) clear(handle as Parameters<typeof clearTimeout>[0]);
+  }) as typeof clearTimeout;
+  return {
+    /** How many poll timers are set and not cleared. */
+    pending: () => pending.size,
+    fire() {
+      const due = [...pending.values()];
+      pending.clear();
+      for (const tick of due) tick();
+    },
+    restore() {
+      globalThis.setTimeout = set;
+      globalThis.clearTimeout = clear;
+    },
+  };
+}
+
 export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, hooks: LeftScreenHooks): void {
   const { h } = view;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: Record<string, unknown>, options?: { pollInterval?: number }) => any;
@@ -191,7 +228,12 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
   const T1 = 'left_DetailsQuery {"id":"t1"}';
   const T2 = 'left_DetailsQuery {"id":"t2"}';
 
-  afterEach(() => view.unmount());
+  let timers: ReturnType<typeof pollTimers> | undefined;
+  afterEach(() => {
+    view.unmount();
+    timers?.restore();
+    timers = undefined;
+  });
 
   /**
    * Shows `tree` (with the Writer and the Watcher beside it), then replaces it with Elsewhere,
@@ -253,10 +295,24 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       });
     });
 
-    it('a poll that comes due is not sent', async () => {
+    it('a poll that comes due while the list shows asks its Details again (what the next test counts on)', async () => {
       const server = createServer();
-      // Due within Elsewhere's spin: the timer runs as React's scheduler yields after the commit.
-      await leave(server, h(List, { poll: SLICE / 4 }), 'one: Adatwo: Grace', () => () => {});
+      timers = pollTimers();
+      render(server.client(), h(List, { poll: POLL }));
+      await until(() => expect(view.text()).toBe('one: Adatwo: Grace'));
+      await until(() => expect(timers!.pending()).toBe(2));
+      await steady(() => expect(queried(server)).toEqual([LIST, T1, T2]));
+      timers.fire();
+      await steady(() => expect(queried(server).slice(3).sort()).toEqual([T1, T2]));
+    });
+
+    it('a poll that comes due is not sent (its timer run by hand in the commit)', async () => {
+      const server = createServer();
+      timers = pollTimers();
+      await leave(server, h(List, { poll: POLL }), 'one: Adatwo: Grace', async () => {
+        await until(() => expect(timers!.pending()).toBe(2));
+        return () => timers!.fire();
+      });
     });
 
     it("a subscription's event while the list shows asks it again (what the next test counts on)", async () => {
@@ -344,6 +400,37 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       await until(() => expect(view.text()).toContain('one;two;'));
       await until(() => expect(view.text()).toBe('one;two;three;'));
       await steady(() => expect(asked(server, from)).toEqual(['left_AddMutation {"text":"three"}', LIST]));
+    });
+
+    it('a screen a boundary hides while it suspends again and that is torn down hidden asks nothing of what a mutation changed', async () => {
+      const server = createServer();
+      const client = server.client();
+      const open = openQueries(client);
+      const answer = gate();
+      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const shown = gate();
+      let suspend: Promise<void> | undefined;
+      function Maybe() {
+        if (suspend) throw suspend;
+        return null;
+      }
+      const tree = (key: number) => view.render(h(bindings.Provider, { value: client },
+        h(Writer, null),
+        h(view.Suspense, { fallback: 'hidden;' }, h(List, { details: false }), h(Maybe, { key }))));
+      tree(0);
+      await until(() => expect(view.text()).toBe('one;two;'));
+      suspend = shown.promise;
+      tree(1);
+      await until(() => expect(view.text()).toContain('hidden;'));
+      const from = server.requests.length;
+      const settled = seen.mutate(addTodo, 'addTodo', { text: 'three' });
+      answer.release();
+      await settled;
+      view.render(h(bindings.Provider, { value: client }, h(Writer, null), h('p', null, 'elsewhere')));
+      await until(() => expect(view.text()).toBe('elsewhere'));
+      await until(() => expect(open()).toBe(0));
+      shown.release();
+      await steady(() => expect(asked(server, from)).toEqual(['left_AddMutation {"text":"three"}']));
     });
 
     it.skipIf(!hooks.Activity)('a screen <Activity mode="hidden"> hides keeps its data and asks what a mutation changed once it shows again', async () => {
