@@ -639,8 +639,21 @@ export abstract class TypedPositions extends FragmentOwners {
     if (provided.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive) && declared.flags & TypeFlags.Any) {
       return values?.().some((value) => this.looseData(value).length) ? '' : undefined;
     }
-    const source = this.constraintOf(this.withoutNullish(provided));
     const target = this.withoutNullish(this.constraintOf(declared));
+    const erased = !!(target.flags & TypeFlags.Any);
+    if (!erased && !(target.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return undefined;
+    // At a function type without any properties, only the return value can
+    // expose a field. Follow non-scalar results below the recursion guard.
+    const callable = !erased && !(target.flags & TypeFlags.Union) && this.facts.callSignaturesOf(target).length > 0;
+    if (callable && !this.checker.getPropertiesOfType(target).length && !this.checker.getIndexInfosOfType(target).length) {
+      if (this.scalarResults(target)) return undefined;
+      const returns = this.facts.callSignaturesOf(target).map((s) => this.checker.getReturnTypeOfSignature(s));
+      if (this.facts.callSignaturesOf(provided).every((s) => {
+        const from = this.checker.getReturnTypeOfSignature(s);
+        return returns.every((to) => from.id === to.id);
+      })) return undefined;
+    }
+    const source = this.constraintOf(this.withoutNullish(provided));
     if (source.id === target.id || !(source.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return undefined;
     const key = `${source.id}:${target.id}`;
     if (seen.has(key)) return undefined;
@@ -657,12 +670,6 @@ export abstract class TypedPositions extends FragmentOwners {
       }
       return undefined;
     }
-    const erased = !!(target.flags & TypeFlags.Any);
-    if (!erased && !(target.flags & (TypeFlags.Object | TypeFlags.Intersection))) return undefined;
-    // At a function type without any properties, only the return value can
-    // expose a field. Follow non-scalar results below the recursion guard.
-    if (!erased && this.facts.callSignaturesOf(target).length && this.scalarResults(target) &&
-      !this.checker.getPropertiesOfType(target).length && !this.checker.getIndexInfosOfType(target).length) return undefined;
     // A tuple's number index is the union of every position. In [Todo, any] it
     // would put a Todo in the untyped slot even when that slot holds a string.
     if (!erased && this.checker.isTupleType(source) && this.checker.isTupleType(target)) {
@@ -701,7 +708,7 @@ export abstract class TypedPositions extends FragmentOwners {
     }
     if (symbol && parameters.length) enclosing = [...outer, symbol.id];
     // A callback hands the data back to its caller.
-    for (const signature of this.facts.callSignaturesOf(source)) {
+    if (erased || callable) for (const signature of this.facts.callSignaturesOf(source)) {
       const result = this.checker.getReturnTypeOfSignature(signature);
       const returns = erased ? [target] : this.facts.callSignaturesOf(target).map((s) => this.checker.getReturnTypeOfSignature(s));
       for (const to of returns) {
