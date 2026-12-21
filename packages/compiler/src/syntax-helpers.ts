@@ -13,7 +13,7 @@ export class SyntaxHelpers {
   readonly file: string;
   readonly moduleName: string;
   readonly diagnostics: Diagnostic[] = [];
-  protected reported = new Set<string>();
+  protected reported = new Map<string, Diagnostic>();
   protected readonly sourceFile: Ast.SourceFile;
   protected readonly kind: typeof Ast.SyntaxKind;
 
@@ -180,12 +180,15 @@ export class SyntaxHelpers {
     return enrich(diagnostic);
   }
 
-  protected report<C extends Code>(severity: Severity, code: C, node: Ast.Node, message: string, ...extra: ExtraArgs<C>): void {
+  protected report<C extends Code>(severity: Severity, code: C, node: Ast.Node, message: string, ...extra: ExtraArgs<C>): Diagnostic {
     const start = node.getStart(this.sourceFile);
     const id = `${code}:${start}:${node.end}`;
-    if (this.reported.has(id)) return;
-    this.reported.add(id);
-    this.diagnostics.push(this.diagnostic(severity, code, start, node.end, message, ...extra));
+    const previous = this.reported.get(id);
+    if (previous) return previous;
+    const diagnostic = this.diagnostic(severity, code, start, node.end, message, ...extra);
+    this.reported.set(id, diagnostic);
+    this.diagnostics.push(diagnostic);
+    return diagnostic;
   }
 
   get sourceText(): string {

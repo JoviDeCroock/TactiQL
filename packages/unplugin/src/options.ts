@@ -2,6 +2,8 @@
 // asks TypeScript for the declarations of every bundler, including ones an app never uses.
 import type { BuildOptions, BuildSession } from '@tactiql/compiler';
 
+export type { BuildOptions };
+
 export interface TactiqlUnpluginOptions extends BuildOptions {
   /** Directory the config is looked up in. Defaults to the bundler's (`absWorkingDir`, webpack's `context`), else the current one. */
   root?: string;

@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { channel } from 'node:diagnostics_channel';
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { setPriority, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -305,6 +306,20 @@ describe('the watchdog over a stand-in checker', () => {
     expect(liveWatchdogs()).toBe(before);
   });
 
+  it('takes a tick when the host evaluates code as an ES module', { timeout: compileLimit(1) }, () => {
+    // The worker inherits --input-type from an editor or script using Node's stdin or -e.
+    const url = new URL('../src/checker-watchdog.ts', import.meta.url).href;
+    const script = [
+      `import { Watchdog, DEFAULT_LIMITS } from ${JSON.stringify(url)};`,
+      `const watchdog = new Watchdog(process.pid, { limits: DEFAULT_LIMITS, manual: true, onError(error) { throw error; } });`,
+      `watchdog.tick();`,
+      `while (!watchdog.taken()) await new Promise(resolve => setTimeout(resolve, 10));`,
+      `await watchdog.close();`,
+    ].join('\n');
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: compileLimit(1) });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it('lets a worker that fails go: says so once, tells its compiler, releases its count, and its close still settles', { timeout: compileLimit(2) }, async () => {
     const before = liveWatchdogs();
     const said: string[] = [];
@@ -344,17 +359,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
     const fd = openSync(log, 'w');
     try {
       const file = compiler.sourceFiles().find((each) => each.endsWith('TodoList.tsx'))!;
-      // The compiler's watchdog with ticks of 20 ms, and its line in a file: the limits are counted in ticks.
+      // Start the short watchdog only for the request we stop. A slow earlier
+      // request can otherwise write a second warning before the simulated hang.
       const slot = watchdogOf(compiler);
       await slot.watchdog!.close();
-      slot.watchdog = new Watchdog(pid, { limits: { idleTicks: 5, idleCpu: 0.05, ceiling: 100_000, warnTicks: 3, settleTicks: 2 }, tickMs: 20, lateMs: 2000, fd });
+      slot.watchdog = undefined;
       // Past the transform's first requests, into the module's analysis, the checker stops: it answers nothing and uses no CPU.
       let armed = 20;
       const transport = transportOf(compiler);
       for (const name of ['requestSync', 'requestBinarySync'] as const) {
         const send = transport[name]!.bind(transport);
         transport[name] = (...args: unknown[]) => {
-          if (--armed === 0) process.kill(pid, 'SIGSTOP');
+          if (--armed === 0) {
+            slot.watchdog = new Watchdog(pid, {
+              limits: { idleTicks: 5, idleCpu: 0.05, ceiling: 100_000, warnTicks: 3, settleTicks: 2 },
+              tickMs: 20, lateMs: 2000, fd,
+            });
+            process.kill(pid, 'SIGSTOP');
+          }
           return send(...args);
         };
       }
@@ -404,6 +426,37 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
       off.close();
     }
   }, compileLimit(8));
+
+  it('ends the rejected checker and its watchdog when a config edit fails after startup', async () => {
+    const config = resolveConfig({ root: app, schema: 'schema.graphql', tsconfig: 'tsconfig.failure.json', backend });
+    const compiler = await Compiler.create(config, undefined, { writes: false });
+    const before = liveWatchdogs();
+    // A restart that throws hands no compiler to the host. Observe the process
+    // Node starts during that synchronous call, while the first checker stays up.
+    const children: ChildProcess[] = [];
+    const observe = (event: unknown) => { children.push((event as { process: ChildProcess }).process); };
+    const started = channel('child_process');
+    try {
+      started.subscribe(observe);
+      try {
+        expect(() => compiler.restart({ ...config, runtime: './TodoList' })).toThrow('does not export');
+      } finally {
+        started.unsubscribe(observe);
+      }
+      expect(children).toHaveLength(1);
+      const child = children[0]!;
+      await vi.waitFor(() => {
+        expect(child.exitCode ?? child.signalCode).not.toBeNull();
+        expect(liveWatchdogs()).toBe(before);
+      }, { timeout: compileLimit(1) });
+      const file = join(app, 'src', 'TodoList.tsx');
+      expect(compiler.transform(file)?.operations[0]?.document).toContain('done');
+    } finally {
+      const watchdog = watchdogOf(compiler).watchdog;
+      compiler.close();
+      await watchdog?.close();
+    }
+  }, compileLimit(3));
 
   it('compiles without its watchdog where a worker thread cannot be started, and says so only under TACTIQL_DEBUG', async () => {
     // Node's permission model without --allow-worker: `new Worker` throws there, in a process of its own.

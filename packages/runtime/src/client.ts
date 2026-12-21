@@ -528,10 +528,14 @@ export function notWhileRendering(call: string, instead: string): void {
 const PRELOAD_WINDOW = 30_000;
 
 /**
- * Preloads on each client, by request key: when a preload found its result (in the cache
- * or from the network), or that its result had an error.
+ * Successful preloads expire in insertion order. Failures are separate because a
+ * cache can keep a partial answer until the network replaces it.
  */
-const preloads = new WeakMap<Client, Map<number, number | 'failed'>>();
+const preloads = new WeakMap<Client, { ready: Map<number, number>; failed: Set<number> }>();
+
+function freshPreload(at: number, time: number): boolean {
+  return at <= time && time - at < PRELOAD_WINDOW;
+}
 
 /**
  * What a preload of this request means for the first render that asks for it, until one
@@ -541,14 +545,21 @@ const preloads = new WeakMap<Client, Map<number, number | 'failed'>>();
  * which the cache may keep (a render requests it again, whatever its policy).
  */
 export function preloaded(client: Client, key: number): 'ready' | 'failed' | undefined {
-  const at = preloads.get(client)?.get(key);
-  if (at === 'failed') return at;
-  return at !== undefined && now() - at < PRELOAD_WINDOW ? 'ready' : undefined;
+  const entries = preloads.get(client);
+  if (!entries) return undefined;
+  if (entries.failed.has(key)) return 'failed';
+  const at = entries.ready.get(key);
+  if (at === undefined) return undefined;
+  if (freshPreload(at, now())) return 'ready';
+  entries.ready.delete(key);
+  return undefined;
 }
 
 /** A render that used a preload committed: the next one requests as its policy says. */
 export function consumePreload(client: Client, key: number): void {
-  preloads.get(client)?.delete(key);
+  const entries = preloads.get(client);
+  entries?.ready.delete(key);
+  entries?.failed.delete(key);
   const byName = unusedPreloads.get(client);
   for (const [name, preload] of byName ?? []) if (preload.key === key) byName!.delete(name);
 }
@@ -673,9 +684,20 @@ export function checkSessionClient(client: Client, name: string): void {
 }
 
 function recordPreload(client: Client, key: number, outcome: number | 'failed'): void {
-  let byKey = preloads.get(client);
-  if (!byKey) preloads.set(client, (byKey = new Map()));
-  byKey.set(key, outcome);
+  let entries = preloads.get(client);
+  if (!entries) preloads.set(client, (entries = { ready: new Map(), failed: new Set() }));
+  // A hover may never lead to a mount. Drop expired keys as new ones arrive,
+  // without a timer per hover. A refreshed key goes to the back of the map.
+  entries.ready.delete(key);
+  if (outcome === 'failed') entries.failed.add(key);
+  else {
+    entries.failed.delete(key);
+    for (const [old, at] of entries.ready) {
+      if (freshPreload(at, outcome)) break;
+      entries.ready.delete(old);
+    }
+    entries.ready.set(key, outcome);
+  }
   for (const listener of preloadListeners) listener(client, key);
 }
 
@@ -855,7 +877,10 @@ export function carried<R extends OperationResult | null | undefined>(client: Cl
       if (!cachelessClients.has(client)) cachelessClients.set(client, result.operation.context.meta?.cacheOutcome === undefined);
       let byKey = networkErrors.get(client);
       let partial = partialErrors.get(client);
+      // Another request can change what a render would find before it uses the preload.
+      const preload = preloads.get(client);
       if (result.error) {
+        preload?.ready.delete(key);
         if (!byKey) networkErrors.set(client, (byKey = new Map()));
         byKey.set(key, result.error);
         if (result.data != null) {
@@ -863,6 +888,7 @@ export function carried<R extends OperationResult | null | undefined>(client: Cl
           partial.set(key, result.error);
         }
       } else if (result.data != null) {
+        preload?.failed.delete(key);
         byKey?.delete(key);
         partial?.delete(key);
       }

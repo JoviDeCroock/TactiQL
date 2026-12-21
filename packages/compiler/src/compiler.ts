@@ -968,22 +968,29 @@ export class Compiler implements AnalysisHost {
     else this.generateInMemory();
     assertWatched(backend.sync);
     this.api = new backend.sync.API({ cwd: config.root });
-    this.unattributed = unattributedReads((this.api as unknown as { client: object }).client);
-    const transport = transportOf(this.api);
-    this.checkerChild = checkerProcessOf(transport);
-    const pid = this.checkerChild?.pid;
-    this.checkerPid = pid;
-    // (A compile does not fail for want of its watchdog: without a worker thread it goes on unwatched.)
-    const watchdog = limits && pid ? startWatchdog(pid, { limits }, () => { if (this.watchdog === watchdog) this.watchdog = undefined; }) : undefined;
-    this.watchdog = watchdog;
-    guardTransport(transport, () => this.watching());
-    this.snapshot = this.api.createSnapshot({
-      openProjects: [config.tsconfig],
-      fileSystem: this.overlay.size ? this.backend.fs.createFileSystemLayer([...this.overlay]) : undefined,
-    });
-    this.bind();
-    this.checkRuntime();
-    this.checkRefetch();
+    try {
+      this.unattributed = unattributedReads((this.api as unknown as { client: object }).client);
+      const transport = transportOf(this.api);
+      this.checkerChild = checkerProcessOf(transport);
+      const pid = this.checkerChild?.pid;
+      this.checkerPid = pid;
+      // (A compile does not fail for want of its watchdog: without a worker thread it goes on unwatched.)
+      const watchdog = limits && pid ? startWatchdog(pid, { limits }, () => { if (this.watchdog === watchdog) this.watchdog = undefined; }) : undefined;
+      this.watchdog = watchdog;
+      guardTransport(transport, () => this.watching());
+      this.snapshot = this.api.createSnapshot({
+        openProjects: [config.tsconfig],
+        fileSystem: this.overlay.size ? this.backend.fs.createFileSystemLayer([...this.overlay]) : undefined,
+      });
+      this.bind();
+      this.checkRuntime();
+      this.checkRefetch();
+    } catch (error) {
+      // No caller gets this compiler to close. Keep the startup error even
+      // when the checker also fails to answer during shutdown.
+      try { this.close(); } catch {}
+      throw error;
+    }
   }
 
   /** The config's `refetch` entries must fit the schema: said when the config loads, not at each list. */
@@ -2788,7 +2795,8 @@ export class Compiler implements AnalysisHost {
 
   close(): void {
     try {
-      this.snapshot.dispose();
+      // Both backends dispose all snapshots here and close their channel in
+      // a finally, even when a snapshot could not be created or disposed.
       this.api.close();
     } catch (error) {
       // A checker whose process ended has nothing left to close.
@@ -5655,8 +5663,20 @@ export class Compiler implements AnalysisHost {
     return [...this.ownInSnapshot.get(`${analysis.file}\0${stripDocuments}`, () => within(this.outputFrame(analysis.file), () => {
       // `analysis.diagnostics` is what the analysis computed: owed as its frame owes it.
       entered(analysis.file);
+      // The spread links the component, which need not be the module that gave it a comparator.
+      // Record the dependency even when the comparator is safe now. Its next edit can change that.
+      const comparisons: Diagnostic[] = [];
+      for (const [file, sites] of analysis.importedMemos) {
+        const owner = this.analyze(file);
+        if (!owner) continue;
+        entered(owner.file);
+        for (const site of sites) {
+          const problem = owner.memoProblems.get(site);
+          if (problem) comparisons.push(problem);
+        }
+      }
       return [
-        ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
+        ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...comparisons, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
         ...this.casingDiagnostics(analysis), ...this.linkDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
       ];
     }))];

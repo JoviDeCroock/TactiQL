@@ -227,7 +227,10 @@ download it, override that dependency with the local compiler tarball.
 `@tactiql/unplugin` is the same compiler for esbuild, Rollup, Rolldown, webpack and Rspack.
 It generates the schema module when the build starts, compiles the modules, fails the
 build on a diagnostic and writes the persisted manifest. Import the entry point for
-your bundler so TypeScript only needs that bundler’s types.
+your bundler so TypeScript only needs that bundler’s types. Each entry point also
+exports the types `TactiqlUnpluginOptions` and `BuildOptions`. Import those types
+from the same place as the plugin. The package root exposes the full unplugin
+instance, whose declarations refer to every bundler unplugin supports.
 
 ```ts fragment
 // build.mjs
@@ -263,6 +266,10 @@ starts with `// @ts-nocheck`: its reads use response keys the generated types do
 name, so type-check the sources, not the output. `tactiql persist` writes the manifest.
 
 ### Next.js
+
+Keep `@tactiql/next` in `dependencies`. The source installer does this for you.
+`next start` loads your config again on the production server, so the import
+below must still work after `npm ci --omit=dev`.
 
 ```ts fragment
 // next.config.ts

@@ -3,13 +3,7 @@
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",
-    "types": ["node"],
-    // `next` has no exports map; the bundlers must see the specifier Next.js aliases, as written.
-    "paths": {
-      "next/navigation": ["./node_modules/next/navigation.d.ts"],
-      "next/dist/server/after": ["./node_modules/next/dist/server/after/index.d.ts"],
-      "next/dist/server/app-render/work-unit-async-storage.external": ["./node_modules/next/dist/server/app-render/work-unit-async-storage.external.d.ts"]
-    }
+    "types": ["node"]
   },
   "include": ["src"],
   "references": [{ "path": "../compiler" }, { "path": "../unplugin" }]

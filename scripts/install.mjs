@@ -79,7 +79,8 @@ function install(args) {
     if (readFileSync('package.json', 'utf8') !== before) throw new Error('The app’s package.json changed during the build. Rerun the installer.');
 
     // A package in both sections resolves from devDependencies even when npm omits dev packages.
-    // Keep an existing production dependency there, and promote the runtime and its peers.
+    // Keep an existing production dependency there. next start loads the adapter
+    // from next.config again, even after npm ci --omit=dev.
     const put = (name, value, production) => {
       if (production || pkg.dependencies?.[name]) {
         (pkg.dependencies ??= {})[name] = value;
@@ -96,7 +97,7 @@ function install(args) {
         writeFileSync(path, archive, { flag: 'wx' });
         added.set(path, archive);
       } else if (!readFileSync(path).equals(archive)) throw new Error(`A different file already exists at ${path}.`);
-      put('@tactiql/' + name, 'file:' + path, name === 'runtime');
+      put('@tactiql/' + name, 'file:' + path, name === 'runtime' || name === 'next');
     }
     installApp(pkg, before);
   } catch (error) {

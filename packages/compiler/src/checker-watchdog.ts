@@ -351,9 +351,10 @@ export class Watchdog {
 
 // The worker: plain JavaScript (it is evaluated, not imported), the tick function handed in as its source.
 const WORKER = `
-const { workerData } = require('node:worker_threads');
-const { execFileSync } = require('node:child_process');
-const { readFileSync, writeSync } = require('node:fs');
+// An eval worker inherits --input-type=module from its host. These work in both module systems.
+const { workerData } = process.getBuiltinModule('node:worker_threads');
+const { execFileSync } = process.getBuiltinModule('node:child_process');
+const { readFileSync, writeSync } = process.getBuiltinModule('node:fs');
 const { shared, pid, limits, tickMs, lateMs, manual, manualCpu, fd, slots: S, fileBytes } = workerData;
 const watchTick = (0, eval)('(' + workerData.watchTick + ')');
 const parseCpuTime = (0, eval)('(' + workerData.parseCpuTime + ')');
