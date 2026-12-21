@@ -5635,6 +5635,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(document('BracketDeferred')).toMatch(/\btext\b(?! @include)/);
   });
 
+  it("follows a function of the project named as a render hook for what its code does, not as React's hook", () => {
+    // Found by AN's probes of group C (9b). Was: a provider's value made by the project's own useMemo, which wraps what
+    // its function returns, was taken for what the function returns, and what its readers read was in no query (no author).
+    const sent = documents('ownRenderHooks.tsx');
+    for (const name of ['OwnHookHeld', 'OwnHookStraight']) {
+      expect([name, flat(sent[`ownRenderHooks_${name}Query`]!)]).toEqual([name, expect.stringMatching(/on Todo \{ __typename author \{ __typename name \} \}/)]);
+    }
+  });
+
   it('classifies a library hook and a built-in mutator however the callee is written', () => {
     // Callee syntax: by name, a dot, a literal or template key, a key the checker knows,
     // a const alias, an alias of a key, a destructured binding.
