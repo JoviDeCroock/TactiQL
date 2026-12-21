@@ -301,8 +301,9 @@ export interface TransformResult {
    * Base names (`baseNameKey`) of the modules whose names (`moduleNameFor`) the code holds: the
    * operations and fragments a checked read names (`verify`), a `<Later>` part's label, a client
    * component's fragment checked again (`serverComponents` with `verify`), and the artifacts of
-   * its operations. A file of one of these base names created or deleted anywhere changes the
-   * code, though no file of `dependencies` changes.
+   * its operations; and those its diagnostics may name (a fragment of another module). A file of
+   * one of these base names created or deleted anywhere changes the code or the diagnostics,
+   * though no file of `dependencies` changes.
    */
   namesInCode: readonly string[];
   diagnostics: readonly Diagnostic[];
@@ -5264,9 +5265,10 @@ export class Compiler implements AnalysisHost {
       // A tool that only knows files is given every file a dispatched call's next implementation may be written in.
       const dependencies = depends.dispatched ? [...new Set([...depends.files, ...this.callerIndex().projectFiles()])].filter((other) => other !== analysis.file).sort() : depends.files;
       const names = new Set([...written].map((other) => this.baseNameKey(other)));
-      // An operation's artifact holds its name, its id and its document, which spreads fragments by theirs: every
-      // module name its linking asked for (`depends.baseNames`).
-      if (result.code !== undefined && operations.length) for (const name of depends.baseNames) names.add(name);
+      // An operation's artifact holds its name, its id and its document, which spreads fragments by theirs, and a
+      // diagnostic can name a fragment of another module (TACTIQL1110 names the one a component it renders spreads):
+      // every module name its analysis and linking asked for (`depends.baseNames`).
+      if ((result.code !== undefined && operations.length) || diagnostics.length) for (const name of depends.baseNames) names.add(name);
       return { ...result, dependencies, depends, namesInCode: [...names].sort(), ...watching };
     };
     // What compiled code needs of the generated module's runtime comes from the core where it
