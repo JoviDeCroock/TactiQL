@@ -1,4 +1,7 @@
+import type { Plugin } from 'rolldown';
 import { tactiql } from './index.ts';
+import type { TactiqlUnpluginOptions } from './options.ts';
 
 /** The tactiql compiler as a Rolldown plugin: `plugins: [tactiql()]`. */
-export default tactiql.rolldown;
+const plugin: (options?: TactiqlUnpluginOptions) => Plugin = tactiql.rolldown;
+export default plugin;

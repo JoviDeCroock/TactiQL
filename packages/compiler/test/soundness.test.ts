@@ -688,6 +688,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('dataCopy.ts', 'Nested')).value).toBe('user 2');
     const action = await run('dataCopy.ts', 'Action');
     expect([action.value, action.sent.at(-1)]).toEqual([true, { operation: expect.stringMatching(/deleteTodoMutation$/), variables: { id: '2' } }]);
+    expect(documents('dataCopy.ts').dataCopy_MixedQuery).toMatch(/\by\b/);
     // One error, at the copy: not one for each property it copies.
     expect(errors('dataCopyErrors.ts')).toEqual(['9:21 TACTIQL1007', '13:21 TACTIQL1007']);
     const messages = compile('dataCopyErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
@@ -2927,10 +2928,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(operations.find((operation) => operation.name === 'nestedCallbacks_GenericQuery')!.document).toContain('note(locale: "en")');
   });
 
-  it('names the untyped factory and its import in the module that made the component', () => {
+  it('names the untyped factory and its import when the component gets data directly or in options, and accepts a plain style', () => {
     const diagnostics = failures(compile('foreignWidget.tsx').diagnostics);
-    expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]).toMatchObject({ code: 'TACTIQL1055', recipe: 'render-typed-component' });
+    expect(diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual([
+      [6, 'TACTIQL1055', 'render-typed-component'], [16, 'TACTIQL1055', 'render-typed-component'],
+    ]);
     expect(diagnostics[0]!.message).toContain('"makeWidget" is typed any here (the module \'missing-widget-package\' it is imported from does not resolve)');
   });
 
@@ -4233,18 +4235,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const compiler = compilerOf(name);
     const diagnosticLines = () => failures(compile(name).diagnostics).map((d) => [d.line, d.code, d.recipe]);
     // Import, member, conditional, local alias, unknown function and passing the props whole to a library.
-    const expected = [12, 14, 15, 20, 22, 23].map((line) => [line, 'TACTIQL1001', 'compare-a-prop']);
-    expect(diagnosticLines()).toEqual(expected);
+    const expected = (edited = false) => [
+      ...[12, 14, 15, 20, 22, 23, ...(edited ? [26] : []), 33, 34].map((line) => [line, 'TACTIQL1001', 'compare-a-prop']),
+      [39, 'TACTIQL1055', 'call-directly'], [43, 'TACTIQL1055', 'call-directly'],
+    ];
+    expect(diagnosticLines()).toEqual(expected());
     const imported = failures(compile(name).diagnostics)[0]!;
     expect(imported.related?.[0]).toMatchObject({ file: helper, line: 6 });
     expect(imported.message).toMatch(/byAuthor.*Text.*identity/);
     try {
       compiler.update({ overlay: { [helper]: original.replace('before.todo === after.todo', 'before.todo.done === after.todo.done') } });
-      expect(diagnosticLines()).toEqual([...expected, [26, 'TACTIQL1001', 'compare-a-prop']]);
+      expect(diagnosticLines()).toEqual(expected(true));
     } finally {
       compiler.update({ overlay: { [helper]: original } });
     }
-    expect(diagnosticLines()).toEqual(expected);
+    expect(diagnosticLines()).toEqual(expected());
   });
   it("follows or refuses a prop typed with some of a schema type's fields inside a package's type, a declaration file's, a container's or a library's", async () => {
     // Fixtures for a check that skips the types of libraries, which cannot hold the app's data: each of these holds it,

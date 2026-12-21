@@ -1,6 +1,6 @@
 {
   "name": "@tactiql/unplugin",
-  "version": "0.0.0",
+  "version": "0.1.0-rc.0",
   "description": "tactiql compiler for esbuild, Rollup, Rolldown, webpack and Rspack",
   "keywords": [
     "graphql",
@@ -56,6 +56,20 @@
   "dependencies": {
     "@tactiql/compiler": "workspace:*",
     "unplugin": "^3.7.0"
+  },
+  "peerDependencies": {
+    "@rspack/core": "*",
+    "esbuild": "*",
+    "rolldown": "*",
+    "rollup": "*",
+    "webpack": "*"
+  },
+  "peerDependenciesMeta": {
+    "@rspack/core": { "optional": true },
+    "esbuild": { "optional": true },
+    "rolldown": { "optional": true },
+    "rollup": { "optional": true },
+    "webpack": { "optional": true }
   },
   "devDependencies": {
     "@rspack/core": "^2.3.7",

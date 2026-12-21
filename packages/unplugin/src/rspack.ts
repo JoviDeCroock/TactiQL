@@ -1,4 +1,7 @@
+import type { RspackPluginInstance } from '@rspack/core';
 import { tactiql } from './index.ts';
+import type { TactiqlUnpluginOptions } from './options.ts';
 
 /** The tactiql compiler as an Rspack plugin: `plugins: [tactiql()]`. */
-export default tactiql.rspack;
+const plugin: (options?: TactiqlUnpluginOptions) => RspackPluginInstance = tactiql.rspack;
+export default plugin;

@@ -181,13 +181,12 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       await until(() => expect(view.text()).toBe('count: 3;'));
       heldA.release();
       await expect(a).rejects.toThrow();
-      await sleep(40);
       expect(view.text()).toBe('count: 3;');
       heldB.release();
       await b;
-      await sleep(120);
-      // The server: A failed, B added one: 2 comments.
-      expect(view.text()).toBe('count: 2;');
+      // The mutation settles before React commits the refetch. A failed, B added one.
+      await until(() => expect(view.text()).toBe('count: 2;'));
+      expect(server.after('CommentCountQuery', 2)).toHaveLength(1);
     });
 
     it("two mutations patch the same field; the second fails while the first runs: the first's value shows again", async () => {
@@ -197,17 +196,17 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       const heldA = holding('AddComment', 1);
       const heldB = holding('AddComment', 2);
       server.fail = (request) => request.operation === 'AddComment' && request.variables.text === 'B';
-      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+      // The first guess differs from the answer, so seeing it cannot pass the check for the refetch.
+      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 4 } });
       const b = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'B' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } });
       await until(() => expect(view.text()).toBe('count: 3;'));
       heldB.release();
       await expect(b).rejects.toThrow();
-      await sleep(40);
-      expect(view.text()).toBe('count: 2;');
+      await until(() => expect(view.text()).toBe('count: 4;'));
       heldA.release();
       await a;
-      await sleep(120);
-      expect(view.text()).toBe('count: 2;');
+      await until(() => expect(view.text()).toBe('count: 2;'));
+      expect(server.after('CommentCountQuery', 2)).toHaveLength(1);
     });
 
     it("the first succeeds while the second still runs: nothing is asked meanwhile and the second's value keeps showing; when it fails, the count is asked and the server's shows", async () => {
@@ -216,19 +215,17 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       await until(() => expect(view.text()).toBe('count: 1;'));
       const heldB = holding('AddComment', 2);
       server.fail = (request) => request.operation === 'AddComment' && request.variables.text === 'B';
-      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 4 } });
       const b = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'B' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } });
       await a;
       // A request while B's patch of the same field runs would settle nothing: none is sent.
-      await sleep(60);
+      await until(() => expect(view.text()).toBe('count: 3;'));
       expect(server.after('CommentCountQuery')).toHaveLength(0);
-      const whileBRuns = view.text();
       heldB.release();
       await expect(b).rejects.toThrow();
-      await until(() => expect(server.after('CommentCountQuery')).toHaveLength(1));
-      await sleep(120);
-      expect(whileBRuns).toBe('count: 3;');
-      expect(view.text()).toBe('count: 2;');
+      await until(() => expect(view.text()).toBe('count: 2;'));
+      expect(server.after('CommentCountQuery')).toHaveLength(1);
+      expect(server.after('CommentCountQuery', 2)).toHaveLength(1);
     });
 
     it('a patch of an object nothing shows: the mutation resolves, development warns, nothing is asked', async () => {

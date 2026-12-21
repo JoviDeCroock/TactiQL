@@ -638,15 +638,18 @@ export abstract class FragmentOwners extends Provenance {
   /** A package's memo, also called through another name (`const compareWith = memo`). */
   protected memoComparator(call: Ast.CallExpression): Ast.Node | undefined {
     const compare = call.arguments[1];
-    if (!compare) return undefined;
-    const declaration = this.signatureOf(call).declaration;
-    if (declaration?.kind !== this.kind.FunctionDeclaration || !isExternalPath(declaration.path)) return undefined;
-    const fn = declaration.resolve() as Ast.FunctionDeclaration | undefined;
-    return fn?.name?.text === 'memo' ? compare : undefined;
+    return compare && this.isMemoSignature(this.signatureOf(call)) ? compare : undefined;
   }
 
-  protected comparatorMessage(call: Ast.CallExpression, name?: string): string {
-    const component = this.skipOuter(call.arguments[0]!);
+  protected isMemoSignature(signature: Sync.Signature): boolean {
+    const declaration = signature.declaration;
+    if (declaration?.kind !== this.kind.FunctionDeclaration || !isExternalPath(declaration.path)) return false;
+    const fn = declaration.resolve() as Ast.FunctionDeclaration | undefined;
+    return fn?.name?.text === 'memo';
+  }
+
+  protected comparatorMessage(row: Ast.Node, name?: string): string {
+    const component = this.skipOuter(row);
     const shown = (this.isFnNode(component) && this.functionName(component)) || this.shortText(component);
     return `${name ? `"${name}"` : 'it'} is memo's comparator, which React calls with the props of "${shown}", and the compiler does not add what a ` +
       `comparator reads to the query. Compare the data by identity (before.todo === after.todo), or hand what it compares as a prop of its ` +
@@ -691,7 +694,7 @@ export abstract class FragmentOwners extends Provenance {
       };
       fn.getSourceFile().forEachChild(find);
     }
-    const why = call && this.comparatorMessage(call, name);
+    const why = call && this.comparatorMessage(call.arguments[0]!, name);
     this.comparators.set(key, why);
     return why;
   }

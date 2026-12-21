@@ -711,12 +711,25 @@ export abstract class Callbacks extends PackageForms {
     for (const call of calls) {
       if (call.kind !== k.CallExpression) continue;
       const memo = call as Ast.CallExpression;
-      const compare = this.memoComparator(memo);
-      if (!compare || this.isGlobalObject(compare, 'undefined') || this.skipOuter(compare).kind === k.NullKeyword) continue;
-      if (this.isObjectIs(compare)) continue;
+      if (memo.arguments.length < 2) continue;
+      let component: Ast.Node = memo.arguments[0]!;
+      let compare = this.memoComparator(memo);
+      let indirect: 'bind' | 'call' | undefined;
+      if (!compare) {
+        const method = this.calleeMember(memo.expression)?.name;
+        if (method !== 'call' && method !== 'bind') continue;
+        const invoked = method === 'call' ? this.invokedBy(memo) : this.boundOf(memo);
+        if (!invoked?.args?.[0] || !this.facts.callSignaturesOf(this.typeAt(invoked.fn)).some((s) => this.isMemoSignature(s))) continue;
+        component = invoked.args[0];
+        compare = invoked.args[1];
+        // A bound component is absent from the later call. A callable receiver can be
+        // mistaken for the component by the walk of a library wrapper's arguments.
+        if (method === 'bind' || (invoked.self && !this.absentMemoArgument(invoked.self))) indirect = method;
+      }
+      if (!indirect && (!compare || this.absentMemoArgument(compare) || this.isObjectIs(compare))) continue;
       const data = new Map<string, Sync.Type[]>();
       // Use the component's props even if the comparator accepts a wider type, or has no body we can see.
-      for (const signature of this.facts.callSignaturesOf(this.typeAt(call))) {
+      for (const signature of this.facts.callSignaturesOf(this.typeAt(indirect === 'bind' ? component : call))) {
         if (!signature.parameters.length) continue;
         for (const props of this.unionMembers([this.facts.parameterType(signature, 0)])) {
           // A whole object guarantees no field. A Pick or Omit already asks for its scalar fields at the
@@ -730,6 +743,13 @@ export abstract class Callbacks extends PackageForms {
         }
       }
       if (!data.size) continue;
+      if (indirect) {
+        this.report('error', codes.callbackUnbound, memo.expression,
+          `Cannot follow the component and its comparator through memo.${indirect}(). Call memo directly: ` +
+          `\`memo(${this.shortText(component)}, compare)\`.`, { recipe: 'call-directly' });
+        continue;
+      }
+      if (!compare) continue;
       const fns = this.followedFunctions(compare);
       let blocked: Ast.Node | undefined;
       if (fns) {
@@ -743,11 +763,22 @@ export abstract class Callbacks extends PackageForms {
       }
       const where = blocked?.getSourceFile();
       const reason = blocked ? 'Cannot follow this use of query data' : 'Cannot see every function this comparison may run';
-      this.report('error', codes.untraceable, compare, `${reason}. ${this.comparatorMessage(memo, this.shortText(compare))}.`, {
+      this.report('error', codes.untraceable, compare, `${reason}. ${this.comparatorMessage(component, this.shortText(compare))}.`, {
         recipe: 'compare-a-prop',
         related: blocked && where ? [this.host.locate(where.fileName, blocked.getStart(where), blocked.end, 'The comparator uses the data here.')] : undefined,
       });
     }
+  }
+
+  /** Do not treat a parameter named undefined as the absence of a comparator. */
+  private absentMemoArgument(node: Ast.Node, depth = 0): boolean {
+    const value = this.skipOuter(node);
+    if (value.kind === this.kind.NullKeyword || value.kind === this.kind.VoidExpression || this.isGlobalObject(value, 'undefined')) return true;
+    if (value.kind !== this.kind.Identifier || depth >= 4) return false;
+    const declaration = this.declarationOf(value);
+    if (declaration?.kind !== this.kind.VariableDeclaration) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    return !!variable.initializer && this.isConstName(variable.name) && this.absentMemoArgument(variable.initializer, depth + 1);
   }
 
   private isObjectIs(node: Ast.Node): boolean {
@@ -953,7 +984,8 @@ export abstract class Callbacks extends PackageForms {
     if (!this.carriedAt(node).length && !node.attributes.properties.some((attribute) => {
       const expression = attribute.kind === k.JsxSpreadAttribute ? (attribute as Ast.JsxSpreadAttribute).expression
         : (attribute as Ast.JsxAttribute).initializer?.kind === k.JsxExpression ? ((attribute as Ast.JsxAttribute).initializer as Ast.JsxExpression).expression : undefined;
-      return !!expression && (this.carriedAt(expression).length > 0 || this.mayHoldSchema(expression));
+      return !!expression && (this.carriedAt(expression).length > 0 ||
+        (this.mayHoldSchema(expression) && !this.plainPropLiteral(expression)));
     })) return undefined;
     const found = this.functionsRun(tag);
     const fns = [...found.fns];
@@ -1027,6 +1059,20 @@ export abstract class Callbacks extends PackageForms {
     }
     this.spreadEach(node, fns, [0]);
     return { fixed: [0], tagged: true };
+  }
+
+  /** A style or options object made entirely of primitives cannot pass query objects to an unknown component. */
+  private plainPropLiteral(expression: Ast.Node): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind !== k.ObjectLiteralExpression) return false;
+    return (node as Ast.ObjectLiteralExpression).properties.every((property) => {
+      const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+      if (!value) return false;
+      const bare = this.skipOuter(value);
+      return this.primitiveOnly(bare) || this.primitiveType(this.typeAt(bare));
+    });
   }
 
   /** The expression a JSX element passes a prop in: its last attribute of that name, else the last spread (`{...props}`). */

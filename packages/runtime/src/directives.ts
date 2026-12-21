@@ -5,7 +5,6 @@
  * other values is another result.
  */
 import { createRequest, type Client, type DocumentInput } from '@urql/core';
-import type { DocumentNode, OperationDefinitionNode } from 'graphql';
 import type { DirectiveVariables } from './index.ts';
 
 /** Per directive, the values of its arguments: `{ inContext: { country: 'CA', language: 'FR' } }`. */
@@ -260,10 +259,10 @@ export function changedBy(operation: { readonly directives?: DirectiveVariables 
  * when it was given none. Results asked in other values do not update each other: a keyed
  * object a mutation or an event returns in one country is not written into the other's.
  */
-export function contextOf(query: DocumentInput | DocumentNode | undefined, sent: unknown): string {
-  const document = typeof query === 'string' ? (createRequest(query, {}).query as DocumentNode) : (query as DocumentNode | undefined);
+export function contextOf(query: DocumentInput | undefined, sent: unknown): string {
+  const document = typeof query === 'string' ? createRequest(query, {}).query : query;
   const variables = sent as Readonly<Record<string, unknown>> | undefined;
-  const operation = document?.definitions.find((each): each is OperationDefinitionNode => each.kind === 'OperationDefinition');
+  const operation = document?.definitions.find((each) => each.kind === 'OperationDefinition');
   const given: [string, unknown][] = [];
   for (const directive of operation?.directives ?? []) {
     for (const argument of directive.arguments ?? []) {

@@ -2,6 +2,35 @@
 
 Moving an urql, Graphcache, Apollo Client or Relay app over, one screen at a time.
 
+## Starting with one feature in a large app
+
+By default TactiQL checks the whole TypeScript project. If you’re moving the
+catalog first, you can give TactiQL a smaller project while the app keeps its
+usual type check. Create `tsconfig.tactiql.json` next to the app’s tsconfig.
+
+```json
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/catalog/**/*", "src/graphql.ts", "src/graphql.testing.ts"]
+}
+```
+
+Set `tsconfig: 'tsconfig.tactiql.json'` in `tactiql.config.ts`. If your app uses
+`tsconfig.app.json`, extend that file instead. Include any global declarations
+the app needs and adjust the generated file names to match your config.
+
+TypeScript follows imports from the catalog, including shared components and
+helpers in other folders. Include every other file that reads or passes TactiQL
+data, too. For example, if a parent screen passes a result to the catalog, add
+the parent to `include`. At the boundary with the old client, pass plain values
+such as an id.
+
+Run `npx --no -- tactiql codegen --snapshot`, review the requests, then run
+`npx --no -- tactiql check` and build the app. The check covers the selected
+project. If the bundler finds a direct import of `startQuery` in a file outside
+it, [TACTIQL1265](errors.md) names the file to add. Expand `include` as you move
+screens over, then switch back to the app’s tsconfig.
+
 ## Adopting TactiQL in an app that uses urql
 
 Move one screen and keep the rest of the app on urql: TactiQL runs on urql, so the screen runs on

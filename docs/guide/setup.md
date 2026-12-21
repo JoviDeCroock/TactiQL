@@ -79,9 +79,9 @@ If you already ran `pnpm install --frozen-lockfile` and `pnpm build` in the chec
 `--built` uses that build and your installed pnpm.
 
 Commit the tarballs in `vendor/tactiql/` with your `package.json` and lockfile. A fresh
-`npm ci` then works without the TactiQL checkout. To update, pull changes in the checkout
-and rerun the installer. Changed tarballs get new names. Remove old ones once nothing
-in the app references them.
+`npm ci` then works without the TactiQL checkout. If npm fails, the installer restores
+the manifest and lockfile unless something else edited the manifest. Review any changes
+from install scripts and run `npm ci` to restore the previous dependencies.
 
 `tactiql init --schema` also takes an SDL file, a saved introspection result in `.json`, or an
 endpoint's `<url>` to introspect. Use `--dry-run` to preview changes. For an existing app, see
@@ -100,6 +100,32 @@ package manager it finds. The same holds for TypeScript's compiler, also the nam
 package: `npx --no -- tsc`, `pnpm exec tsc`. In a monorepo, run `tactiql` in the app's package, not
 the workspace root, where `pnpm exec tactiql` is "command not found" (or
 `pnpm --filter <app> exec tactiql ...`).
+
+### Upgrading and deploying
+
+The packages are available as source builds. Pick a commit in the TactiQL checkout
+and run the installer again in your app to update the compiler, CLI, runtime and
+plugins together. Changed tarballs get new names even when the version stays the
+same. Record the commit with your change. Run `npx --no -- tactiql codegen` and
+review the generated files and [operation changes](costs.md#what-a-change-costs).
+
+In CI, start from a clean checkout of the app. Check the generated files **before**
+running a build that can rewrite them. Here’s an example for an app that runs TypeScript as part of its build.
+
+```sh
+npm ci
+npx --no -- tactiql --version
+npx --no -- tactiql codegen --check
+npx --no -- tactiql check
+npm run build
+```
+
+Run the app’s type check separately if the build skips it. Test a production build
+against the schema you’ll deploy. If the client sends [persisted ids](#persisted-operations),
+load the new manifest on every server before serving new assets. Keep both sets of
+ids available for cached clients and open tabs, even if you roll back. To go back,
+redeploy the previous app build or restore its tarballs, manifest, lockfile and
+generated files together and rebuild with `npm ci` and `npm run build`.
 
 ### Configuration
 
@@ -198,9 +224,10 @@ download it, override that dependency with the local compiler tarball.
 
 ### Without Vite
 
-`@tactiql/unplugin` is the same compiler for esbuild, Rollup, Rolldown, webpack and Rspack:
-it generates the schema module when the build starts, compiles the modules, fails the
-build on a diagnostic and writes the persisted manifest.
+`@tactiql/unplugin` is the same compiler for esbuild, Rollup, Rolldown, webpack and Rspack.
+It generates the schema module when the build starts, compiles the modules, fails the
+build on a diagnostic and writes the persisted manifest. Import the entry point for
+your bundler so TypeScript only needs that bundler’s types.
 
 ```ts fragment
 // build.mjs

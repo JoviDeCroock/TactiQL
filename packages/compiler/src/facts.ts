@@ -471,7 +471,13 @@ export class TypeFacts {
     const literals = typename.flags & TypeFlags.Union ? (typename as Sync.UnionOrIntersectionType).getTypes() : [typename];
     const names = literals.map((literal) => literal.isStringLiteralType() ? (literal as Sync.StringLiteralType).value : undefined);
     if (!names.length || names.some((name) => name === undefined)) return NONE;
-    const own = this.checker.getPropertiesOfType(type).map((property) => property.name);
+    const properties = this.checker.getPropertiesOfType(type);
+    // A second GraphQL client can have the same schema and even the same __typename.
+    // Spreads and rest keep the original fields' declarations. Only rule out a copy
+    // when every declaration is known and every one belongs to another type.
+    if (properties.every((property) => property.declarations.length &&
+      property.declarations.every((field) => field.path !== this.generatedPath))) return NONE;
+    const own = properties.map((property) => property.name);
     return names.every((name) => {
       const named = this.schema.type(name!);
       if (!named || !('getInterfaces' in named)) return false;

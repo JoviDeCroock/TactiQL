@@ -28,7 +28,7 @@ export function Component() {
     <p>In <code>tactiql.config.ts</code>, <code>schema</code> locates the SDL, <code>output</code> names the generated module, and <code>tsconfig</code> selects the project to analyze. Paths resolve from the config directory. Use <code>scalars</code> to map custom scalars to TypeScript types. Set <code>keyFields</code> when your API identifies objects by a field other than <code>id</code>.</p>
     <h2>Use TactiQL with a coding agent</h2>
     <p>Install the application skills in the project where the agent works. Select the skills for your task when prompted.</p>
-    <Code file="Terminal">{'npx skills add JoviDeCroock/TactiQL'}</Code>
+    <Code file="Terminal">{'npx skills add JoviDeCroock/NoGQL'}</Code>
     <p>For example, ask the agent to “add a Load more button to my reading list” or “find why this screen requests the author’s avatar.” To see the guidance shipped with your installed TactiQL CLI, run <code>npx --no -- tactiql agents --topics</code>.</p>
   </Guide>;
 }

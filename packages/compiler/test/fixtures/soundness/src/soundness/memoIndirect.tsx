@@ -29,6 +29,18 @@ const Inline = memo(function Inline({ todo }: Props) {
   return <span>{todo.text}</span>;
 }, ({ todo: a }, { todo: b }) => Object.is(a, b));
 const Plain = memo(({ label }: { label: string }) => <i>{label}</i>, (a, b) => a.label === b.label);
+const make = memo<typeof Text>;
+const Called = make.call(null, Text, byAuthor);
+const CalledInline = make.call(null, Text, (a, b) => a.todo.author?.name === b.todo.author?.name);
+const CalledSafe = make.call(null, Text, (a, b) => a.todo === b.todo && a.flag === b.flag);
+const WithoutComparator = make(Text, void 0);
+// With Text already bound, taking the first function passed to the wrapper would
+// select the comparator’s fields in place of Text's.
+const withText = make.bind(null, Text);
+const Bound = withText(byAuthor);
+const noComparison = undefined;
+const WithoutAlias = make(Text, noComparison);
+const Receiver = make.call(byAuthor, Text, byIdentity);
 
 export function List() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
@@ -43,5 +55,12 @@ export function List() {
     <SameProps todo={todo} flag />
     <Inline todo={todo} flag />
     <Plain label={todo.text} />
+    <Called todo={todo} flag />
+    <CalledInline todo={todo} flag />
+    <CalledSafe todo={todo} flag />
+    <WithoutComparator todo={todo} flag />
+    <Bound todo={todo} flag />
+    <WithoutAlias todo={todo} flag />
+    <Receiver todo={todo} flag />
   </>;
 }

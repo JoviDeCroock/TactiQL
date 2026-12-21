@@ -30,3 +30,18 @@ export async function Action() {
   const { remove } = useRemove();
   return remove({ ...todo });
 }
+
+// Another client's generated result can have exactly the same fields as a TactiQL
+// type. Serializing its copy or rest asks nothing of TactiQL.
+type LegacySample = { __typename: 'Sample'; id: string; label: string; x: number; y: number };
+export function legacy(sample: LegacySample) {
+  const { id, ...rest } = sample;
+  return [id, JSON.stringify(rest), JSON.stringify({ ...sample, x: 0 })];
+}
+
+// A branch that can be the query's result still needs its fields.
+export function Mixed({ old }: { old?: LegacySample }) {
+  const current = startQuery().samples[0]!;
+  const copy = { ...(old ?? current) };
+  return copy.y;
+}

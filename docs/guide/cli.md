@@ -5,6 +5,7 @@ Every `tactiql` command, and the loop an agent runs with them.
 ## The CLI
 
 ```
+tactiql --version                 installed CLI version, even outside a project (-v for short)
 tactiql init [--agents]            config, codegen, the Vite plugin, the first component; --schema <url>: introspect
                                  (--header "Name: value"); --dry-run; --agents writes the agent guide into AGENTS.md
 tactiql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
@@ -522,7 +523,7 @@ fields they fetch are said. It costs one check of each project.
 
 ## Working with coding agents
 
-Install the [TactiQL application skills](../../skills/) from your app directory with `npx skills add JoviDeCroock/TactiQL`. Choose [setup](../../skills/tactiql-setup/SKILL.md) when connecting an API, [queries](../../skills/tactiql-query/SKILL.md) or [mutations](../../skills/tactiql-mutation/SKILL.md) when building a screen, and [pagination](../../skills/tactiql-pagination/SKILL.md) for a load-more list. The [server rendering](../../skills/tactiql-server/SKILL.md), [testing](../../skills/tactiql-test/SKILL.md), and [diagnostic](../../skills/tactiql-diagnose/SKILL.md) skills work with the same installed CLI.
+Install the [TactiQL application skills](../../skills/) from your app directory with `npx skills add JoviDeCroock/NoGQL`. Choose [setup](../../skills/tactiql-setup/SKILL.md) when connecting an API, [queries](../../skills/tactiql-query/SKILL.md) or [mutations](../../skills/tactiql-mutation/SKILL.md) when building a screen, and [pagination](../../skills/tactiql-pagination/SKILL.md) for a load-more list. The [server rendering](../../skills/tactiql-server/SKILL.md), [testing](../../skills/tactiql-test/SKILL.md), and [diagnostic](../../skills/tactiql-diagnose/SKILL.md) skills work with the same installed CLI.
 
 
 tactiql is built to be driven by an agent that edits code, runs a command and fixes what it says. Run each command in the package that has `tactiql.config.*`.
