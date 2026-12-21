@@ -139,8 +139,8 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'server.ts': { loads: "the server graph's, read under its own frame (WHOLE_PROJECT for whoever takes the graph)" },
   'schema.ts': { possible: 'the schema' },
   'snapshot.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
-  'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'notesOf'].map((name) =>
-    [name, "a build session's bookkeeping: results it handed out and digests of files (`account`, under its own frame)"])),
+  'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'retryConfig', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'notesOf'].map((name) =>
+    [name, "a build session's file times, results it handed out and digests of files (`account`, under its own frame)"])),
   'why.ts': {
     ...Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts', 'schemaFieldNames', 'documents', 'files', 'structural'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
     bounds: "an operation's list bounds by its id, parsed from its document and the schema: no source text",

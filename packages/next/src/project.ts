@@ -110,11 +110,12 @@ export class ProjectFiles {
   }
 }
 
-const projects = new WeakMap<BuildSession, ProjectFiles>();
+const projects = new WeakMap<NonNullable<BuildSession['compiler']>, ProjectFiles>();
 
-/** The session's look at the project's files, made when it is first needed (after the session started). */
+/** A config edit can replace the compiler and the directories it reads. */
 export function projectFiles(session: BuildSession): ProjectFiles {
-  let project = projects.get(session);
-  if (!project) projects.set(session, (project = new ProjectFiles(session)));
+  const compiler = session.compiler!;
+  let project = projects.get(compiler);
+  if (!project) projects.set(compiler, (project = new ProjectFiles(session)));
   return project;
 }

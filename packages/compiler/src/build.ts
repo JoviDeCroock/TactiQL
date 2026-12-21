@@ -148,6 +148,8 @@ export class BuildSession {
   log: (message: string) => void = (message) => console.warn(message);
   /** Why the config file did not load at its last change, while the last one that did is used; undefined when it did. */
   configError: string | undefined;
+  /** Files read by a failed config edit. The live compiler may know none of them yet. */
+  private retryConfig = new Map<string, number | undefined>();
   /** The files the last `changed` (or `rebuild`) found changed, for a tool that says what it checks again. */
   lastChanged: string[] = [];
   /**
@@ -217,6 +219,7 @@ export class BuildSession {
     this.failed = true;
     this.interrupted = undefined;
     this.configError = undefined;
+    this.retryConfig.clear();
     this.closedManifest = undefined;
     this.handed.clear();
     this.dependents.clear();
@@ -400,6 +403,18 @@ export class BuildSession {
       for (const change of reported) pending.set(change.file, change);
       reported = [...pending.values()];
     }
+    // The edit may have selected a schema that has not been generated yet,
+    // or an import outside the project. A watcher can report only a wake-up
+    // file, or poll without reporting anything at all.
+    const retry = new Set<string>();
+    for (const [file, before] of this.retryConfig) {
+      const now = mtime(file);
+      if (before === now) continue;
+      retry.add(file);
+      if (!reported.some((change) => change.file === file)) {
+        reported = [...reported, { file, event: now === undefined ? 'delete' : before === undefined ? 'create' : 'update' }];
+      }
+    }
     // A generated module deleted while the session runs (a clean of untracked files, a checkout): written
     // back, as a start writes it. The compiler cannot run without it, and a bundler keeps a module that
     // failed for it (Turbopack does, until the module itself changes) after it comes back.
@@ -408,7 +423,7 @@ export class BuildSession {
     // write from before the compiler started, after it did (macOS's events arrive up to seconds late under
     // load), or a save of the same bytes. A file it never took counts when it is there and was written since
     // the compiler started (a file moved in keeps its time: it is in the project's files when it is a module).
-    const changes = reported.filter((change) => (this.interrupted && this.config.schema.includes(change.file)) || this.differs(change.file));
+    const changes = reported.filter((change) => retry.has(change.file) || (this.interrupted && this.config.schema.includes(change.file)) || this.differs(change.file));
     const known = new Set(reported.map((change) => change.file));
     const membership = compiler.membership();
     for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
@@ -417,7 +432,7 @@ export class BuildSession {
     this.lastChanged = changes.map((change) => change.file);
     this.prepared.clear();
     const config = this.config.configFiles;
-    if (config.length && changes.some((change) => config.includes(change.file))) {
+    if (config.length && changes.some((change) => config.includes(change.file) || this.retryConfig.has(change.file))) {
       const restarted = this.restart(config[0]!);
       if (restarted) return restarted;
     }
@@ -499,7 +514,7 @@ export class BuildSession {
     const previous = this.compiler!;
     const began = Date.now();
     let compiler: Compiler;
-    let config: ResolvedConfig;
+    let config: ResolvedConfig | undefined;
     try {
       config = file === undefined ? this.config : reloadConfig(file, { next: this.options.next, previous: this.config });
       compiler = previous.restart(config);
@@ -507,15 +522,24 @@ export class BuildSession {
     } catch (error) {
       this.configError = (error as Error).message;
       this.log(`${(error as Error).message}\ntactiql: keeping the last config that loaded.`);
+      if (file !== undefined) {
+        const inputs = config ? [...config.schema, config.tsconfig, ...config.configFiles] : configInputs(this.config.root, file);
+        this.retryConfig = new Map(inputs.map((path) => [path, mtime(path)]));
+        this.startupFiles = [...new Set([...this.config.schema, this.config.tsconfig, ...this.config.configFiles, ...inputs])];
+      }
       for (const known of this.config.configFiles) this.remember(known);
       return undefined;
     }
     previous.close();
     this.interrupted = undefined;
-    if (file !== undefined) this.configError = undefined;
+    if (file !== undefined) {
+      this.configError = undefined;
+      this.retryConfig.clear();
+      clearInterval(this.retryTimer);
+    }
     this.config = config;
     this.compiler = compiler;
-    this.startupFiles = [...config.schema, config.tsconfig, ...config.configFiles];
+    this.startupFiles = [...new Set([...config.schema, config.tsconfig, ...config.configFiles, ...this.retryConfig.keys()])];
     const handed = [...this.handed.keys()];
     this.handed.clear();
     this.dependents.clear();

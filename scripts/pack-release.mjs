@@ -25,6 +25,19 @@ const output = resolve(repo, 'dist', 'release', version);
 mkdirSync(dirname(output), { recursive: true });
 const staging = mkdtempSync(join(dirname(output), '.pack-'));
 
+// Two source builds may share a version. Only name a commit when this
+// checkout is clean before and after packing. Source archives have no Git data.
+function cleanCommit() {
+  if (!existsSync(join(repo, '.git'))) return null;
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  try {
+    const commit = git('rev-parse', '--verify', 'HEAD');
+    return git('status', '--porcelain', '--untracked-files=normal') ? null : commit;
+  } catch {
+    return null;
+  }
+}
+
 function verify(name, archive) {
   const tar = (...args) => execFileSync('tar', args, { encoding: 'utf8' });
   const files = new Set(tar('-tzf', archive).trim().split(/\r?\n/).map(file => file.replace(/^package\//, '')));
@@ -58,6 +71,7 @@ function verify(name, archive) {
 }
 
 try {
+  const before = cleanCommit();
   const args = ['--silent', '--filter', '@tactiql/*', 'pack', '--out', join(staging, '%s.tgz')];
   const js = /\.[cm]?js$/.test(pnpm);
   execFileSync(js ? process.execPath : pnpm, js ? [pnpm, ...args] : args, { cwd: repo, stdio: 'inherit' });
@@ -72,6 +86,11 @@ try {
     renameSync(archive, join(staging, file));
     console.log(`Verified ${file} (${bytes.length} bytes)`);
   }
+  const commit = before && before === cleanCommit() ? before : null;
+  const pnpmVersion = execFileSync(js ? process.execPath : pnpm, js ? [pnpm, '--version'] : ['--version'], { cwd: repo, encoding: 'utf8' }).trim();
+  const info = JSON.stringify({ version, commit, node: process.version, pnpm: pnpmVersion }, null, 2) + '\n';
+  writeFileSync(join(staging, 'tactiql-build.json'), info);
+  sums.push(createHash('sha256').update(info).digest('hex') + '  tactiql-build.json');
   writeFileSync(join(staging, 'SHA256SUMS'), sums.join('\n') + '\n');
   // A local rebuild of the same version replaces only the files this command owns.
   // Keep the previous set intact until all archives and checksums are ready.

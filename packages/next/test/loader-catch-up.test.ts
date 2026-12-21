@@ -41,6 +41,34 @@ function load(options: LoaderOptions, file: string): Promise<{ code?: string; er
 }
 
 describe('next dev: a worker compiling on its own', () => {
+  it('reloads a config helper outside the TypeScript project, including one that appears after the config edit', async () => {
+    const root = join(scratch, 'new-config');
+    cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    linkRuntime(root);
+    const options: LoaderOptions = { root, config: 'tactiql.config.mjs' };
+    const file = join(root, 'src', 'queries.ts');
+    const config = join(root, 'tactiql.config.mjs');
+    const settings = join(root, 'settings.mjs');
+    writeFileSync(config, "export default { schema: 'schema.graphql' };");
+    try {
+      const before = await load(options, file);
+      expect(before.code).toContain('queries_viewerQuery');
+      writeFileSync(config, "import keyFields from './settings.mjs'; export default { schema: 'schema.graphql', keyFields };");
+      const waiting = await load(options, file);
+      expect(waiting.code).toBe(before.code);
+      expect(waiting.files).toContain(settings);
+      writeFileSync(settings, 'export default false;');
+      const after = await load(options, file);
+      expect(after.code).toContain('queries_viewerQuery');
+      expect(after.code).not.toEqual(before.code);
+      expect(after.files).toContain(settings);
+      writeFileSync(settings, "export default ['id'];");
+      expect((await load(options, file)).code).toBe(before.code);
+    } finally {
+      await closeSessions();
+    }
+  }, compileLimit(2));
+
   it('watches the broken schema for every waiting module and starts again once it is fixed', async () => {
     const root = join(scratch, 'retry');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });

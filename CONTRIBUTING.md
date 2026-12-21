@@ -33,6 +33,40 @@ Vitest defaults to four workers or half the available cores, whichever is smalle
 
 Timeouts allow ten times a test's quiet run time, with a one-minute minimum. Scaling tests count checker requests or CPU time. On macOS, use `caffeinate -i -s pnpm test` to keep the machine awake.
 
+## Checking a release
+
+[CI](.github/workflows/ci.yml) runs three jobs in separate checkouts. Run them one
+at a time if you share a checkout. The Next.js tests temporarily edit routes that
+the other tests read.
+
+- Run `TACTIQL_REQUIRE_INSTALL=1 pnpm test` with access to the npm registry. This
+  makes the packed install test fail if the registry is unreachable. It exercises
+  an upgrade, a failed install, a clean install on TypeScript 5.9 and a server
+  render after `npm ci --omit=dev`.
+- Run `pnpm build` and `pnpm --filter tactiql-example-next test:e2e` to exercise
+  production builds and development edits with both Turbopack and webpack.
+- Run `pnpm test:release` to pack the packages and install the exact archives
+  into two clean apps, one with npm and one with pnpm's isolated dependencies.
+  It verifies checksums, loads the native ESM and React server entries and
+  checks the dedicated adapters on TypeScript 5.9. Three smaller
+  apps install the minimum supported peers for React, Preact and signals.
+  The React and Preact apps render a boundary, and the Preact app checks the urql
+  types with GraphQL 17 installed. This catches imports that only resolve when
+  a different adapter or the compiler is installed.
+  CI also checks code generation, runs the compiler and type checker on each
+  example, and builds the apps and documentation.
+
+Keep the six public packages on one version. When changing the checker, update
+the pinned `tsrs` dependency in the root and compiler together and test both
+backends. Pack from a clean checkout. To pack without installing the test app,
+run `pnpm pack:release`. The pack command checks the actual tarballs
+for matching dependencies, entry points, generated files and licenses. It writes
+the archives, `tactiql-build.json` and `SHA256SUMS` under `dist/release/<version>/`.
+Run `shasum -a 256 -c SHA256SUMS` there to check a copy. The build record
+identifies Node.js, pnpm and the source commit. A dirty checkout or a source
+archive without Git metadata gets `commit: null`. Use a clean checkout for
+a release. Neither the command nor CI publishes packages or creates a tag.
+
 ## Writing tests
 
 Every test runs on every merge, so each one has to catch something no other test catches.
