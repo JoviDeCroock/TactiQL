@@ -46,9 +46,13 @@ interface Watcher {
 }
 
 describe('vite build --watch', { timeout: compileLimit(7) }, () => {
-  it('retries a failed first build when the schema alone is fixed', async () => {
+  it('retries startup when a missing config import appears and when the schema alone is fixed', async () => {
     const watchdogs = liveWatchdogs();
     const root = project('schema-retry');
+    const config = join(root, 'tactiql.config.ts');
+    const settings = join(root, 'settings.mjs');
+    const options = readFileSync(config);
+    writeFileSync(config, "export { default } from './settings.mjs';\n");
     const schema = join(root, 'schema.graphql');
     const original = readFileSync(schema);
     writeFileSync(schema, 'type Query {');
@@ -72,7 +76,9 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
       void event.result?.close();
     });
     try {
-      await vi.waitFor(() => expect(failures[0]).toContain('Syntax Error'), { timeout: compileLimit(1) });
+      await vi.waitFor(() => expect(failures[0]).toContain('settings.mjs'), { timeout: compileLimit(1) });
+      writeFileSync(settings, options);
+      await vi.waitFor(() => expect(failures.join('\n')).toContain('Syntax Error'), { timeout: compileLimit(1) });
       writeFileSync(schema, original);
       await vi.waitFor(() => expect(built, failures.join('\n')).toBe(true), { timeout: compileLimit(1) });
       const code = readdirSync(join(root, 'dist')).filter((name) => /\.m?js$/.test(name))

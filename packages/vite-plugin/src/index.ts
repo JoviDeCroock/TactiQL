@@ -117,7 +117,7 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
           await session.start(vite.root, { serve, production: vite.isProduction, hot: serve && vite.server.hmr !== false });
         } catch (error) {
           // A broken schema can stop the first build before any module is transformed.
-          for (const file of session.startupFiles) this.addWatchFile(file);
+          if (watch) for (const file of session.watchStartupFiles()) this.addWatchFile(file);
           throw error;
         }
         heard.clear();

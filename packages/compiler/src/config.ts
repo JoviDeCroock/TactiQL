@@ -510,8 +510,14 @@ function moduleLine(line: string | undefined, base: string): string | undefined 
   return `${displayed(match[1]!.startsWith('file:') ? fileURLToPath(match[1]!) : match[1]!, base)}:${match[2]}`;
 }
 
+/** A watcher can see a missing config or a missing relative import being created. */
+export function configInputs(cwd: string, file?: string): string[] {
+  const entry = findConfigFile(cwd, file);
+  return entry ? configModules(entry, undefined, true) : CONFIG_FILES.map((name) => resolve(cwd, name));
+}
+
 /** A config file and the project modules it imports, followed through theirs (by their relative specifiers). */
-export function configModules(file: string, versions?: Map<string, string>): string[] {
+function configModules(file: string, versions?: Map<string, string>, missing = false): string[] {
   const out: string[] = [];
   const queue = [file];
   while (queue.length) {
@@ -532,7 +538,7 @@ export function configModules(file: string, versions?: Map<string, string>): str
       const stem = base.replace(/\.[cm]?js$/, '');
       const found = [base, ...['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.json'].map((extension) => stem + extension), join(base, 'index.ts'), join(base, 'index.js')]
         .find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
-      if (found) queue.push(found);
+      if (found || missing) queue.push(found ?? base);
     }
     // Removing a file or changing which extension resolves can change the
     // import even when the importing module has exactly the same bytes.

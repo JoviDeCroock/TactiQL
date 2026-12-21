@@ -148,7 +148,9 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
       lastBuild.clear();
       lastBuildFailed = false;
       // Rollup's and Rolldown's watch mode: notes, as a dev server has them (a one-off build has none).
-      if ((framework === 'rollup' || framework === 'rolldown') && (this as { meta?: { watchMode?: boolean } }).meta?.watchMode) session.watching();
+      const rollupWatch = (framework === 'rollup' || framework === 'rolldown') &&
+        (this as { meta?: { watchMode?: boolean } }).meta?.watchMode;
+      if (rollupWatch) session.watching();
       if (session.compiler) {
         // A rebuild in watch mode (or of an esbuild context): catch up with what changed on
         // disk, files created in the project and deleted from it included.
@@ -162,7 +164,9 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
         try {
           await started;
         } catch (error) {
-          if (framework !== 'esbuild') for (const file of session.startupFiles) this.addWatchFile(file);
+          if (framework !== 'esbuild') {
+            for (const file of rollupWatch ? session.watchStartupFiles() : session.startupFiles) this.addWatchFile(file);
+          }
           throw error;
         } finally {
           // Share the attempt only while it is running. After a failed
@@ -175,7 +179,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
       if (framework !== 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
       // Rollup and Rolldown watch only the files a build read, and a module they do not
       // bundle can feed a definition or context they do: the project's directories too.
-      if ((framework === 'rollup' || framework === 'rolldown') && (this as { meta?: { watchMode?: boolean } }).meta?.watchMode) {
+      if (rollupWatch) {
         watchedDirectories = session.watchDirectories();
         for (const directory of watchedDirectories) this.addWatchFile(directory);
         // A package the project imports that is not installed yet: its imports resolve when it is.
