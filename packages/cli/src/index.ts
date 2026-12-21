@@ -390,13 +390,14 @@ const PARSED = {
   'fail-on': { type: 'string' },
   manifest: { type: 'string', multiple: true },
   project: { type: 'string', multiple: true },
+  version: { type: 'boolean', short: 'v' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
 /** The options a command takes, as its help would name them: what its parser accepts. */
 export function optionsTaken(command: string): string[] {
   if (command === 'lsp') return [...LSP_OPTIONS, '--help', '-h'];
-  return [...Object.keys(PARSED).map((name) => `--${name}`), '-h'];
+  return [...Object.keys(PARSED).filter((name) => name !== 'version').map((name) => `--${name}`), '-h'];
 }
 
 const OPTIONS = `Options:
@@ -419,7 +420,7 @@ function help(command?: string): string {
   const name = (usage: string) => usage.slice('tactiql '.length);
   const width = Math.max(...Object.values(COMMANDS).map((value) => name(value.usage).length));
   const lines = Object.values(COMMANDS).map((value) => `  ${name(value.usage).padEnd(width)}  ${value.summary}`);
-  return `tactiql <command> [options]\n\nCommands:\n${lines.join('\n')}\n\n${OPTIONS}\n\n${RUNNERS}\n\nRun "tactiql <command> --help" for an example.\n`;
+  return `tactiql <command> [options]\n\nCommands:\n${lines.join('\n')}\n\n${OPTIONS}\n  -v, --version     Print the installed CLI version\n\n${RUNNERS}\n\nRun "tactiql <command> --help" for an example.\n`;
 }
 
 
@@ -753,6 +754,12 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
     });
     const [command, ...rest] = positionals;
     runsIn(resolve(values.cwd ?? process.cwd()));
+    if (values.version) {
+      if (command) throw new UsageError('Run "tactiql --version" without a command.');
+      if (values.json) new Context(resolve(values.cwd ?? process.cwd()), true).emit({ ok: true, cliVersion: CLI_VERSION, diagnostics: [] });
+      else console.log(CLI_VERSION);
+      return;
+    }
     if (!command || values.help) {
       console.log(help(command));
       return;

@@ -1062,6 +1062,17 @@ describe('tactiql CLI', () => {
     expect((await tactiql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
   });
 
+  it('reports the installed CLI version without a project, separately from the JSON format version', async () => {
+    const installed = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8')).version;
+    const empty = mkdtempSync(join(scratch, 'no-config-'));
+    const plain = await tactiqlIn(empty, '--version');
+    expect(plain.status).toBe(0);
+    expect(plain.stdout.trim()).toBe(installed);
+    const result = await tactiqlIn(empty, '-v', '--json');
+    expect(result.json).toMatchObject({ version: 1, ok: true, cliVersion: installed, diagnostics: [] });
+    expect((await tactiqlIn(empty, 'check', '--version')).status).toBe(2);
+  });
+
   it('has help with an example for each command', async () => {
     const { stdout, status } = await tactiql('why', '--help');
     expect(status).toBe(0);
