@@ -180,6 +180,8 @@ export class BuildSession {
   private missing: string[] = [];
   /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
   private snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What that timer runs: the write and its `written`, for `flushSnapshot`. */
+  private snapshotWrite: (() => void) | undefined;
   /** The operations snapshot as last written, kept up to date from what changes (see `writeSnapshot`). */
   private snapshotTracker: SnapshotTracker | undefined;
   /** The files changed, and the modules compiled again because of them, since the snapshot was last made. */
@@ -679,6 +681,7 @@ export class BuildSession {
   writeSnapshot(): boolean {
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
+    this.snapshotWrite = undefined;
     if (this.interrupted) return false;
     const compiler = this.compiler;
     const file = this.options.snapshot === false ? undefined : snapshotFile(this.config);
@@ -704,7 +707,7 @@ export class BuildSession {
   scheduleSnapshot(delay = 300, written?: (wrote: boolean) => void): boolean {
     if (!this.compiler || this.options.snapshot === false || !snapshotFile(this.config)) return false;
     clearTimeout(this.snapshotTimer);
-    this.snapshotTimer = setTimeout(() => {
+    const write = () => {
       let wrote = false;
       try {
         wrote = this.writeSnapshot();
@@ -712,15 +715,26 @@ export class BuildSession {
         console.error(`tactiql: the operations snapshot was not written: ${(error as Error).message}`);
       }
       written?.(wrote);
-    }, delay);
+    };
+    this.snapshotWrite = write;
+    this.snapshotTimer = setTimeout(write, delay);
     this.snapshotTimer.unref?.();
     return true;
+  }
+
+  /**
+   * Runs a pending `scheduleSnapshot` write now, before its delay: a process that ends (a dev
+   * server stopped right after a compile) writes what that compile changed instead of dropping it.
+   */
+  flushSnapshot(): void {
+    this.snapshotWrite?.();
   }
 
   /** Drops a pending `scheduleSnapshot` write: a run that turns out not to keep the snapshot (Vitest's). */
   cancelSnapshot(): void {
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
+    this.snapshotWrite = undefined;
   }
 
   /**
@@ -731,6 +745,7 @@ export class BuildSession {
   close({ manifest = true }: { manifest?: boolean } = {}): void {
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
+    this.snapshotWrite = undefined;
     this.prepared.clear();
     // The operations of modules the build did not bundle are the checker's to tell: a
     // manifest asked for after the build ended (Rollup's generateBundle) has them still.
