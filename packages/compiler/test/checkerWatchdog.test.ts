@@ -427,6 +427,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
     }
   }, compileLimit(8));
 
+  it('gives Node a turn to collect exited checkers between consecutive builds', async () => {
+    const config = resolveConfig({ root: app, schema: 'schema.graphql', tsconfig: 'tsconfig.failure.json', backend });
+    const exited: Promise<void>[] = [];
+    let turns = 0;
+    for (let i = 0; i < 4; i++) {
+      const compiler = await Compiler.create(config, undefined, { writes: false });
+      exited.push(compiler.checkerProcess()!.exited);
+      compiler.close();
+      // The OS may take longer to deliver an exit. Count opportunities to deliver
+      // the events, independently of how quickly each checker and worker stops.
+      setImmediate(() => { turns++; });
+    }
+    const between = turns;
+    await Promise.all(exited);
+    expect(between).toBe(3);
+  });
+
   it('ends the rejected checker and its watchdog when a config edit fails after startup', async () => {
     const config = resolveConfig({ root: app, schema: 'schema.graphql', tsconfig: 'tsconfig.failure.json', backend });
     const compiler = await Compiler.create(config, undefined, { writes: false });
