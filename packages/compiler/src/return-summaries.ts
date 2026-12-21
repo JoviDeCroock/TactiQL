@@ -185,6 +185,7 @@ export abstract class ReturnSummaries extends BindingWrites {
   }
 
   private summarize(fn: FnNode, name: string, nodes: readonly Ast.Node[], path: readonly string[], depth: number): Returned[] {
+    const { TypeFlags } = this.host.backend.sync;
     const out: Returned[] = [];
     for (const node of nodes) {
       // One of two values (`flag ? a : b`, `a ?? b`, `a || b`, `ok && a`) that is not traced as one: callers read what either is.
@@ -221,7 +222,9 @@ export abstract class ReturnSummaries extends BindingWrites {
       // An object literal may hold functions it makes, which no type says carry data, a
       // value of a type parameter is whatever the caller passes (`<T>(t: T) => ({ item: t })`),
       // and a library's box holds what it was given (`Object.groupBy(todos, ...)`, a `Map`).
-      if (!carried && this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression &&
+      // A function can return the caller's data or a query as unknown. Keep its origin for the next caller.
+      if (!carried && !(this.typeAt(node).flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive)) &&
+        this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression &&
         !this.typeHolds(this.typeAt(node)) && !this.heldTypenames(this.typeAt(node)).length &&
         !(this.inGeneric(node) && this.mentionsTypeParameter(this.typeAt(node), 0)) && !this.madeList(node)) continue;
       this.returned(fn, name, this.resolve(node), carried, node, path, depth, out);
@@ -797,19 +800,29 @@ export abstract class ReturnSummaries extends BindingWrites {
       // type of an action's `run`, which its callers' consumer fragments are named by.)
       const callees = this.calleesOf(call);
       const { TypeFlags } = this.host.backend.sync;
-      if (!(this.typeAt(call).flags === TypeFlags.Object && callees.length && callees.every((fn) => fn.body && !isExternalPath(fn.getSourceFile().fileName))) &&
-        !this.carriedAt(call).length && !this.typeHolds(this.typeAt(call)) && !this.isObjectish(this.typeAt(call)) &&
+      const type = this.typeAt(call);
+      const possible = type.flags & (TypeFlags.Object | TypeFlags.Unknown | TypeFlags.NonPrimitive | TypeFlags.Any);
+      if (!(possible && callees.length && callees.every((fn) => fn.body && !isExternalPath(fn.getSourceFile().fileName))) &&
+        !this.carriedAt(call).length && !this.typeHolds(type) && !this.isObjectish(type) &&
         !this.actionsOf(call.expression)?.length) continue;
+      let own = false;
+      let handed = false;
       for (const fn of callees) {
         const visit = (items: readonly Returned[], path: readonly string[]) => {
           for (const item of items) {
-            if (item.kind === 'query') this.consumerFragment(call, fn, path, item.on, item.split);
+            if (item.kind === 'query') {
+              this.consumerFragment(call, fn, path, item.on, item.split);
+              own = true;
+            } else if (item.kind === 'slot') handed = true;
             else if (item.kind === 'object') for (const [name, nested] of item.members) visit(nested, [...path, name]);
             else if (item.kind === 'function') visit(item.returns, [...path, CALLED]);
           }
         };
         visit(this.host.summaryFor(fn), []);
       }
+      // The result's type can hide the data a function returns, including
+      // data it got from the caller. Follow how the caller uses that value.
+      if ((own || handed) && this.looselyTyped(type)) this.checkLooseUse(call, call, type, own);
     }
     // A tag named where it is used (`firstTodo\`1\``): the functions it runs, as `resolveTagged` follows them.
     for (const tagged of this.prepare().tags) {

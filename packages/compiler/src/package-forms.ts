@@ -3835,6 +3835,35 @@ export abstract class PackageForms extends ReturnSummaries {
     return kept;
   }
 
+  /** Follow a loosely typed value from the expression that supplies it,
+   * just as a loosely typed parameter is followed from its uses. */
+  protected checkLooseUse(node: Ast.Node, given: Ast.Node, type: Sync.Type, own = false): void {
+    const targets = this.resolve(given).targets;
+    if (!targets.length && !own) return;
+    const typeText = this.checker.typeToString(type);
+    const lead = `"${this.shortText(node)}" holds query data typed ${typeText}`;
+    const lost = () => this.report('error', codes.slotNotTraceable, node,
+      `${lead}. The compiler cannot follow its fields where the value goes. Use the generated type, or read the fields before returning the value.`,
+      { recipe: 'type-with-fields' });
+    let fn = node.parent;
+    while (fn && !this.isFnNode(fn)) fn = fn.parent;
+    if (!fn || !targets.length) {
+      lost();
+      return;
+    }
+    const effects = checkBody(fn as GenericFn, this.bodyRelations(fn, 0,
+      (item) => this.looselyTyped(this.typeAt(item)), () => {}, this.looseRelations(0)),
+      { index: -1, items: false, starts: [{ node, role: 'item' }] });
+    const typenames = [...new Set(targets.map((target) => target.set.type))];
+    const followed = this.sayLoose(effects, { expression: node, typenames, targets, lead,
+      name: this.functionName(fn) ?? 'this function', typeText, list: false, fn });
+    // A named function that returns this data directly has its own consumers.
+    const returns = effects.transfers.some((value) => !this.carriedAt(value).length);
+    const linked = returns && this.functionName(fn) && this.summaryOf(fn).some((item) => item.kind === 'query' || item.kind === 'slot');
+    if ((!followed && effects.reads.length) || (returns && !linked) ||
+      effects.unresolved.some((use) => use.kind === 'escape')) lost();
+  }
+
   /** What the walk of data typed loosely asks about the code it is handed to (see `LooseRelations`). */
   protected looseRelations(depth: number): LooseRelations {
     const k = this.kind;

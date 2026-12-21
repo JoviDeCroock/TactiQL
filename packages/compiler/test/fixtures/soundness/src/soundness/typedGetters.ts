@@ -5,3 +5,23 @@ export function Typed() {
   const get: () => Todo = () => todo;
   return get().text;
 }
+
+export function Compared() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const get: () => unknown = () => todo;
+  return typeof get() === 'object' && get() === todo;
+}
+
+export function Loose() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  function get(): unknown { return todo; }
+  const value = get() as { row?: string; text?: any };
+  return value.text;
+}
+
+export function Alias() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const row: { get: () => unknown } = { get: () => todo };
+  const lookup = row.get;
+  return (lookup() as Todo).text;
+}

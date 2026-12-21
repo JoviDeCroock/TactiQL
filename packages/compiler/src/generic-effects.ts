@@ -13,6 +13,7 @@ import type { Ast } from './backend.ts';
 
 /** Where the data enters: parameter `index`, as the value itself or as the items of a list. */
 export interface Flow {
+  /** The parameter that supplies the data, or -1 for a use inside this body. */
   readonly index: number;
   readonly items: boolean;
   /**
@@ -222,7 +223,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   const unresolved: Unresolved[] = [];
   const parameter = fn.parameters[flow.index];
   // (A rest parameter is the list of the arguments from there on, `...items: T[]`: followed as a list.)
-  if (!fn.body || !parameter || (!flow.starts && parameter.name.kind !== k.Identifier) || (parameter.dotDotDotToken && !flow.items)) {
+  if (!fn.body || (!parameter && flow.index !== -1) || (!flow.starts && parameter?.name.kind !== k.Identifier) ||
+    (parameter?.dotDotDotToken && !flow.items)) {
     return { reads, transfers, sources: [], unresolved: [{ at: parameter ?? fn, why: 'the parameter is not one name', kind: 'shape' }] };
   }
   const seen = new Set<string>();
@@ -1058,7 +1060,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   };
 
   if (flow.starts) for (const start of flow.starts) push(start.node, start.role);
-  else {
+  else if (parameter) {
     push(parameter.name, flow.items ? 'list' : 'item');
     bind(parameter.name, flow.items ? 'list' : 'item', parameter);
   }

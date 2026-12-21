@@ -47,6 +47,10 @@ export abstract class TypedPositions extends FragmentOwners {
   protected abstract spreadItems(expression: Ast.Node, depth?: number): Ast.Node[] | undefined;
   /** Query data in a value the checker types loosely (in `PackageForms`). */
   protected abstract looseData(expression: Ast.Node): readonly string[];
+  /** A place whose type names none of the fields it holds (in `PackageForms`). */
+  protected abstract looselyTyped(type: Sync.Type, depth?: number): boolean;
+  /** Follow query data in the body where a value loses its type (in `PackageForms`). */
+  protected abstract checkLooseUse(node: Ast.Node, given: Ast.Node, type: Sync.Type, own?: boolean): void;
   /** The members of each type, a union taken apart, without null and undefined (in `PackageForms`). */
   protected abstract unionMembers(types: readonly Sync.Type[]): Sync.Type[];
   /** Whether values of a type are strings, numbers, booleans, bigints, symbols, enums, null or undefined. */

@@ -2361,6 +2361,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('links reads through the implementation of a getter with a written function type', async () => {
     expect(compile('typedGetters.ts').diagnostics).toEqual([]);
     expect((await run('typedGetters.ts', 'Typed')).value).toBe('todo 1');
+    expect((await run('typedGetters.ts', 'Compared')).value).toBe(true);
+    expect((await run('typedGetters.ts', 'Loose')).value).toBe('todo 1');
+    expect((await run('typedGetters.ts', 'Alias')).value).toBe('todo 1');
+  });
+
+  it('explains which use of an unknown getter result loses the fields', () => {
+    expect(compile('opaqueGetters.ts').diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual([
+      [6, 'TACTIQL1351', 'name-the-fields'],
+      [12, 'TACTIQL1007', 'type-with-fields'],
+      [18, 'TACTIQL1007', 'type-with-fields'],
+    ]);
   });
 
   it('reports callback results that pass through unknown on their way to any', () => {

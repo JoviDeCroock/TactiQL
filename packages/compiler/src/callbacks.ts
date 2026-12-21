@@ -542,12 +542,12 @@ export abstract class Callbacks extends PackageForms {
     const callee = this.skipOuter(call.expression);
     const declared = this.calleeFunction(call);
     // A value whose type is declared apart from its functions (`const pick = flag ? a : b` of `a: Pick`): the checker names
-    // a function type, no function. Where following the value finds several, each.
+    // a function type, no function. Use every body the value can name, even a single one.
     // (Not a method of the generated schema module, `q.todos()`: what the runtime has.)
     const typed = this.signatureOf(call).declaration;
     if (!declared && typed && !isExternalPath(typed.path) && typed.path !== this.host.generatedPath) {
       const found = this.functionsCalled(callee);
-      return !found.unknown && !found.params.length && found.fns.length > 1 ? { fns: found.fns } : undefined;
+      return !found.unknown && !found.params.length && found.fns.length ? { fns: found.fns } : undefined;
     }
     if (!declared || isExternalPath(declared.getSourceFile().fileName)) return undefined;
     if (callee.kind === k.Identifier) {
