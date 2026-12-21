@@ -5653,8 +5653,20 @@ export class Compiler implements AnalysisHost {
     return [...this.ownInSnapshot.get(`${analysis.file}\0${stripDocuments}`, () => within(this.outputFrame(analysis.file), () => {
       // `analysis.diagnostics` is what the analysis computed: owed as its frame owes it.
       entered(analysis.file);
+      // The spread links the component, which need not be the module that gave it a comparator.
+      // Record the dependency even when the comparator is safe now. Its next edit can change that.
+      const comparisons: Diagnostic[] = [];
+      for (const [file, sites] of analysis.importedMemos) {
+        const owner = this.analyze(file);
+        if (!owner) continue;
+        entered(owner.file);
+        for (const site of sites) {
+          const problem = owner.memoProblems.get(site);
+          if (problem) comparisons.push(problem);
+        }
+      }
       return [
-        ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
+        ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...comparisons, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
         ...this.casingDiagnostics(analysis), ...this.linkDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
       ];
     }))];
