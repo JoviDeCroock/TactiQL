@@ -1,6 +1,6 @@
 {
   "name": "@tactiql/compiler",
-  "version": "0.0.0",
+  "version": "0.1.0-rc.0",
   "description": "Type-checker driven GraphQL selection compiler",
   "keywords": [
     "graphql",
@@ -37,7 +37,7 @@
     "@urql/introspection": "^1.2.1",
     "graphql": "^17.1.0",
     "magic-string": "^1.4.5",
-    "tsrs": "^7.1.0-rc.1"
+    "tsrs": "7.1.0-rc.1"
   },
   "devDependencies": {
     "@tanstack/react-table": "9.3.1",

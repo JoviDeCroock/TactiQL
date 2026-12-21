@@ -205,7 +205,7 @@ importers:
         specifier: ^22.0.0
         version: 22.20.7
       tsrs:
-        specifier: ^7.1.0-rc.1
+        specifier: 7.1.0-rc.1
         version: 7.1.0-rc.1
       typescript:
         specifier: 7.1.1-rc
@@ -753,7 +753,7 @@ importers:
         specifier: ^1.4.5
         version: 1.4.5
       tsrs:
-        specifier: ^7.1.0-rc.1
+        specifier: 7.1.0-rc.1
         version: 7.1.0-rc.1
     devDependencies:
       '@tanstack/react-table':

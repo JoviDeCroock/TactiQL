@@ -348,7 +348,10 @@ const unread = [];
 /** Own configs whose tests the root run does not include: run with the config itself. */
 const apart = [];
 for (const file of changed) {
-  if (file === 'scripts/install.mjs') add('packages/cli/test/install.test.ts', 'runs the source installer');
+  if (file === 'scripts/install.mjs') {
+    add('packages/cli/test/install.test.ts', 'runs the source installer');
+    add('packages/cli/test/no-download.test.ts', 'reads the commands the installer prints');
+  }
   if (file === 'scripts/test-changed.mjs') add('packages/cli/test/test-changed.test.ts', 'runs this script');
   if (setup.includes(file) || file.startsWith('scripts/')) continue;
   if (isOwnConfig(file)) {

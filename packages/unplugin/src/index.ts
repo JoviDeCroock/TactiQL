@@ -2,23 +2,9 @@ import { BuildSession, type BuildOptions, type Diagnostic } from '@tactiql/compi
 import { existsSync, readdirSync, type Dirent } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createUnplugin, type UnpluginBuildContext, type UnpluginContext, type UnpluginInstance } from 'unplugin';
+import type { TactiqlUnpluginOptions } from './options.ts';
 
-export interface TactiqlUnpluginOptions extends BuildOptions {
-  /** Directory the config is looked up in. Defaults to the bundler's (`absWorkingDir`, webpack's `context`), else the current one. */
-  root?: string;
-  /**
-   * Whether this is a production build, for `persisted.stripDocuments: 'production'`.
-   * Defaults to webpack's and Rspack's `mode`, esbuild's `define` of `process.env.NODE_ENV`,
-   * else `NODE_ENV`.
-   */
-  production?: boolean;
-  /**
-   * A session shared by several compilers (Next.js builds its server and client graphs with
-   * one webpack compiler each): started once, by the first build that needs it, and never
-   * closed here. Whoever made it closes it.
-   */
-  session?: BuildSession;
-}
+export type { TactiqlUnpluginOptions } from './options.ts';
 
 /** Shared sessions being started: the compilers that share one wait for the same start. */
 const starting = new WeakMap<BuildSession, Promise<void>>();

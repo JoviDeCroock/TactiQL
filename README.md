@@ -121,7 +121,7 @@ has a ten-minute guided README. The docs site (source in [`docs/src`](docs/src/)
 ### For coding agents
 
 Building an app with TactiQL: install the [skills](skills/) with
-`npx skills add JoviDeCroock/TactiQL`, and run `tactiql agents` for the guide that matches the
+`npx skills add JoviDeCroock/NoGQL`, and run `tactiql agents` for the guide that matches the
 installed version (`tactiql agents <topic>` for one topic). Working on this repository: read
 [AGENTS.md](AGENTS.md).
 

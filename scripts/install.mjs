@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 const repo = dirname(import.meta.dirname);
 const app = process.cwd();
@@ -27,32 +27,38 @@ function plan() {
   const packages = ['runtime', 'compiler', 'cli'];
   // init edits the first Vite config it finds, even when Next.js runs the app.
   const vite = deps.vite || ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].some(ext => existsSync('vite.config.' + ext));
-  if (deps.next || !vite) packages.push('unplugin');
-  if (deps.next) packages.push('next');
-  if (vite) packages.push('vite-plugin');
+  // Keep other installed adapters in sync with the compiler when the app adds a second bundler.
+  const next = deps.next || deps['@tactiql/next'];
+  if (next || !vite || deps['@tactiql/unplugin']) packages.push('unplugin');
+  if (next) packages.push('next');
+  if (vite || deps['@tactiql/vite-plugin']) packages.push('vite-plugin');
 
   const { peerDependencies } = JSON.parse(readFileSync(join(repo, 'packages/runtime/package.json'), 'utf8'));
   const needed = ['@urql/core'];
   if (deps.preact && !deps.react) needed.push('@urql/preact');
   else if (deps.react) needed.push('urql');
-  const peers = Object.fromEntries(needed.filter(name => !deps[name]).map(name => [name, peerDependencies[name]]));
-  return { packages, peers, before };
+  const peers = Object.fromEntries(needed
+    .filter(name => !pkg.dependencies?.[name] || pkg.devDependencies?.[name])
+    .map(name => [name, pkg.dependencies?.[name] ?? deps[name] ?? peerDependencies[name]]));
+  return { packages, peers, before, pkg };
 }
 
-function run(command, args, cwd) {
+function run(command, args, cwd, capture = false) {
+  const options = { cwd, encoding: 'utf8', stdio: capture ? ['inherit', 'pipe', 'inherit'] : 'inherit' };
   if (process.platform === 'win32') {
     // npm, npx and pnpm are .cmd shims. Quote each argument for cmd.exe so
     // ranges keep their ^ and the temporary directory can contain spaces.
     const line = [command, ...args.map(arg => `"${arg}"`)].join(' ');
-    execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], {
-      cwd, stdio: 'inherit', windowsVerbatimArguments: true,
+    return execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], {
+      ...options, windowsVerbatimArguments: true,
     });
-  } else execFileSync(command, args, { cwd, stdio: 'inherit' });
+  }
+  return execFileSync(command, args, options);
 }
 
 function install(args) {
   if (args.some(arg => !['--built', '--dry-run'].includes(arg))) throw new Error(usage);
-  const { packages, peers, before } = plan();
+  const { packages, peers, before, pkg } = plan();
   console.log(`Packages for ${app}\n  ${[...packages.map(name => '@tactiql/' + name), ...Object.keys(peers)].join(', ')}`);
   if (args.includes('--dry-run')) return;
 
@@ -63,39 +69,74 @@ function install(args) {
     run('npx', ['--yes', packageManager, 'build'], repo);
   }
 
-  // A new build still has version 0.0.0. Give changed packages new paths so npm
-  // refreshes both the installed files and the integrity hashes in the lockfile.
+  // Source builds can have the same version. New paths make npm refresh the files and integrity hashes.
   const scratch = mkdtempSync(join(tmpdir(), 'tactiql-pack-'));
-  const settings = Object.entries(peers).map(([name, range]) => `dependencies.${name}=${range}`);
+  const added = new Map();
   try {
     const pack = ['--silent', ...packages.flatMap(name => ['--filter', '@tactiql/' + name]), 'pack', '--out', join(scratch, '%s.tgz')];
     if (built) run('pnpm', pack, repo);
     else run('npx', ['--yes', packageManager, ...pack], repo);
     if (readFileSync('package.json', 'utf8') !== before) throw new Error('The app’s package.json changed during the build. Rerun the installer.');
+
+    // A package in both sections resolves from devDependencies even when npm omits dev packages.
+    // Keep an existing production dependency there, and promote the runtime and its peers.
+    const put = (name, value, production) => {
+      if (production || pkg.dependencies?.[name]) {
+        (pkg.dependencies ??= {})[name] = value;
+        delete pkg.devDependencies?.[name];
+      } else (pkg.devDependencies ??= {})[name] = value;
+    };
+    for (const [name, range] of Object.entries(peers)) put(name, range, true);
     mkdirSync('vendor/tactiql', { recursive: true });
     for (const name of packages) {
       const archive = readFileSync(join(scratch, `tactiql-${name}.tgz`));
       const hash = createHash('sha256').update(archive).digest('hex').slice(0, 12);
       const path = `vendor/tactiql/tactiql-${name}-${hash}.tgz`;
-      if (!existsSync(path)) writeFileSync(path, archive, { flag: 'wx' });
-      else if (!readFileSync(path).equals(archive)) throw new Error(`A different file already exists at ${path}.`);
-      settings.push(`${name === 'runtime' ? 'dependencies' : 'devDependencies'}.@tactiql/${name}=file:${path}`);
+      if (!existsSync(path)) {
+        writeFileSync(path, archive, { flag: 'wx' });
+        added.set(path, archive);
+      } else if (!readFileSync(path).equals(archive)) throw new Error(`A different file already exists at ${path}.`);
+      put('@tactiql/' + name, 'file:' + path, name === 'runtime');
     }
+    installApp(pkg, before);
+  } catch (error) {
+    // An app script may have changed the manifest or replaced a file. Leave its work intact.
+    if (existsSync('package.json') && readFileSync('package.json', 'utf8') === before) {
+      for (const [file, archive] of added) {
+        if (existsSync(file) && readFileSync(file).equals(archive)) rmSync(file);
+      }
+    }
+    throw error;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+  console.log('Keep vendor/tactiql with your lockfile. With your schema in place, run npx --no -- tactiql init.');
+}
 
-  // Set all file: references together so npm can resolve the compiler locally
-  // when installing the CLI and the bundler plugin.
-  run('npm', ['pkg', 'set', ...settings], app);
-  const changed = readFileSync('package.json', 'utf8');
+// Set all file: references together so npm can resolve the compiler locally. A lifecycle script
+// can fail after npm has rewritten the lock. Restore both inputs to npm ci in that case.
+function installApp(pkg, before) {
+  // npm workspaces share a lockfile at the workspace root.
+  const prefix = run('npm', ['prefix'], app, true).trim();
+  if (app !== prefix && !app.startsWith(prefix + sep)) throw new Error(`Unexpected npm prefix for ${app}: ${prefix}`);
+  const shrinkwrap = join(prefix, 'npm-shrinkwrap.json');
+  const lock = existsSync(shrinkwrap) ? shrinkwrap : join(prefix, 'package-lock.json');
+  const original = existsSync(lock) ? readFileSync(lock) : undefined;
+  const indent = before.match(/^[ \t]+(?=")/m)?.[0] ?? (before.includes('\n') ? '  ' : '');
+  const eol = before.includes('\r\n') ? '\r\n' : '\n';
+  const changed = JSON.stringify(pkg, null, indent).replaceAll('\n', eol) + (before.endsWith('\n') ? eol : '');
+  if (readFileSync('package.json', 'utf8') !== before) throw new Error('The app’s package.json changed during the build. Rerun the installer.');
+  writeFileSync('package.json', changed);
   try {
     run('npm', ['install'], app);
   } catch (error) {
-    if (readFileSync('package.json', 'utf8') === changed) writeFileSync('package.json', before);
+    if (existsSync('package.json') && readFileSync('package.json', 'utf8') === changed) {
+      writeFileSync('package.json', before);
+      if (original) writeFileSync(lock, original);
+      else rmSync(lock, { force: true });
+    } else console.warn('The app changed package.json during npm install. Review the manifest, lockfile and vendor/tactiql before retrying.');
     throw error;
   }
-  console.log('Keep vendor/tactiql with your lockfile. With your schema in place, run npx tactiql init.');
 }
 
 try {

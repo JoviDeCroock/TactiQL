@@ -42,6 +42,7 @@ function downloads(file: string): string[] {
 const DOCS = [
   'README.md',
   'CONTRIBUTING.md',
+  ...files('skills', /\.md$/),
   ...files('docs', /\.(md|tsx?)$/),
   'packages/cli/agents.md',
   ...files('packages/cli/topics', /\.md$/),
@@ -49,39 +50,17 @@ const DOCS = [
   ...readdirSync(join(repo, 'examples')).map((name) => `examples/${name}/README.md`),
 ].filter((file) => { try { return statSync(join(repo, file)).isFile(); } catch { return false; } });
 
-// What the CLI prints is written in its sources and in the diagnostics' registry (help, recipes).
-const OUTPUT = [...files('packages/cli/src', /\.ts$/), 'packages/compiler/src/diagnostics.ts'];
-
-/**
- * skills/ is the owner's: what it has today is counted per file instead of edited. A line fixed there
- * passes (the count only has to stay at or under today's); a new plain command fails.
- */
-const SKILLS_TODAY: Record<string, number> = {
-  'skills/tactiql-diagnose/SKILL.md': 5,
-  'skills/tactiql-mutation/SKILL.md': 3,
-  'skills/tactiql-pagination/SKILL.md': 1,
-  'skills/tactiql-query/SKILL.md': 5,
-  'skills/tactiql-server/SKILL.md': 2,
-  'skills/tactiql-setup/SKILL.md': 4,
-  'skills/tactiql-test/SKILL.md': 2,
-};
+// The installer and CLI also print commands, including the diagnostics' help and recipes.
+const OUTPUT = ['scripts/install.mjs', ...files('packages/cli/src', /\.ts$/), 'packages/compiler/src/diagnostics.ts'];
 
 describe('commands that run tactiql or tsc', () => {
-  it('in the docs, the agents guide and the READMEs never download a package', () => {
+  it('in the docs, skills, agents guide and READMEs never download a package', () => {
     expect(DOCS.length).toBeGreaterThan(20);
     expect(DOCS.flatMap(downloads)).toEqual([]);
   });
 
-  it("in what the CLI prints never download a package", () => {
+  it("in what the installer and CLI print never download a package", () => {
     expect(OUTPUT.flatMap(downloads)).toEqual([]);
-  });
-
-  it('in skills/ are no more than today (the owner edits skills/)', () => {
-    const more = files('skills', /\.md$/).flatMap((file) => {
-      const lines = downloads(file);
-      return lines.length > (SKILLS_TODAY[file] ?? 0) ? [`${file}: ${lines.length} (was ${SKILLS_TODAY[file] ?? 0})`, ...lines] : [];
-    });
-    expect(more).toEqual([]);
   });
 
   it('are recognized: the plain forms and a dlx are found, the refusing forms and a warning are not', () => {
