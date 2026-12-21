@@ -287,6 +287,9 @@ export const tactiql: UnpluginInstance<TactiqlUnpluginOptions | undefined, false
           ...build,
           onLoad(filter, load) {
             build.onLoad(filter, async (args) => {
+              // esbuild still loads the entry after onStart fails. Watch the inputs
+              // that can fix startup, without taking over the load from esbuild.
+              if (!registered && session.failed) return { watchFiles: [...session.startupFiles] };
               const result = await load(args);
               if (!result || registered) return result;
               registered = true;

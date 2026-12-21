@@ -273,6 +273,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
 
   it.runIf(on('watch'))('esbuild context().watch() follows unbundled readers without an explicit rebuild', async () => {
     const root = depsProject(`esbuild-native-watch-${backend}`);
+    const schema = join(root, 'schema.graphql');
+    const original = readFileSync(schema);
+    writeFileSync(schema, 'type Query {');
     const tsconfigFile = join(root, 'tsconfig.json');
     const tsconfig = JSON.parse(readFileSync(tsconfigFile, 'utf8'));
     tsconfig.include.push('app/screens');
@@ -312,6 +315,17 @@ export async function read(client: Client) { return (await connect(client).fetch
     });
     try {
       await context.watch();
+      expect(await eventually(() => errors.some((error) => error.text.includes('Syntax Error')))).toBe(true);
+      // Only the schema changes. The first build never had a compiler or transformed a module.
+      errors = [];
+      writeFileSync(schema, original);
+      await expectFields('name', 'avatar');
+      // The first successful build now has a compiler. A failed reload must
+      // keep the schema watched as well.
+      writeFileSync(schema, 'type Query {');
+      expect(await eventually(() => errors.some((error) => error.text.includes('Syntax Error')))).toBe(true);
+      errors = [];
+      writeFileSync(schema, original);
       await expectFields('name', 'avatar');
       writeFileSync(reader, read('avatar'));
       await expectFields('avatar');
