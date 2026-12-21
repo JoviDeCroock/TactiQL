@@ -17,7 +17,7 @@ interface WebpackLike {
   options: { mode?: string };
   watchMode?: boolean;
   hooks: Record<'afterEmit' | 'done' | 'watchClose', { tap(name: string, fn: (...args: never[]) => void): void }> &
-    Partial<Record<'watchRun', { tap(name: string, fn: (...args: never[]) => void): void }>>;
+    Partial<Record<'watchRun' | 'shouldEmit', { tap(name: string, fn: (...args: never[]) => void): void }>>;
 }
 
 /** esbuild watches directory entries one level deep. Include existing subdirectories so
@@ -72,6 +72,9 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
     if (!shared) session.close();
   };
   const framework = meta.framework;
+  const pending: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
+  let watchWebpack = false;
+  let unavailable = false;
   let root = options.root;
   let production = options.production;
   /** Modules to compile again although their own file did not change (see `changed`). */
@@ -135,8 +138,31 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
       if (!compiler.watchMode) close();
     });
     // Watch mode: notes, as a dev server has them (a one-off build has none).
-    compiler.hooks.watchRun?.tap('tactiql', () => session.watching());
+    compiler.hooks.watchRun?.tap('tactiql', () => {
+      watchWebpack = !!compiler.hooks.shouldEmit;
+      session.watching();
+    });
+    compiler.hooks.shouldEmit?.tap('tactiql', () => unavailable ? false : undefined);
     compiler.hooks.watchClose.tap('tactiql', close);
+  }
+
+  /** Throwing from webpack's or Rspack's make hook ends the watch before it
+   * registers dependencies. Fail the compilation and withhold its output instead. */
+  function failedStart(context: UnpluginBuildContext, error: unknown, rollupWatch?: boolean): void {
+    const native = watchWebpack && context.getNativeBuildContext?.();
+    if (native && (native.framework === 'webpack' || native.framework === 'rspack') && native.compilation) {
+      for (const file of session.startupFiles) {
+        if (existsSync(file)) native.compilation.fileDependencies.add(file);
+        else native.compilation.missingDependencies.add(file);
+      }
+      unavailable = true;
+      native.compilation.errors.push(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    if (framework !== 'esbuild') {
+      for (const file of rollupWatch ? session.watchStartupFiles() : session.startupFiles) context.addWatchFile(file);
+    }
+    throw error;
   }
 
   return {
@@ -151,10 +177,17 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
       const rollupWatch = (framework === 'rollup' || framework === 'rolldown') &&
         (this as { meta?: { watchMode?: boolean } }).meta?.watchMode;
       if (rollupWatch) session.watching();
+      unavailable = false;
+      const updates = pending.splice(0);
       if (session.compiler) {
         // A rebuild in watch mode (or of an esbuild context): catch up with what changed on
         // disk, files created in the project and deleted from it included.
-        for (const module of session.rebuild()) stale.add(module);
+        try {
+          if (updates.length) session.changed(updates);
+          for (const module of session.rebuild()) stale.add(module);
+        } catch (error) {
+          return failedStart(this, error, rollupWatch);
+        }
       } else {
         let started = shared && starting.get(shared);
         if (!started) {
@@ -164,10 +197,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
         try {
           await started;
         } catch (error) {
-          if (framework !== 'esbuild') {
-            for (const file of rollupWatch ? session.watchStartupFiles() : session.startupFiles) this.addWatchFile(file);
-          }
-          throw error;
+          return failedStart(this, error, rollupWatch);
         } finally {
           // Share the attempt only while it is running. After a failed
           // start the next build must read the corrected files again.
@@ -191,6 +221,12 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
     transform: {
       filter: { id: { include: SOURCE, exclude: /\/node_modules\// } },
       handler(this: UnpluginBuildContext & UnpluginContext, code: string, id: string) {
+        if (unavailable) {
+          // This compilation cannot emit. Do not have webpack try (and cache a
+          // failure) to resolve the generated module before it can be written.
+          (this.getNativeBuildContext?.() as { loaderContext?: LoaderLike } | undefined)?.loaderContext?.cacheable(false);
+          return { code: '' };
+        }
         stale.delete(id);
         const result = session.transform(id, code);
         if (!result) return;
@@ -220,6 +256,12 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
     },
 
     watchChange(id, change) {
+      // These hosts report all changes just before buildStart in the same make
+      // hook. Handle them together so a failed reload can fail that compilation.
+      if (watchWebpack) {
+        pending.push({ file: id, event: change.event });
+        return;
+      }
       for (const module of session.changed([{ file: id, event: change.event }])) stale.add(module);
     },
 
