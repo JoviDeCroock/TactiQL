@@ -157,6 +157,8 @@ export abstract class Resolution extends ContextData {
   protected abstract callbackResult(call: Ast.CallExpression, param: ParamPath): Value;
   /** A call of a callback parameter with schema data of fixed types: `onSelect(todo)`, `props.renderItem(item)` (in `Callbacks`). */
   protected abstract callbackSlot(node: CallLike): { param: ParamPath; fixed: readonly number[] } | undefined;
+  /** The functions a callee runs, followed through bindings that cannot change: a `const` initialized with one (`const useData = useViewer`), a property of a `const` object literal the module does not write (`const hooks = { useViewer }`, `hooks.useViewer`), and both branches of a conditional. Undefined when any of them cannot be followed. Only syntax the hook's module follows back from the function is accepted, so both agree on which calls read its data (in `ReturnSummaries`). */
+  abstract calledFunctions(expression: Ast.Node, depth?: number): FnNode[] | undefined;
   /** What a call of a project function gives back: a result its body confirms (held or beside the data), else from its return summary (in `ReturnSummaries`). */
   protected abstract callResult(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, args?: readonly Ast.Node[]): Value | undefined;
   /** The result of calling a project function: its summary replayed on what this call passes, so reads of the result select on the caller's own data. / /** What a method call returns when the method that runs may be one of several of the project (`functionsRun`): each one's result together. Undefined when it is the one declared, or not a method of the project (in `ReturnSummaries`). */

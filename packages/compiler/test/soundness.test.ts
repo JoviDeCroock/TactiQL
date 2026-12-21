@@ -2366,6 +2366,31 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('typedGetters.ts', 'Alias')).value).toBe('todo 1');
   });
 
+  it('checks a getter handed to a callback after an edit changes what its imported body returns as unknown', () => {
+    const name = 'typedGetters.ts';
+    const owner = file('getterSource.ts');
+    const original = readFileSync(owner, 'utf8');
+    const compiler = compilerOf(name);
+    const problems = () => failures(compiler.check([file(name)]).diagnostics);
+    expect(problems()).toEqual([]);
+    try {
+      compiler.update({ overlay: { [owner]: original.replace('{ text: todo.text }', 'todo') } });
+      expect(problems()).toMatchObject([
+        { file: file(name), code: 'TACTIQL1160', recipe: 'return-read-fields' },
+        { file: file(name), code: 'TACTIQL1160', recipe: 'return-read-fields' },
+      ]);
+      expect(failures(compile(name).diagnostics)).toEqual(problems());
+      // Only the member read as any matters. Changing which one holds the
+      // original object keeps the getter's type and all caller text the same.
+      compiler.update({ overlay: { [owner]: original.replace('shown: { text: todo.text }, other: todo', 'shown: todo, other: { text: todo.text }') } });
+      expect(problems()).toMatchObject([{ code: 'TACTIQL1160', message: expect.stringContaining('load().shown') }]);
+    } finally {
+      compiler.update({ overlay: { [owner]: original } });
+    }
+    expect(problems()).toEqual([]);
+    expect(failures(compile(name).diagnostics)).toEqual([]);
+  }, compileLimit(1));
+
   it('explains which use of an unknown getter result or stored value loses the fields', () => {
     const diagnostics = [...compile('opaqueGetters.ts').diagnostics].sort((a, b) => a.line - b.line);
     expect(diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual([

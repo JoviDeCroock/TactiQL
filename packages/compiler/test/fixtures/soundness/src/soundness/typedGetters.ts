@@ -1,4 +1,5 @@
 import { startQuery, type Todo } from '../graphql';
+import { queryPair, queryRow } from './getterSource';
 
 export function Typed() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
@@ -24,4 +25,23 @@ export function Alias() {
   const row: { get: () => unknown } = { get: () => todo };
   const lookup = row.get;
   return (lookup() as Todo).text;
+}
+
+function read(load: () => any) {
+  return load().text;
+}
+
+export function FromModule() {
+  return [
+    read(queryRow),
+    read(queryRow.bind(null)),
+  ];
+}
+
+function show(load: () => { shown: any; other: unknown }) {
+  return load().shown.text;
+}
+
+export function FromPair() {
+  return show(queryPair);
 }
