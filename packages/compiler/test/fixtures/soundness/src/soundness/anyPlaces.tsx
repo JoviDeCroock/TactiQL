@@ -215,3 +215,58 @@ export function Iterables() {
   const readers = new Set([() => todo]);
   return [readRest('e', ...readers), readLoose('f', todo)];
 }
+
+type GetRow = () => any;
+type Box = { get(): any };
+
+export function TypedCallback() {
+  const todo = startQuery().todo({ id: '23' })!;
+  const get: GetRow = () => todo;
+  return get().author?.name;
+}
+
+export function TypedMethod() {
+  const todo = startQuery().todo({ id: '24' })!;
+  const box: Box = { get() { return todo; } };
+  return box.get().author?.name;
+}
+
+export function TypedHolder() {
+  const todo = startQuery().todo({ id: '25' })!;
+  const from = { get: () => todo };
+  const box: Box = from;
+  return box.get().author?.name;
+}
+
+export function Assigned() {
+  const todo = startQuery().todo({ id: '26' })!;
+  let get: GetRow;
+  get = () => todo;
+  return get().author?.name;
+}
+
+export function TypedFactory() {
+  const todo = startQuery().todo({ id: '27' })!;
+  function make(): GetRow { return () => todo; }
+  return make()().author?.name;
+}
+
+export function TypedScalar() {
+  const todo = startQuery().todo({ id: '28' })!;
+  const get: GetRow = () => ({ text: todo.text });
+  return get().text;
+}
+
+export function Stored() {
+  const todo = startQuery().todo({ id: '29' })!;
+  const row: { item: any } = { item: todo };
+  const list: any[] = [todo];
+  const get = (() => todo) as any;
+  return [row.item.author?.name, list[0].done, get().text];
+}
+
+export function TypedPair() {
+  const todo = startQuery().todo({ id: '30' })!;
+  const pair: [Todo, any] = [todo, todo.done];
+  return pair[0].text + pair[1];
+}

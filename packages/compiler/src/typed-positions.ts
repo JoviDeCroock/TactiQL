@@ -46,6 +46,8 @@ export abstract class TypedPositions extends FragmentOwners {
   protected abstract unionMembers(types: readonly Sync.Type[]): Sync.Type[];
   /** Whether values of a type are strings, numbers, booleans, bigints, symbols, enums, null or undefined. */
   protected abstract primitiveType(type: Sync.Type): boolean;
+  /** An object of scalars that cannot hand out query data (in `Callbacks`). */
+  protected abstract plainPropLiteral(expression: Ast.Node, depth?: number): boolean;
   /** Whether an expression that is not schema data may be an object holding some (in `Callbacks`). */
   protected abstract mayHoldSchema(expression: Ast.Node): boolean;
   /** `expression` is handed to a place typed `expected` that the compiler cannot see into. What that place can read must be selected: nothing when it is typed loosely (`unknown`, a type parameter, `{}`), the properties of a structural type, and it is an error when the type is schema data, since its reads are out of sight. `unseen` undefined means the place is in sight: parts typed as schema data stay traced where they are read, so they need nothing here (in `PackageForms`). */
@@ -620,6 +622,37 @@ export abstract class TypedPositions extends FragmentOwners {
   }
 
   /**
+   * A type annotation can lose the type of a member or callback result before
+   * any call. Compare the whole value with the type written for it, including
+   * the array, function and object literals that sinkFlows leaves out.
+   */
+  protected checkAnnotatedValues(values: readonly Ast.Node[]): void {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    for (const value of values) {
+      const parent = value.parent;
+      if (!parent) continue;
+      if (parent.kind === k.NewExpression) {
+        if (this.isExternalCallLike(parent as Ast.NewExpression)) continue;
+      } else if (parent.kind !== k.VariableDeclaration && parent.kind !== k.PropertyDeclaration && parent.kind !== k.BinaryExpression &&
+        parent.kind !== k.AsExpression && parent.kind !== k.TypeAssertionExpression && !this.anyByName(value)) continue;
+      if (this.primitiveOnly(value) || this.plainPropLiteral(value)) continue;
+      const given = this.typeAt(value);
+      if (!(given.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union)) || this.primitiveType(given)) continue;
+      // An array of scalars has no object or callback to lose, regardless
+      // of the receiving type. Its item type is shared across the module.
+      if (this.facts.isArray(given)) {
+        const [item] = this.facts.typeArguments(given);
+        if (item && this.primitiveType(item)) continue;
+      }
+      const target = this.checker.getContextualType(value as Ast.Expression);
+      if (target?.isTypeParameter() && given.flags & TypeFlags.Intersection &&
+        (given as Sync.UnionOrIntersectionType).getTypes().some((part) => part.id === target.id)) continue;
+      if (target && this.erasedDataPath(given, target, () => [value]) !== undefined) this.anyInside(value);
+    }
+  }
+
+  /**
    * Where the declared type of a context or parameter replaces query data with
    * any. Compare corresponding members: a scalar under any loses no fields, and
    * a typed sibling does not account for a second, untyped copy of the data.
@@ -716,13 +749,20 @@ export abstract class TypedPositions extends FragmentOwners {
         if (lost !== undefined) return lost;
       }
     }
-    const [members, indexes] = this.facts.recordMembers(source);
+    const [properties, indexes] = this.facts.recordMembers(source);
     for (const index of indexes) {
       const into = erased ? [target] : this.checker.getIndexInfosOfType(target).map((info) => info.valueType);
       for (const to of into) {
         const lost = below(index.valueType, to, '[key]');
         if (lost !== undefined) return lost;
       }
+    }
+    let members = properties;
+    // Narrowing a large object such as globalThis to one property cannot
+    // expose any of the other members through the new type.
+    if (!erased && members.length > 16 && !this.checker.getIndexInfosOfType(target).length) {
+      const visible = new Set(this.checker.getPropertiesOfType(target).map((member) => member.name));
+      members = members.filter((member) => visible.has(member.name));
     }
     if (!members.length) return undefined;
     const fields = this.facts.typesOfSymbols(members);

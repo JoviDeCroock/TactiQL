@@ -446,6 +446,7 @@ export class ModuleAnalysis extends FragmentSpreads {
     for (const tagged of tags) this.spreadsForTag(tagged);
     for (const store of stores) this.storeInProperty(store);
     this.sinkFlows(flows);
+    this.checkAnnotatedValues(collected.flows);
     this.checkErasures(casts);
     this.checkAnyTyped(casts);
     this.reportAnyInside();

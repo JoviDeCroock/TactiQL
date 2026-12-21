@@ -1086,7 +1086,7 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /** A tree of literals can pass plain UI options to an unknown component without passing query objects. */
-  private plainPropLiteral(expression: Ast.Node, depth = 0): boolean {
+  protected plainPropLiteral(expression: Ast.Node, depth = 0): boolean {
     const k = this.kind;
     const node = this.skipOuter(expression);
     if (depth > 8) return false;
