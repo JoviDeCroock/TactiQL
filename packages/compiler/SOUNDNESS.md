@@ -123,6 +123,7 @@ The **Takes** column says which of three things a place uses:
 | `childInstancesOf` | 2 | outside, type | The children of a library element given schema data (`<Bar dataKey="done">` in `<BarChart data={todos}>`, `<Column field="title">` in PrimeReact's `<DataTable value={issues}>`): the checker's signature of each child, whose own type parameters say which of its props are keys or functions of a data point; a child not generic in its props (a class extending `Component<ColumnProps>`) is read by the props it is checked against. Its props are accounted for one by one (`children-columns.ts`): a key named written out selects, anything the compiler cannot account for is TACTIQL1352 naming that prop. A child that is a value of several components takes the checker's one. Not probed for that: open. | `soundness/src/soundness/childColumns.tsx` |
 | `bodyRelations` | 1 | code | A function of the project that a generic helper's body hands the data to (`pluck(items, key)` in `pluckVia`): its own body is walked for what it reads, by the keys handed with it. A callee named by its declaration, or by a `const` of it, is followed; any other callee is followed to every function `functionsCalled` finds it can be (a method of a const object, each arm of a conditional), their effects together, and one that may be a parameter or a function out of sight stays unresolved, so the call is left to what selected before generic helpers were followed. In the walk of data typed loosely (`looseEffects`), a callee with no type parameter at that place whose parameter is typed loosely (`loosePlace`) is walked the same way, from that parameter. | `soundness/src/soundness/genericHelpers.ts` |
 | `looseRelations` | 2 | code, outside | Schema data handed to the project at a place typed loosely (`unknown`, `object`, `{}`, an object of any keys) and walked in the body (loose-flows.ts): a call the walk meets names its declaration through the checker's signature, so a type predicate of the project (`isText(x): x is { text: string }`) narrows instead of taking the data, the standard library's printers stay quiet, and a package's function is the reader TACTIQL1352 names at the hand-off; an element names its component through `tagComponent`, a package's being that reader and one of the project walked again from the prop it is given. | `soundness/src/soundness/looseHandoffErrors.tsx` |
+| `followCalledGeneric` | 2 | code | A function handed to a generic function of the project at a parameter that returns its type parameter (`jsonOf<T>(make: () => T)`): the checker's signature names the callee, whose body is walked from each call of the parameter (`genericEffects`). A callee that does not name its function is every function `followedFunctions` finds it may be, each walked; one it cannot follow is not walked, as before. | `soundness/src/soundness/genericMadeSaid.tsx` |
 
 ### `callbacks.ts`
 
@@ -423,6 +424,54 @@ the values and not written there, such as a `resolver`, a function given to a me
 props or is called elsewhere too, or a function that gives it the data) keeps TACTIQL1352 at the data, naming where it
 went. Fixtures: `libraries/src/libraries/forms.tsx` and `formsOut.tsx`, against the real package.
 
+## Data a generic function of the project takes: where it came from, not its declared type
+
+Inside a function of the project generic in what it takes (`<T>`, `<T extends object>`), the data's declared type is
+`T`, which names no field of the schema type the caller handed it. So what the body does with the data is decided by
+where the data came from, the caller's query, and never by `T`. `followGeneric` walks the body from each place the data
+arrives (`genericEffects`) and selects what it reads on the caller's data. A use the walk cannot follow is said, not left
+to the declared type.
+
+| Where the function takes the data | Where the walk starts | Pinned by |
+| --- | --- | --- |
+| `x: T`, `items: readonly T[]`, `...items: T[]` | the parameter (`genericFlow`) | `genericHelpers.ts`, `genericUnbound.tsx` |
+| `make: () => T`, `source: { make: () => T }`, `() => Promise<T>` | each call, each awaited call (`calledFlow`) | `genericMade.tsx`, `genericMadeSaid.tsx` |
+| `x: Promise<T>` | each `await x` (`awaitedFlow`) | `genericUnboundSent.tsx` |
+| `byId: Record<string, T>`, written out in the call | each value read, `byId[id]`, `Object.values(byId)` (`valuesFlow`) | `genericUnbound.tsx` |
+| a component's prop or an object's member typed `T` or `T[]` (`{ item: T }`, `{ row: T }`) | each read of that member (`heldFlow`) | `genericUnbound.tsx` |
+| a class component's props (`this.props.todo`) | the class's own TACTIQL1001, where the walk finds a use | `genericClassProps.tsx` |
+
+What the walk leaves (`unfollowedByType`):
+
+- Handed to code out of sight: what a library names of it (`get`'s path, `pick`'s keys) is selected on the caller's
+  data; anything else is TACTIQL1352.
+- Kept by a hook or a type guard: nothing is read, nothing is said.
+- Any other use (`Map.groupBy(rows, …)`, the data in a tuple the function returns, a callback's result): the rest of the
+  analysis, which follows what the function returns to the caller's data (`heldCallbacks.ts`, `deeperFlows.ts`).
+
+A type built of such a `T` that no walk starts from (`pair: readonly [T, number]`, `Map<string, T>`, `Set<T>`), where
+the function's declared result names no `T` and the data there is not `any` (TACTIQL1160): TACTIQL1007 at the call
+(`fieldlessParameterIn`, `genericUnboundSent.tsx`). This is also said where the body reads nothing of the data there. A
+record of `T` built before the call, not written out in it, is TACTIQL1007 too. A function that returns its `T`
+(`swap(pair)`, `identity<Shelf>(shelf)`) hands the data back to the caller, where what is read of it is followed.
+
+Data whose schema objects a function gets as fragments of its members (`row: Pick<Todo, 'text' | 'author'>`, `props: {
+todo: Todo }`, a prop so typed) has no fragment for itself, so what code out of sight reads of it below a member is in
+none. Handed whole to a package's code that may read below a member (a path or key naming one, a key the compiler cannot
+read, a table's rows), it is TACTIQL1007 at the parameter (`memberHandOut`), or at the caller's data where a generic
+function of the project hands it on (`reachesMembers`). A class component's props so typed are its TACTIQL1001 there.
+Keys that name only other fields (`get(row, 'text')`) read what the type names, which is selected
+(`memberPathsHanded.tsx`).
+
+**Kept** (the declared type decides, and why that is sound):
+
+- The gates on `carriedAt` or `typeHolds` elsewhere in the analysis act on instantiated types in the module that owns
+  the data. Data typed by a `T` exists only inside generic bodies, and the walk above decides those for each caller.
+- Under a constraint that names fields (`<T extends { text: string }>`), the body can read only those fields through `T`.
+  Uses the walk leaves there select the constraint's fields.
+- Data typed loosely (`unknown`, `object`) goes to the loose walk (`followLoose`). `any` is TACTIQL1160. A cast is
+  TACTIQL1215 or selects what it casts to.
+
 ## The write rule: what is followed and what is assumed
 
 An argument of a query is computed where the query starts. A write between that and the read that lands on the
@@ -625,6 +674,9 @@ analysis.
 | `packageCode` | 2 | mixed | whether the callee's file is a package's and not the language's library, the runtime or the generated module (path); whether its declaration is a `useAction()` run (nodes) |
 | `castTypesOfParameter` | 1 | nodes | the body of a function handed schema data, in whichever file it is, for the casts of its parameter typed unknown |
 | `followThroughGeneric` | 1 | type | the declared signature of the project callee a call resolves to |
+| `followCalledGeneric` | 3 | nodes | the declaration of a name handed as the function (a function, a const holding a function or an object written out), and the body of the generic callee the call resolves to, in whichever file it is |
+| `followCalledInto` | 1 | nodes | the declaration of a const handed as an object written out with the method (`source: { make: () => T }`) |
+| `unfollowedByType` | 1 | nodes | the declaration of the function a use of the data is handed to in a generic function's body, for whether the project declares it without a body (`declare function send(value: unknown): void`), in whichever file it is |
 | `builtinCalled` | 2 | path | whether a callee and its receiver are declared in the standard library (`lib.*.d.ts`), for what a generic helper's body does with the data |
 | `bodyRelations` | 3 | mixed | the body of a project function a generic helper hands the data to, in whichever file it is (nodes, through `calleeFunction` and the callee's name); whether `Boolean` is the standard library's (path) |
 | `looseRelations` | 2 | mixed | the declaration the checker's signature of a call in the walk of data typed loosely names: whether it returns a type predicate (nodes), and whether it is the standard library's (path) |

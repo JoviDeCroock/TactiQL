@@ -3079,6 +3079,16 @@ export abstract class Callbacks extends PackageForms {
     return out;
   }
 
+  /** See `PackageForms.memberSlotsOf`. */
+  protected memberSlotsOf(expression: Ast.Node): readonly string[] {
+    const found = this.parameterPathOf(expression);
+    if (!found || found.fn.getSourceFile().fileName !== this.file) return [];
+    const { fn, index, path } = found;
+    const slots = this.host.entryFor(fn)?.slots.filter((slot) => slot.index === index && slot.path.length > path.length &&
+      path.every((segment, at) => slot.path[at] === segment)) ?? [];
+    return [...new Set(slots.map((slot) => slot.path[path.length]!))];
+  }
+
   /** `feed`, `props.feed` or `{ feed }` of a function's parameter: the function, the parameter and the property path into it. */
   private parameterPathOf(expression: Ast.Node): { fn: FnNode; index: number; path: readonly string[] } | undefined {
     const k = this.kind;
@@ -4444,6 +4454,7 @@ export abstract class Callbacks extends PackageForms {
   protected sinkInput(input: Input, context: SinkContext): void {
     // `setSelected(todo)` of a state the compiler follows: what is read through the state is selected where it is read.
     if (context.node.kind === this.kind.CallExpression && this.followedSetter((context.node as Ast.CallExpression).expression)) return;
+    if (!input.spread && this.memberHandedOut(input, context)) return;
     // Landing in a rest parameter of the project's: what the function reads of its items is one
     // TACTIQL1001 there, saying how to pass the list (see `restParameterWhy`).
     // (Also where the checker names no function, a function a value of the project is, `const memoPick = memo(pick)`.)
@@ -4518,7 +4529,12 @@ export abstract class Callbacks extends PackageForms {
     const several = carried.length && context.node.kind === this.kind.CallExpression && input.name === undefined && !input.nested &&
       (!context.fn || (!!context.fn.typeParameters?.length && !this.namesItsFunction(context.node as Ast.CallExpression, context.fn)))
       ? this.genericCallees(context.node as Ast.CallExpression, input.index) : undefined;
-    if (!several && carried.length && context.fn?.body && context.node.kind === this.kind.CallExpression && input.name === undefined && !input.nested &&
+    // (Also data whose schema objects the caller gets as fragments of its members, `todo` of `{ todo }: { todo: Pick<Todo,
+    // 'author'> }`, or a class component's props so typed, which the compiler does not trace: what the body hands on out of
+    // sight is said there, see `followGeneric`.)
+    if (!several && (carried.length || (context.fn?.typeParameters?.length && (this.memberSlotsOf(input.expression).length || this.untracedProjection(input.expression)))) &&
+        context.fn?.body &&
+        context.node.kind === this.kind.CallExpression && input.name === undefined && !input.nested &&
         this.followGeneric(input, context.node as Ast.CallExpression, context.fn)) {
       this.indexedInputs.add(keyOf(input.expression));
       return;
@@ -4532,6 +4548,38 @@ export abstract class Callbacks extends PackageForms {
           this.indexedInputs.add(keyOf(input.expression));
           return;
         }
+      }
+    }
+    // A record of the data given to a function of the project typed by its own type parameter (`namesBy({ first: todo })` of
+    // `byId: Record<string, T>`): each value written in the record, walked from where the body reads values (`byId[id]`,
+    // `Object.values(byId)`); a record made elsewhere is not followed, and that is said.
+    // A record of the data given to a function of the project typed by its own type parameter (`namesBy({ first: todo })` of
+    // `byId: Record<string, T>`): each value written in the record (an input of its own, by its name), walked from where the
+    // body reads values (`byId[id]`, `Object.values(byId)`); a record made elsewhere is not followed, and that is said.
+    if (carried.length && context.fn?.body && context.node.kind === this.kind.CallExpression && !input.nested?.length && !input.spread) {
+      const flow = this.valuesFlow(context.fn, input.index);
+      if (flow) {
+        if (input.name !== undefined) this.followGeneric(input, context.node as Ast.CallExpression, context.fn, context.node, flow);
+        else {
+          this.report('error', codes.slotNotTraceable, input.expression,
+            `"${this.text((context.node as Ast.CallExpression).expression)}" takes "${this.text(input.expression)}" as a record typed by its type parameter, ` +
+              'and the compiler follows the data into it only where the record is written out in the call, so what it reads there is not fetched. ' +
+              'Write the record out in the call, or read the fields before the call.',
+            { recipe: 'type-with-fields' });
+        }
+        this.indexedInputs.add(keyOf(input.expression));
+        return;
+      }
+    }
+    // A prop of a component of the project typed by its own type parameter (`<List<T> items={todos} />` of `{ items: readonly
+    // T[] }`), or a member of an object a function of the project takes so (`show({ row: todo })` of `{ row: T }`): what its
+    // body reads of it, walked as data given at `x: T` is (see `followGeneric`).
+    if (carried.length && context.fn?.body && (!this.isCallLike(context.node) || context.node.kind === this.kind.CallExpression) &&
+        input.name !== undefined && !input.nested?.length && !input.spread) {
+      const flow = this.heldFlow(context.fn, input.name, this.isCallLike(context.node) ? input.index : 0);
+      if (flow && this.followGeneric(input, context.node, context.fn, context.node, flow)) {
+        this.indexedInputs.add(keyOf(input.expression));
+        return;
       }
     }
     // Handed to a library at a position of a type parameter (`sortBy<T>(collection: List<T>, ...)`): what it reads of the
@@ -4556,6 +4604,27 @@ export abstract class Callbacks extends PackageForms {
     if ((carried.length || this.looseData(input.expression).length) && this.followLoose(input, context)) return;
     // (Data that only its loose type hid until here, `todos as unknown`: said above where it goes, or nowhere, as before.)
     if (!carried.length && !this.mayHoldSchema(input.expression)) return;
+    // Handed to a function or component of the project at a type built of its own type parameter that no walk above takes
+    // (`showPair([todo, 1])` of `pair: readonly [T, number]`, a Map or Set of T), where T's constraint names no field: what
+    // the body reads of the data there goes by where the data came from, which the compiler does not follow, so it is said,
+    // not decided by the declared type (see `fieldlessParameterIn`).
+    // (Not where any stands below the place, TACTIQL1160 below.)
+    if (carried.length && context.fn?.body && !input.spread &&
+        !(this.holdsInMembers(this.withoutNullish(this.typeAt(input.expression))) && this.anyStands(expected, this.withoutNullish(this.typeAt(input.expression))))) {
+      const path = [...(input.name !== undefined ? [input.name] : []), ...(input.nested ?? [])];
+      const at = path.length ? this.expectedAtPath(context, input.index, path, input.expression) : expected;
+      const parameter = at && this.fieldlessParameterIn(context.fn, at, input.index, input.name);
+      if (parameter) {
+        const callee = this.isCallLike(context.node) ? this.text(context.node.expression) : `<${this.shortText(context.node.tagName)}>`;
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `"${callee}" takes "${this.text(input.expression)}" at a type built of its type parameter "${parameter}", which names no field, and the ` +
+            'compiler follows the data into its body only where it takes it as that type itself, a list, record or promise of it, or a member of ' +
+            'an object typed so, so what it reads there is not fetched. Pass the data as one of those, or read the fields before the call.',
+          { recipe: 'type-with-fields' });
+        this.indexedInputs.add(keyOf(input.expression));
+        return;
+      }
+    }
     // Data a member, a tuple's element or a list's item holds where the parameter types it any or unknown (`key(pair)`
     // with `pair: readonly [any, number]` is TACTIQL1160; `(pair[0] as { text: string })` with unknown selects text), as
     // handed by name (`selectHanded`).
@@ -4577,6 +4646,21 @@ export abstract class Callbacks extends PackageForms {
     // (`<Inner {...props} />` of a higher-order component), where nothing says it.
     if (input.name !== undefined && context.fn && !this.isCallLike(context.node) && this.spreadsParameter(context.fn, input.index)) return;
     this.sink(input.expression, expected, this.unseen(context, { index: input.index, name: input.name }));
+  }
+
+  /**
+   * A parameter whose schema data its function gets as fragments of its members (`row: Pick<Todo, 'text' | 'author'>`,
+   * `props: { todo: Todo }`, a prop so typed taken out of the props, see `memberSlotsOf`), handed whole to a package's code
+   * (`get(row, 'author.name')`, `pick`, a table's rows): what that code reads below a member is in no member's fragment,
+   * and was missing at run time with nothing said. Said here, TACTIQL1007; read by member (`row.author.name`) it is
+   * followed (see `memberHandOut`).
+   */
+  private memberHandedOut(input: Input, context: SinkContext): boolean {
+    const { node } = context;
+    const found = context.fn ? undefined : this.memberHandOut(input, node);
+    if (!found) return false;
+    this.reportMemberHandedOut(found.at, found.members, this.isCallLike(node) ? `${this.shortText(node.expression)}()` : `<${this.shortText(node.tagName)}>`);
+    return true;
   }
 
   /**
@@ -4774,6 +4858,10 @@ export abstract class Callbacks extends PackageForms {
       if (named) return method as Ast.CallExpression;
     }
     return undefined;
+  }
+
+  protected libraryKeysOf(input: Input, context: SinkContext): boolean {
+    return this.libraryKeys(input, context);
   }
 
   private libraryKeys(input: Input, context: SinkContext): boolean {

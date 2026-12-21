@@ -2437,7 +2437,8 @@ export abstract class FragmentSpreads extends Callbacks {
     // (Data typed with some of a schema type's fields that cannot be traced, in a list or object handed to a package, `useReactTable({ data: [todo] })`
     // in a class component: see `untracedProjectionIn`.)
     const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression) ||
-      this.looseData(input.expression).length > 0 || listed(input.expression) || (this.packageCode(node) && !!this.untracedProjectionIn(input.expression, 0));
+      this.looseData(input.expression).length > 0 || listed(input.expression) || (this.packageCode(node) && !!this.untracedProjectionIn(input.expression, 0)) ||
+      !!this.memberHandOut(input, node);
     // (A method of a class is whatever the receiver's class or subclass declares, not what a caller passes for a parameter.)
     const byType = !registry && node.kind === this.kind.CallExpression && this.dispatchesByType((node as Ast.CallExpression).expression);
     const slot: { param?: ParamPath; fixed: readonly number[]; tagged?: true } | undefined = invoked ??
@@ -2452,6 +2453,7 @@ export abstract class FragmentSpreads extends Callbacks {
     this.passCallbacks(node, inputs, receiver);
     this.bindCallbacks(node, inputs);
     this.returnedToAnything(node, inputs);
+    if (node.kind === this.kind.CallExpression) this.followCalledGeneric(node as Ast.CallExpression);
     if (node.kind === this.kind.CallExpression) this.formReturned(node as Ast.CallExpression, inputs);
     if (node.kind === this.kind.CallExpression && receiver) this.genericItemCallbacks(node as Ast.CallExpression, receiver);
     if (node.kind === this.kind.CallExpression) this.unreadArguments(node as Ast.CallExpression);

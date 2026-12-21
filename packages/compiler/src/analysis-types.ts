@@ -9,7 +9,7 @@ import type { Ast, Backend, Sync } from './backend.ts';
 import type { Fix, RelatedLocation } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import type { FieldWrites } from './field-writes.ts';
-import type { Effects } from './generic-effects.ts';
+import type { Called, Effects } from './generic-effects.ts';
 import type { AmbientBinding, AmbientLive, AmbientWrite, ArgSlot, ArgUse, OperationIR, RootIR, SelectionSet, SlotDefaults, VariableDef } from './ir.ts';
 import type { SchemaModel } from './schema.ts';
 import type { Lazy, ReadFrame } from './text-reads.ts';
@@ -120,7 +120,7 @@ export interface AnalysisHost {
   /** What the values a function returns hold at a name, asked of its module (see `ModuleAnalysis.returnedValues`). */
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined;
   /** What a function of the project does with data at a position of its type parameters, asked of its module (see `ModuleAnalysis.genericEffects`). */
-  genericEffectsFor(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined;
+  genericEffectsFor(fn: FnNode, index: number, items: boolean, depth: number, called?: Called): Effects | undefined;
   /** What a function of the project does with data at a place typed loosely, asked of its module (see `ModuleAnalysis.looseEffects`). */
   looseEffectsFor(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined;
   /** The declarations a module exports under a name (`default` too), for the component a loader takes (see `ModuleAnalysis.lazyComponent`). */
