@@ -2927,10 +2927,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(operations.find((operation) => operation.name === 'nestedCallbacks_GenericQuery')!.document).toContain('note(locale: "en")');
   });
 
-  it('names the untyped factory and its import in the module that made the component', () => {
+  it('names the untyped factory and its import when the component gets data directly or in options, and accepts a plain style', () => {
     const diagnostics = failures(compile('foreignWidget.tsx').diagnostics);
-    expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]).toMatchObject({ code: 'TACTIQL1055', recipe: 'render-typed-component' });
+    expect(diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual([
+      [6, 'TACTIQL1055', 'render-typed-component'], [16, 'TACTIQL1055', 'render-typed-component'],
+    ]);
     expect(diagnostics[0]!.message).toContain('"makeWidget" is typed any here (the module \'missing-widget-package\' it is imported from does not resolve)');
   });
 
