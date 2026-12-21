@@ -24,7 +24,7 @@ import { Compiler, fixtureOf, loadConfig, writeSchemaModule } from '@tactiql/com
 import tactiql from '@tactiql/vite-plugin';
 import { build, type PluginOption } from 'vite';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 import { copyProject } from './project-copy.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -171,18 +171,14 @@ beforeAll(async () => {
     writeFileSync(join(project.dir, 'entry.tsx'), entryOf(project));
     writeFileSync(
       join(project.dir, 'tsconfig.json'),
-      JSON.stringify({ extends: '../../tsconfig.json', compilerOptions: { noEmit: true, noUnusedLocals: false }, include: ['entry.tsx'] }),
+      // Some apps exclude the scratch directory from their own build. Check this file explicitly.
+      JSON.stringify({ extends: '../../tsconfig.json', compilerOptions: { noEmit: true, noUnusedLocals: false }, files: ['entry.tsx'], include: [] }),
     );
   }
 
   // One type-checker for every project: each entry must type-check as printed.
   const tsc = join(dirname(createRequire(join(examples, 'todos', 'package.json')).resolve('typescript/package.json')), 'bin', 'tsc');
-  let output = '';
-  try {
-    output = execFileSync(process.execPath, [tsc, '-b', ...projects.map((project) => join(project.dir, 'tsconfig.json'))], { cwd: scratch, encoding: 'utf8' });
-  } catch (error) {
-    output = String((error as { stdout?: string }).stdout ?? error);
-  }
+  const output = tscDiagnostics(scratch, ['-b', ...projects.map((project) => join(project.dir, 'tsconfig.json'))], tsc);
   const lines = output.split('\n').filter((line) => / error TS\d+/.test(line));
   for (const project of projects) checked.set(project.name, lines.filter((line) => line.startsWith(relative(scratch, project.dir))));
   // An error of no project's entry (a broken config, say) fails them all.

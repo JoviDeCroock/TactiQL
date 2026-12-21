@@ -4,17 +4,15 @@
  * the form the guide names), alone, in a list, or as `remove: { from, value }`. A literal that names
  * a field the type's key does not have, or a type the schema does not have, is an error.
  */
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, expect, it } from 'vitest';
 import { generateSchemaModule } from '../src/codegen.ts';
 import { SchemaModel } from '../src/schema.ts';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
 const runtime = join(here, '..', '..', 'runtime', 'src');
 const scratch = join(here, `.remove-types-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -70,12 +68,7 @@ it('takes query data, or a typename and key fields as a literal, in remove and r
     },
     include: ['check.ts', 'graphql.ts'],
   }));
-  let output = '';
-  try {
-    output = execFileSync(process.execPath, [tsc, '-p', join(scratch, 'tsconfig.json')], { cwd: scratch, encoding: 'utf8' });
-  } catch (error) {
-    output = String((error as { stdout?: string }).stdout ?? error);
-  }
+  const output = tscDiagnostics(scratch, ['-p', join(scratch, 'tsconfig.json')]);
   // Ours only: the runtime's sources are checked by its own build.
   expect(output.split('\n').filter((line) => /^(check|graphql)\.ts\(/.test(line))).toEqual([]);
 }, compileLimit(15));

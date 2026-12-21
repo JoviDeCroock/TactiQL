@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
+import { verifyPackage } from './verify-package.mjs';
 
 const repo = dirname(import.meta.dirname);
 const app = process.cwd();
@@ -77,6 +78,13 @@ function install(args) {
     const pack = ['--silent', ...packages.flatMap(name => ['--filter', '@tactiql/' + name]), 'pack', '--out', join(scratch, '%s.tgz')];
     if (built) run('pnpm', pack, repo);
     else run('npx', ['--yes', packageManager, ...pack], repo);
+    // Validate the entire set before changing the app. A forced build can
+    // still leave declarations and JavaScript from a module that was removed.
+    const { version } = JSON.parse(readFileSync(join(repo, 'packages/compiler/package.json'), 'utf8'));
+    const selected = new Set(packages.map(name => '@tactiql/' + name));
+    for (const name of packages) {
+      verifyPackage(join(scratch, `tactiql-${name}.tgz`), { name: '@tactiql/' + name, version, packages: selected });
+    }
     if (readFileSync('package.json', 'utf8') !== before) throw new Error('The app’s package.json changed during the build. Rerun the installer.');
 
     // A package in both sections resolves from devDependencies even when npm omits dev packages.

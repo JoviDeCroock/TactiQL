@@ -6,7 +6,7 @@
  * Offline runs skip this unless TACTIQL_REQUIRE_INSTALL=1, as in CI.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +44,23 @@ describe('source installer', () => {
   it('includes the Vite plugin whenever init can edit a Vite config, even with Next or a hoisted Vite', () => {
     expect(plan({ next: '^16', react: '^19' }, ['vite.config.ts'])).toContain('@tactiql/unplugin, @tactiql/next, @tactiql/vite-plugin');
     expect(plan({ react: '^19' }, ['vite.config.mts'])).toContain('@tactiql/vite-plugin');
+  });
+
+  it('rejects output from deleted modules before writing to the app', () => {
+    const checkout = mkdtempSync(join(scratch, 'checkout-'));
+    const app = mkdtempSync(join(scratch, 'app-'));
+    for (const file of ['package.json', 'pnpm-workspace.yaml', 'LICENSE', 'scripts', 'packages/runtime', 'packages/compiler', 'packages/cli', 'packages/unplugin']) {
+      cpSync(join(repo, file), join(checkout, file), { recursive: true, filter: (path) => !['test', 'node_modules'].includes(basename(path)) });
+    }
+    writeFileSync(join(checkout, 'packages/runtime/dist/removed.d.ts'), 'export type Old = true;');
+    writeFileSync(join(app, 'package.json'), '{}');
+    const result = spawnSync(process.execPath, [join(checkout, 'scripts/install.mjs'), '--built'], {
+      cwd: app, encoding: 'utf8', env: { ...process.env, npm_config_offline: 'true' },
+    });
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain('@tactiql/runtime has unexpected build output: dist/removed.d.ts');
+    expect(readdirSync(app)).toEqual(['package.json']);
+    expect(readFileSync(join(app, 'package.json'), 'utf8')).toBe('{}');
   });
 
   it('leaves other package managers alone', () => {

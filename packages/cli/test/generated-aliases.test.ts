@@ -5,17 +5,16 @@
  * fields out of its sight (TACTIQL1352). A module generated before, with interfaces, is out of date for `codegen
  * --check`, and the compiler reads it as it reads the new one.
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Compiler, readsAt, resolveConfig } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'tactiql.js');
-const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
 const fixture = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app');
 /** Inside the repository, so that the generated module resolves `@tactiql/runtime`. */
 const scratchRoot = join(here, '.scratch');
@@ -77,12 +76,7 @@ describe('generated object types are aliases', () => {
 
     // tsc: no error in the screen (with interfaces, one at each of the first three calls: "Index signature for type
     // 'string' is missing in type 'Todo'").
-    let output = '';
-    try {
-      execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.json')], { cwd: root, encoding: 'utf8' });
-    } catch (error) {
-      output = String((error as { stdout?: string }).stdout ?? error);
-    }
+    const output = tscDiagnostics(root, ['-p', join(root, 'tsconfig.json')]);
     expect(output.split('\n').filter((each) => each.includes('Screen.tsx'))).toEqual([]);
 
     // TactiQL: the two functions that take the data whole say so. The generic one keeps the data's type through its

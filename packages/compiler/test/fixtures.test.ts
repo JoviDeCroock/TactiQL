@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
@@ -6,6 +5,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { getNamedType, getNullableType, isEnumType, isListType, isNonNullType, type GraphQLOutputType } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { tscDiagnostics } from '../../../vitest.shared.ts';
 import { verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { Compiler, fixtureOf, fixturesOf, loadConfig, resolveConfig, type BackendName } from '../src/index.ts';
@@ -136,7 +136,6 @@ function unanswered(compiler: Compiler, printed = printFixtures(compiler)) {
   return failures;
 }
 
-const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
 
 /**
  * A fixture is printed from the analysis (its fragments and their owners) and the schema, without asking the checker:
@@ -199,12 +198,7 @@ function typeErrors(compiler: Compiler, printed: ReturnType<typeof printFixtures
     join(dir, 'tsconfig.json'),
     JSON.stringify({ extends: relative(dir, join(root, 'tsconfig.json')), compilerOptions: { noEmit: true, allowImportingTsExtensions: true }, include: ['check.tsx'] }),
   );
-  let output = '';
-  try {
-    output = execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
-  } catch (error) {
-    output = String((error as { stdout?: string }).stdout ?? error);
-  }
+  const output = tscDiagnostics(dir, ['-p', join(dir, 'tsconfig.json')]);
   // Only the printed fixtures: the project's own modules may hold type errors on purpose.
   const errors = output.split('\n').filter((line) => line.startsWith('check.tsx')).map((line) => {
     const at = Number(/^check\.tsx\((\d+),/.exec(line)?.[1]);

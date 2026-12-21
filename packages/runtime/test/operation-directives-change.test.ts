@@ -9,7 +9,6 @@
  *   (`directives` in the request log); a call with its own values keeps them; a loop of
  *   `api.pages` and a feed's later pages stay in the values they started with.
  */
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,7 +17,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
 import { createElement as h, useLayoutEffect } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 import { requestLog } from '../src/testing.ts';
 import { build, viewOf } from './compiled-project.ts';
 import { CONFIG, LIVE_FILES, SDL, server, subscriptions } from './operation-directives.ts';
@@ -450,13 +449,7 @@ export function typed(api: Api) {
       },
       include: ['src'],
     }));
-    const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
-    let output = '';
-    try {
-      output = execFileSync(process.execPath, [tsc, '-p', join(project, 'tsconfig.typed.json')], { cwd: project, encoding: 'utf8' });
-    } catch (error) {
-      output = String((error as { stdout?: string }).stdout ?? error);
-    }
+    const output = tscDiagnostics(project, ['-p', join(project, 'tsconfig.typed.json')]);
     // The project's own modules (the mutation with its own values in change.ts too), not the runtime's sources it is mapped to.
     expect(output.split('\n').filter((line) => /^src\/.*error TS\d+/.test(line))).toEqual([]);
   }, compileLimit(12));

@@ -6,18 +6,16 @@
  * `{ previous }` feed and `loadPrevious()` on a forward one are type errors. An insert into a
  * `{ previous }` feed names its end (TACTIQL1296).
  */
-import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, mutationAsks, resolveConfig, screenFixtureOf, type BackendName, type Diagnostic } from '../src/index.ts';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const runtime = join(here, '..', '..', 'runtime', 'src');
-const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
 /** React's types, for the JSX of the project `tsc` checks. */
 const reactTypes = join(here, '..', '..', 'runtime', 'node_modules', '@types', 'react');
 const scratch = join(here, '.scratch', `previous-pages-${process.pid}`);
@@ -295,12 +293,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
   });
 
   it('types the feed by its direction: loadMore() on a { previous } feed and loadPrevious() on a forward one do not compile; a { previous } function of the wrong type is the error next gives', { timeout: compileLimit(12) }, () => {
-    let output = '';
-    try {
-      output = execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.tsc.json')], { cwd: root, encoding: 'utf8' });
-    } catch (error) {
-      output = String((error as { stdout?: string }).stdout ?? error);
-    }
+    const output = tscDiagnostics(root, ['-p', join(root, 'tsconfig.tsc.json')]);
     // The project's own modules (Both.tsx is wrong on purpose, see TACTIQL1295), not the runtime's sources it is mapped to.
     const errors = output.split('\n').filter((line) => /^src\/.*error TS\d+/.test(line) && !line.startsWith('src/Both.tsx')).map((line) => line.replace(/^src\//, ''));
     expect(errors).toEqual([

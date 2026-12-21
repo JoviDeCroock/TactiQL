@@ -3,15 +3,13 @@
  * definition), as they take what `startPages()` returns: typed by the generated module against
  * the runtime's types, on React and on Preact.
  */
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { generateSchemaModule } from '../../compiler/src/codegen.ts';
 import { SchemaModel } from '../../compiler/src/schema.ts';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 
-const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
 const sources = join(import.meta.dirname, '..', 'src');
 const scratch = join(import.meta.dirname, '.scratch', `live-feed-types-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -57,12 +55,7 @@ it.each(['react', 'preact'] as const)('a live feed is a list to insert into and 
     },
     include: ['check.ts', 'graphql.ts'],
   }));
-  let output = '';
-  try {
-    output = execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
-  } catch (error) {
-    output = String((error as { stdout?: string }).stdout ?? error);
-  }
+  const output = tscDiagnostics(dir, ['-p', join(dir, 'tsconfig.json')]);
   // Ours only: the runtime's sources are checked by its own build.
   expect(output.split('\n').filter((line) => /^(check|graphql)\.ts\(/.test(line))).toEqual([]);
 }, compileLimit(15));

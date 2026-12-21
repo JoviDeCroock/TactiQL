@@ -46,14 +46,8 @@ describe.skipIf(!dir)('the copy of recharts\' declarations', () => {
       '',
     ].join('\n'));
     const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
-    const output = (() => {
-      try {
-        return execFileSync(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', '--module', 'esnext', '--moduleResolution', 'bundler',
-          '--target', 'es2022', '--jsx', 'react-jsx', '--types', 'react', 'check.ts', 'copy.d.ts'], { cwd: dir!, encoding: 'utf8' });
-      } catch (error) {
-        return String((error as { stdout?: string }).stdout ?? error);
-      }
-    })();
+    const output = execFileSync(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', '--module', 'esnext', '--moduleResolution', 'bundler',
+      '--target', 'es2022', '--jsx', 'react-jsx', '--types', 'react', 'check.ts', 'copy.d.ts'], { cwd: dir!, encoding: 'utf8' });
     expect(output).toBe('');
   }, compileLimit(10));
 });
