@@ -503,6 +503,13 @@ export function TodoPages() {
 A browser session's client changes: none before sign-in, one per account after. Make the
 client a signal of the token and give `connect()` the signal itself; the api follows it.
 
+Set the token and a new, non-secret session id together in a `batch` at sign-in.
+Changing clients starts the queries over. Changing the Provider's `key` also
+resets component state, including unsaved drafts and validation messages.
+Keep the token out of the key. The [session example](../../examples/session/README.md)
+uses a counter for its local key. The React components below use the
+`@preact/signals-react` Babel transform.
+
 ```tsx
 // src/session.ts
 import { computed, signal } from '@preact/signals-core';
@@ -526,7 +533,7 @@ export const me = api.live(viewer);
 
 // src/App.tsx
 import { Provider } from '@tactiql/runtime/react';
-import { me, session } from './session';
+import { me, session, sessionId } from './session';
 
 function Profile() {
   return <p>{me.data.value?.name}</p>;
@@ -535,7 +542,7 @@ function Profile() {
 /** Components run on the same client: the Provider gets the signal's value. */
 export function App() {
   const client = session.value;
-  return client ? <Provider value={client}><Profile /></Provider> : <p>Signed out</p>;
+  return client ? <Provider key={sessionId.value} value={client}><Profile /></Provider> : <p>Signed out</p>;
 }
 ```
 

@@ -48,6 +48,11 @@ afterEach(() => {
 it('a change of the signal shows nothing of the last client, in the same batch; loading with a client, not for null', async () => {
   click('Alice');
   await until(() => text().includes('Buy milk'));
+  const draft = container.querySelector('input')!;
+  draft.value = '   ';
+  container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => text().includes('Write something first'));
+  draft.value = 'A private draft for Alice';
   let inBatch: unknown[] = [];
   const switched = shown.length;
   batch(() => {
@@ -56,6 +61,8 @@ it('a change of the signal shows nothing of the last client, in the same batch; 
   });
   expect(inBatch).toEqual([undefined, undefined, true]);
   await until(() => text().includes('Call mum'));
+  expect(container.querySelector('input')!.value).toBe('A note of Bob');
+  expect(container.querySelector('[role=alert]')).toBeNull();
   // From the switch on, nothing of Alice's: not her name, not her notes.
   expect(shown.slice(switched).filter((screen) => screen.includes('as Alice') || screen.includes('Buy milk'))).toEqual([]);
   token.value = null;

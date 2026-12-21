@@ -194,7 +194,7 @@ async function runningFor({ options, current, production }: CompileRequest, depe
  * last looked, or created one (a new route reading a definition) or deleted one: a module's
  * document holds what other modules read, so the compiler must see the project as it is now.
  */
-function catchUp(running: Running): void {
+function catchUp(running: Running, warnings: string[]): void {
   const changes: FileChange[] = [];
   for (const [file, before] of running.times) {
     const now = mtime(file);
@@ -209,8 +209,20 @@ function catchUp(running: Running): void {
     if (!changes.some((known) => known.file === change.file)) changes.push(change);
   }
   const { session } = running;
+  if (!changes.length && !session.configError) return;
   const previous = session.compiler;
-  if (changes.length || session.configError) session.changed(changes);
+  // The shared compiler writes stderr to its own file. Hand a failed reload
+  // to the loader that saw the edit so Next shows the warning once.
+  const log = session.log;
+  session.log = (message) => {
+    if (session.configError) warnings.push(message);
+    else log(message);
+  };
+  try {
+    session.changed(changes);
+  } finally {
+    session.log = log;
+  }
   if (session.compiler !== previous) {
     running.times = inputTimes(session);
     running.filesVersion++;
@@ -353,7 +365,7 @@ export async function compileModule(request: CompileRequest, { projectOnly = fal
   const { file, code } = request;
   try {
     if (projectOnly && !ofProject(session, request.options.root, file)) return reply;
-    catchUp(running);
+    catchUp(running, reply.warnings);
     const result = session.transform(file, code);
     if (!result) return reply;
     if (!running.times.has(file)) {
