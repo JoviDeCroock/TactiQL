@@ -793,16 +793,20 @@ export abstract class TypedPositions extends FragmentOwners {
     const alias = source.getAliasSymbol();
     const symbol = alias ?? source.getSymbol();
     const parameters = alias ? source.getAliasTypeArguments() : this.facts.typeArguments(source);
-    if (symbol && (this.libraryType(symbol) || (parameters.length && outer.includes(symbol.id)))) {
+    const library = symbol && this.libraryType(symbol);
+    if (symbol && (library || (parameters.length && outer.includes(symbol.id)))) {
       const into = target.getAliasSymbol() ? target.getAliasTypeArguments() : this.facts.typeArguments(target);
       for (const [i, parameter] of parameters.entries()) {
         const as = erased ? target : into[i];
-        const lost = as && below(parameter, as, '');
+        // A promise carries the same query origin through await.
+        const lost = as && below(parameter, as, '', source.getSymbol()?.name === 'Promise' ? values : undefined);
         if (lost !== undefined) return lost;
       }
-      return undefined;
+      // A function returned by bind with leading arguments has a signature
+      // from the standard library. Its result still belongs to the project.
+      if (!library || outer.includes(symbol.id) || !(erased || callable)) return undefined;
     }
-    if (symbol && parameters.length) enclosing = [...outer, symbol.id];
+    if (symbol && (parameters.length || library)) enclosing = [...outer, symbol.id];
     // A callback hands the data back to its caller.
     if (erased || callable) for (const signature of this.facts.callSignaturesOf(source)) {
       const result = this.checker.getReturnTypeOfSignature(signature);
@@ -813,6 +817,7 @@ export abstract class TypedPositions extends FragmentOwners {
         if (lost !== undefined) return lost;
       }
     }
+    if (library) return undefined;
     const [properties, indexes] = this.facts.recordMembers(source);
     for (const index of indexes) {
       const into = erased ? [target] : this.checker.getIndexInfosOfType(target).map((info) => info.valueType);

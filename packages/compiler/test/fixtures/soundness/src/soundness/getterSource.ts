@@ -1,8 +1,12 @@
 import { startQuery } from '../graphql';
 
-export function queryRow(): unknown {
-  const todo = startQuery().todos({ limit: 1 })[0]!;
+export function queryRow(limit = 1): unknown {
+  const todo = startQuery().todos({ limit })[0]!;
   return { text: todo.text };
+}
+
+export async function queryLater(): Promise<unknown> {
+  return queryRow();
 }
 
 export function queryPair(): { shown: unknown; other: unknown } {

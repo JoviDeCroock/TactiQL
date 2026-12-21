@@ -2420,6 +2420,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect(problems()).toMatchObject([
         { file: file(name), code: 'TACTIQL1160', recipe: 'return-read-fields' },
         { file: file(name), code: 'TACTIQL1160', recipe: 'return-read-fields' },
+        { file: file(name), code: 'TACTIQL1160', message: expect.stringContaining('"after"') },
       ]);
       expect(failures(compile(name).diagnostics)).toEqual(problems());
       // Only the member read as any matters. Changing which one holds the

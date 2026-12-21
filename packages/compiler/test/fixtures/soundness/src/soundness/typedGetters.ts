@@ -1,5 +1,5 @@
 import { startQuery, type Todo } from '../graphql';
-import { queryPair, queryRow } from './getterSource';
+import { queryLater, queryPair, queryRow } from './getterSource';
 
 export function Typed() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
@@ -31,10 +31,15 @@ function read(load: () => any) {
   return load().text;
 }
 
+async function after(load: () => Promise<any>) {
+  return (await load()).author.name;
+}
+
 export function FromModule() {
   return [
     read(queryRow),
-    read(queryRow.bind(null)),
+    read(queryRow.bind(null, 1)),
+    after(queryLater),
   ];
 }
 
