@@ -2655,6 +2655,19 @@ export abstract class PackageForms extends ReturnSummaries {
    * `source.make()`), walked from there as data given at `x: T` is (see `genericEffects`).
    */
   protected calledFlow(fn: FnNode, index: number): { index: number; items: boolean; called: Called } | undefined {
+    // It goes by the function's declaration alone, and every call of the function asks (each member of a tuple's or a
+    // list's type is fetched to find one that makes the data), so it is asked once per function and position.
+    let byIndex = this.calledFlows.get(fn);
+    if (!byIndex) this.calledFlows.set(fn, (byIndex = new Map()));
+    if (byIndex.has(index)) return byIndex.get(index) ?? undefined;
+    const found = this.calledFlowUncached(fn, index);
+    byIndex.set(index, found ?? null);
+    return found;
+  }
+
+  private readonly calledFlows = new Map<FnNode, Map<number, { index: number; items: boolean; called: Called } | null>>();
+
+  private calledFlowUncached(fn: FnNode, index: number): { index: number; items: boolean; called: Called } | undefined {
     const parameter = fn.parameters[index];
     if (!fn.body || !parameter || parameter.dotDotDotToken || parameter.name.kind !== this.kind.Identifier || !fn.typeParameters?.length ||
         isExternalPath(fn.getSourceFile().fileName)) return undefined;
@@ -2665,6 +2678,8 @@ export abstract class PackageForms extends ReturnSummaries {
       for (const how of ['call', 'await'] as const) {
         const called: Called = member === undefined ? how : `${how}.${member}`;
         const returned = this.calledReturn(parameter, called);
+        // What is awaited is what the call returns: a member that is not called with no arguments is awaited by none.
+        if (!returned && how === 'call') break;
         if (!returned) continue;
         if (own(returned)) return { index, items: false, called };
         const items = this.facts.isList(returned) ? this.listItemTypes(returned) : [];
