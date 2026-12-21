@@ -181,7 +181,7 @@ export class BuildSession {
    */
   private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
   /** The manifest when the compiler closed (see `close`). */
-  private closedManifest: string | undefined;
+  private closedManifest: { text: string } | { error: unknown } | undefined;
   /** Where packages the project imports would appear (see `Compiler.missingPackages`). */
   private missing: string[] = [];
   /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
@@ -627,7 +627,10 @@ export class BuildSession {
   manifest(): string {
     if (this.interrupted) throw this.interrupted.error;
     const compiler = this.compiler;
-    if (!compiler && this.closedManifest !== undefined) return this.closedManifest;
+    if (!compiler && this.closedManifest) {
+      if ('error' in this.closedManifest) throw this.closedManifest.error;
+      return this.closedManifest.text;
+    }
     const operations = [...this.operations.values()].flat();
     if (compiler) for (const file of compiler.sourceFiles()) if (!this.operations.has(file)) operations.push(...compiler.operationsOf(file));
     return manifestText(operations, this.config.root);
@@ -795,9 +798,11 @@ export class BuildSession {
     // manifest asked for after the build ended (Rollup's generateBundle) has them still.
     if (manifest && this.compiler && this.config?.persisted && !this.failed) {
       try {
-        this.closedManifest = this.manifest();
-      } catch {
-        // Two operations share a name: asking for the manifest again says so.
+        this.closedManifest = { text: this.manifest() };
+      } catch (error) {
+        // After closing, only bundled modules remain in this.operations. A
+        // second attempt from just those modules could hide a conflict.
+        this.closedManifest = { error };
       }
     }
     this.compiler?.close();
