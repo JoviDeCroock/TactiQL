@@ -488,6 +488,15 @@ export const registry1000 = {
         reads: ['Todo.text', 'User.name'],
       },
       {
+        id: 'read-by-member',
+        when: "A function gets the schema objects inside a parameter as fragments of their own (a parameter typed with some of a schema type's fields, or an object holding schema data) and hands the parameter whole to code the compiler does not follow (a library given a path, a table)",
+        title: 'Read the fields by member, or hand the library the member itself',
+        before: "function authorName(row: Pick<Todo, 'text' | 'author'>) {\n  return String(get(row, 'author.name'));\n}",
+        after: "function authorName(row: Pick<Todo, 'text' | 'author'>) {\n  return String(row.author?.name);\n}",
+        setup: "import { get } from 'lodash';\n{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{authorName(todo)}</p>;\n}",
+        reads: ['User.name'],
+      },
+      {
         id: 'type-each-type',
         when: 'Data of a union or an interface goes to a function the compiler cannot pick out',
         title: 'Type the parameter with the fields it reads of each type the data can be',

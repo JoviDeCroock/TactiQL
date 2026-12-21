@@ -2722,6 +2722,122 @@ export abstract class PackageForms extends ReturnSummaries {
     return undefined;
   }
 
+  /**
+   * A parameter of a function of this module whose schema data the function gets as fragments of its members, by its name
+   * (`row` of `row: Pick<Todo, 'text' | 'author'>` or `props: { todo: Todo }`, see `recordSlots`), or a prop taken out
+   * of the props object that has them one member down (`{ todo }: { todo: Pick<Todo, 'author'> }`, see `projectedSlots`):
+   * those members (`author`, `todo`). Also a member taken out in the body (`const { todo } = props`, `props.todo`). Empty
+   * for anything else.
+   */
+  protected abstract memberSlotsOf(expression: Ast.Node): readonly string[];
+
+  /**
+   * The members of `input` (see `memberSlotsOf`) that a package's code it is handed whole may read below, out of sight:
+   * all of them, unless every other argument of the call is a key written out (`get(row, 'text')`, `pick(row, ['text'])`)
+   * and none names one of them. Undefined where nothing of it is lost: not such data, not a package's code, a hook or a
+   * type guard (which read nothing of it), or keys that name no such member.
+   */
+  protected memberHandOut(input: Input, node: CallLike): { at: Ast.Node; members: readonly string[] } | undefined {
+    const k = this.kind;
+    if (input.spread || !this.packageCode(node)) return undefined;
+    const found = this.memberSlotsIn(input.expression, 0);
+    if (!found) return undefined;
+    const members = found.members;
+    if (node.kind !== k.CallExpression) return found;
+    const call = node as Ast.CallExpression;
+    if (this.looseRelations(0).handed(call) === 'quiet') return undefined;
+    const keys: string[] = [];
+    for (const [at, argument] of call.arguments.entries()) {
+      if (at === input.index) continue;
+      const value = this.skipOuter(argument);
+      const each = value.kind === k.ArrayLiteralExpression ? [...(value as Ast.ArrayLiteralExpression).elements] : [value];
+      const written = each.map((element) => this.literalKey(element));
+      if (!each.length || written.some((key) => key === undefined)) return found;
+      keys.push(...(written as string[]));
+    }
+    return keys.length && keys.every((key) => !members.includes(key.split('.')[0]!)) ? undefined : found;
+  }
+
+  /** `memberSlotsOf` of the expression, or of the first such data an object or a list written there holds (`{ data: [row] }`). */
+  private memberSlotsIn(expression: Ast.Node, depth: number): { at: Ast.Node; members: readonly string[] } | undefined {
+    const k = this.kind;
+    const plain = this.skipOuter(expression);
+    if (depth < 4 && plain.kind === k.ObjectLiteralExpression) {
+      for (const property of (plain as Ast.ObjectLiteralExpression).properties) {
+        const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+        const found = value && this.memberSlotsIn(value, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (depth < 4 && plain.kind === k.ArrayLiteralExpression) {
+      for (const element of (plain as Ast.ArrayLiteralExpression).elements) {
+        const found = this.memberSlotsIn(element, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    const members = this.memberSlotsOf(plain);
+    return members.length ? { at: plain, members } : undefined;
+  }
+
+  /** TACTIQL1007 at data whose members have fragments of their own, handed whole to `reader`, out of sight (see `memberHandedOut`). */
+  protected reportMemberHandedOut(expression: Ast.Node, members: readonly string[], reader: string): void {
+    if (this.reportedKeys.has(keyOf(expression))) return;
+    this.reportedKeys.add(keyOf(expression));
+    const text = this.shortText(expression);
+    const named = members.map((member) => `"${member}"`).join(', ');
+    this.report('error', codes.slotNotTraceable, expression,
+      `"${text}" is handed whole to ${reader}, which the compiler does not follow, and the function reads the schema data of ${named} in it ` +
+        `through ${members.length > 1 ? 'fragments of their own' : 'a fragment of its own'}, so a field ${reader} reads there (a path, a key) is not fetched. ` +
+        `Read the fields by member (${text}.${members[0]}...) where the compiler follows each read, or hand ${reader} the member itself (${text}.${members[0]}).`,
+      { recipe: 'read-by-member' });
+  }
+
+  /**
+   * The first use a generic function's walk finds that may reach one of `members` of the data it is given (object fields
+   * the caller cannot select into from there): a read whose first step names one or is a key the call gives; a use handed
+   * to a call beside keys that name one by a path, or keys the compiler cannot read; any other use the walk leaves.
+   * Undefined where every use reads other fields by names written out, which the data's type selects.
+   */
+  private reachesMembers(walked: Effects, members: readonly string[], call: CallLike, fn: FnNode): Ast.Node | undefined {
+    const k = this.kind;
+    for (const read of walked.reads) {
+      const first = read.path[0];
+      // (A key the call gives, `viewOf(todo, 'text')`: the names it can be there.)
+      const names = !first ? undefined : 'names' in first ? first.names : call.kind === k.CallExpression ? this.boundKey(first, call as Ast.CallExpression, fn) : undefined;
+      if (!names || names.some((name) => members.includes(name))) return read.at;
+    }
+    for (const each of walked.unresolved) {
+      if (each.kind !== 'shape') return each.at;
+      let use = each.at;
+      while (use.parent && this.isWrapper(use.parent)) use = use.parent;
+      const call = use.parent;
+      if (call?.kind !== k.CallExpression || !(call as Ast.CallExpression).arguments.some((argument) => same(argument, use))) return each.at;
+      const keys: string[] = [];
+      for (const argument of (call as Ast.CallExpression).arguments) {
+        if (same(argument, use)) continue;
+        const value = this.skipOuter(argument);
+        const written = (value.kind === k.ArrayLiteralExpression ? [...(value as Ast.ArrayLiteralExpression).elements] : [value]).map((element) => this.literalKey(element));
+        if (!written.length || written.some((key) => key === undefined)) return each.at;
+        keys.push(...(written as string[]));
+      }
+      if (!keys.length || keys.some((key) => members.includes(key.split('.')[0]!))) return each.at;
+    }
+    return undefined;
+  }
+
+  /** The members of an object type that hold a whole schema object, or a list of them (`author` of `Omit<Todo, 'note'>`). */
+  private objectMembersOf(type: Sync.Type): readonly string[] {
+    const object = this.withoutNullish(type);
+    return this.checker.getPropertiesOfType(object).filter((property) => {
+      const member = this.facts.propertyType(object, property.name);
+      const held = member && this.withoutNullish(member);
+      return !!held && (this.facts.isList(held) ? this.listItemTypes(held) : [held]).some((item) => this.facts.direct(this.withoutNullish(item)).length > 0);
+    }).map((property) => property.name);
+  }
+
   /** How a message names what a call or an element runs: `pick`, `<List>`. */
   private genericCalleeName(call: CallLike): string {
     return this.isCallLike(call) ? this.text(call.expression) : `<${this.shortText((call as Ast.JsxOpeningLikeElement).tagName)}>`;
@@ -2953,7 +3069,9 @@ export abstract class PackageForms extends ReturnSummaries {
       }
       for (const made of fns) {
         for (const returned of this.returnsOf(made).flatMap((each) => leaves(each, []))) {
-          if (!this.carriedAt(returned).length) continue;
+          // (Also data whose schema objects have fragments of their own, or a class component's props typed with some of a
+          // schema type's fields: what the body hands on of it is said, see `followGeneric`.)
+          if (!this.carriedAt(returned).length && !this.memberSlotsOf(returned).length && !this.untracedProjection(returned)) continue;
           this.followGeneric({ index, name: undefined, expression: returned, spread: false }, call, fn, call, flow);
         }
       }
@@ -2991,9 +3109,24 @@ export abstract class PackageForms extends ReturnSummaries {
     const typenames = this.carriedAt(input.expression);
     // Data the compiler cannot trace to a query (`this.props.todo` of a class component): what the body does with it is
     // read where the compiler cannot add it, said as the read itself is (TACTIQL1001 with the reason), where the body uses it.
-    if (!targets.length && typenames.length && (value.why || this.keptHolderOf(input.expression)?.kind === 'class') && (walked.reads.length || walked.unresolved.length)) {
+    // (Also such data typed with some of a schema type's fields, `Omit<Todo, 'note'>`, see `untracedProjection`, where a use
+    // may reach one of its object fields: the others the type names are selected where the data is passed.)
+    if (!targets.length && (typenames.length ? (value.why || this.keptHolderOf(input.expression)?.kind === 'class') && (walked.reads.length || walked.unresolved.length)
+      : this.untracedProjection(input.expression) && !!this.reachesMembers(walked, this.objectMembersOf(this.typeAt(input.expression)), call, fn))) {
       this.untraceable(input.expression, value.why);
       return true;
+    }
+    // Data whose schema objects the caller gets as fragments of its members (`todo` of `{ todo }: { todo: Pick<Todo, 'text' |
+    // 'author'> }`, see `memberSlotsOf`), where the body hands it on out of sight (`get(row, 'author.name')`): what is read
+    // there below a member is in no fragment, so that is said, as where the caller hands it to the package itself.
+    if (!targets.length) {
+      const members = this.memberSlotsOf(input.expression);
+      const first = members.length ? this.reachesMembers(walked, members, call, fn) : undefined;
+      if (first) {
+        this.reportMemberHandedOut(input.expression, members, `"${this.genericCalleeName(call)}" ("${this.shortText(first)}", ` +
+          `${first.getSourceFile().fileName === this.file ? `line ${this.lineOf(first)}` : this.host.position(first)})`);
+        return true;
+      }
     }
     if (!targets.length || !typenames.length) return false;
     const { effects, said } = this.unfollowedByType(walked, input, call, fn, flow, targets, typenames);
@@ -3705,7 +3838,7 @@ export abstract class PackageForms extends ReturnSummaries {
   }
 
   /** What the walk of data typed loosely asks about the code it is handed to (see `LooseRelations`). */
-  private looseRelations(depth: number): LooseRelations {
+  protected looseRelations(depth: number): LooseRelations {
     const k = this.kind;
     return {
       handed: (call) => {

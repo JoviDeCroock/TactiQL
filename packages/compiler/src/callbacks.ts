@@ -2983,6 +2983,16 @@ export abstract class Callbacks extends PackageForms {
     return out;
   }
 
+  /** See `PackageForms.memberSlotsOf`. */
+  protected memberSlotsOf(expression: Ast.Node): readonly string[] {
+    const found = this.parameterPathOf(expression);
+    if (!found || found.fn.getSourceFile().fileName !== this.file) return [];
+    const { fn, index, path } = found;
+    const slots = this.host.entryFor(fn)?.slots.filter((slot) => slot.index === index && slot.path.length > path.length &&
+      path.every((segment, at) => slot.path[at] === segment)) ?? [];
+    return [...new Set(slots.map((slot) => slot.path[path.length]!))];
+  }
+
   /** `feed`, `props.feed` or `{ feed }` of a function's parameter: the function, the parameter and the property path into it. */
   private parameterPathOf(expression: Ast.Node): { fn: FnNode; index: number; path: readonly string[] } | undefined {
     const k = this.kind;
@@ -4348,6 +4358,7 @@ export abstract class Callbacks extends PackageForms {
   protected sinkInput(input: Input, context: SinkContext): void {
     // `setSelected(todo)` of a state the compiler follows: what is read through the state is selected where it is read.
     if (context.node.kind === this.kind.CallExpression && this.followedSetter((context.node as Ast.CallExpression).expression)) return;
+    if (!input.spread && this.memberHandedOut(input, context)) return;
     // Landing in a rest parameter of the project's: what the function reads of its items is one
     // TACTIQL1001 there, saying how to pass the list (see `restParameterWhy`).
     // (Also where the checker names no function, a function a value of the project is, `const memoPick = memo(pick)`.)
@@ -4422,7 +4433,12 @@ export abstract class Callbacks extends PackageForms {
     const several = carried.length && context.node.kind === this.kind.CallExpression && input.name === undefined && !input.nested &&
       (!context.fn || (!!context.fn.typeParameters?.length && !this.namesItsFunction(context.node as Ast.CallExpression, context.fn)))
       ? this.genericCallees(context.node as Ast.CallExpression, input.index) : undefined;
-    if (!several && carried.length && context.fn?.body && context.node.kind === this.kind.CallExpression && input.name === undefined && !input.nested &&
+    // (Also data whose schema objects the caller gets as fragments of its members, `todo` of `{ todo }: { todo: Pick<Todo,
+    // 'author'> }`, or a class component's props so typed, which the compiler does not trace: what the body hands on out of
+    // sight is said there, see `followGeneric`.)
+    if (!several && (carried.length || (context.fn?.typeParameters?.length && (this.memberSlotsOf(input.expression).length || this.untracedProjection(input.expression)))) &&
+        context.fn?.body &&
+        context.node.kind === this.kind.CallExpression && input.name === undefined && !input.nested &&
         this.followGeneric(input, context.node as Ast.CallExpression, context.fn)) {
       this.indexedInputs.add(keyOf(input.expression));
       return;
@@ -4532,6 +4548,21 @@ export abstract class Callbacks extends PackageForms {
     // (`<Inner {...props} />` of a higher-order component), where nothing says it.
     if (input.name !== undefined && context.fn && !this.isCallLike(context.node) && this.spreadsParameter(context.fn, input.index)) return;
     this.sink(input.expression, expected, this.unseen(context, { index: input.index, name: input.name }));
+  }
+
+  /**
+   * A parameter whose schema data its function gets as fragments of its members (`row: Pick<Todo, 'text' | 'author'>`,
+   * `props: { todo: Todo }`, a prop so typed taken out of the props, see `memberSlotsOf`), handed whole to a package's code
+   * (`get(row, 'author.name')`, `pick`, a table's rows): what that code reads below a member is in no member's fragment,
+   * and was missing at run time with nothing said. Said here, TACTIQL1007; read by member (`row.author.name`) it is
+   * followed (see `memberHandOut`).
+   */
+  private memberHandedOut(input: Input, context: SinkContext): boolean {
+    const { node } = context;
+    const found = context.fn ? undefined : this.memberHandOut(input, node);
+    if (!found) return false;
+    this.reportMemberHandedOut(found.at, found.members, this.isCallLike(node) ? `${this.shortText(node.expression)}()` : `<${this.shortText(node.tagName)}>`);
+    return true;
   }
 
   /**
