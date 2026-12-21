@@ -6,6 +6,8 @@ Runs the operations the TactiQL compiler writes, on [urql](https://github.com/ur
 npm install @tactiql/runtime urql @urql/core
 ```
 
-A dependency of the app; the other packages are dev dependencies.
+Keep the runtime and its urql dependencies in the app's production dependencies.
+Use `@urql/core` 6.0.3 or later in the 6.x series. The React binding needs React 18
+or later and urql 5. The Preact binding needs Preact 10.7.2 or later and `@urql/preact` 5.
 
 The documentation is the [TactiQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).

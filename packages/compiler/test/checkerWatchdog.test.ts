@@ -536,6 +536,44 @@ describe('a closed compiler', () => {
     refs.length = 0;
   });
 
+  it('a failed start leaves no previous or partially opened compiler for the next build', { timeout: compileLimit(3) }, async () => {
+    const root = project();
+    const schema = join(root, 'schema.graphql');
+    const good = readFileSync(schema);
+    const session = new BuildSession({ config: { schema: 'schema.graphql', backend: 'typescript' } });
+    const mode = { serve: false, production: true };
+    try {
+      await session.start(root, mode);
+      const previous = session.compiler!.checkerProcess()!;
+      writeFileSync(schema, 'type Query {');
+      await expect(session.start(root, mode)).rejects.toThrow('Syntax Error');
+      expect(session.compiler).toBeUndefined();
+      expect(session.failed).toBe(true);
+      await previous.exited;
+      writeFileSync(schema, good);
+
+      // The checker is running already when the host enumerates what to watch.
+      let opened: Compiler | undefined;
+      const files = vi.spyOn(Compiler.prototype, 'missingPackages').mockImplementationOnce(function (this: Compiler) {
+        opened = this;
+        throw new Error('listing watched files failed');
+      });
+      try {
+        await expect(session.start(root, mode)).rejects.toThrow('listing watched files failed');
+        expect(session.compiler).toBeUndefined();
+        await opened!.checkerProcess()!.exited;
+      } finally {
+        files.mockRestore();
+      }
+
+      await session.start(root, mode);
+      expect(session.failed).toBe(false);
+      expect(session.compiler!.check().operations[0]?.document).toContain('text');
+    } finally {
+      session.close();
+    }
+  });
+
   it('is let go at once: after close(), before the event loop runs, nothing it handed out holds it', { timeout: compileLimit(3) }, async () => {
     // Was: the watchdog's worker, whose thread ends only when the event loop runs, held its 'error' listener, which held
     // the compiler; and a frame of reads shared by every compiler of the process held the first one's checker client,

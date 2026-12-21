@@ -4,7 +4,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { rolldown } from 'rolldown';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { BuildSession } from '@tactiql/compiler';
+import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import { tactiql } from '../src/index.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
@@ -141,6 +143,33 @@ describe('rolldown', () => {
 });
 
 describe('webpack and Rspack', () => {
+  it('the compilers sharing a webpack session start it together and can retry a failed start', async () => {
+    const root = project('retry');
+    const schema = join(root, 'schema.graphql');
+    const original = readFileSync(schema);
+    const session = new BuildSession({ config: { schema: 'schema.graphql' } });
+    const start = vi.spyOn(session, 'start');
+    const compiler = () => tactiql.raw({ root, session }, { framework: 'webpack' }) as unknown as { buildStart(this: object): Promise<void> };
+    const client = compiler();
+    const server = compiler();
+    const watched = [new Set<string>(), new Set<string>()];
+    const build = () => Promise.all([client, server].map((plugin, index) => plugin.buildStart.call({
+      addWatchFile(file: string) { watched[index]!.add(file); },
+    })));
+    try {
+      writeFileSync(schema, 'type Query {');
+      await expect(build()).rejects.toThrow('Syntax Error');
+      expect(start).toHaveBeenCalledTimes(1);
+      for (const files of watched) expect(files.has(schema)).toBe(true);
+      writeFileSync(schema, original);
+      await build();
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(session.compiler?.check().operations.length).toBeGreaterThan(0);
+    } finally {
+      session.close();
+    }
+  }, compileLimit(1));
+
   // The transform alone, with the context their loaders give it (unplugin's `addWatchFile` is
   // the loader's `addDependency`); webpack.test.ts runs the compilers themselves, Rspack's too.
   // The plugin treats the two alike (one `webpack` hook, one `cacheable(false)` condition): the
