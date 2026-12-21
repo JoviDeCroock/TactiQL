@@ -27,9 +27,11 @@ function plan() {
   const packages = ['runtime', 'compiler', 'cli'];
   // init edits the first Vite config it finds, even when Next.js runs the app.
   const vite = deps.vite || ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].some(ext => existsSync('vite.config.' + ext));
-  if (deps.next || !vite) packages.push('unplugin');
-  if (deps.next) packages.push('next');
-  if (vite) packages.push('vite-plugin');
+  // Keep other installed adapters in sync with the compiler when the app adds a second bundler.
+  const next = deps.next || deps['@tactiql/next'];
+  if (next || !vite || deps['@tactiql/unplugin']) packages.push('unplugin');
+  if (next) packages.push('next');
+  if (vite || deps['@tactiql/vite-plugin']) packages.push('vite-plugin');
 
   const { peerDependencies } = JSON.parse(readFileSync(join(repo, 'packages/runtime/package.json'), 'utf8'));
   const needed = ['@urql/core'];

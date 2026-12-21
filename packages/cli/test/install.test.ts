@@ -106,6 +106,7 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
         dependencies: { '@urql/core': '^6.0.4', react: '^19.0.0', 'react-dom': '^19.0.0' },
         devDependencies: {
           '@tactiql/runtime': 'file:missing-previous-build.tgz', urql: '^5.0.5',
+          '@tactiql/unplugin': 'file:missing-old-adapter.tgz', esbuild: '^0.28.2',
           '@types/node': '^22.0.0', '@types/react': '^19.0.0', '@types/react-dom': '^19.0.0', '@vitejs/plugin-react': '^6.0.0', typescript: '~5.9.3', vite: '^8.0.0',
         },
       }, null, 2),
@@ -120,8 +121,10 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
       }, null, 2),
       'tsconfig.node.json': JSON.stringify({
         compilerOptions: { tsBuildInfoFile: './node_modules/.tmp/node.tsbuildinfo', target: 'ES2023', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: false },
-        include: ['vite.config.ts', 'tactiql.config.ts'],
+        include: ['vite.config.ts', 'tactiql.config.ts', 'build.ts'],
       }, null, 2),
+      // The app also builds a worker with esbuild. No types for webpack, Rspack, Rollup or Bun are installed.
+      'build.ts': "import type { Plugin } from 'esbuild';\nimport tactiql from '@tactiql/unplugin/esbuild';\nexport const plugins: Plugin[] = [tactiql({ production: true })];\n",
       'vite.config.ts': "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n  plugins: [react()],\n});\n",
       'src/client.ts': "import { cacheExchange, Client, fetchExchange } from 'urql';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });\n",
       'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport { Provider } from 'urql';\nimport { client } from './client';\n\ncreateRoot(document.getElementById('root')!).render(<Provider value={client}><p /></Provider>);\n",
@@ -138,8 +141,8 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
     expect(pkg.dependencies['@tactiql/runtime']).toMatch(/^file:vendor\/tactiql\/tactiql-runtime-/);
     expect(pkg.devDependencies).not.toHaveProperty('@tactiql/runtime');
     expect(pkg.devDependencies).not.toHaveProperty('urql');
-    for (const name of ['cli', 'compiler', 'vite-plugin']) expect(pkg.devDependencies['@tactiql/' + name]).toContain('file:vendor/tactiql/');
-    expect(readdirSync(join(app, 'vendor/tactiql'))).toHaveLength(4);
+    for (const name of ['cli', 'compiler', 'vite-plugin', 'unplugin']) expect(pkg.devDependencies['@tactiql/' + name]).toContain('file:vendor/tactiql/');
+    expect(readdirSync(join(app, 'vendor/tactiql'))).toHaveLength(5);
     // A fresh install uses only the app's own committed files.
     const ci = run('npm', ['ci', '--no-audit', '--no-fund', '--prefer-offline']);
     expect(ci.status, `${ci.stdout}\n${ci.stderr}`).toBe(0);

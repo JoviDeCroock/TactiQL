@@ -57,6 +57,20 @@
     "@tactiql/compiler": "workspace:*",
     "unplugin": "^3.7.0"
   },
+  "peerDependencies": {
+    "@rspack/core": "*",
+    "esbuild": "*",
+    "rolldown": "*",
+    "rollup": "*",
+    "webpack": "*"
+  },
+  "peerDependenciesMeta": {
+    "@rspack/core": { "optional": true },
+    "esbuild": { "optional": true },
+    "rolldown": { "optional": true },
+    "rollup": { "optional": true },
+    "webpack": { "optional": true }
+  },
   "devDependencies": {
     "@rspack/core": "^2.3.7",
     "esbuild": "^0.28.2",
