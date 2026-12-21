@@ -4460,10 +4460,31 @@ export abstract class Callbacks extends PackageForms {
       }
     }
     // A prop of a component of the project typed by its own type parameter (`<List<T> items={todos} />` of `{ items: readonly
-    // T[] }`): what its body reads of the prop, walked as data given at `x: T` is (see `followGeneric`).
-    if (carried.length && context.fn?.body && !this.isCallLike(context.node) && input.name !== undefined && !input.nested?.length && !input.spread) {
-      const flow = this.heldFlow(context.fn, input.name);
+    // T[] }`), or a member of an object a function of the project takes so (`show({ row: todo })` of `{ row: T }`): what its
+    // body reads of it, walked as data given at `x: T` is (see `followGeneric`).
+    if (carried.length && context.fn?.body && (!this.isCallLike(context.node) || context.node.kind === this.kind.CallExpression) &&
+        input.name !== undefined && !input.nested?.length && !input.spread) {
+      const flow = this.heldFlow(context.fn, input.name, this.isCallLike(context.node) ? input.index : 0);
       if (flow && this.followGeneric(input, context.node, context.fn, context.node, flow)) {
+        this.indexedInputs.add(keyOf(input.expression));
+        return;
+      }
+    }
+    // Handed to a function or component of the project at a type built of its own type parameter that no walk above takes
+    // (`showPair([todo, 1])` of `pair: readonly [T, number]`, a Map or Set of T), where T's constraint names no field: what
+    // the body reads of the data there goes by where the data came from, which the compiler does not follow, so it is said,
+    // not decided by the declared type (see `fieldlessParameterIn`).
+    if (carried.length && context.fn?.body && !input.spread) {
+      const path = [...(input.name !== undefined ? [input.name] : []), ...(input.nested ?? [])];
+      const at = path.length ? this.expectedAtPath(context, input.index, path, input.expression) : expected;
+      const parameter = at && this.fieldlessParameterIn(context.fn, at, input.index, input.name);
+      if (parameter) {
+        const callee = this.isCallLike(context.node) ? this.text(context.node.expression) : `<${this.shortText(context.node.tagName)}>`;
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `"${callee}" takes "${this.text(input.expression)}" at a type built of its type parameter "${parameter}", which names no field, and the ` +
+            'compiler follows the data into its body only where it takes it as that type itself, a list, record or promise of it, or a member of ' +
+            'an object typed so, so what it reads there is not fetched. Pass the data as one of those, or read the fields before the call.',
+          { recipe: 'type-with-fields' });
         this.indexedInputs.add(keyOf(input.expression));
         return;
       }

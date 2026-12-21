@@ -2691,6 +2691,37 @@ export abstract class PackageForms extends ReturnSummaries {
     return items.length === 1 && own(this.withoutNullish(items[0]!)) ? { index, items: true, called: 'awaited' } : undefined;
   }
 
+  /**
+   * The name of a type parameter of a function of the project, one whose constraint names no field, that the type `at`
+   * is built of where the function takes data at `index` (by prop or member `name`) and no walk takes it there: a tuple
+   * (`pair: readonly [T, number]`), a Map or Set of T, an object holding one (`{ pair: [T, number] }`). What its body
+   * reads of the data there goes by T, which names nothing, so the caller cannot tell what to fetch. Undefined where a
+   * walk takes the position (`row: T`, `items: readonly T[]`, `make: () => T`, `x: Promise<T>`, `byId: Record<string,
+   * T>`, `{ row: T }`), which decides there, and where the constraint names fields (`<T extends { text: string }>`).
+   */
+  protected fieldlessParameterIn(fn: FnNode, at: Sync.Type, index: number, name: string | undefined): string | undefined {
+    if (!fn.body || !fn.typeParameters?.length || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+    if (name !== undefined ? this.heldFlow(fn, name, index) :
+      this.genericFlow(fn, index, true) || this.calledFlow(fn, index) || this.awaitedFlow(fn, index) || this.valuesFlow(fn, index)) return undefined;
+    const type = this.withoutNullish(at);
+    if (this.facts.callSignaturesOf(type).length) return undefined;
+    const mentions = (each: Sync.Type, parameter: number, depth: number): boolean =>
+      this.typeMentions(each, parameter, 0) || (depth < 3 && !!(each.flags & this.host.backend.sync.TypeFlags.Object) && !each.isTypeReference() &&
+        !this.facts.callSignaturesOf(each).length &&
+        this.checker.getPropertiesOfType(each).some((property) => {
+          const member = this.facts.propertyType(each, property.name);
+          return !!member && mentions(this.withoutNullish(member), parameter, depth + 1);
+        }));
+    for (const declared of fn.typeParameters) {
+      const parameter = this.typeAt(declared.name);
+      if (!mentions(type, parameter.id, 0)) continue;
+      const base = this.checker.getBaseConstraintOfType(parameter);
+      if (base && this.checker.getPropertiesOfType(base).length) continue;
+      return declared.name.text;
+    }
+    return undefined;
+  }
+
   /** How a message names what a call or an element runs: `pick`, `<List>`. */
   private genericCalleeName(call: CallLike): string {
     return this.isCallLike(call) ? this.text(call.expression) : `<${this.shortText((call as Ast.JsxOpeningLikeElement).tagName)}>`;
@@ -2698,18 +2729,19 @@ export abstract class PackageForms extends ReturnSummaries {
 
   /**
    * Where a component of the project takes, as its prop `name`, data at a position of one of its own type parameters
-   * (`{ item: T }`, `{ items: readonly T[] }`): what its body reads of the prop, walked as data given at `x: T` is.
+   * (`{ item: T }`, `{ items: readonly T[] }`), or a function as member `name` of its parameter `index` (`show({ row:
+   * todo })` of `({ row }: { row: T })`): what its body reads of that member, walked as data given at `x: T` is.
    */
-  protected heldFlow(fn: FnNode, name: string): { index: number; items: boolean; called: Called } | undefined {
-    const props = fn.parameters[0];
+  protected heldFlow(fn: FnNode, name: string, index = 0): { index: number; items: boolean; called: Called } | undefined {
+    const props = fn.parameters[index];
     if (!fn.body || !props || props.dotDotDotToken || !fn.typeParameters?.length || isExternalPath(fn.getSourceFile().fileName)) return undefined;
     const own = (type: Sync.Type) => type.isTypeParameter() && fn.typeParameters!.some((declared) => this.typeAt(declared.name).id === type.id);
     const called: Called = `held.${name}`;
     const held = this.calledReturn(props, called);
     if (!held) return undefined;
-    if (own(held)) return { index: 0, items: false, called };
+    if (own(held)) return { index, items: false, called };
     const items = this.facts.isList(held) ? this.listItemTypes(held) : [];
-    return items.length === 1 && own(this.withoutNullish(items[0]!)) ? { index: 0, items: true, called } : undefined;
+    return items.length === 1 && own(this.withoutNullish(items[0]!)) ? { index, items: true, called } : undefined;
   }
 
   /**

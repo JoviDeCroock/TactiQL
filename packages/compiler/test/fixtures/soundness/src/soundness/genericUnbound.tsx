@@ -37,6 +37,12 @@ function UnboundList<T>({ items }: { items: readonly T[] }) {
 function UnboundOne<T>({ item }: { item: T }) {
   return <p>{String(get(item, 'author.name'))}</p>;
 }
+function unboundHeldName<T>(holder: { row: T; label: string }) {
+  return `${holder.label} ${String(get(holder.row, 'author.name'))}`;
+}
+function unboundHeldNames<T>({ rows }: { rows: readonly T[] }) {
+  return rows.map((row) => String(get(row, 'author.name'))).join();
+}
 
 export function UnboundGet() {
   return <p>{unboundName(startQuery().todos({ limit: 81 })[0]!)}</p>;
@@ -67,4 +73,10 @@ export function UnboundListProp() {
 }
 export function UnboundOneProp() {
   return <UnboundOne item={startQuery().todos({ limit: 90 })[0]!} />;
+}
+export function UnboundHeld() {
+  return <p>{unboundHeldName({ row: startQuery().todos({ limit: 96 })[0]!, label: 'first' })}</p>;
+}
+export function UnboundHeldList() {
+  return <p>{unboundHeldNames({ rows: startQuery().todos({ limit: 97 }) })}</p>;
 }

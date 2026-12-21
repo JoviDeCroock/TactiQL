@@ -4178,9 +4178,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       ? /\btext\b/.test(fetched(fn)) && /\bdone\b/.test(fetched(fn))
       : /author \{ __typename name \}/.test(fetched(fn)));
     expect(exported(name).filter((fn) => !selects(fn))).toEqual([]);
-    expect(exported(name)).toHaveLength(10);
-    // Handed on where every field may be read: said, as where the parameter is typed Todo.
-    expect(errors('genericUnboundSent.tsx').map((each) => each.split(' ')[1]).sort()).toEqual(['TACTIQL1351', 'TACTIQL1352', 'TACTIQL1352']);
+    expect(exported(name)).toHaveLength(12);
+    // Handed on where every field may be read: said, as where the parameter is typed Todo. Taken in a tuple, a Map or a Set
+    // of T, which the compiler does not follow into the body: said (was: clean without author.name).
+    expect(errors('genericUnboundSent.tsx').map((each) => each.split(' ')[1]).sort()).toEqual(
+      ['TACTIQL1007', 'TACTIQL1007', 'TACTIQL1007', 'TACTIQL1351', 'TACTIQL1352', 'TACTIQL1352']);
   });
   it("refuses a class component's props handed to a function of the project generic in them, given or made by a function it is given", () => {
     // Found by the oracle's generated programs (seed 50, the first). Was: each compiled clean with `todos { __typename }`:
