@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  TACTIQL_TEST_WORKERS: '2'
+
+jobs:
+  verify:
+    name: ${{ matrix.check }} (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # Next's dev tests add and edit routes. Other tests read those same files.
+      matrix:
+        include:
+          - check: Suite
+            node: 22.x
+          - check: Next
+            node: 24.x
+          - check: Packages and examples
+            node: 24.x
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6, reads packageManager
+      - run: pnpm install --frozen-lockfile
+
+      - name: Type check and test, including the npm consumer
+        if: matrix.check == 'Suite'
+        env:
+          TACTIQL_REQUIRE_INSTALL: '1'
+        run: pnpm test
+
+      - name: Exercise Next.js with Turbopack and webpack
+        if: matrix.check == 'Next'
+        run: |
+          pnpm build
+          pnpm --filter tactiql-example-next run codegen --check
+          pnpm --filter tactiql-example-next run check
+          pnpm --filter tactiql-example-next run typecheck
+          pnpm --filter tactiql-example-next test:e2e
+
+      - name: Check release archives, examples and the guide
+        if: matrix.check == 'Packages and examples'
+        run: |
+          pnpm pack:release
+          pnpm --filter 'tactiql-example-*' --filter '!tactiql-example-next' --workspace-concurrency=1 run codegen --check
+          pnpm --filter 'tactiql-example-*' --filter '!tactiql-example-next' --workspace-concurrency=1 run check
+          pnpm --filter 'tactiql-example-*' --filter '!tactiql-example-next' --workspace-concurrency=1 run typecheck
+          pnpm --filter 'tactiql-example-*' --filter '!tactiql-example-next' --workspace-concurrency=1 run --if-present build
+          pnpm docs:build
+      - name: Check for changes to tracked files
+        run: git diff --exit-code HEAD
