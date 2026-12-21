@@ -153,14 +153,16 @@ const bindings = ['parameter', 'ahead'] as const;
  * A function of the project generic in the data between the last component and its reads: given the data (`view(todo,
  * ...)`) or a function that returns it (`view(() => todo, ...)`), typed by a type parameter that names no schema type
  * (`<T>`, `<T extends object>`), reading it in its body: by keys the component passes (`row[first]`, of the scalar read
- * only: an object read by key is no string), or whole (`for...in`, which the compiler must refuse; not `JSON.stringify`,
- * which in the run walks the data without end, nor `Object.keys`, which takes no `T`). `none`: the read form reads in the component.
+ * only: an object read by key is no string), by the paths a library is given (`get(row, 'author.name')`), or whole
+ * (`for...in`, which the compiler must refuse; not `JSON.stringify`, which in the run walks the data without end, nor
+ * `Object.keys`, which takes no `T`). `none`: the read form reads in the component.
  */
 const helpers = ['none', 'none', 'none', 'none', 'none', 'none', 'given', 'made'] as const;
 const helperBounds = ['T', 'T extends object'] as const;
 const helperSinks: { name: string; body: (read: Read, row: string) => string; args: (read: Read) => string; params: string }[] = [
   { name: 'key', params: 'first: keyof T, second: keyof T', args: (read) => `'${read.fields[0]}', '${read.fields[1]}'`, body: (_read, row) => `String(${row}[first]) + String(${row}[second])` },
   { name: 'whole', params: '', args: () => '', body: (_read, row) => `(() => {\n    let keys = '';\n    for (const key in ${row}) keys += key;\n    return keys;\n  })()` },
+  { name: 'path', params: '', args: () => '', body: (read, row) => `typeof get(${row}, ${dotted(read.paths[0])}) + typeof get(${row}, ${dotted(read.paths[1])})` },
 ];
 
 /** How a component hands the data to the next: as a prop, its props spread, or calling it. */
@@ -210,12 +212,14 @@ export function generate(seed: number): Generated {
   const helper = pick(helpers);
   const helperBound = pick(helperBounds);
   const drawnSink = pick(helperSinks);
-  const helperSink = read === 'nested' ? helperSinks.find((sink) => sink.name === 'whole')! : drawnSink;
+  const helperSink = read === 'nested' && drawnSink.name === 'key' ? helperSinks.find((sink) => sink.name === 'whole')! : drawnSink;
   // Every key of a row is a read of every field only where the row is typed with all of Todo's: one typed with some of
   // them (`Pick<>`, `Omit<>`, a structural type) holds the fields its type names, which the compiler selects, while the
-  // run's data has every field. A class's `this.props` handed to the helper is not drawn: the class-component check
-  // does not yet look through a type parameter.
-  const helped = helper !== 'none' && (helperSink.name === 'key' || receiver.name === 'whole') && chain.at(-1)!.name !== 'classField';
+  // run's data has every field. (Nor by paths where the row is typed with some of Todo's fields: a function of the project
+  // that reads such a prop by a path leaves out the path's fields inside its object fields, typed or generic, on main
+  // 5d2146a1 too, which is open.)
+  const helped = helper !== 'none' && (helperSink.name !== 'whole' || receiver.name === 'whole') &&
+    !(helperSink.name === 'path' && (receiver.name === 'picked' || receiver.name === 'omitted'));
 
   const names = chain.map((_, index) => `Step${index + 1}`);
   const definitions: string[] = [];
@@ -249,7 +253,7 @@ export function generate(seed: number): Generated {
   const body = inMap ? source.wrap(element, before) : `${before ? `${before}\n  ` : ''}${source.wrap(element, '')}`;
   const text = "import { startQuery, type Todo } from '../graphql';\n" +
     "import { Component, forwardRef, memo, type FC, type ReactNode } from 'react';\n" +
-    `${!helped && form.imports ? `${form.imports}\n` : ''}\n` +
+    `${helped ? (helperSink.name === 'path' ? `${lodash}\n` : '') : form.imports ? `${form.imports}\n` : ''}\n` +
     `type Row = ${receiver.type(read, transform.name === 'rest')};\ntype Props = { todo: Row; flag: boolean };\n` +
     `${last.defs ? `${last.defs}\n` : ''}\n${definitions.join('\n\n')}\n\n` +
     `export function Cell({ flag }: { flag: boolean }) {\n  ${source.setup}\n  ${body}\n}\n`;

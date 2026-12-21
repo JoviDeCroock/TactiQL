@@ -4182,6 +4182,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Handed on where every field may be read: said, as where the parameter is typed Todo.
     expect(errors('genericUnboundSent.tsx').map((each) => each.split(' ')[1]).sort()).toEqual(['TACTIQL1351', 'TACTIQL1352', 'TACTIQL1352']);
   });
+  it("refuses a class component's props handed to a function of the project generic in them, given or made by a function it is given", () => {
+    // Found by the oracle's generated programs (seed 50, the first). Was: each compiled clean with `todos { __typename }`:
+    // the class's props are not followed, and the function's `T` names no field, so nothing read them and nothing was said.
+    expect(errors('genericClassProps.tsx')).toEqual(['26:41 TACTIQL1001', '35:35 TACTIQL1001', '40:35 TACTIQL1001']);
+  });
   it("refuses such a prop taken out of the props object below a function written above it that hands it on out of sight", () => {
     // Found by AN's probes of group C. Was: each compiled clean with `author { __typename }`, author.name not fetched: the
     // gate looked at a use of the name only once the walk had reached the props taken apart below it.
