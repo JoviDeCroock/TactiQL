@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { runtimeStub } from '../../compiler/test/projectRuntime.ts';
 import type { LoaderOptions, TracedCall } from '../src/loader.ts';
 
@@ -95,12 +95,9 @@ const alive = (pid: number) => {
     return false;
   }
 };
+/** Looks every 100 ms until `check` holds; gives up after `ms` and as many looks (lookUntil's rule), so a stall does not use the wait up. */
 async function until(check: () => boolean, what: string, ms = 15_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`not within ${ms / 1000} s: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+  if (!(await lookUntil(check, (held) => held, { timeout: ms, every: 100 }))) throw new Error(`not within ${ms / 1000} s and ${ms / 100} looks: ${what}`);
 }
 const sockets = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.sock')) : []);
 
