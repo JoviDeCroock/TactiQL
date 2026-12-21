@@ -5622,14 +5622,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
-    expect(errors('erased.ts')).toEqual(['17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001']);
+    expect(errors('erased.ts')).toEqual([
+      '17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001', '34:15 TACTIQL1001', '39:25 TACTIQL1001',
+    ]);
     expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
     // Object.entries of an alias takes its index-signature overload, so what it and Object.fromEntries give back holds the
     // schema types: still "todo" passing through them and cast back, not "Object.entries(todo)" that cannot be traced.
     expect(compile('erased.ts').diagnostics[2]!.message).toContain('"todo" passes through Object.entries and Object.fromEntries here and comes back typed as { text: string; }');
     // (Through any or an index signature of any, as through unknown: was the fallback, "Receive the data as a parameter".)
-    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(['drop-the-cast', 'drop-the-cast', 'drop-the-cast']);
+    expect(compile('erased.ts').diagnostics[3]!.message).toContain('A cast hides schema data');
+    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(Array(5).fill('drop-the-cast'));
     expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
+    expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_ScalarFieldQuery')!.document).toContain('text');
   });
 
   it('knows hooks under other names, and fetches what is read from an earlier render unconditionally', () => {
