@@ -1,14 +1,14 @@
 /**
  * The packages as they would be published (`pnpm pack`), installed with npm into an app on
  * TypeScript 5.9 that already uses urql: npm resolves them next to typescript 5.x, `tactiql init`
- * sets the app up, and the app's own `tsc` (5.9, skipLibCheck off) and `tactiql check` pass on
- * the component init prints. Needs the npm registry for the app's other packages: skipped,
- * and says so, when it cannot be reached (or with TACTIQL_SKIP_INSTALL=1).
+ * sets the app up, and the app's own tsc, CLI and Vite build run on the component init prints.
+ * The server renders it with production dependencies alone. The app's other packages need npm.
+ * Offline runs skip this unless TACTIQL_REQUIRE_INSTALL=1, as in CI.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -64,23 +64,49 @@ function registry(): string | undefined {
 }
 
 const unreachable = registry();
+if (unreachable && process.env.TACTIQL_REQUIRE_INSTALL === '1') throw new Error(`The packed install is required: ${unreachable}`);
 if (unreachable) console.warn(`install.test.ts skipped: ${unreachable}`);
 
 describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 that uses urql (npm)', () => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-install-')));
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
   const app = join(scratch, 'app');
-  const run = (command: string, args: string[]) => spawnSync(command, args, { cwd: app, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' }, timeout: 300_000 });
+  const run = (command: string, args: string[], cwd = app, env = {}) =>
+    spawnSync(command, args, {
+      cwd, encoding: 'utf8', timeout: 300_000,
+      env: { ...process.env, NO_COLOR: '1', npm_config_audit: 'false', npm_config_fund: 'false', npm_config_prefer_offline: 'true', ...env },
+    });
 
-  it('installs, sets up with tactiql init, and passes the app\'s tsc and tactiql check', () => {
+  it('restores the app and workspace lock after a failed npm install without removing a previous build', () => {
+    const workspace = join(scratch, 'workspace');
+    const root = join(workspace, 'rollback');
+    const vendor = join(root, 'vendor/tactiql');
+    mkdirSync(vendor, { recursive: true });
+    writeFileSync(join(vendor, 'earlier.tgz'), 'existing build');
+    const before = JSON.stringify({ name: 'rollback', private: true, scripts: { postinstall: 'node fail.cjs' } });
+    const lock = JSON.stringify({ name: 'workspace', lockfileVersion: 3, packages: {} });
+    writeFileSync(join(workspace, 'package.json'), JSON.stringify({ name: 'workspace', private: true, workspaces: ['rollback'] }));
+    writeFileSync(join(root, 'package.json'), before);
+    writeFileSync(join(workspace, 'package-lock.json'), lock);
+    writeFileSync(join(root, 'fail.cjs'), "require('node:fs').writeFileSync('../package-lock.json', '{}'); throw new Error('test postinstall failed');");
+    const install = run(process.execPath, [installer, '--built'], root, { npm_config_ignore_scripts: 'false' });
+    expect(install.status).toBe(1);
+    expect(install.stderr).toContain('test postinstall failed');
+    expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(before);
+    expect(readFileSync(join(workspace, 'package-lock.json'), 'utf8')).toBe(lock);
+    expect(readdirSync(vendor)).toEqual(['earlier.tgz']);
+  });
+
+  it('installs, checks, builds with Vite and renders after npm ci --omit=dev', () => {
     const files: Record<string, string> = {
       'package.json': JSON.stringify({
         name: 'library-app',
         private: true,
         type: 'module',
-        dependencies: { '@urql/core': '^6.0.4', urql: '^5.0.5', react: '^19.0.0', 'react-dom': '^19.0.0' },
+        dependencies: { '@urql/core': '^6.0.4', react: '^19.0.0', 'react-dom': '^19.0.0' },
         devDependencies: {
-          '@types/react': '^19.0.0', '@types/react-dom': '^19.0.0', '@vitejs/plugin-react': '^6.0.0', typescript: '~5.9.3', vite: '^8.0.0',
+          '@tactiql/runtime': 'file:missing-previous-build.tgz', urql: '^5.0.5',
+          '@types/node': '^22.0.0', '@types/react': '^19.0.0', '@types/react-dom': '^19.0.0', '@vitejs/plugin-react': '^6.0.0', typescript: '~5.9.3', vite: '^8.0.0',
         },
       }, null, 2),
       'schema.graphql': 'type Query {\n  books: [Book!]!\n  book(id: ID!): Book\n}\n\ntype Book {\n  id: ID!\n  title: String!\n  year: Int\n}\n',
@@ -93,8 +119,8 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
         include: ['src'],
       }, null, 2),
       'tsconfig.node.json': JSON.stringify({
-        compilerOptions: { tsBuildInfoFile: './node_modules/.tmp/node.tsbuildinfo', target: 'ES2023', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true },
-        include: ['vite.config.ts'],
+        compilerOptions: { tsBuildInfoFile: './node_modules/.tmp/node.tsbuildinfo', target: 'ES2023', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: false },
+        include: ['vite.config.ts', 'tactiql.config.ts'],
       }, null, 2),
       'vite.config.ts': "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n  plugins: [react()],\n});\n",
       'src/client.ts': "import { cacheExchange, Client, fetchExchange } from 'urql';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });\n",
@@ -110,6 +136,8 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
     const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'));
     expect(pkg.dependencies.urql).toBe('^5.0.5');
     expect(pkg.dependencies['@tactiql/runtime']).toMatch(/^file:vendor\/tactiql\/tactiql-runtime-/);
+    expect(pkg.devDependencies).not.toHaveProperty('@tactiql/runtime');
+    expect(pkg.devDependencies).not.toHaveProperty('urql');
     for (const name of ['cli', 'compiler', 'vite-plugin']) expect(pkg.devDependencies['@tactiql/' + name]).toContain('file:vendor/tactiql/');
     expect(readdirSync(join(app, 'vendor/tactiql'))).toHaveLength(4);
     // A fresh install uses only the app's own committed files.
@@ -132,5 +160,30 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
     const tsc = run(process.execPath, [join(app, 'node_modules/typescript/bin/tsc'), '-b']);
     expect(`${tsc.stdout}${tsc.stderr}`).toBe('');
     expect(tsc.status).toBe(0);
+
+    const name = basename(json.component.file, '.tsx');
+    // Both halves of the smoke test must use production React, even under Vitest's NODE_ENV=test.
+    const build = run(process.execPath, [join(app, 'node_modules/vite/bin/vite.js'), 'build', '--ssr', json.component.file], app, { NODE_ENV: 'production' });
+    expect(build.status, `${build.stdout}\n${build.stderr}`).toBe(0);
+    const production = run('npm', ['ci', '--omit=dev', '--prefer-offline']);
+    expect(production.status, `${production.stdout}\n${production.stderr}`).toBe(0);
+    const render = run(process.execPath, ['--input-type=module', '-e', `
+      import { createElement as h } from 'react';
+      import { renderToReadableStream } from 'react-dom/server';
+      import { Client, Provider, cacheExchange, fetchExchange } from 'urql';
+      import { ${name} } from './dist/${name}.js';
+      const client = new Client({
+        url: 'http://localhost/graphql', preferGetMethod: false, exchanges: [cacheExchange, fetchExchange],
+        fetch: async (_, { body }) => {
+          const { query } = JSON.parse(body);
+          if (!query.includes('title')) throw new Error(query);
+          return Response.json({ data: { books: [{ id: 'b1', __typename: 'Book', title: 'The Left Hand of Darkness' }] } });
+        },
+      });
+      const html = await renderToReadableStream(h(Provider, { value: client }, h(${name})));
+      console.log(await new Response(html).text());
+    `], app, { NODE_ENV: 'production' });
+    expect(render.status, `${render.stdout}\n${render.stderr}`).toBe(0);
+    expect(render.stdout).toContain('<li>The Left Hand of Darkness</li>');
   });
 });
