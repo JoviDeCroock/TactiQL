@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './builtins.ts';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { sourceText } from './source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
+import { writeManifestFile } from './manifest-file.ts';
 import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
@@ -648,30 +649,21 @@ export class BuildSession {
     return undefined;
   }
 
-  /**
-   * Writes the manifest, when persisted operations are on: to `buildManifest`, and to the
-   * configured path unless this is a development build with a `buildManifest` (see
-   * `BuildOptions`). A file that already holds it is left alone.
-   */
-  writeManifest(): void {
+  /** The build's own manifest, and the configured one unless a dev server has its own. */
+  manifestOutputs(): string[] {
     const configured = this.config.persisted?.manifest;
-    if (!configured) return;
+    if (!configured) return [];
     const own = this.options.buildManifest && resolve(this.config.root, this.options.buildManifest);
-    const files = [own, (!own || (this.mode.production && !this.mode.serve)) && configured].filter((file): file is string => !!file);
+    if (!own || own === configured) return [configured];
+    return this.mode.production && !this.mode.serve ? [own, configured] : [own];
+  }
+
+  /** Writes the persisted operations. A file that already holds the manifest is left alone. */
+  writeManifest(): void {
+    const files = this.manifestOutputs();
     if (!files.length) return;
     const text = this.manifest();
-    for (const file of files) {
-      let current: string | undefined;
-      try {
-        current = readFileSync(file, 'utf8');
-      } catch {}
-      if (current === text) continue;
-      mkdirSync(dirname(file), { recursive: true });
-      // Whole or not at all, for a server reading it while it is written.
-      const temporary = `${file}.${process.pid}.tmp`;
-      writeFileSync(temporary, text);
-      renameSync(temporary, file);
-    }
+    for (const file of files) writeManifestFile(file, text);
   }
 
   /**

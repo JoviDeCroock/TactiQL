@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -52,6 +52,7 @@ import {
   ambientText,
   type WhyCall,
   type WhyUntyped,
+  writeManifestFile,
   writeSchemaModule,
   generatedFiles,
   staleGeneratedFiles,
@@ -1301,8 +1302,7 @@ async function run(
         const file = resolve(context.cwd, args[0] ?? config.persisted?.manifest ?? 'persisted-operations.json');
         if (ok) {
           try {
-            mkdirSync(dirname(file), { recursive: true });
-            writeFileSync(file, manifestText(result.operations, config.root));
+            writeManifestFile(file, manifestText(result.operations, config.root));
           } catch (error) {
             const why = (error as NodeJS.ErrnoException).code === 'EISDIR' ? 'it is a directory' : (error as Error).message;
             throw new UsageError(`Cannot write the manifest to ${context.display(file)}: ${why}. Give the file to write, like dist/persisted-operations.json.`);

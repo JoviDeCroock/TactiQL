@@ -4,12 +4,13 @@
  * config that does not parse is the user's to fix: the error names the file and the line.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { runCli } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -95,6 +96,29 @@ describe('an introspection result as the schema', () => {
     expect(generated(dir)).toEqual(generated(sdl));
   });
 });
+
+it('persist leaves an open reader its whole manifest and a new reader the replacement', async () => {
+  const dir = configured('open-manifest', 'schema.graphql', { 'schema.graphql': SDL });
+  const target = join(dir, 'deployed.json');
+  const file = join(dir, 'operations.json');
+  const old = '{"old":"query Old { name }"}\n';
+  writeFileSync(target, old, { mode: 0o600 });
+  if (process.platform !== 'win32') symlinkSync('deployed.json', file);
+  const reader = openSync(target, 'r');
+  try {
+    const output = process.platform === 'win32' ? target : file;
+    expect((await tactiql(dir, 'persist', output)).status).toBe(0);
+    expect(readFileSync(reader, 'utf8')).toBe(old);
+    expect(readFileSync(output, 'utf8')).toBe('{}\n');
+    expect(realpathSync(output)).toBe(target);
+    if (process.platform !== 'win32') expect(statSync(target).mode & 0o777).toBe(0o600);
+    const inode = statSync(target).ino;
+    expect((await tactiql(dir, 'persist', output)).status).toBe(0);
+    expect(statSync(target).ino).toBe(inode);
+  } finally {
+    closeSync(reader);
+  }
+}, compileLimit(1));
 
 describe('a schema file or config that does not parse', () => {
   const stderrOf = ({ status, stderr }: { status: number; stderr: string }) => {
