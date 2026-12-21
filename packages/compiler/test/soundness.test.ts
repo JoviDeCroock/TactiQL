@@ -2815,6 +2815,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(failures(shallow.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['7 TACTIQL1007 type-with-fields']);
     for (const diagnostic of [failures(deep.diagnostics)[0]!, failures(shallow.diagnostics)[0]!]) {
       expect(diagnostic.message).toContain('"deep0" hands the data on through more functions than the compiler follows');
+      // The function past the depth: the same whichever call came first and whatever summaries were kept.
+      expect(diagnostic.message).toContain('("export function deep17<T, K extends keyof T>(xs: readonly...", ');
     }
     const byName = (result: typeof deep) => Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     const deepDocs = byName(deep);

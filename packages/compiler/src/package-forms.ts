@@ -2965,14 +2965,16 @@ export abstract class PackageForms extends ReturnSummaries {
   genericEffects(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined {
     const id = `${keyOf(fn)}:${index}:${items}`;
     const known = this.genericSummaries.get(id);
-    // Too deep, here or in a summary kept from a call nearer its own (its height): said the same whichever call came
-    // first, and marked so that no summary holding it is kept.
-    if (depth + (known?.height ?? 0) > CALL_DEPTH) {
+    // Too deep: said at the function past the depth, and marked so that no summary holding it is kept.
+    if (depth > CALL_DEPTH) {
       return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it hands the data on through more functions than the compiler follows', kind: 'unfollowed', capped: true }] };
     }
-    if (known) return known;
     // Being walked (a function that calls itself with the data): not followed.
     if (known === null) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'unfollowed' }], recursive: fn };
+    // A summary kept from a call nearer its own whose chain passes the depth from here (its height) is walked again, as a
+    // walk that met none meets it: the function said past the depth is the same whichever call came first and whatever
+    // summaries were kept. The summary stays.
+    if (known && depth + (known.height ?? 0) <= CALL_DEPTH) return known;
     this.genericSummaries.set(id, null);
     // The type one item of the data has: the parameter's, or its list's items'.
     const given = fn.parameters[index] ? this.withoutNullish(this.typeAt(fn.parameters[index]!)) : undefined;
@@ -2982,7 +2984,8 @@ export abstract class PackageForms extends ReturnSummaries {
     const effects = checkBody(fn, this.bodyRelations(fn, depth, (node) => itemId !== undefined && this.withoutNullish(this.typeAt(node)).id === itemId,
       (each) => height = Math.max(height, each)), { index, items });
     if (effects.unresolved.some((each) => each.capped)) {
-      this.genericSummaries.delete(id);
+      if (known) this.genericSummaries.set(id, known);
+      else this.genericSummaries.delete(id);
       return effects;
     }
     const kept = { ...effects, height };
@@ -3211,11 +3214,12 @@ export abstract class PackageForms extends ReturnSummaries {
   looseEffects(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined {
     const id = `${keyOf(fn)}:${index}:${path.join('.')}:${items}`;
     const known = this.looseSummaries.get(id);
-    if (depth + (known?.height ?? 0) > CALL_DEPTH) {
+    // As in `genericEffects`: past the depth said where a walk that met no kept summary says it.
+    if (depth > CALL_DEPTH) {
       return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it hands the data on through more functions than the compiler follows', kind: 'unfollowed', capped: true }] };
     }
-    if (known) return known;
     if (known === null) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'unfollowed' }], recursive: fn };
+    if (known && depth + (known.height ?? 0) <= CALL_DEPTH) return known;
     if (!fn.body) return undefined;
     this.looseSummaries.set(id, null);
     const role = items ? 'list' : 'item';
@@ -3231,7 +3235,8 @@ export abstract class PackageForms extends ReturnSummaries {
       ? { ...effects, unresolved: [...effects.unresolved, { at: found.unfollowed, why: 'it takes apart the object that holds the data where the compiler does not follow it', kind: 'unfollowed' as const }] }
       : effects;
     if (all.unresolved.some((each) => each.capped)) {
-      this.looseSummaries.delete(id);
+      if (known) this.looseSummaries.set(id, known);
+      else this.looseSummaries.delete(id);
       return all;
     }
     const kept = { ...all, height };

@@ -68,6 +68,9 @@ const SOUNDNESS: readonly Row[] = [
   { member: 'writesByType', module: 'src/soundness/overrides.ts', kinds: NAMES },
   { member: 'returnedValues', module: 'src/soundness/returnedFns.ts', kinds: BODY },
   { member: 'genericEffectsFor', module: 'src/soundness/genericImported.ts', kinds: BODY },
+  // A chain of generic helpers past the depth followed: the function said there is the one a cold compile says, whatever
+  // summaries the session kept from calls nearer their own.
+  { member: 'genericEffectsFor', module: 'src/soundness/genericDepth.ts', kinds: ['the module deleted, then created again'] },
   { member: 'exportsNamed', module: 'src/soundness/lazyAdvice.tsx', kinds: ['a function renamed', ...IMPORTERS] },
   // A module whose operation depends on no search of the project: only the files of its name rename it.
   { member: 'moduleName', module: 'src/soundness/againUnion.ts', kinds: NAMESAKE },
