@@ -6,9 +6,12 @@
  * by the Vite plugin in development (the argument check and the runtime guard on: a read
  * of a field the operation does not select throws) and server-rendered with `prerender`,
  * which waits for every query. No screen may fail, and none may render its error state.
+ * The entry goes into a copy of the example (`copyProject`): other test files compile the
+ * example itself meanwhile.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Compiler, loadConfig, screenFixtureOf } from '@tactiql/compiler';
@@ -17,8 +20,11 @@ import react from '@vitejs/plugin-react';
 import { build } from 'vite';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { copyProject } from './project-copy.ts';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const example = join(dirname(fileURLToPath(import.meta.url)), '..');
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-screens-')));
+const root = join(scratch, 'todos');
 const dir = join(root, 'src', 'tactiql-screens');
 
 interface Screen { name: string; module: string; code: string; operations: string[] }
@@ -30,6 +36,8 @@ const started = Date.now();
 const step = (name: string) => steps.push(`${name} ${((Date.now() - started) / 1000).toFixed(1)} s`);
 
 beforeAll(async () => {
+  step('copy');
+  copyProject(example, root);
   step('config');
   const config = await loadConfig(root);
   step('compiler');
@@ -99,7 +107,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   if (!steps.at(-1)?.startsWith('done')) console.error(`screen-fixtures: the setup did not finish; its steps began at ${steps.join(', ')}`);
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true });
 });
 
 it('renders every screen of the example on the mockClient fixture printed for it, as printed', () => {

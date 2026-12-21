@@ -5,8 +5,9 @@
  * the type error's first line says how to write it.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { connect } from '../src/graphql';
@@ -32,26 +33,33 @@ it('answers from a fixture written with defineFixture, which a test can change',
   expect(await connect(mockClient(defined)).fetch(todoById, 't1')).toMatchObject({ text: 'Ship it' });
 });
 
-/** The type errors of `lines` in a module next to the app's, one per line. */
+const project = join(import.meta.dirname, '..');
+
+/**
+ * The type errors of `lines` in a module of a project that extends the app's, one per line. It is
+ * written in a temporary directory, not beside the app's sources; `$app` in a line is the app's path.
+ */
 function typeErrors(lines: string[]): string[] {
-  const project = join(import.meta.dirname, '..');
-  const dir = join(project, '.const-fixture');
-  mkdirSync(dir, { recursive: true });
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-const-fixture-')));
+  const dir = join(scratch, '.const-fixture');
+  mkdirSync(dir);
   try {
-    writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json', compilerOptions: { incremental: false }, include: ['widened.ts'] }));
-    writeFileSync(join(dir, 'widened.ts'), [...lines, ''].join('\n'));
+    // The app's packages, for what its tsconfig names (`types: ["node"]`).
+    symlinkSync(join(project, 'node_modules'), join(scratch, 'node_modules'));
+    writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: join(project, 'tsconfig.json'), compilerOptions: { incremental: false }, include: ['widened.ts'] }));
+    writeFileSync(join(dir, 'widened.ts'), [...lines.map((line) => line.replaceAll('$app', project)), ''].join('\n'));
     const require = createRequire(import.meta.url);
     const tsc = join(dirname(require.resolve('typescript/package.json')), 'bin', 'tsc');
-    const { stdout } = spawnSync(process.execPath, [tsc, '-p', dir], { encoding: 'utf8' });
+    const { stdout } = spawnSync(process.execPath, [tsc, '-p', dir], { cwd: scratch, encoding: 'utf8' });
     return stdout.split('\n').filter((line) => /^\S/.test(line));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
   }
 }
 
 it('says in the first line of the type error how to write a const fixture; defineFixture names a wrong field or value in one line', () => {
   const errors = typeErrors([
-    `import { defineFixture, mockClient } from '../src/graphql.testing';`,
+    `import { defineFixture, mockClient } from '$app/src/graphql.testing';`,
     `const fixture = { query: { todo: { id: 't1', status: 'OPEN' } } };`,
     'mockClient(fixture);',
     `defineFixture({ query: { todo: { id: 't1', staus: 'OPEN' } } });`,
