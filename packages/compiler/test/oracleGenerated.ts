@@ -149,6 +149,20 @@ const steps: { name: string; callable: boolean; define: (name: string, params: s
  */
 const bindings = ['parameter', 'ahead'] as const;
 
+/**
+ * A function of the project generic in the data between the last component and its reads: given the data (`view(todo,
+ * ...)`) or a function that returns it (`view(() => todo, ...)`), typed by a type parameter that names no schema type
+ * (`<T>`, `<T extends object>`), reading it in its body: by keys the component passes (`row[first]`, of the scalar read
+ * only: an object read by key is no string), or whole (`for...in`, which the compiler must refuse; not `JSON.stringify`,
+ * which in the run walks the data without end, nor `Object.keys`, which takes no `T`). `none`: the read form reads in the component.
+ */
+const helpers = ['none', 'none', 'none', 'none', 'none', 'none', 'given', 'made'] as const;
+const helperBounds = ['T', 'T extends object'] as const;
+const helperSinks: { name: string; body: (read: Read, row: string) => string; args: (read: Read) => string; params: string }[] = [
+  { name: 'key', params: 'first: keyof T, second: keyof T', args: (read) => `'${read.fields[0]}', '${read.fields[1]}'`, body: (_read, row) => `String(${row}[first]) + String(${row}[second])` },
+  { name: 'whole', params: '', args: () => '', body: (_read, row) => `(() => {\n    let keys = '';\n    for (const key in ${row}) keys += key;\n    return keys;\n  })()` },
+];
+
 /** How a component hands the data to the next: as a prop, its props spread, or calling it. */
 const handings: { name: string; params: string; element: (next: string, callable: boolean) => string | undefined }[] = [
   { name: 'prop', params: '{ todo, flag }', element: (next) => `<${next} todo={todo} flag={flag} />` },
@@ -192,10 +206,26 @@ export function generate(seed: number): Generated {
   // Drawn last, so that a seed's other axes are what they were before it was added.
   const drawn = pick(bindings);
   const binding = chain.at(-1)!.name === 'classField' ? 'parameter' : drawn;
+  // (After it, for the same reason.)
+  const helper = pick(helpers);
+  const helperBound = pick(helperBounds);
+  const drawnSink = pick(helperSinks);
+  const helperSink = read === 'nested' ? helperSinks.find((sink) => sink.name === 'whole')! : drawnSink;
+  // Every key of a row is a read of every field only where the row is typed with all of Todo's: one typed with some of
+  // them (`Pick<>`, `Omit<>`, a structural type) holds the fields its type names, which the compiler selects, while the
+  // run's data has every field. A class's `this.props` handed to the helper is not drawn: the class-component check
+  // does not yet look through a type parameter.
+  const helped = helper !== 'none' && (helperSink.name === 'key' || receiver.name === 'whole') && chain.at(-1)!.name !== 'classField';
 
   const names = chain.map((_, index) => `Step${index + 1}`);
   const definitions: string[] = [];
-  const last = form.body(reads[read], 'todo');
+  const viaHelper = (): { defs: string; element: string } => {
+    const params = [helper === 'made' ? 'make: () => T' : 'row: T', helperSink.params].filter(Boolean).join(', ');
+    const row = helper === 'made' ? 'make()' : 'row';
+    const args = [helper === 'made' ? '() => todo' : 'todo', helperSink.args(reads[read])].filter(Boolean).join(', ');
+    return { defs: `function viewOf<${helperBound}>(${params}) {\n  return ${helperSink.body(reads[read], row)};\n}`, element: `<span>{viewOf(${args})}</span>` };
+  };
+  const last = helped ? viaHelper() : form.body(reads[read], 'todo');
   // A comparator compares a field of the author nothing else reads, where the row has one, so that the document must have
   // it too; otherwise the text.
   const comparesId = read === 'nested' && receiver.name !== 'structural' && chain.some((step) => step.name === 'memoCompared');
@@ -219,26 +249,29 @@ export function generate(seed: number): Generated {
   const body = inMap ? source.wrap(element, before) : `${before ? `${before}\n  ` : ''}${source.wrap(element, '')}`;
   const text = "import { startQuery, type Todo } from '../graphql';\n" +
     "import { Component, forwardRef, memo, type FC, type ReactNode } from 'react';\n" +
-    `${form.imports ? `${form.imports}\n` : ''}\n` +
+    `${!helped && form.imports ? `${form.imports}\n` : ''}\n` +
     `type Row = ${receiver.type(read, transform.name === 'rest')};\ntype Props = { todo: Row; flag: boolean };\n` +
     `${last.defs ? `${last.defs}\n` : ''}\n${definitions.join('\n\n')}\n\n` +
     `export function Cell({ flag }: { flag: boolean }) {\n  ${source.setup}\n  ${body}\n}\n`;
-  const flags = [pathFlag && 'path', form.flagged && 'read'].filter(Boolean).join('+') || 'none';
+  // A helper that lists every key of a row typed with all of Todo's fields reads fields no document can name: it must be refused.
+  const listsEveryKey = helped && helperSink.name === 'whole';
+  const flags = [pathFlag && 'path', !helped && form.flagged && 'read'].filter(Boolean).join('+') || 'none';
   return {
     seed,
     name: `generated_${seed}`,
     source: text,
-    expect: comparesId ? [...reads[read].expect, /\bauthor\b[^}]*\bid\b/] : reads[read].expect,
+    expect: listsEveryKey ? [/(?!)/] : comparesId ? [...reads[read].expect, /\bauthor\b[^}]*\bid\b/] : reads[read].expect,
     axes: {
       source: source.name,
       read,
       transform: transform.name,
       receiver: receiver.name,
-      form: form.name,
+      form: helped ? `helper:${helperSink.name}` : form.name,
       steps: chain.map((step) => step.name).join('>'),
       handings: handed.map((handing) => handing.name).join('>') || '-',
       flags,
       binding,
+      helper: helped ? `${helper}<${helperBound}>` : 'none',
     },
   };
 }
