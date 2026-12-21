@@ -174,3 +174,44 @@ export function Replaced() {
 type Step<T> = () => Step<T[]>;
 function advance(step: Step<unknown>) { return step(); }
 export function Steps(step: Step<string>) { return advance(step); }
+
+function readRest(label: string, ...args: (() => any)[]) {
+  return label + args[0]!().author?.name;
+}
+
+function readPair(...args: [() => Todo, () => any]) {
+  return args[0]() === args[1]().author?.name;
+}
+
+export function Rest() {
+  const todo = startQuery().todo({ id: '20' })!;
+  const pair = () => [() => todo, () => todo] as const;
+  const many = () => [() => todo];
+  return [
+    readRest('a', () => todo),
+    readRest.apply(null, ['b', () => todo]),
+    readRest('c', ...many()),
+    readPair(...pair()),
+    readName(...[() => todo] as const),
+  ];
+}
+
+export function ScalarRest() {
+  const todo = startQuery().todo({ id: '21' })!;
+  const pair = () => [() => todo, () => ({ author: { name: todo.text } })] as const;
+  function* labels() {
+    yield () => ({ author: { name: todo.text } });
+    return () => todo; // The iterator's final value is never passed.
+  }
+  return [readPair(...pair()), readRest('d', ...labels())];
+}
+
+function readLoose(...args: any[]) {
+  return args[1].author?.name;
+}
+
+export function Iterables() {
+  const todo = startQuery().todo({ id: '22' })!;
+  const readers = new Set([() => todo]);
+  return [readRest('e', ...readers), readLoose('f', todo)];
+}

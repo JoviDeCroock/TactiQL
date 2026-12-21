@@ -2369,6 +2369,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       '111:19 TACTIQL1160[return-read-fields]', '121:23 TACTIQL1160[return-read-fields]', '126:27 TACTIQL1160[return-read-fields]',
       '137:33 TACTIQL1160[return-read-fields]', '139:34 TACTIQL1160[return-read-fields]', '149:25 TACTIQL1160[type-parameter]',
       '163:23 TACTIQL1160[return-read-fields]', '163:59 TACTIQL1160[return-read-fields]',
+      '191:19 TACTIQL1160[return-read-fields]', '192:32 TACTIQL1160[return-read-fields]',
+      '193:22 TACTIQL1160[return-read-fields]', '194:17 TACTIQL1160[return-read-fields]', '195:18 TACTIQL1160[return-read-fields]',
+      '216:28 TACTIQL1160[return-read-fields]', '216:53 TACTIQL1160[type-parameter]',
       '138:36 TACTIQL1160[return-read-fields]',
     ]);
     const why = reported.map((d) => d.message);
@@ -2389,6 +2392,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.anyPlaces_JsxSpreadTypedHeldQuery).toMatch(/\btext\b/);
     expect(docs.anyPlaces_ScalarResultQuery).toMatch(/\bdone\b/);
     expect(docs.anyPlaces_ReplacedQuery).toMatch(/\bdone\b/);
+    expect(docs.anyPlaces_ScalarRestQuery).toMatch(/\btext\b/);
   });
 
   it('follows a component made by memo() or forwardRef() renamed by a const and picked by a condition, as a plain function, and says TACTIQL1055 at each branch it cannot see into', () => {

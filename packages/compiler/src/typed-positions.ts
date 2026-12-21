@@ -766,19 +766,26 @@ export abstract class TypedPositions extends FragmentOwners {
    * when the input itself has no fragment slot. Check it against the type
    * the function's body sees, also for an indirect call or an element.
    */
-  protected checkErasedArgument(node: CallLike, fn: FnNode, expression: Ast.Node, index: number, prop?: string): void {
-    const { TypeFlags } = this.host.backend.sync;
-    const parameter = fn.parameters[index];
-    if (!parameter || parameter.dotDotDotToken) return;
+  protected checkErasedArgument(node: CallLike, fn: FnNode, expression: Ast.Node, index: number, prop?: string, item?: Sync.Type): void {
+    const { TypeFlags, IndexKind } = this.host.backend.sync;
+    const last = fn.parameters.length - 1;
+    const parameter = fn.parameters[Math.min(index, last)];
+    if (!parameter || index > last && !parameter.dotDotDotToken) return;
     const callback = this.isFunctionLiteral(expression);
-    if (!callback && (this.carriedAt(expression).length || this.primitiveType(this.typeAt(expression)))) return;
-    const own = this.withoutNullish(this.constraintOf(this.typeAt(parameter)));
+    if (!callback && !item && ((!parameter.dotDotDotToken && this.carriedAt(expression).length) || this.primitiveType(this.typeAt(expression)))) return;
+    let own = this.withoutNullish(this.constraintOf(this.typeAt(parameter)));
+    if (parameter.dotDotDotToken) {
+      // The first slots of a rest tuple can have different types. Looking at
+      // their union would also put the typed arguments into an untyped slot.
+      const slot = this.checker.isTupleType(own) ? this.facts.propertyType(own, String(index - last)) : undefined;
+      own = slot ?? this.checker.getIndexTypeOfType(own, IndexKind.Number) ?? own;
+    }
     const target = prop === undefined || own.flags & TypeFlags.Any ? own : this.facts.propertyType(own, prop);
     if (!target || !(target.flags & (TypeFlags.Any | TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return;
     // Many callbacks return a scalar or the parameter's own T. Rule those out
     // once at the parameter before asking for the type of each arrow.
     if (callback && target.flags & TypeFlags.Object && this.scalarResults(target)) return;
-    const given = this.typeAt(expression);
+    const given = item ?? this.typeAt(expression);
     if (!(given.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union | TypeFlags.Unknown | TypeFlags.NonPrimitive))) return;
     const lost = this.erasedDataPath(given, target, () => [expression], this.overwrittenKeys(expression));
     if (lost === undefined) return;

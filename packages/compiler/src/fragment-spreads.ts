@@ -2523,17 +2523,72 @@ export abstract class FragmentSpreads extends Callbacks {
   }
 
   private checkErasedArguments(node: CallLike, fn: FnNode, inputs: readonly Input[]): void {
-    for (const input of inputs) this.checkErasedArgument(node, fn, input.expression, input.index, input.name);
+    const k = this.kind;
+    const shift = this.hasOwnThis(fn) ? 1 : 0;
+    if (this.isCallLike(node) && node.arguments?.some((arg) => arg.kind === k.SpreadElement)) {
+      // A spread can pass callbacks in a tuple or a list. A list made by a
+      // function has no elements to inspect here, but it has an item type.
+      let index = shift;
+      for (const arg of node.arguments) {
+        if (arg.kind !== k.SpreadElement) {
+          this.checkErasedArgument(node, fn, arg, index++);
+          continue;
+        }
+        const list = (arg as Ast.SpreadElement).expression;
+        const items = this.spreadItems(list);
+        if (items) {
+          for (const item of items) this.checkErasedArgument(node, fn, item, index++);
+        } else {
+          const type = this.constraintOf(this.withoutNullish(this.typeAt(list)));
+          let after = index;
+          for (const member of this.unionMembers([type])) {
+            if (this.checker.isTupleType(member)) {
+              let at = index;
+              for (const item of this.listItemTypes(member)) this.checkErasedArgument(node, fn, list, at++, undefined, item);
+              after = Math.max(after, at);
+            } else {
+              // A spread of unknown length goes into a rest parameter.
+              for (const item of this.spreadElementTypes(member)) this.checkErasedArgument(node, fn, list, index, undefined, item);
+            }
+          }
+          index = after;
+        }
+      }
+      return;
+    }
+    for (const input of inputs) this.checkErasedArgument(node, fn, input.expression, input.index + shift, input.name);
     if (!this.isCallLike(node)) return;
     // callInputs takes object literals apart and leaves function literals to
     // the callback analysis. Check those and the members it does not list.
-    const k = this.kind;
-    node.arguments?.forEach((argument, index) => {
+    node.arguments?.forEach((argument, at) => {
+      const index = at + shift;
       if (this.isFunctionLiteral(argument)) this.checkErasedArgument(node, fn, argument, index);
       const literal = this.skipOuter(argument);
       if (literal.kind === k.ObjectLiteralExpression && (literal as Ast.ObjectLiteralExpression).properties.some((p) =>
         p.kind === k.MethodDeclaration || p.kind === k.GetAccessor)) this.checkErasedArgument(node, fn, argument, index);
     });
+  }
+
+  /** What a spread of an iterable yields. The value a generator returns
+   * with done: true never becomes an argument. */
+  private spreadElementTypes(type: Sync.Type): Sync.Type[] {
+    if (this.facts.isList(type)) return this.listItemTypes(type);
+    const iterator = this.checker.getPropertiesOfType(type).find((p) => /^__@iterator\b/.test(p.name));
+    if (!iterator) return [];
+    const returns = (method: Sync.Type) =>
+      this.unionMembers(this.facts.callSignaturesOf(method).map((s) => this.checker.getReturnTypeOfSignature(s)));
+    const items: Sync.Type[] = [];
+    for (const object of returns(this.facts.typesOfSymbols([iterator])[0]!)) {
+      const next = this.facts.propertyType(object, 'next');
+      if (!next) continue;
+      for (const result of returns(next)) {
+        const done = this.facts.propertyType(result, 'done');
+        if (done?.isBooleanLiteralType() && done.value) continue;
+        const value = this.facts.propertyType(result, 'value');
+        if (value) items.push(value);
+      }
+    }
+    return items;
   }
 
   /**
