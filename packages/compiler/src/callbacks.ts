@@ -560,7 +560,11 @@ export abstract class Callbacks extends PackageForms {
       if (!inObject) return undefined;
     } else return undefined;
     const found = this.functionsCalled(callee);
-    if (found.unknown || found.params.length || !found.fns.length || (found.fns.length === 1 && same(found.fns[0], declared))) return undefined;
+    if (found.unknown || found.params.length || !found.fns.length) return undefined;
+    // A written function type (`const get: () => Todo = () => todo`)
+    // names no body. Even a single known function supplies the result here.
+    if (found.fns.length === 1 && same(found.fns[0], declared) && typed?.kind !== k.FunctionType &&
+      typed?.kind !== k.MethodSignature && typed?.kind !== k.CallSignature) return undefined;
     return { fns: found.fns };
   }
 

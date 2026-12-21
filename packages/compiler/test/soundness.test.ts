@@ -2358,6 +2358,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.untypedTags_TypedTagQuery).toMatch(/\bdone\b/);
   });
 
+  it('links reads through the implementation of a getter with a written function type', async () => {
+    expect(compile('typedGetters.ts').diagnostics).toEqual([]);
+    expect((await run('typedGetters.ts', 'Typed')).value).toBe('todo 1');
+  });
+
   it('reports callback results that pass through unknown on their way to any', () => {
     const problems = compile('getterUnknown.ts').diagnostics;
     expect(problems.map((d) => [d.line, d.code, d.recipe])).toEqual([
