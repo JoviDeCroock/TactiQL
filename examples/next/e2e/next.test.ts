@@ -3717,17 +3717,31 @@ afterAll(async () => {
 });
 
 describe('the operations snapshot the example commits', () => {
-  it('is current (tactiql check), and next dev of the plain example leaves it as it is, with Turbopack and with webpack', async () => {
+  // Each cold server compiles three routes. Check each bundler on its own
+  // so its result does not depend on the time the CLI or the other one took.
+  describe('the plain example', () => {
     const file = 'tactiql.operations.graphql';
-    const committed = readFileSync(join(root, file), 'utf8');
-    journal(file);
-    // The example as a developer has it: none of the run's routes.
-    for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
-    try {
+    let committed: string;
+    beforeAll(() => {
+      committed = readFileSync(join(root, file), 'utf8');
+      journal(file);
+      // The example as a developer has it: none of the run's routes.
+      for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
+    });
+    afterAll(() => {
+      unjournal(file);
+      writeFixtures();
+    });
+
+    it('is current according to tactiql check', () => {
       const check = spawnSync(process.execPath, [join(root, '..', '..', 'packages', 'cli', 'bin', 'tactiql.js'), 'check'], { cwd: root, encoding: 'utf8' });
       expect(check.status, check.stdout + check.stderr).toBe(0);
       expect(check.stdout + check.stderr).not.toMatch(/TACTIQL134\d/);
-      for (const bundler of ['turbopack', 'webpack'] as const) {
+      expect(readFileSync(join(root, file), 'utf8')).toBe(committed);
+    });
+
+    for (const bundler of ['turbopack', 'webpack'] as const) {
+      it(`next dev (${bundler}) leaves the committed snapshot unchanged`, async () => {
         const trace = join(JOURNAL, `snapshot-trace-${bundler}.jsonl`);
         rmSync(trace, { force: true });
         const server = await step(`${bundler} next dev ready`, () => serve('dev', bundler, `.next-e2e-plain-${bundler}`, { plain: true, env: { TACTIQL_NEXT_LOADER_TRACE: trace } }));
@@ -3745,10 +3759,7 @@ describe('the operations snapshot the example commits', () => {
         // Nothing compiled after the last write: none was cut short by the stop.
         if (bundler === 'turbopack') expect(wroteAfterScheduling(traced(trace)), 'each worker wrote after its last call that scheduled a write').toBe(true);
         expect(readFileSync(join(root, file), 'utf8'), bundler).toBe(committed);
-      }
-    } finally {
-      unjournal(file);
-      writeFixtures();
+      });
     }
   });
 
