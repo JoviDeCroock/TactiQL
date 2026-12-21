@@ -13,7 +13,11 @@ const file = (name: string) => join(root, 'src', name);
  * Seconds alone, much longer while the rest of the suite runs in parallel: done once here,
  * under a limit that only catches a hang, so no test's time depends on how busy the machine is.
  */
-const COLD_START = compileLimit(6);
+// 12 s: user + sys CPU of this file alone, the backend's native process included, nearly all of
+// it this cold start (10.6 to 11.4 s at load 14 to 19, Dec 21). Its threads run side by side, so a
+// quiet machine takes less wall time (7 to 9 s then); a busy one takes up to all of it. With the
+// machine's swap full the same run took 14 to 16 s of CPU and up to 139 s of wall.
+const COLD_START = compileLimit(12);
 
 describe('key fields and typenames', () => {
   let compiler: Compiler;

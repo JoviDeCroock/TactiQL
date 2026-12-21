@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { BuildSession } from '@tactiql/compiler';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
@@ -124,9 +124,21 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
       if ('result' in event && event.result) void event.result.close();
       if (event.code === 'END' || event.code === 'ERROR') ends++;
     });
+    // The test's own limit can end it inside a wait (each allows 60 s): it says which, and what came.
+    let waiting: { what: string; since: number } | undefined;
+    onTestFailed(() => {
+      const wait = waiting ? `waiting ${Math.round(performance.now() - waiting.since)} ms for ${waiting.what}` : 'not waiting';
+      console.log(`Rollup watch: ${wait}; builds ended ${ends}, failure ${String(failure)}, reported ${JSON.stringify(changes)}, snapshot ${snapshot(root) === undefined ? 'absent' : 'present'}`);
+    });
+    const wait = async (what: string, condition: () => boolean) => {
+      waiting = { what, since: performance.now() };
+      const held = await eventually(condition);
+      waiting = undefined;
+      return held;
+    };
     /** Waits for a build to end after `since` had. */
-    const built = async (since: number) => expect(await eventually(() => ends > since || !!failure)).toBe(true);
-    const reported = async (path: string) => expect(await eventually(() => changes.includes(path)), `the watcher reports ${path}`).toBe(true);
+    const built = async (since: number) => expect(await wait(`a build to end after ${since}`, () => ends > since || !!failure)).toBe(true);
+    const reported = async (path: string) => expect(await wait(`the watcher to report ${path}`, () => changes.includes(path)), `the watcher reports ${path}`).toBe(true);
     try {
       await built(0);
       expect(failure).toBeUndefined();
@@ -138,7 +150,7 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
       await reported(join(root, 'src/contact.ts'));
       await built(since);
       expect(failure).toBeUndefined();
-      expect(await eventually(() => snapshot(root) !== before)).toBe(true);
+      expect(await wait('the snapshot to change', () => snapshot(root) !== before)).toBe(true);
       // Then a save of a module, after the write: once the watcher has reported it, it has
       // reported any write that came before, and none names the snapshot.
       since = ends;
