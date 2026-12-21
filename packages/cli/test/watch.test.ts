@@ -8,7 +8,7 @@ import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, onTestFailed } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
@@ -34,10 +34,18 @@ function watching(name: string, json: boolean, options: readonly string[] = [], 
   child.stdout!.on('data', (chunk) => (stdout += chunk));
   child.stderr!.on('data', (chunk) => (stderr += chunk));
   const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  // The test's own limit can end it inside a wait (each allows 90 s): it says which, and what the watch printed.
+  let waiting: { look: string; since: number } | undefined;
+  onTestFailed(() => {
+    const wait = waiting ? `waiting ${Math.round(performance.now() - waiting.since)} ms for ${waiting.look}` : 'not waiting';
+    console.log(`watch ${name}: ${wait}; exit code ${child.exitCode}\nstdout:\n${stdout}\nstderr:\n${stderr}`);
+  });
   /** Waits until the output has what `found` looks for. */
   const until = async <T>(found: () => T | undefined, timeout = 90_000): Promise<T> => {
+    waiting = { look: found.toString(), since: performance.now() };
     // lookUntil's rule: it gives up after `timeout` and as many looks every 100 ms, so a stall does not use the wait up.
     const value = await lookUntil(found, (seen) => seen !== undefined || child.exitCode !== null, { timeout, every: 100 });
+    waiting = undefined;
     if (value === undefined) {
       const reason = child.exitCode === null ? 'Timed out' : `Watch exited with ${child.exitCode}`;
       throw new Error(`${reason}.\nstdout:\n${stdout}\nstderr:\n${stderr}`);
