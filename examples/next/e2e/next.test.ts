@@ -3074,9 +3074,10 @@ function firstPartEnd(html: string, shell: string): number | undefined {
  * Loads a page in happy-dom as a browser does when the server streams it: what the server sent
  * until the shell `shell` names and the payload's root row is the document (see
  * `firstPartEnd`), which hydrates first (happy-dom parses a document only once it is whole, and
- * fires DOMContentLoaded then: LOADING holds it back); `rest` appends what the server sends
- * after, as it ends, running its scripts (React's that complete a boundary, Next's that feed the
- * payload), then the document is loaded.
+ * fires DOMContentLoaded then: LOADING holds it back), with what the server sends meanwhile
+ * appended as it comes (the caller holds the part on the server); `rest` appends what the server
+ * sends after, as it ends, running its scripts (React's that complete a boundary, Next's that
+ * feed the payload), then the document is loaded.
  */
 async function streamedLoad(browser: Browser, url: string, { shell, hydrated, timeout }: { shell: string; hydrated: (page: BrowserPage) => boolean; timeout: number }): Promise<{ page: BrowserPage; rest: Promise<void> }> {
   const response = streaming(url);
@@ -3087,10 +3088,24 @@ async function streamedLoad(browser: Browser, url: string, { shell, hydrated, ti
   documents.set(url, first.replace('<head>', `<head>${LOADING}`));
   const page = browser.newPage();
   await page.goto(url);
-  await until(() => hydrated(page), 20_000, () =>
-    `${url}: not hydrated. The first part ${rootRowAt(first) >= 0 ? 'held' : 'did not hold'} the payload's root row, and ended with: ${first.slice(-200)}. Console: ${page.virtualConsolePrinter.readAsString()}`);
+  // What the server sends while the shell hydrates, as it comes: the first part can end inside a payload row, or
+  // before a row the shell needs (a loaded server flushes in smaller pieces), and the shell hydrates only once those
+  // came. The part is held on the server, so none of this is the part.
+  let appended = first.length;
+  const more = () => {
+    const text = response.text();
+    const end = text.lastIndexOf('</script>') + '</script>'.length;
+    if (end <= appended) return;
+    appendStreamed(page, text.slice(appended, end));
+    appended = end;
+  };
+  await until(() => {
+    more();
+    return hydrated(page);
+  }, 20_000, () =>
+    `${url}: not hydrated. The first part ${rootRowAt(first) >= 0 ? 'held' : 'did not hold'} the payload's root row, and ended with: ${first.slice(-200)}; ${appended - first.length} characters came after it. Console: ${page.virtualConsolePrinter.readAsString()}`);
   const rest = response.done.then((html) => {
-    appendStreamed(page, html.slice(first.length));
+    appendStreamed(page, html.slice(appended));
     (page.mainFrame.window as unknown as { __e2eLoaded(): void }).__e2eLoaded();
   });
   return { page, rest };
