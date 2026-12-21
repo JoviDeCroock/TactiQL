@@ -2303,7 +2303,7 @@ export default function IslandPage() {
 
 /**
  * A module with a hook that a page hands to a shell, a server component that does not import it:
- * the shell starts rendering it, then stops; then a route re-exports it.
+ * one edit makes the shell render it and another re-exports it from a new route.
  */
 const SHELLED = 'src/app/shelled';
 function addShelled(): { render(on: boolean): void; reexport(): void; remove(): void } {
@@ -5209,32 +5209,49 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
     });
   });
 
+  // Each edit starts with the same empty shell on a running server. Check the first page
+  // before making the edit so that both cases exercise invalidation of an existing build.
+  async function emptyShell(server: Server): Promise<void> {
+    let html = '';
+    await step(`${bundler} served the empty shell`, () => untilProgress(async () => {
+      const response = await fetch(`${server.url}/shelled`);
+      html = await response.text();
+      return response.status === 200 && html.includes('<div id="shell">');
+    }, server.output, COMPILING));
+    expect(html).toContain('<div id="shell">empty</div>');
+    expect(server.output()).not.toContain('TACTIQL1185');
+  }
+
   describe(COLD_DEV, () => {
     const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`, addShelled);
-    it('reports TACTIQL1185 without a restart when what the server runs reaches a hook another way: a shell renders the component a page hands it, a route re-exports it', async () => {
+    it('reports TACTIQL1185 without a restart when a shell renders the hook component a page hands it', async () => {
+      const server = dev.server();
       const shelled = dev.prepared();
-      let server: Server | undefined;
+      await emptyShell(server);
+      // The shell does not import the module with the hook. Its render now runs that module on the server.
+      const status = async () => (await fetch(`${server.url}/shelled`)).status;
+      shelled.render(true);
       try {
-        server = dev.server();
-        const status = async (path: string) => (await fetch(server!.url + path)).status;
-        let html = '';
-        await untilProgress(async () => (html = await (await fetch(`${server!.url}/shelled`)).text()).includes('<div id="shell">'), () => server!.output(), COMPILING);
-        expect(html).toContain('<div id="shell">empty</div>');
-        expect(server!.output()).not.toContain('TACTIQL1185');
-        // The shell does not import the module with the hook: what it renders changes what the server runs there.
-        shelled.render(true);
-        await untilProgress(async () => (await status('/shelled')) === 500 && server!.output().includes('TACTIQL1185'), () => server!.output(), COMPILING);
-        expect(server!.output()).toMatch(/Island runs on the server: it is rendered at src\/app\/shelled\/Shell\.tsx:\d+:\d+, in Shell, which runs for the page src\/app\/shelled\/page\.tsx/);
-        shelled.render(false);
-        await untilProgress(async () => (await status('/shelled')) === 200, () => server!.output(), COMPILING);
-        const before = server!.output().length;
-        shelled.reexport();
-        await untilProgress(async () => (await status('/shelled/again')) === 500 && server!.output().slice(before).includes('TACTIQL1185'), () => server!.output().slice(before), COMPILING);
-        expect(server!.output().slice(before)).toContain('Island runs on the server: it is the page src/app/shelled/again/page.tsx, a server component.');
+        await step(`${bundler} rejected the hook in Shell`, () => untilProgress(async () => (await status()) === 500 && server.output().includes('TACTIQL1185'), server.output, COMPILING));
+        expect(server.output()).toMatch(/Island runs on the server: it is rendered at src\/app\/shelled\/Shell\.tsx:\d+:\d+, in Shell, which runs for the page src\/app\/shelled\/page\.tsx/);
       } finally {
-        shelled.remove();
-        await server?.stop();
+        shelled.render(false);
       }
+      await step(`${bundler} recovered after the shell edit`, () => untilProgress(async () => (await status()) === 200, server.output, COMPILING));
+    });
+  });
+
+  describe(COLD_DEV, () => {
+    const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`, addShelled);
+    it('reports TACTIQL1185 without a restart when a new route re-exports a hook component as its page', async () => {
+      const server = dev.server();
+      await emptyShell(server);
+      const before = server.output().length;
+      const output = () => server.output().slice(before);
+      dev.prepared().reexport();
+      await step(`${bundler} rejected the re-exported hook`, () => untilProgress(async () =>
+        (await fetch(`${server.url}/shelled/again`)).status === 500 && output().includes('TACTIQL1185'), output, COMPILING));
+      expect(output()).toContain('Island runs on the server: it is the page src/app/shelled/again/page.tsx, a server component.');
     });
   });
 
