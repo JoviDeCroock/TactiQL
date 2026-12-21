@@ -46,7 +46,7 @@ async function switchAccounts(browser) {
 }
 
 async function hydrateVisitors(browser) {
-  reset();
+  reset({ recordRequests: true });
   const app = await startServer({ production: true });
   const { promise, resolve } = Promise.withResolvers();
   state.comments = () => promise;

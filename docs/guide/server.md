@@ -593,6 +593,10 @@ the whole document (`<html>`), the scripts of its first flush go in its `<head>`
 - `html.transform`: for `renderToReadableStream`, `stream.pipeThrough(html.transform)`.
 - `hydrationStream({ nonce })`: the nonce of a Content Security Policy, on each script.
 
+If the visitor leaves, abort both the React render and the api’s outstanding
+queries. Pass an `AbortSignal` to `connect` and abort it when the response closes.
+A mutation that has already started runs to completion.
+
 ```tsx example ssr
 // src/entry-server.tsx
 import { Writable } from 'node:stream';
@@ -610,7 +614,15 @@ import { connect } from './graphql';
  * rest of the page.
  */
 export function render(request: PageRequest): Promise<void> {
-  const api = connect({ url: `${request.origin}/graphql`, fetchOptions: { headers: { cookie: request.cookie ?? '' } }, stream: true });
+  if (request.res.destroyed) return Promise.resolve();
+  const visitor = new AbortController();
+  request.res.once('close', () => visitor.abort());
+  const api = connect({
+    url: `${request.origin}/graphql`,
+    fetchOptions: { headers: { cookie: request.cookie ?? '' } },
+    stream: true,
+    signal: visitor.signal,
+  });
   const html = hydrationStream();
   return respond(html.wrap(<Page api={api} />), html, request);
 }
@@ -632,6 +644,7 @@ export function respond(tree: ReactNode, html: HydrationStream, { template, user
       },
     });
     const ready = () => {
+      if (res.destroyed) return;
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.write(head);
       pipe(html.into(body));
@@ -641,18 +654,22 @@ export function respond(tree: ReactNode, html: HydrationStream, { template, user
       onAllReady: crawler ? ready : undefined,
       // Thrown above every boundary: an error page, with nothing of the render in it.
       onShellError() {
+        if (res.destroyed) return;
         res.writeHead(500, { 'content-type': 'text/html; charset=utf-8' });
         res.end('<!doctype html><title>Error</title><p>Something went wrong.</p>');
         resolve();
       },
       // Thrown in a boundary: the browser renders that part itself.
       onError(error) {
-        console.error(error);
+        if (!res.destroyed) console.error(error);
       },
     });
-    // The visitor left: React stops, and the server's requests with it.
-    res.on('close', () => {
-      abort();
+    // The signal stops the queries. Stop React and its output as well.
+    res.once('close', () => {
+      if (!res.writableFinished) {
+        body.destroy();
+        abort();
+      }
       resolve();
     });
   });

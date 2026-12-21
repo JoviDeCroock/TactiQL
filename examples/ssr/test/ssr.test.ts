@@ -49,7 +49,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  reset();
+  reset({ recordRequests: true });
   vi.restoreAllMocks();
 });
 
@@ -186,6 +186,38 @@ describe('a page rendered on the server, hydrated in the browser', () => {
     expect(script).toBeLessThan(html.indexOf('class="comments"'));
     expect(asked('server')).toHaveLength(3);
   });
+
+  it.each([
+    ['before the shell', 'viewer', 'queries_viewerQuery'],
+    ['while comments stream', 'comments', 'queries_latestQuery'],
+  ] as const)('closes the GraphQL request when the visitor leaves %s', async (_when, part, operation) => {
+    const held = gate();
+    const started = gate();
+    state[part] = () => {
+      started.release();
+      return held.promise;
+    };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const visitor = new AbortController();
+    const response = fetch(server.url, {
+      headers: { cookie: 'user=ada', 'user-agent': part === 'viewer' ? 'crawler' : 'visitor' },
+      signal: visitor.signal,
+    });
+    try {
+      await started.promise;
+      if (part === 'comments') expect((await response).status).toBe(200);
+      visitor.abort();
+      await response.catch(() => {});
+      // The held resolver has not answered. The endpoint must already
+      // have seen the connection close, even for a multipart response.
+      await until(() => state.requests.some(r => r.operation === operation && r.cancelled), () => JSON.stringify(state.requests));
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      visitor.abort();
+      held.release();
+      errors.mockRestore();
+    }
+  }, compileLimit(1));
 
   it('a crawler gets the whole page in one flush, every part in it', async () => {
     const comments = gate();

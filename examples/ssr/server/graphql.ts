@@ -1,6 +1,5 @@
 // The GraphQL endpoint, in the app server's process, standing in for a real one: the visitor by
-// their `user` cookie, `@defer` answered in parts (multipart/mixed), and a log of each request
-// with who sent it (the server's render, or the browser).
+// their `user` cookie, `@defer` answered in parts (multipart/mixed). Tests can record requests.
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { buildSchema, experimentalExecuteIncrementally, parse, validate, type ExecutionResult } from 'graphql';
@@ -19,14 +18,17 @@ interface Todo {
 /** What the endpoint holds, and what it was asked: a test reads and changes it. */
 export const state = {
   todos: [] as Todo[],
-  requests: [] as { from: 'server' | 'browser'; operation: string; user: string | null }[],
+  requests: [] as { from: 'server' | 'browser'; operation: string; user: string | null; cancelled: boolean }[],
   /** What the comments wait for before they answer: slow, so their `<Later>` part streams after the page. */
   comments: (): Promise<void> => sleep(150),
   /** What the viewer of a user waits for. */
   viewer: (_user: string | undefined): Promise<void> => Promise.resolve(),
 };
 
-export function reset(): void {
+let recording = false;
+
+export function reset({ recordRequests = false } = {}): void {
+  recording = recordRequests;
   state.todos = ['Write the compiler', 'Wire up urql', 'Ship persisted operations', 'Delete the .graphql files', 'Take a nap'].map(
     (text, index) => ({ id: `t${index + 1}`, text, status: index % 2 ? 'DONE' : 'OPEN' }),
   );
@@ -81,9 +83,15 @@ export async function graphql(req: IncomingMessage, res: ServerResponse): Promis
     body = JSON.parse(text);
   }
   const user = userOf(req.headers.cookie);
-  // A browser says it is one; the server's render fetches with Node.js's fetch.
-  const from = /Mozilla/.test(req.headers['user-agent'] ?? '') ? 'browser' : 'server';
-  state.requests.push({ from, operation: body.operationName ?? '', user: user ?? null });
+  if (recording) {
+    // Only the tests keep a log of visitors and operations.
+    const entry: (typeof state.requests)[number] = {
+      from: /Mozilla/.test(req.headers['user-agent'] ?? '') ? 'browser' : 'server',
+      operation: body.operationName ?? '', user: user ?? null, cancelled: false,
+    };
+    state.requests.push(entry);
+    res.once('close', () => { entry.cancelled = !res.writableFinished; });
+  }
   const document = parse(body.query);
   const errors = validate(schema, document);
   if (errors.length) {
