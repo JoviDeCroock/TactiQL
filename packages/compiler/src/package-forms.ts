@@ -2697,14 +2697,19 @@ export abstract class PackageForms extends ReturnSummaries {
    * (`pair: readonly [T, number]`), a Map or Set of T, an object holding one (`{ pair: [T, number] }`). What its body
    * reads of the data there goes by T, which names nothing, so the caller cannot tell what to fetch. Undefined where a
    * walk takes the position (`row: T`, `items: readonly T[]`, `make: () => T`, `x: Promise<T>`, `byId: Record<string,
-   * T>`, `{ row: T }`), which decides there, and where the constraint names fields (`<T extends { text: string }>`).
+   * T>`, `{ row: T }`), which decides there, where the constraint names fields (`<T extends { text: string }>`), where the
+   * function returns that type parameter (the call's result is followed where it is read), and at `T` itself.
    */
   protected fieldlessParameterIn(fn: FnNode, at: Sync.Type, index: number, name: string | undefined): string | undefined {
     if (!fn.body || !fn.typeParameters?.length || isExternalPath(fn.getSourceFile().fileName)) return undefined;
     if (name !== undefined ? this.heldFlow(fn, name, index) :
       this.genericFlow(fn, index, true) || this.calledFlow(fn, index) || this.awaitedFlow(fn, index) || this.valuesFlow(fn, index)) return undefined;
     const type = this.withoutNullish(at);
-    if (this.facts.callSignaturesOf(type).length) return undefined;
+    // (`T` itself, by name or below a member the walks above do not start from: an explicit type argument decides it,
+    // `identity<Shelf>({ items })`. A function that hands the data back, `swap(pair)` returning `[B, A]`: what the call
+    // returns is followed where it is read, see return-summaries.ts.)
+    if (type.isTypeParameter() || this.facts.callSignaturesOf(type).length) return undefined;
+    const returned = this.checker.getReturnTypeOfSignature(this.facts.declaredSignature(fn));
     const mentions = (each: Sync.Type, parameter: number, depth: number): boolean =>
       this.typeMentions(each, parameter, 0) || (depth < 3 && !!(each.flags & this.host.backend.sync.TypeFlags.Object) && !each.isTypeReference() &&
         !this.facts.callSignaturesOf(each).length &&
@@ -2714,7 +2719,7 @@ export abstract class PackageForms extends ReturnSummaries {
         }));
     for (const declared of fn.typeParameters) {
       const parameter = this.typeAt(declared.name);
-      if (!mentions(type, parameter.id, 0)) continue;
+      if (!mentions(type, parameter.id, 0) || mentions(this.withoutNullish(returned), parameter.id, 0)) continue;
       const base = this.checker.getBaseConstraintOfType(parameter);
       if (base && this.checker.getPropertiesOfType(base).length) continue;
       return declared.name.text;
@@ -3249,10 +3254,9 @@ export abstract class PackageForms extends ReturnSummaries {
    * a function declared without a body): one that only keeps or compares it says nothing (`useState`, a type guard);
    * one that names keys of its type parameter in the same call (`get(x, 'author.name')`, `pick(x, ['text'])`) selects
    * them on the caller's data as `libraryKeys` does for the data itself (only in this module, whose nodes it reports at);
-   * any other may read any field, TACTIQL1352. Under a type parameter whose constraint names no field (`<T>`, `<T extends
-   * object>`), any other use left is TACTIQL1007: nothing typed there says what is read. (Under one that names fields,
-   * typed code reads no field but those, which the rest of the analysis selects.) The effects without the uses decided
-   * here, and whether anything was said.
+   * any other may read any field, TACTIQL1352. Any other use stays with the rest of the analysis, which follows it
+   * where the data goes on (a function of the language, what the function returns, a callback's result). The effects
+   * without the uses decided here, and whether anything was said.
    */
   private unfollowedByType(effects: Effects, input: Input, call: CallLike, fn: FnNode, flow: { index: number; items: boolean; called?: Called },
     targets: readonly Target[], typenames: readonly string[]): { effects: Effects; said: boolean } {
@@ -3300,33 +3304,7 @@ export abstract class PackageForms extends ReturnSummaries {
         { recipe: 'hand-the-fields' });
       said = true;
     }
-    const rest = shapes.filter((shape) => !decided.has(shape));
-    if (rest.length && !this.constraintNames(fn, flow)) {
-      const first = rest[0]!;
-      this.report('error', codes.slotNotTraceable, input.expression,
-        `"${callee}" ${first.why.replace(/^it /, '')} ("${this.shortText(first.at)}", ${where(first.at)}), where its type parameter names no field of ` +
-          `"${data}", and the compiler does not follow the data there, so what is read of it there is not fetched. Read the fields before the call, or ` +
-          'have the function take them typed.',
-        { recipe: 'type-with-fields' });
-      for (const shape of rest) decided.add(shape);
-      said = true;
-    }
     return { effects: decided.size ? { ...effects, unresolved: effects.unresolved.filter((each) => !decided.has(each)) } : effects, said };
-  }
-
-  /**
-   * Whether the type parameter that types the data where `fn` takes it (`x: T`, an item of `xs: T[]`, what `make: () => T`
-   * returns) has a constraint that names fields (`T extends { text: string }`). Not one that names none (`<T>`, `<T extends
-   * object>`), nor a place typed otherwise.
-   */
-  private constraintNames(fn: FnNode, flow: { index: number; items: boolean; called?: Called }): boolean {
-    const parameter = fn.parameters[flow.index];
-    if (!parameter) return true;
-    const given = flow.called ? this.calledReturn(parameter, flow.called) : this.withoutNullish(this.typeAt(parameter));
-    const item = given && (flow.items ? this.listItemTypes(this.withoutNullish(given))[0] : given);
-    if (!item || !this.withoutNullish(item).isTypeParameter()) return true;
-    const base = this.checker.getBaseConstraintOfType(this.withoutNullish(item));
-    return !!base && this.checker.getPropertiesOfType(base).length > 0;
   }
 
   /**

@@ -4532,25 +4532,6 @@ export abstract class Callbacks extends PackageForms {
         return;
       }
     }
-    // Handed to a function or component of the project at a type built of its own type parameter that no walk above takes
-    // (`showPair([todo, 1])` of `pair: readonly [T, number]`, a Map or Set of T), where T's constraint names no field: what
-    // the body reads of the data there goes by where the data came from, which the compiler does not follow, so it is said,
-    // not decided by the declared type (see `fieldlessParameterIn`).
-    if (carried.length && context.fn?.body && !input.spread) {
-      const path = [...(input.name !== undefined ? [input.name] : []), ...(input.nested ?? [])];
-      const at = path.length ? this.expectedAtPath(context, input.index, path, input.expression) : expected;
-      const parameter = at && this.fieldlessParameterIn(context.fn, at, input.index, input.name);
-      if (parameter) {
-        const callee = this.isCallLike(context.node) ? this.text(context.node.expression) : `<${this.shortText(context.node.tagName)}>`;
-        this.report('error', codes.slotNotTraceable, input.expression,
-          `"${callee}" takes "${this.text(input.expression)}" at a type built of its type parameter "${parameter}", which names no field, and the ` +
-            'compiler follows the data into its body only where it takes it as that type itself, a list, record or promise of it, or a member of ' +
-            'an object typed so, so what it reads there is not fetched. Pass the data as one of those, or read the fields before the call.',
-          { recipe: 'type-with-fields' });
-        this.indexedInputs.add(keyOf(input.expression));
-        return;
-      }
-    }
     // Handed to a library at a position of a type parameter (`sortBy<T>(collection: List<T>, ...)`): what it reads of the
     // data is what the call's other positions of that parameter name (see `libraryKeys`).
     // Handed to a form a package makes of it (react-hook-form's `useForm`, `reset`): see `formInput`.
@@ -4573,6 +4554,27 @@ export abstract class Callbacks extends PackageForms {
     if ((carried.length || this.looseData(input.expression).length) && this.followLoose(input, context)) return;
     // (Data that only its loose type hid until here, `todos as unknown`: said above where it goes, or nowhere, as before.)
     if (!carried.length && !this.mayHoldSchema(input.expression)) return;
+    // Handed to a function or component of the project at a type built of its own type parameter that no walk above takes
+    // (`showPair([todo, 1])` of `pair: readonly [T, number]`, a Map or Set of T), where T's constraint names no field: what
+    // the body reads of the data there goes by where the data came from, which the compiler does not follow, so it is said,
+    // not decided by the declared type (see `fieldlessParameterIn`).
+    // (Not where any stands below the place, TACTIQL1160 below.)
+    if (carried.length && context.fn?.body && !input.spread &&
+        !(this.holdsInMembers(this.withoutNullish(this.typeAt(input.expression))) && this.anyStands(expected, this.withoutNullish(this.typeAt(input.expression))))) {
+      const path = [...(input.name !== undefined ? [input.name] : []), ...(input.nested ?? [])];
+      const at = path.length ? this.expectedAtPath(context, input.index, path, input.expression) : expected;
+      const parameter = at && this.fieldlessParameterIn(context.fn, at, input.index, input.name);
+      if (parameter) {
+        const callee = this.isCallLike(context.node) ? this.text(context.node.expression) : `<${this.shortText(context.node.tagName)}>`;
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `"${callee}" takes "${this.text(input.expression)}" at a type built of its type parameter "${parameter}", which names no field, and the ` +
+            'compiler follows the data into its body only where it takes it as that type itself, a list, record or promise of it, or a member of ' +
+            'an object typed so, so what it reads there is not fetched. Pass the data as one of those, or read the fields before the call.',
+          { recipe: 'type-with-fields' });
+        this.indexedInputs.add(keyOf(input.expression));
+        return;
+      }
+    }
     // Data a member, a tuple's element or a list's item holds where the parameter types it any or unknown (`key(pair)`
     // with `pair: readonly [any, number]` is TACTIQL1160; `(pair[0] as { text: string })` with unknown selects text), as
     // handed by name (`selectHanded`).
