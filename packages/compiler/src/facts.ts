@@ -45,6 +45,7 @@ export class TypeFacts {
   private propertySymbols = new Map<string, Sync.Symbol | undefined>();
   private nonNullables = new Map<number | string, Sync.Type>();
   private callSignatures = new Map<number, readonly Sync.Signature[]>();
+  private constraints = new Map<number, Sync.Type>();
   private argumentsByType = new Map<number, readonly Sync.Type[]>();
   private childrenByType = new Map<number, readonly Sync.Type[]>();
   private objectNames = new Map<number, string | null>();
@@ -113,6 +114,14 @@ export class TypeFacts {
     let found = this.nonNullables.get(type.id);
     if (!found) this.nonNullables.set(type.id, (found = this.checker.getNonNullableType(type)));
     return found;
+  }
+
+  /** All the calls of a generic see the same constraint on its declaration. */
+  constraintOf(type: Sync.Type): Sync.Type {
+    if (!type.isTypeParameter()) return type;
+    let base = this.constraints.get(type.id);
+    if (!base) this.constraints.set(type.id, (base = this.checker.getBaseConstraintOfType(type) ?? type));
+    return base;
   }
 
   /**
@@ -436,8 +445,8 @@ export class TypeFacts {
         }
         names = set.size ? [...set].sort() : NONE;
       } else if (type.flags & TypeFlags.TypeParameter) {
-        const constraint = this.checker.getBaseConstraintOfType(type);
-        names = constraint && constraint.id !== type.id ? this.direct(constraint) : NONE;
+        const constraint = this.constraintOf(type);
+        names = constraint.id !== type.id ? this.direct(constraint) : NONE;
       } else if (type.flags & TypeFlags.Substitution) {
         // `NoInfer<Todo>`, which a library's props give a function written in them (react-data-grid's `renderCell: ({ row })
         // => ...` gets `RenderCellContentProps<NoInfer<Todo>>`): the type it stands for.

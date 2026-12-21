@@ -3731,9 +3731,7 @@ export abstract class Callbacks extends PackageForms {
   }
 
   protected constraintOf(type: Sync.Type): Sync.Type {
-    if (!(type.flags & this.host.backend.sync.TypeFlags.TypeParameter)) return type;
-    const constraint = this.checker.getBaseConstraintOfType(type);
-    return constraint && constraint.id !== type.id ? constraint : type;
+    return this.facts.constraintOf(type);
   }
 
   /**

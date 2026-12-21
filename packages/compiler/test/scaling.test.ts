@@ -454,6 +454,21 @@ export function page() {
     }
   }, compileLimit(1));
 
+  it('asks once about a type parameter shared by the options of many generated hooks', async () => {
+    const calls = Array.from({ length: 48 }, (_, i) => `run({ load: () => ({ k${i}: ${i} }) })`);
+    const { compiler } = await compilerFor({
+      'Hooks.ts': `function run<T>(options: { load: () => T }) { return options.load(); }
+export function all() { return [${calls.join(', ')}]; }`,
+    });
+    try {
+      const counts = countEditRequests(compiler, { expandBatches: true });
+      expect(compiler.check().diagnostics).toEqual([]);
+      expect(counts.get('getBaseConstraintOfType') ?? 0).toBeLessThanOrEqual(1);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
   it('checks a list handed to an untyped function in a batch and reports the data at the end', async () => {
     const { compiler } = await compilerFor({
       'Page.ts': `import { startQuery } from './graphql';

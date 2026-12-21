@@ -111,7 +111,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     noted: 'keyed by a linked operation, which its taker had from `link`',
     notesOf: 'keyed by a linked operation, which its taker had from `link`',
   },
-  'facts.ts': Object.fromEntries(['declaredSignatures', 'propertyTypes', 'propertySymbols', 'callSignatures', 'argumentsByType', 'childrenByType', 'objectNames',
+  'facts.ts': Object.fromEntries(['declaredSignatures', 'propertyTypes', 'propertySymbols', 'callSignatures', 'constraints', 'argumentsByType', 'childrenByType', 'objectNames',
     'carriedNames', 'held', 'executorKinds', 'arrays', 'symbolTypes', 'parameterTypes', 'aliases', 'ownNames', 'deepNamesOf', 'definitions', 'apis', 'nonNullables']
     .map((name) => [name, 'types, symbols and names of the checker: no node (a declaration is a handle, recorded where it resolves)']).concat(
     [['referencesByFile', 'handles: `referencesInFile` records the file for every frame that asks, the first and each later one'],
