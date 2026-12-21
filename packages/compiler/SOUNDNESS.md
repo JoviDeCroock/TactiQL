@@ -627,6 +627,7 @@ analysis.
 | `followThroughGeneric` | 1 | type | the declared signature of the project callee a call resolves to |
 | `followCalledGeneric` | 3 | nodes | the declaration of a name handed as the function (a function, a const holding a function or an object written out), and the body of the generic callee the call resolves to, in whichever file it is |
 | `followCalledInto` | 1 | nodes | the declaration of a const handed as an object written out with the method (`source: { make: () => T }`) |
+| `unfollowedByType` | 1 | nodes | the declaration of the function a use of the data is handed to in a generic function's body, for whether the project declares it without a body (`declare function send(value: unknown): void`), in whichever file it is |
 | `builtinCalled` | 2 | path | whether a callee and its receiver are declared in the standard library (`lib.*.d.ts`), for what a generic helper's body does with the data |
 | `bodyRelations` | 3 | mixed | the body of a project function a generic helper hands the data to, in whichever file it is (nodes, through `calleeFunction` and the callee's name); whether `Boolean` is the standard library's (path) |
 | `looseRelations` | 2 | mixed | the declaration the checker's signature of a call in the walk of data typed loosely names: whether it returns a type predicate (nodes), and whether it is the standard library's (path) |

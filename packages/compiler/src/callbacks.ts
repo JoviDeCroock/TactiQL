@@ -4438,6 +4438,36 @@ export abstract class Callbacks extends PackageForms {
         }
       }
     }
+    // A record of the data given to a function of the project typed by its own type parameter (`namesBy({ first: todo })` of
+    // `byId: Record<string, T>`): each value written in the record, walked from where the body reads values (`byId[id]`,
+    // `Object.values(byId)`); a record made elsewhere is not followed, and that is said.
+    // A record of the data given to a function of the project typed by its own type parameter (`namesBy({ first: todo })` of
+    // `byId: Record<string, T>`): each value written in the record (an input of its own, by its name), walked from where the
+    // body reads values (`byId[id]`, `Object.values(byId)`); a record made elsewhere is not followed, and that is said.
+    if (carried.length && context.fn?.body && context.node.kind === this.kind.CallExpression && !input.nested?.length && !input.spread) {
+      const flow = this.valuesFlow(context.fn, input.index);
+      if (flow) {
+        if (input.name !== undefined) this.followGeneric(input, context.node as Ast.CallExpression, context.fn, context.node, flow);
+        else {
+          this.report('error', codes.slotNotTraceable, input.expression,
+            `"${this.text((context.node as Ast.CallExpression).expression)}" takes "${this.text(input.expression)}" as a record typed by its type parameter, ` +
+              'and the compiler follows the data into it only where the record is written out in the call, so what it reads there is not fetched. ' +
+              'Write the record out in the call, or read the fields before the call.',
+            { recipe: 'type-with-fields' });
+        }
+        this.indexedInputs.add(keyOf(input.expression));
+        return;
+      }
+    }
+    // A prop of a component of the project typed by its own type parameter (`<List<T> items={todos} />` of `{ items: readonly
+    // T[] }`): what its body reads of the prop, walked as data given at `x: T` is (see `followGeneric`).
+    if (carried.length && context.fn?.body && !this.isCallLike(context.node) && input.name !== undefined && !input.nested?.length && !input.spread) {
+      const flow = this.heldFlow(context.fn, input.name);
+      if (flow && this.followGeneric(input, context.node, context.fn, context.node, flow)) {
+        this.indexedInputs.add(keyOf(input.expression));
+        return;
+      }
+    }
     // Handed to a library at a position of a type parameter (`sortBy<T>(collection: List<T>, ...)`): what it reads of the
     // data is what the call's other positions of that parameter name (see `libraryKeys`).
     // Handed to a form a package makes of it (react-hook-form's `useForm`, `reset`): see `formInput`.
@@ -4678,6 +4708,10 @@ export abstract class Callbacks extends PackageForms {
       if (named) return method as Ast.CallExpression;
     }
     return undefined;
+  }
+
+  protected libraryKeysOf(input: Input, context: SinkContext): boolean {
+    return this.libraryKeys(input, context);
   }
 
   private libraryKeys(input: Input, context: SinkContext): boolean {

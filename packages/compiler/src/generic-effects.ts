@@ -25,9 +25,12 @@ export interface Flow {
 /**
  * Where data comes into a function as what a function it is given returns (`make: () => T`, see `calledFlow`): where it
  * calls that function (`make()`), or awaits the call (`await make()` of `make: () => Promise<T>`); after a dot, the member of
- * the parameter that is the function (`call.make`: `source.make()` of `source: { make: () => T }`).
+ * the parameter that is the function (`call.make`: `source.make()` of `source: { make: () => T }`). Or, `awaited`, as what a
+ * promise it is given holds (`x: Promise<T>`): where it awaits the parameter (`await x`). `held.items`: below a member of the
+ * parameter (`props.items` of a component's `{ items: readonly T[] }`). `values`: as a value of a record it is given
+ * (`byId: Record<string, T>`): where it reads one (`byId[id]`) or all of them (`Object.values(byId)`).
  */
-export type Called = 'call' | 'await' | `${'call' | 'await'}.${string}`;
+export type Called = 'call' | 'await' | 'awaited' | 'values' | `${'call' | 'await' | 'held'}.${string}`;
 
 /**
  * One step of a read: the literal names it can be, the key a parameter of the function is given, or what a function
@@ -126,6 +129,13 @@ export interface Relations {
    * caller passes there is followed at the call, with the data handed alongside.
    */
   callbackParameter(fn: GenericFn, call: Ast.CallExpression, index: number): number | undefined;
+  /**
+   * Whether a function the body calls (or hands to a list's method) with the data at `index` is one the caller gives it, as
+   * a member of its props or a parameter, not one of the project the walk follows, and is typed to take the function's own
+   * type parameter there (`renderItem: (item: T) => ReactNode`): what the caller passes there is followed at the caller,
+   * where it takes the caller's data.
+   */
+  typedCallback(fn: GenericFn, callee: Ast.Node, index: number): boolean;
   /** Whether a value holds no object: a string, a number, a boolean, null or undefined. */
   holdsNothing(node: Ast.Node): boolean;
   /** The names a key expression can be by its type (a string literal, a union of them). */
@@ -894,7 +904,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
             else if (index === 2) return fail(parameter, 'the callback is given the list');
           }
         }
-      } else if (!(name === 'filter' && callback && relations.builtinValue(callback, 'Boolean')) && !((name === 'sort' || name === 'toSorted') && !callback)) {
+      } else if (!(name === 'filter' && callback && relations.builtinValue(callback, 'Boolean')) && !((name === 'sort' || name === 'toSorted') && !callback) &&
+          !(callback && name !== 'sort' && name !== 'toSorted' && relations.typedCallback(fn, callback, 0))) {
         return fail(call, `"${name}" is handed a function the compiler does not follow`);
       }
       if (LIST_RESULTS.has(name)) push(call, 'list');
@@ -958,6 +969,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if (call.kind !== k.CallExpression || role === 'pairs' || role === 'pair') return fail(use, 'it is handed to a function the compiler does not follow');
     // `key(item)` with `key: (item: T) => string` a parameter: the caller's function, followed there with the data.
     if (role === 'item' && relations.callbackParameter(fn, call as Ast.CallExpression, index) !== undefined) return;
+    if (role === 'item' && relations.typedCallback(fn, (call as Ast.CallExpression).expression, index)) return;
     const effects = role === 'box' ? undefined : relations.callee(call, index, role === 'list');
     if (!effects) return handedOff(call as Ast.CallExpression, use);
     // This function again, with the data where it takes it: what it reads there by the keys this call gives, bound when
