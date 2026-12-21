@@ -274,10 +274,11 @@ describe('one client, one request\'s render', () => {
     const second = await request(page(grace));
     held.release();
     const done = await first;
+    // (With the space each server writes before its name: a request's id is random letters, and can spell one.)
     expect(done.html).toContain('t1 ada');
-    expect(done.html).not.toContain('grace');
+    expect(done.html).not.toContain(' grace');
     expect(second.html).toContain('t1 grace');
-    expect(second.html).not.toContain('ada');
+    expect(second.html).not.toContain(' ada');
   });
 });
 
