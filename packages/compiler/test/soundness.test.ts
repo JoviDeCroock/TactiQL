@@ -4181,6 +4181,26 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[8]!.message).toMatch(/"AliasedGet" hands "todo" to get\(\) \(memoComparedAliased\.tsx:48:74\), which the compiler does not follow/);
     expect(flat(reportedDocuments('memoComparedAliased.tsx').memoComparedAliased_ComparatorByIdentityQuery!)).toMatch(/fragment memoComparedAliased_ComparedSameRow_todo on Todo \{ __typename text \}/);
   });
+  it("checks indirect memo comparators at the call, also after editing only the imported comparator", () => {
+    const name = 'memoIndirect.tsx';
+    const helper = file('memoCompare.ts');
+    const original = readFileSync(helper, 'utf8');
+    const compiler = compilerOf(name);
+    const diagnosticLines = () => failures(compile(name).diagnostics).map((d) => [d.line, d.code, d.recipe]);
+    // Import, member, conditional, local alias, unknown function and passing the props whole to a library.
+    const expected = [12, 14, 15, 20, 22, 23].map((line) => [line, 'TACTIQL1001', 'compare-a-prop']);
+    expect(diagnosticLines()).toEqual(expected);
+    const imported = failures(compile(name).diagnostics)[0]!;
+    expect(imported.related?.[0]).toMatchObject({ file: helper, line: 6 });
+    expect(imported.message).toMatch(/byAuthor.*Text.*identity/);
+    try {
+      compiler.update({ overlay: { [helper]: original.replace('before.todo === after.todo', 'before.todo.done === after.todo.done') } });
+      expect(diagnosticLines()).toEqual([...expected, [26, 'TACTIQL1001', 'compare-a-prop']]);
+    } finally {
+      compiler.update({ overlay: { [helper]: original } });
+    }
+    expect(diagnosticLines()).toEqual(expected);
+  });
   it("follows or refuses a prop typed with some of a schema type's fields inside a package's type, a declaration file's, a container's or a library's", async () => {
     // Fixtures for a check that skips the types of libraries, which cannot hold the app's data: each of these holds it,
     // and a check that took one of them for a library's would leave author.name out of the query and say nothing.

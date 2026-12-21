@@ -74,7 +74,7 @@ The **Takes** column says which of three things a place uses:
 | --- | --- | --- | --- | --- |
 | `isExternalCallLike` | 1 | outside | Inside: followed where it is called. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
 | `callbackAt` | 3 | outside, type | A callback handed to a value of several functions that calls it with schema data is refused before this: TACTIQL1055 "Call or render "each" by its name". Probed; a value of library functions is outside. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
-| `comparatorWhy` | 1 | outside | Takes only whether the function a call runs is a package's function named memo, whatever name it is called by (`memo`, `React.memo`, `const compareWith = memo`): a value holding memo has memo's declaration. | `soundness/src/soundness/memoComparedAliased.tsx` |
+| `memoComparator` | 1 | outside | Recognizes a package's memo even through an alias. At the call, `followedFunctions` checks every comparator the second argument may hold, or reports an unknown one. | `soundness/src/soundness/memoIndirect.tsx` |
 | `guardContext` | 2 | type | Only `tactiql why`: a type predicate around a read is the document's condition, so no dropped guard is listed. A value of a predicate and a plain function takes the checker's one. Open, tooling only. | `soundness/src/soundness/guardPredicate.ts` (tactiql why) |
 
 ### `typed-positions.ts`
@@ -753,7 +753,8 @@ analysis.
 | `checkContextsThroughNamespaces` | 1 | nodes | a namespace member's initializer (`createContext`) |
 | `checkContextDefault` | 1 | nodes | a context's default value, the argument of its `createContext` |
 | `projectedFrom` | 2 | mixed | whether a property of a context's value type is declared in the generated module (path), and the name of the interface or alias it is declared in there (nodes) |
-| `comparatorWhy` | 3 | mixed | whether the function a call runs is a package's (path) and is named memo (nodes: its declaration's name); and whether a name in the module is the comparator's own declaration (own) |
+| `memoComparator` | 2 | mixed | whether the function a call runs is a package's (path) and is named memo (nodes: its declaration's name) |
+| `comparatorWhy` | 1 | own | whether a name in the module is the comparator's own declaration |
 | `projectionBlocked` | 1 | own | whether a use of the prop is the component's own parameter (a binding of M's code) |
 | `fixtureShape` | 1 | path | whether a mapped type a prop's member is typed with is declared in TactiQL's own packages (`tactiqlPackageOf`): a mock client's fixture (`Answered<Query>`), which a test writes and no query fetches |
 | `projectCallArgument` | 1 | mixed | whether a call's callee is a function of the project: its declaration (a `const`'s initializer) is a function with a body (nodes), outside packages and declaration files (path) |

@@ -599,19 +599,24 @@ export function warnPreloadMismatch(client: Client, artifact: OperationArtifact,
   );
 }
 
-/** The signals `connect(signal)` was given (signals entry): one of their values is the client components should run on. */
-const sessionSignals: { peek(): Client | null }[] = [];
+/** A server request can make a signal of its own. Tracking it must not keep the request's client and cache alive. */
+type SessionSignal = { peek(): Client | null };
+const sessionSignals = new Set<WeakRef<SessionSignal>>();
+let forgotten: FinalizationRegistry<WeakRef<SessionSignal>> | undefined;
 const checkedClients = new WeakSet<Client>();
 const clientNumbers = new WeakMap<Client, number>();
 let clientCount = 0;
 
 /** A `connect(signal)`'s signal: the development check compares components' clients with its value. */
-export function registerSession(signal: { peek(): Client | null }): void {
-  sessionSignals.push(signal);
+export function registerSession(signal: SessionSignal): void {
+  const ref = new WeakRef(signal);
+  sessionSignals.add(ref);
+  forgotten ??= new FinalizationRegistry((entry) => sessionSignals.delete(entry));
+  forgotten.register(signal, ref);
 }
 
-/** The client a `<Hydrate>` last had of each `connect(signal)`'s signal (see `replacedInSession`). */
-const hydratedSessions = new WeakMap<object, Client>();
+/** The last client of a signal. Even after it is collected we must know the signal had a client before. */
+const hydratedSessions = new WeakMap<SessionSignal, WeakRef<Client>>();
 
 /**
  * In the browser, a `<Hydrate>` renders with this client: whether it is the value of a
@@ -621,11 +626,13 @@ const hydratedSessions = new WeakMap<object, Client>();
  */
 export function replacedInSession(client: Client): boolean {
   let replaced = false;
-  for (const signal of sessionSignals) {
-    if (signal.peek() !== client) continue;
+  for (const ref of sessionSignals) {
+    const signal = ref.deref();
+    if (!signal || signal.peek() !== client) continue;
     const last = hydratedSessions.get(signal);
-    if (last && last !== client) replaced = true;
-    hydratedSessions.set(signal, client);
+    if (last?.deref() === client) continue;
+    if (last) replaced = true;
+    hydratedSessions.set(signal, new WeakRef(client));
   }
   return replaced;
 }
@@ -646,9 +653,14 @@ function nameOf(client: Client): string {
  * than every signal's is not one of theirs.
  */
 export function checkSessionClient(client: Client, name: string): void {
-  if (process.env.NODE_ENV === 'production' || !sessionSignals.length || checkedClients.has(client)) return;
-  const current = sessionSignals.map((signal) => signal.peek()).filter((each): each is Client => !!each);
-  if (!current.length || current.includes(client)) return;
+  if (process.env.NODE_ENV === 'production' || !sessionSignals.size || checkedClients.has(client)) return;
+  const current: Client[] = [];
+  for (const ref of sessionSignals) {
+    const other = ref.deref()?.peek();
+    if (other === client) return;
+    if (other) current.push(other);
+  }
+  if (!current.length) return;
   checkedClients.add(client);
   const endpoint = endpointOf(client);
   const theirs = current.find((each) => endpointOf(each) === endpoint);

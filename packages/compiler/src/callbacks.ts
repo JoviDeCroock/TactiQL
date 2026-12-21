@@ -702,6 +702,119 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /**
+   * React calls the comparator with the component's props on updates. Its reads have no spread in the component.
+   * Check at memo itself: a function imported, aliased or picked at run time need not know it is a comparator.
+   * A local read already diagnosed by `comparatorWhy` has the more precise location.
+   */
+  protected checkMemoComparators(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    for (const call of calls) {
+      if (call.kind !== k.CallExpression) continue;
+      const memo = call as Ast.CallExpression;
+      const compare = this.memoComparator(memo);
+      if (!compare || this.isGlobalObject(compare, 'undefined') || this.skipOuter(compare).kind === k.NullKeyword) continue;
+      if (this.isObjectIs(compare)) continue;
+      const data = new Map<string, Sync.Type[]>();
+      // Use the component's props even if the comparator accepts a wider type, or has no body we can see.
+      for (const signature of this.facts.callSignaturesOf(this.typeAt(call))) {
+        if (!signature.parameters.length) continue;
+        for (const props of this.unionMembers([this.facts.parameterType(signature, 0)])) {
+          // A whole object guarantees no field. A Pick or Omit already asks for its scalar fields at the
+          // place the data is passed (spreadPassThrough), but its object fields still need a fragment.
+          for (const slot of this.recordSlots(props)) data.set(slot.name, []);
+          for (const name of new Set(this.projectedSlots(props).map((slot) => slot.path[0]!))) {
+            const type = this.facts.propertyType(props, name);
+            const prior = data.get(name);
+            if (!prior || prior.length) data.set(name, type ? [...(prior ?? []), this.withoutNullish(type)] : []);
+          }
+        }
+      }
+      if (!data.size) continue;
+      const fns = this.followedFunctions(compare);
+      let blocked: Ast.Node | undefined;
+      if (fns) {
+        for (const fn of fns) {
+          if (fn.getSourceFile() === this.sourceFile && this.diagnostics.some((d) =>
+            d.recipe === 'compare-a-prop' && d.start >= fn.pos && d.end <= fn.end)) continue;
+          blocked = this.comparatorUse(fn, data);
+          if (blocked) break;
+        }
+        if (!blocked) continue;
+      }
+      const where = blocked?.getSourceFile();
+      const reason = blocked ? 'Cannot follow this use of query data' : 'Cannot see every function this comparison may run';
+      this.report('error', codes.untraceable, compare, `${reason}. ${this.comparatorMessage(memo, this.shortText(compare))}.`, {
+        recipe: 'compare-a-prop',
+        related: blocked && where ? [this.host.locate(where.fileName, blocked.getStart(where), blocked.end, 'The comparator uses the data here.')] : undefined,
+      });
+    }
+  }
+
+  private isObjectIs(node: Ast.Node): boolean {
+    const method = this.calleeMember(node);
+    return method?.name === 'is' && this.isGlobalObject(method.receiver, 'Object');
+  }
+
+  /** First use that may read inside a data prop. Equality can inspect the object itself, and other props are ordinary values. */
+  private comparatorUse(fn: FnNode, data: ReadonlyMap<string, Sync.Type[]>): Ast.Node | undefined {
+    const k = this.kind;
+    const props = new Set<string>();
+    const values = new Map<string, string>();
+    for (const parameter of fn.parameters) {
+      const name = parameter.name;
+      if (parameter.dotDotDotToken) return parameter;
+      if (name.kind === k.Identifier) props.add((name as Ast.Identifier).text);
+      else if (name.kind === k.ObjectBindingPattern) {
+        for (const element of (name as Ast.ObjectBindingPattern).elements) {
+          const key = this.nameOfProperty(element.propertyName ?? element.name);
+          if (!key || element.dotDotDotToken) return element;
+          if (!data.has(key)) continue;
+          if (element.name?.kind !== k.Identifier) return element;
+          values.set((element.name as Ast.Identifier).text, key);
+        }
+      } else return name;
+    }
+    let blocked: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (blocked) return;
+      if (node.kind === k.Identifier && !this.isDeclarationName(node)) {
+        const name = (node as Ast.Identifier).text;
+        if (name === 'arguments' && fn.kind !== k.ArrowFunction) blocked = node;
+        if (props.has(name) || values.has(name)) {
+          let value = this.outermost(node);
+          let prop = values.get(name);
+          const member = value.parent && this.calleeMember(value.parent);
+          if (props.has(name) && member && same(member.receiver, node)) {
+            prop = member.name;
+            if (prop !== undefined && !data.has(prop)) return;
+            value = this.outermost(value.parent!);
+          }
+          const parent = value.parent;
+          const projected = prop === undefined ? undefined : data.get(prop);
+          if (projected?.length && parent) {
+            const field = this.calleeMember(parent);
+            if (field?.name && same(field.receiver, this.skipOuter(value)) && projected.every((type) => {
+              const found = this.facts.propertyType(type, field.name!);
+              return found && this.primitiveType(found);
+            })) return;
+          }
+          if (parent?.kind === k.BinaryExpression &&
+              [k.EqualsEqualsEqualsToken, k.ExclamationEqualsEqualsToken].includes((parent as Ast.BinaryExpression).operatorToken.kind)) return;
+          if (parent?.kind === k.CallExpression) {
+            const call = parent as Ast.CallExpression;
+            if (this.isObjectIs(call.expression) && !same(value, call.expression)) return;
+          }
+          blocked = value;
+        }
+      }
+      node.forEachChild(visit);
+    };
+    for (const parameter of fn.parameters) visit(parameter);
+    if (fn.body) visit(fn.body);
+    return blocked;
+  }
+
+  /**
    * A call with schema data of fixed types whose callee is no parameter, nor a function
    * the call names alone: `cellByKey[key](todo)`, `columns[i]!.cell(todo)`, `(compact ?
    * short : long)(todo)`, `cell(todo)` with `cell` bound by a pattern or a loop over a

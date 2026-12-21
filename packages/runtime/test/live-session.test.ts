@@ -3,17 +3,49 @@
  * that records every value it sees (see `session.ts`), and the rest of the api on a
  * signal-made api (fetch, query, preload, watch, mutations, subscriptions).
  */
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { effect, signal } from '@preact/signals-core';
 import { Client, cacheExchange, subscriptionExchange, type Exchange, type ExecutionResult } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import type { OperationArtifact } from '../src/index.ts';
+import { replacedInSession } from '../src/client.ts';
 import { connect, refetch } from '../src/signals.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
 import { account, effectReader, rename, sessionScenarios, sleep, subscribing, texts, tick, todos } from './session.ts';
 
 sessionScenarios(effectReader);
+
+it('releases abandoned sessions and signed-out clients while still recognizing a replacement at hydration', async () => {
+  const client = () => new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange] });
+  const session = signal<Client | null>(null);
+  const api = connect(session);
+  function signOut() {
+    session.value = client();
+    const ref = new WeakRef(session.value);
+    expect(replacedInSession(session.value)).toBe(false);
+    session.value = null;
+    return ref;
+  }
+  function request() {
+    const temporary = signal<Client | null>(client());
+    connect(temporary);
+    return new WeakRef(temporary);
+  }
+  const old = signOut();
+  const abandoned = request();
+  // WeakRef keeps its target alive until the end of the current job.
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc') as () => void;
+  await new Promise<void>((done) => setImmediate(done));
+  gc();
+  expect({ session: !!abandoned.deref(), client: !!old.deref() }).toEqual({ session: false, client: false });
+  session.value = client();
+  expect(replacedInSession(api.client!)).toBe(true);
+  expect(replacedInSession(api.client!)).toBe(false);
+});
 
 const caches = [['document cache', (): true => true], ['Graphcache', (): Exchange => graphcache()]] as const;
 
