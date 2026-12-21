@@ -95,7 +95,7 @@ function install(args) {
     if (readFileSync('package.json', 'utf8') === changed) writeFileSync('package.json', before);
     throw error;
   }
-  console.log('Keep vendor/tactiql with your lockfile. With your schema in place, run npx tactiql init.');
+  console.log('Keep vendor/tactiql with your lockfile. With your schema in place, run npx --no -- tactiql init.');
 }
 
 try {

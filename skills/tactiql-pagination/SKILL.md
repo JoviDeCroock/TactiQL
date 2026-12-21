@@ -20,4 +20,4 @@ Adapt the field names to the API. For offsets with no total count, request one e
 
 Render `feed.pages` in order. Disable the load button during `feed.loading`, show `feed.error` with a retry calling `feed.loadMore()`, and render the button only while `feed.hasMore` is true. First load goes to the screen's QueryBoundary. To refresh the pages already visible, call the generated `refetch(feed)`.
 
-For a feed scoped to a parent object or an insert into one filtered list, run `npx tactiql agents pagination` in the app for the matching signature. Verify a second page, the end of the list and a filter change. A second page failure should leave the first page readable.
+For a feed scoped to a parent object or an insert into one filtered list, run `npx --no -- tactiql agents pagination` in the app for the matching signature. Verify a second page, the end of the list and a filter change. A second page failure should leave the first page readable.
