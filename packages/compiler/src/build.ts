@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSyn
 import { sourceText } from './source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
-import { loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
+import { findConfigFile, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
@@ -127,6 +127,8 @@ export class BuildSession {
   mode: BuildMode = { serve: false, production: false };
   /** Whether a module reported an error since the build started: no manifest then. */
   failed = false;
+  /** Files a watcher can follow even when startup fails before the compiler opens. */
+  startupFiles: readonly string[] = [];
   /**
    * How the session says what is not a module's diagnostic (a config that does not load
    * while a dev server runs): plugins set their tool's logger.
@@ -196,29 +198,43 @@ export class BuildSession {
 
   /** Loads the config, generates the schema module and starts the compiler. */
   async start(root: string, mode: BuildMode): Promise<void> {
+    if (this.compiler) this.close({ manifest: false });
     this.startedAt = Date.now();
     this.mode = mode;
-    this.failed = false;
+    this.failed = true;
+    this.configError = undefined;
     this.closedManifest = undefined;
-    const { config } = this.options;
-    // Bundlers name modules by their real path; the project's files must have the same names.
-    const real = realpath(root);
-    this.config = typeof config === 'object' ? resolveConfig(config, real, this.options.next) : await loadConfig(real, config, this.options.next);
-    this.compiler?.close();
-    this.compiler = await Compiler.create(this.config);
     this.handed.clear();
     this.dependents.clear();
     this.operations.clear();
     this.watchingSharedReads = false;
     this.seen.clear();
-    this.prepared.clear();
-    for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles(), ...this.compiler.manifestFiles(), ...this.config.configFiles]) this.remember(file);
-    this.account(this.compiler);
-    this.missing = this.compiler.missingPackages();
-    this.snapshotTracker = undefined;
-    this.snapshotChanges.clear();
-    this.snapshotReached.clear();
+    this.accounted.clear();
+    this.missing = [];
     this.notesOf.clear();
+    const { config } = this.options;
+    // Bundlers name modules by their real path; the project's files must have the same names.
+    const real = realpath(root);
+    try {
+      this.config = typeof config === 'object' ? resolveConfig(config, real, this.options.next) : await loadConfig(real, config, this.options.next);
+    } catch (error) {
+      const file = typeof config === 'object' ? undefined : findConfigFile(real, config);
+      this.startupFiles = file ? [file] : [];
+      throw error;
+    }
+    this.startupFiles = [...this.config.schema, this.config.tsconfig, ...this.config.configFiles];
+    const compiler = await Compiler.create(this.config);
+    try {
+      for (const file of [...this.config.schema, ...compiler.tsconfigFiles(), ...compiler.manifestFiles(), ...this.config.configFiles]) this.remember(file);
+      this.account(compiler);
+      this.missing = compiler.missingPackages();
+    } catch (error) {
+      compiler.close();
+      throw error;
+    }
+    // A watcher treats the presence of a compiler as a successful start.
+    this.compiler = compiler;
+    this.failed = false;
   }
 
   /**
