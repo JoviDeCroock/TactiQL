@@ -15,6 +15,7 @@ import { tabId, type HydrationPayload, type SentResult } from '../src/hydration.
 import { toDocument } from '../src/index.ts';
 import { connect as connectSignals } from '../src/signals.ts';
 import { resetHydration } from '../src/testing.ts';
+import { untilSteady } from '../../../vitest.shared.ts';
 
 // Each test is a new page for <Hydrate> (see resetHydration).
 afterEach(resetHydration);
@@ -74,7 +75,11 @@ const account = async (name: string, cache: Cache, requests: string[], session?:
     return Response.json({ data: { viewer: user(name), friend: user(`${name}'s friend`) } });
   } }).client;
 };
-const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+// Work an async act scope queues runs when the scope ends: each look lets React work first.
+const turn = () => act(async () => new Promise((resolve) => setTimeout(resolve, 2)));
+/** Looks until `check` passes however long a loaded machine takes, then checks again after a quiet 50 ms (untilSteady). */
+const steady = (check: () => void) =>
+  untilSteady(check, { turn, timeout: 5_000, quiet: () => act(async () => new Promise((resolve) => setTimeout(resolve, 50))) });
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const pushScript = (entry: { sentAt: number; request: Request; results: Record<string, SentResult>; session?: string }) =>
   ((globalThis as Record<symbol, unknown[] | undefined>)[Symbol.for('tactiql.streamed')] ??= []).push({ tab: tabId(config), arrived: Date.now(), ...entry });
@@ -115,12 +120,10 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         const startedAt = Date.now();
         await sleep(60);
         await show(app(bob, first));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] }));
         // The page Alice asked for arrives now.
         await show(app(bob, pageOf(friendFor('Alice friend (server)', { id: `nav-${name}-${strict}`, startedAt }), createElement(Friend))));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateViewerQuery', 'Bob:LateFriendQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateViewerQuery', 'Bob:LateFriendQuery'] }));
         // Development: one note, saying why.
         const notes = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('did not restore'));
         expect(notes).toHaveLength(1);
@@ -140,11 +143,9 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       const late = viewerFor('Alice (server, next page)', requestNow());
       await sleep(5);
       await show(app(bob, first));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] }));
       await show(app(bob, pageOf(late)));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] }));
       act(() => root.unmount());
     });
 
@@ -165,18 +166,18 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       try {
         await show(tree(bob, true));
-        await settle();
-        expect(warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('did not restore'))).toEqual([
-          expect.stringContaining('what the HTML pass streamed was rendered for the page\'s client before it changed'),
-        ]);
+        await steady(() =>
+          expect(warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('did not restore'))).toEqual([
+            expect.stringContaining('what the HTML pass streamed was rendered for the page\'s client before it changed'),
+          ]),
+        );
       } finally {
         warn.mockRestore();
       }
       expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] });
       // Back to Alice: the chunk of her page is hers.
       await show(tree(alice, true));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob:LateViewerQuery'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob:LateViewerQuery'] }));
       act(() => root.unmount());
     });
 
@@ -191,8 +192,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       pushScript({ sentAt: now + 1, request, results: { [keyOf(viewer)]: { data: JSON.stringify({ viewer: user('Alice (server)') }), at: now } } });
       await sleep(5);
       await show(tree(bob, true));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] }));
       act(() => root.unmount());
     });
 
@@ -206,13 +206,11 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       const { container, root, show } = await mount(app(alice, first));
       const late = friendFor('Alice friend (server)', requestNow());
       await show(app(bob, first));
-      await settle();
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] }));
       await show(app(alice, first));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob:LateViewerQuery'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob:LateViewerQuery'] }));
       await show(app(alice, pageOf(late, createElement(Friend))));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: "Alice's friend", requests: ['Bob:LateViewerQuery', 'Alice:LateFriendQuery'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: "Alice's friend", requests: ['Bob:LateViewerQuery', 'Alice:LateFriendQuery'] }));
       act(() => root.unmount());
     });
 
@@ -230,8 +228,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       expect(container.textContent).toBe('Signed out');
       session.value = bob;
       await show(app(session.value, pageOf(late, createElement(Friend))));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateFriendQuery'] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateFriendQuery'] }));
       session.value = null;
       act(() => root.unmount());
     });
@@ -243,21 +240,17 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         const bob = await account('Bob', cache, requests, `bob-${name}-${strict}`);
         // The first client of the page, given a payload of another session: refused.
         const { container, root, show } = await mount(app(alice, pageOf(viewerFor('Bob (server)', requestNow(), `bob-${name}-${strict}`))));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice', requests: ['Alice:LateViewerQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice', requests: ['Alice:LateViewerQuery'] }));
         const lateForAlice = friendFor('Alice friend (server)', requestNow(), `alice-${name}-${strict}`);
         await show(app(bob, pageOf(viewerFor('Bob (server)', requestNow(), `bob-${name}-${strict}`))));
-        await settle();
         // A navigation Bob made: his, restored without a request.
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob (server)', requests: ['Alice:LateViewerQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob (server)', requests: ['Alice:LateViewerQuery'] }));
         // Alice's late page under Bob: refused, Bob asks.
         await show(app(bob, pageOf(lateForAlice, createElement(Friend))));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Alice:LateViewerQuery', 'Bob:LateFriendQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Alice:LateViewerQuery', 'Bob:LateFriendQuery'] }));
         // Back to Alice: the same payload, which names her session, is hers.
         await show(app(alice, pageOf(lateForAlice, createElement(Friend))));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice friend (server)', requests: ['Alice:LateViewerQuery', 'Bob:LateFriendQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice friend (server)', requests: ['Alice:LateViewerQuery', 'Bob:LateFriendQuery'] }));
         act(() => root.unmount());
       });
 
@@ -272,8 +265,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         await show(tree(bob, false));
         pushScript({ sentAt: now + 1, request, session: `bob-chunk-${name}-${strict}`, results: { [keyOf(viewer)]: { data: JSON.stringify({ viewer: user('Bob (server)') }), at: now } } });
         await show(tree(bob, true));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob (server)', requests: [] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob (server)', requests: [] }));
         act(() => root.unmount());
       });
     });
@@ -308,9 +300,8 @@ describe("the guide's session (Sign-in and sign-out) under <Hydrate>", () => {
     const { container, errors } = await show(page(session.value, viewerFor('Alice (server)')));
     const seen: string[] = [];
     const stop = effect(() => void seen.push(String(me.data.value ?? 'nothing')));
-    await settle();
+    await steady(() => expect({ shown: container.textContent, me: seen.at(-1), errors, requests }).toEqual({ shown: 'Alice (server)', me: 'Alice (server)', errors: [], requests: [] }));
     stop();
-    expect({ shown: container.textContent, me: seen.at(-1), errors, requests }).toEqual({ shown: 'Alice (server)', me: 'Alice (server)', errors: [], requests: [] });
     token.value = null;
   });
 
@@ -362,13 +353,13 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
         await show(app(alice, noBoundary));
         await show(app(bob, noBoundary));
         await show(app(bob, prefetched));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateFriendQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateFriendQuery'] }));
         // Back to the first page as it was kept: Alice's, restored into her client before.
         await show(app(bob, pageOf(viewerFor('Alice (server)'))));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateFriendQuery', 'Bob:LateViewerQuery'] });
-        expect(notes(warn)).toEqual([expect.stringMatching(/first arrived after the page's client changed.*connect\(\{ url, session: sessionId \}\) for the api the server renders with and for the browser's client/s)]);
+        await steady(() => {
+          expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateFriendQuery', 'Bob:LateViewerQuery'] });
+          expect(notes(warn)).toEqual([expect.stringMatching(/first arrived after the page's client changed.*connect\(\{ url, session: sessionId \}\) for the api the server renders with and for the browser's client/s)]);
+        });
       } finally {
         warn.mockRestore();
       }
@@ -386,8 +377,7 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
         await show(app(bob, noBoundary));
         // The page Alice's click asked for arrives now.
         await show(app(bob, pageOf(friendFor('Alice friend (server)', started), createElement(Friend))));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateFriendQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateFriendQuery'] }));
       } finally {
         warn.mockRestore();
       }
@@ -405,13 +395,13 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
         await show(app(alice, noBoundary));
         await show(app(bob, noBoundary));
         await show(app(bob, prefetched));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateFriendQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: "Bob's friend", requests: ['Bob:LateFriendQuery'] }));
         // Bob's own page, rendered for his session after the swap: restored.
         await show(app(bob, pageOf(viewerFor('Bob (server)', requestNow(), 'session-b'))));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob (server)', requests: ['Bob:LateFriendQuery'] });
-        expect(notes(warn)).toEqual([expect.stringContaining('it names another session')]);
+        await steady(() => {
+          expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob (server)', requests: ['Bob:LateFriendQuery'] });
+          expect(notes(warn)).toEqual([expect.stringContaining('it names another session')]);
+        });
       } finally {
         warn.mockRestore();
       }
@@ -421,8 +411,7 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
       const requests: string[] = [];
       const alice = await account('Alice', cache, requests);
       const { container } = await mount(app(alice, pageOf(viewerFor('Alice (server)'))));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: [] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: [] }));
     });
 
     it(`the same client's boundary again after a route without one (a back-forward cache restore keeps the client): restored, nothing asked${mode}`, async () => {
@@ -431,8 +420,7 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
       const { container, show } = await mount(app(alice, pageOf(viewerFor('Alice (server)'))));
       await show(app(alice, noBoundary));
       await show(app(alice, pageOf(friendFor('Alice friend (server)', requestNow()), createElement(Friend))));
-      await settle();
-      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice friend (server)', requests: [] });
+      await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice friend (server)', requests: [] }));
     });
 
     it(`a Provider client made again for the same account (a layout that remounts; hot reload that runs the module again): a switch, its readers ask${mode}`, async () => {
@@ -444,10 +432,11 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
         await show(app(alice, noBoundary));
         const again = await account('Alice', cache, requests);
         await show(app(again, pageOf(friendFor('Alice friend (server)', requestNow()), createElement(Friend))));
-        await settle();
         // Nothing tells this client from another account's: what names no session is nobody's.
-        expect({ shown: container.textContent, requests }).toEqual({ shown: "Alice's friend", requests: ['Alice:LateFriendQuery'] });
-        expect(notes(warn)).toHaveLength(1);
+        await steady(() => {
+          expect({ shown: container.textContent, requests }).toEqual({ shown: "Alice's friend", requests: ['Alice:LateFriendQuery'] });
+          expect(notes(warn)).toHaveLength(1);
+        });
       } finally {
         warn.mockRestore();
       }
@@ -460,10 +449,11 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
         const requests: string[] = [];
         const [a, b, c, d] = await Promise.all(['A', 'B', 'C', 'D'].map((who) => account(who, cache, requests)));
         const { show } = await mount(app(a, pageOf(viewerFor('A (server)'))));
-        for (const next of [b, c]) {
+        for (const [who, next] of [['B', b], ['C', c]] as const) {
           await show(app(next, noBoundary));
           await show(app(next, pageOf(friendFor('late (server)', requestNow()), createElement(Friend))));
-          await settle();
+          // Refused (it was not rendered for this client): the client asks.
+          await steady(() => expect(requests).toContain(`${who}:LateFriendQuery`));
         }
         expect(notes(warn)).toHaveLength(1);
         resetHydration();
@@ -471,9 +461,10 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
         await show(app(a, pageOf(viewerFor('A (server)'))));
         await show(app(d, noBoundary));
         await show(app(d, pageOf(friendFor('late (server)', requestNow()), createElement(Friend))));
-        await settle();
-        expect(notes(warn)).toHaveLength(1);
-        expect(requests).toContain('D:LateFriendQuery');
+        await steady(() => {
+          expect(notes(warn)).toHaveLength(1);
+          expect(requests).toContain('D:LateFriendQuery');
+        });
       } finally {
         process.env.NODE_ENV = environment;
         warn.mockRestore();
@@ -495,8 +486,7 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
         await show(app(bob, pageOf({ results: {}, sentAt: now, config }, 'closed')));
         if (order === 'runs after') script();
         await show(app(bob, pageOf({ results: {}, sentAt: now, config })));
-        await settle();
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] });
+        await steady(() => expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] }));
       });
     }
   });
