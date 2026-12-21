@@ -739,10 +739,14 @@ export abstract class Callbacks extends PackageForms {
       if (!inputs) continue;
       const { component, compare, indirect } = inputs;
       const data = new Map<string, Sync.Type[]>();
+      const spread = new Set<string>();
       // Use the component's props even if the comparator accepts a wider type, or has no body we can see.
       for (const signature of this.facts.callSignaturesOf(this.typeAt(indirect === 'bind' ? component : call))) {
         if (!signature.parameters.length) continue;
         for (const props of this.unionMembers([this.facts.parameterType(signature, 0)])) {
+          // <Row {...todo} /> with Row(props: Todo). Reading props.done is
+          // itself a field read, even when it is compared only by identity.
+          for (const type of this.facts.direct(props)) spread.add(type);
           // A whole object guarantees no field. A Pick or Omit already asks for its scalar fields at the
           // place the data is passed (spreadPassThrough), but its object fields still need a fragment.
           for (const slot of this.recordSlots(props)) data.set(slot.name, []);
@@ -753,7 +757,7 @@ export abstract class Callbacks extends PackageForms {
           }
         }
       }
-      if (!data.size) continue;
+      if (!data.size && !spread.size) continue;
       if (indirect) {
         this.memoProblems.set(memo.pos, this.report('error', codes.callbackUnbound, memo.expression,
           `Cannot follow the component and its comparator through memo.${indirect}(). Call memo directly: ` +
@@ -771,7 +775,7 @@ export abstract class Callbacks extends PackageForms {
             this.memoProblems.set(memo.pos, local);
             continue;
           }
-          blocked = this.comparatorUse(fn, data);
+          blocked = this.comparatorUse(fn, data, [...spread]);
           if (blocked) break;
         }
         if (!blocked) continue;
@@ -802,8 +806,9 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /** First use that may read inside a data prop. Equality can inspect the object itself, and other props are ordinary values. */
-  private comparatorUse(fn: FnNode, data: ReadonlyMap<string, Sync.Type[]>): Ast.Node | undefined {
+  private comparatorUse(fn: FnNode, data: ReadonlyMap<string, Sync.Type[]>, spread: readonly string[]): Ast.Node | undefined {
     const k = this.kind;
+    const readsField = (name: string | undefined) => spread.some((type) => name === undefined || !!this.schema.field(type, name));
     const props = new Set<string>();
     const values = new Map<string, string>();
     for (const parameter of fn.parameters) {
@@ -813,7 +818,7 @@ export abstract class Callbacks extends PackageForms {
       else if (name.kind === k.ObjectBindingPattern) {
         for (const element of (name as Ast.ObjectBindingPattern).elements) {
           const key = this.nameOfProperty(element.propertyName ?? element.name);
-          if (!key || element.dotDotDotToken) return element;
+          if (!key || element.dotDotDotToken || readsField(key)) return element;
           if (!data.has(key)) continue;
           if (element.name?.kind !== k.Identifier) return element;
           values.set((element.name as Ast.Identifier).text, key);
@@ -832,6 +837,10 @@ export abstract class Callbacks extends PackageForms {
           const member = value.parent && this.calleeMember(value.parent);
           if (props.has(name) && member && same(member.receiver, node)) {
             prop = member.name;
+            if (readsField(prop)) {
+              blocked = value.parent;
+              return;
+            }
             if (prop !== undefined && !data.has(prop)) return;
             value = this.outermost(value.parent!);
           }
@@ -1076,18 +1085,44 @@ export abstract class Callbacks extends PackageForms {
     return { fixed: [0], tagged: true };
   }
 
-  /** A style or options object made entirely of primitives cannot pass query objects to an unknown component. */
-  private plainPropLiteral(expression: Ast.Node): boolean {
+  /** A tree of literals can pass plain UI options to an unknown component without passing query objects. */
+  private plainPropLiteral(expression: Ast.Node, depth = 0): boolean {
     const k = this.kind;
     const node = this.skipOuter(expression);
-    if (node.kind !== k.ObjectLiteralExpression) return false;
-    return (node as Ast.ObjectLiteralExpression).properties.every((property) => {
-      const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
-        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
-      if (!value) return false;
-      const bare = this.skipOuter(value);
-      return this.primitiveOnly(bare) || this.primitiveType(this.typeAt(bare));
-    });
+    if (depth > 8) return false;
+    if (node.kind === k.ObjectLiteralExpression) {
+      return (node as Ast.ObjectLiteralExpression).properties.every((property) => {
+        const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+        return !!value && this.plainPropLiteral(value, depth + 1);
+      });
+    }
+    if (!depth) return false;
+    if (node.kind === k.ArrayLiteralExpression) return (node as Ast.ArrayLiteralExpression).elements.every(
+      (element) => element.kind !== k.SpreadElement && this.plainPropLiteral(element, depth + 1));
+    if (node.kind === k.ArrowFunction) {
+      // A placeholder callback such as setLocale: () => undefined cannot hand out the data.
+      const fn = node as Ast.ArrowFunction;
+      if (fn.parameters.length) return false;
+      if (fn.body.kind === k.Block) return (fn.body as Ast.Block).statements.length === 0;
+      const body = this.skipOuter(fn.body);
+      return this.primitiveOnly(body) || this.isGlobalObject(body, 'undefined');
+    }
+    if (this.primitiveOnly(node) || this.primitiveType(this.typeAt(node))) return true;
+    if (node.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.getSourceFile().fileName !== this.file || declaration.kind !== k.VariableDeclaration) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    // A local constant used only here cannot have had data added to it elsewhere.
+    if (!variable.initializer || variable.name.kind !== k.Identifier ||
+        !this.isConstName(variable.name) || this.isModuleLevel(variable)) return false;
+    const init = this.skipOuter(variable.initializer);
+    const literal = init.kind === k.CallExpression && this.libraryHook(init as Ast.CallExpression) === 'useMemo'
+      ? this.skipOuter(this.memoized(init)) : init;
+    if (literal.kind !== k.ArrayLiteralExpression && literal.kind !== k.ObjectLiteralExpression) return false;
+    const symbol = this.symbolAt(variable.name);
+    const uses = symbol && this.referencesTo(symbol).map((ref) => ref.resolve()).filter((use) => !same(use, variable.name));
+    return uses?.length === 1 && same(uses[0], node) && this.plainPropLiteral(literal, depth + 1);
   }
 
   /** The expression a JSX element passes a prop in: its last attribute of that name, else the last spread (`{...props}`). */

@@ -2928,11 +2928,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(operations.find((operation) => operation.name === 'nestedCallbacks_GenericQuery')!.document).toContain('note(locale: "en")');
   });
 
-  it('names the untyped factory and its import when the component gets data directly or in options, and accepts a plain style', () => {
-    const diagnostics = failures(compile('foreignWidget.tsx').diagnostics);
-    expect(diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual([
-      [6, 'TACTIQL1055', 'render-typed-component'], [16, 'TACTIQL1055', 'render-typed-component'],
-    ]);
+  it('names an untyped component factory when the props carry data and accepts plain options', () => {
+    const result = compile('foreignWidget.tsx');
+    const diagnostics = failures(result.diagnostics);
+    // Data given directly, nested in options, put into a list or returned by a callback.
+    expect(diagnostics.map((d) => [d.line, d.code, d.recipe])).toEqual(
+      [7, 17, 32, 33, 34].map((line) => [line, 'TACTIQL1055', 'render-typed-component']));
+    expect(result.operations.find((op) => op.name === 'foreignWidget_StepsQuery')!.document).toContain('text');
     expect(diagnostics[0]!.message).toContain('"makeWidget" is typed any here (the module \'missing-widget-package\' it is imported from does not resolve)');
   });
 
@@ -4193,6 +4195,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const expected = (edited = false) => [
       ...[12, 14, 15, 20, 22, 23, ...(edited ? [26] : []), 33, 34].map((line) => [line, 'TACTIQL1001', 'compare-a-prop']),
       [39, 'TACTIQL1055', 'call-directly'], [43, 'TACTIQL1055', 'call-directly'],
+      [47, 'TACTIQL1001', 'compare-a-prop'], [48, 'TACTIQL1001', 'compare-a-prop'],
     ];
     expect(diagnosticLines()).toEqual(expected());
     const imported = failures(compile(name).diagnostics)[0]!;
@@ -4211,6 +4214,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect(screenErrors()).toMatchObject([{ file: file(name), line: 26, recipe: 'compare-a-prop' }]);
       expect(failures(compile(screen).diagnostics)).toEqual(screenErrors());
       expect(diagnosticLines()).toEqual(expected(true));
+      compiler.update({ overlay: { [helper]: original.replace('return before === after', 'return before.done === after.done') } });
+      expect(screenErrors()).toMatchObject([{ file: file(name), line: 49, recipe: 'compare-a-prop' }]);
+      expect(failures(compile(screen).diagnostics)).toEqual(screenErrors());
     } finally {
       compiler.update({ overlay: { [helper]: original } });
     }
@@ -5622,14 +5628,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
-    expect(errors('erased.ts')).toEqual(['17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001']);
+    expect(errors('erased.ts')).toEqual([
+      '17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001', '34:15 TACTIQL1001', '39:25 TACTIQL1001',
+    ]);
     expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
     // Object.entries of an alias takes its index-signature overload, so what it and Object.fromEntries give back holds the
     // schema types: still "todo" passing through them and cast back, not "Object.entries(todo)" that cannot be traced.
     expect(compile('erased.ts').diagnostics[2]!.message).toContain('"todo" passes through Object.entries and Object.fromEntries here and comes back typed as { text: string; }');
     // (Through any or an index signature of any, as through unknown: was the fallback, "Receive the data as a parameter".)
-    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(['drop-the-cast', 'drop-the-cast', 'drop-the-cast']);
+    expect(compile('erased.ts').diagnostics[3]!.message).toContain('A cast hides schema data');
+    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(Array(5).fill('drop-the-cast'));
     expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
+    expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_ScalarFieldQuery')!.document).toContain('text');
   });
 
   it('knows hooks under other names, and fetches what is read from an earlier render unconditionally', () => {

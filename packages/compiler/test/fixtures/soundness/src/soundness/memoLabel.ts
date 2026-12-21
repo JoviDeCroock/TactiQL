@@ -4,3 +4,7 @@ import type { Todo } from '../graphql';
 export function Label({ todo }: { todo: Todo; flag: boolean }) {
   return todo.text;
 }
+
+export function WholeText(todo: Todo) {
+  return todo.text;
+}

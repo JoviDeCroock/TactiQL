@@ -40,6 +40,8 @@ export abstract class TypedPositions extends FragmentOwners {
   protected abstract importNote(type: string, file: string): string;
   /** Whether an expected type (a type parameter's constraint) names no fields: `any`, `unknown`, `never`, `object` or a primitive (in `PackageForms`). */
   protected abstract isLoose(expected: Sync.Type): boolean;
+  /** Whether values of a type are strings, numbers, booleans, bigints, symbols, enums, null or undefined. */
+  protected abstract primitiveType(type: Sync.Type): boolean;
   /** Whether an expression that is not schema data may be an object holding some (in `Callbacks`). */
   protected abstract mayHoldSchema(expression: Ast.Node): boolean;
   /** `expression` is handed to a place typed `expected` that the compiler cannot see into. What that place can read must be selected: nothing when it is typed loosely (`unknown`, a type parameter, `{}`), the properties of a structural type, and it is an error when the type is schema data, since its reads are out of sight. `unseen` undefined means the place is in sight: parts typed as schema data stay traced where they are read, so they need nothing here (in `PackageForms`). */
@@ -714,9 +716,18 @@ export abstract class TypedPositions extends FragmentOwners {
     return `"${text}" is typed any`;
   }
 
-  /** Casts out of an erased type into a structural one: nothing reads them as schema data, so report them here. */
+  /** Casts that hide an object from a later read, even when it passes through an alias first. */
   protected checkErasures(casts: readonly Ast.Node[]): void {
     for (const cast of casts) {
+      const target = this.typeAt(cast);
+      const operand = (cast as Ast.AsExpression).expression;
+      if (this.primitiveType(target) && !this.primitiveType(this.typeAt(operand)) && this.resolve(operand).targets.length) {
+        this.report('error', codes.untraceable, cast,
+          `A cast hides schema data in "${this.shortText(operand)}" by typing it as ${this.checker.typeToString(target)}. ` +
+          'The value is still an object, so reads of its fields cannot be followed. Pass it with its generated type or read the field you need first.',
+          { recipe: 'drop-the-cast' });
+        continue;
+      }
       const why = this.erasure(cast);
       if (why && !this.carriedAt(cast).length) this.untraceable(cast, why);
     }
