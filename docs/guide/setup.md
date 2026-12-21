@@ -321,10 +321,16 @@ import { withTactiql } from '@tactiql/next';
 export default withTactiql({ /* your Next.js config */ });
 ```
 
-`@tactiql/next` compiles the project with Turbopack (`next dev`, `next build`) and with
-webpack (`--webpack`). Next.js builds server components and client components as two
-graphs; a definition a server component fetches holds what client components read of its
-data, so both must get the same documents. With webpack, every compiler Next.js makes
+`@tactiql/next` works with Turbopack and webpack.
+[Next.js 16](https://nextjs.org/docs/app/guides/upgrading/version-16#turbopack-by-default)
+uses Turbopack for `next dev` and `next build` by default. Pass `--webpack` to either
+command for webpack. On [Next.js 15](https://nextjs.org/docs/15/app/api-reference/cli/next),
+run `next dev` and `next build` for webpack. The flag to opt into Turbopack is
+`--turbopack`.
+
+Next.js builds server components and client components as two graphs. A query fetched
+by a server component includes the fields its client components read, so both graphs
+need the same documents. With webpack, every compiler Next.js makes
 shares one tactiql compiler. Turbopack runs `@tactiql/next/loader` in worker processes, one
 per core, and they all ask one tactiql compiler process of the build, which starts with the
 first module and ends with the build, over a Unix socket in a directory only you can use. A
@@ -357,11 +363,17 @@ Options: `config`, `root` (the directory `next` runs in), `verify` (on in `next 
 `buildManifest` (instead of that path). For the app router, set `serverComponents: true` in the config
 ([Server components](server.md#server-components)).
 
-A route directory created in the first seconds after a webpack `next dev` (`--webpack`)
+A route directory created in the first seconds after a webpack `next dev`
 says it is ready can answer 404 until the server restarts, with or without tactiql: more
 often on a busy machine, and when Next.js adds the build directory's types to
 `tsconfig.json` as it starts (a new `distDir`). Restart `next dev`. It has not been seen
 with Turbopack.
+
+If a page keeps serving an old query after a refresh, check whether a change to the
+page's text reaches the browser. When even that edit goes missing, restart the dev
+server. On a file system that drops events, use webpack with polling. Run
+`WATCHPACK_POLLING=500 next dev` on Next.js 15 or
+`WATCHPACK_POLLING=500 next dev --webpack` on Next.js 16.
 
 #### Build caches
 
@@ -447,6 +459,11 @@ Vite's dev server misses a second save of a module that comes within 50 ms of th
 its file watcher reported (a formatter writing after the editor; with FSEvents on macOS, or
 when polling at an `interval` of 50 or less): it serves the module and its documents as
 saved the first time until that file is saved again.
+
+If the file system sends no events, set `server.watch` to
+`{ usePolling: true, interval: 100 }` in the Vite config. For the command line, run
+`tactiql check --watch --poll`. Polling reads file times repeatedly and can use more
+CPU on large projects.
 
 A change of `tactiql.config.*` (or of a module it imports) while a dev server, a watcher or
 `tactiql check --watch` runs loads it again, writes the generated module and compiles every
