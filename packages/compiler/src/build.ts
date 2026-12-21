@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './builtins.ts';
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, type Dirent, type Stats } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { sourceText } from './source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -150,7 +150,7 @@ export class BuildSession {
   /** Why the config file did not load at its last change, while the last one that did is used; undefined when it did. */
   configError: string | undefined;
   /** Files read by a failed config edit. The live compiler may know none of them yet. */
-  private retryConfig = new Map<string, number | undefined>();
+  private retryConfig = new Map<string, string | undefined>();
   /** The files the last `changed` (or `rebuild`) found changed, for a tool that says what it checks again. */
   lastChanged: string[] = [];
   /**
@@ -163,8 +163,8 @@ export class BuildSession {
   private watchingSharedReads = false;
   /** The operations each compiled module contains, so a module that changes replaces its own. */
   private operations = new Map<string, readonly LinkedOperation[]>();
-  /** Modification times of the files the compiler has read, to find changes between builds. */
-  private seen = new Map<string, number>();
+  /** File stamps of the files the compiler has read, to find changes between builds. */
+  private seen = new Map<string, string>();
   /** When the compiler started reading the project (`start`, a restart): a file written before is as it read it. */
   private startedAt = -Infinity;
   /**
@@ -264,12 +264,12 @@ export class BuildSession {
     this.lastChanged = [];
     if (!this.compiler) return [];
     const changes: Change[] = [];
-    for (const [file, time] of this.seen) {
-      const now = mtime(file);
-      if (now === time) continue;
+    for (const [file, stamp] of this.seen) {
+      const now = fileStamp(file);
+      if (now === stamp) continue;
       changes.push({ file, event: now === undefined ? 'delete' : 'update' });
     }
-    for (const directory of this.missing) if (mtime(directory) !== undefined) changes.push({ file: directory, event: 'create' });
+    for (const directory of this.missing) if (statOf(directory)) changes.push({ file: directory, event: 'create' });
     return this.changed(changes);
   }
 
@@ -284,7 +284,7 @@ export class BuildSession {
    */
   watchStartupFiles(): readonly string[] {
     clearInterval(this.retryTimer);
-    const missing = this.startupFiles.filter((file) => mtime(file) === undefined);
+    const missing = this.startupFiles.filter((file) => !statOf(file));
     if (!missing.length) return this.startupFiles;
     if (!this.retryDirectory) {
       try {
@@ -297,7 +297,7 @@ export class BuildSession {
     }
     const retry = join(this.retryDirectory, 'retry');
     this.retryTimer = setInterval(() => {
-      if (!missing.some((file) => mtime(file) !== undefined)) return;
+      if (!missing.some((file) => statOf(file))) return;
       clearInterval(this.retryTimer);
       try {
         writeFileSync(retry, String(Date.now()));
@@ -409,7 +409,7 @@ export class BuildSession {
     // file, or poll without reporting anything at all.
     const retry = new Set<string>();
     for (const [file, before] of this.retryConfig) {
-      const now = mtime(file);
+      const now = fileStamp(file);
       if (before === now) continue;
       retry.add(file);
       if (!reported.some((change) => change.file === file)) {
@@ -525,7 +525,7 @@ export class BuildSession {
       this.log(`${(error as Error).message}\ntactiql: keeping the last config that loaded.`);
       if (file !== undefined) {
         const inputs = config ? [...config.schema, config.tsconfig, ...config.configFiles] : configInputs(this.config.root, file);
-        this.retryConfig = new Map(inputs.map((path) => [path, mtime(path)]));
+        this.retryConfig = new Map(inputs.map((path) => [path, fileStamp(path)]));
         this.startupFiles = [...new Set([...this.config.schema, this.config.tsconfig, ...this.config.configFiles, ...inputs])];
       }
       for (const known of this.config.configFiles) this.remember(known);
@@ -884,8 +884,8 @@ export class BuildSession {
   }
 
   private remember(file: string): void {
-    const time = mtime(file);
-    if (time !== undefined) this.seen.set(file, time);
+    const stamp = fileStamp(file);
+    if (stamp !== undefined) this.seen.set(file, stamp);
   }
 
   /** Takes the project's files as the compiler read them, and the files it reads besides, into account (see `accounted`). */
@@ -920,13 +920,18 @@ export class BuildSession {
    * them is the project's files and packages, which `changed` looks at.
    */
   private differs(file: string): boolean {
-    if (this.missing.includes(file) || isDirectory(file)) return true;
+    const stat = statOf(file);
+    if (this.missing.includes(file) || stat?.isDirectory()) return true;
     const text = plainText(file);
     const held = this.compiler!.sourceTextOf(file);
     if (held !== undefined && held !== text) return true;
     const before = this.accounted.get(file);
-    if (before !== undefined) return text === undefined || digestText(text) !== before;
-    return text !== undefined && !((mtime(file) ?? Infinity) < this.startedAt);
+    if (before === undefined) return text !== undefined && !((stat?.mtimeMs ?? Infinity) < this.startedAt);
+    if (text === undefined || digestText(text) !== before) return true;
+    // Saving identical bytes should cost one read, even across many polls.
+    // Use the stamp from before the read so an intervening edit is seen too.
+    if (stat && this.seen.has(file)) this.seen.set(file, fileStamp(stat)!);
+    return false;
   }
 }
 
@@ -934,11 +939,11 @@ function digestText(text: string): string {
   return createHash('sha256').update(text).digest('base64');
 }
 
-function isDirectory(file: string): boolean {
+function statOf(file: string): Stats | undefined {
   try {
-    return statSync(file).isDirectory();
+    return statSync(file);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -997,10 +1002,12 @@ function realpath(path: string): string {
   }
 }
 
-function mtime(file: string): number | undefined {
-  try {
-    return statSync(file).mtimeMs;
-  } catch {
-    return undefined;
-  }
+/**
+ * Which files a watcher should read again. Restoring a tree can keep the
+ * modification times and sizes, even when a reader selects a different field.
+ * A replacement changes the inode, an in-place edit the change time.
+ */
+export function fileStamp(file: string | Stats): string | undefined {
+  const stat = typeof file === 'string' ? statOf(file) : file;
+  return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 }

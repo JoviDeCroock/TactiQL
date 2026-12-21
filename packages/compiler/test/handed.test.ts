@@ -4,7 +4,7 @@
  * another file, so an edit there that moves the line changes what the tool shows, while the
  * module's code and its own diagnostics' spans stay the same.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -41,7 +41,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session on %s', (backend) 
       const read = () => session.transform(parent, code)!.operations[0]!.document;
       expect(read()).toMatch(/\btext\b/);
       writeFileSync(schema, 'type Query {');
+      const saved = new Date('2024-01-02T03:04:05Z');
       writeFileSync(child, label('done'));
+      utimesSync(child, saved, saved);
       expect(() => session.changed([{ file: child, event: 'update' }, { file: schema, event: 'update' }])).toThrow('Syntax Error');
       expect(session.failed).toBe(true);
       expect(read).toThrow('Syntax Error');
@@ -59,6 +61,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session on %s', (backend) 
       session.rebuild();
       expect(session.failed).toBe(false);
       expect(read()).toMatch(/\bdone\b/);
+
+      // A copy tool can keep the old size and modification time. The
+      // bundler has no event to pass on for the imported reader.
+      writeFileSync(child + '.new', label('text'));
+      utimesSync(child + '.new', saved, saved);
+      renameSync(child + '.new', child);
+      expect(session.rebuild()).toContain(parent);
+      expect(read()).toMatch(/\btext\b/);
+      expect(read()).not.toMatch(/\bdone\b/);
     } finally {
       session.close();
     }
