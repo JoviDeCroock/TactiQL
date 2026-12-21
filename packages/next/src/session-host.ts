@@ -379,6 +379,9 @@ export async function compileModule(request: CompileRequest, { projectOnly = fal
     }
     return reply;
   } catch (error) {
+    // A schema reload can fail before the transform returns its dependencies.
+    // A worker compiling another module still needs the file that can fix it.
+    if (!reply.dependencies.length) reply.dependencies.push(...session.startupFiles);
     reply.error = thrown(error);
     return reply;
   } finally {

@@ -61,6 +61,17 @@ describe('next dev: a worker compiling on its own', () => {
       expect(retry.error).toBeUndefined();
       expect(retry.code).toContain('queries_viewerQuery');
       expect(sessionCount(root)).toBe(1);
+
+      // When the schema breaks again, the first module sees the edit and
+      // the next one sees just the failure. Both need a retry on the fix.
+      writeFileSync(schema, 'type Query {');
+      for (const module of [file, join(root, 'src', 'name.ts')]) {
+        const result = await load(options, module);
+        expect(result.error).toContain('Syntax Error');
+        expect(result.files).toContain(schema);
+      }
+      writeFileSync(schema, original);
+      expect((await load(options, file)).code).toContain('queries_viewerQuery');
     } finally {
       await closeSessions();
     }
