@@ -78,6 +78,12 @@ alone. Pass `--dry-run` to the installer to see the package list without writing
 If you already ran `pnpm install --frozen-lockfile` and `pnpm build` in the checkout,
 `--built` uses that build and your installed pnpm.
 
+For an existing app, check the versions in your lockfile. Use `@urql/core` 6.0.3 or
+later in the 6.x series so its types work with GraphQL 17. The React binding uses
+React 18 or later and `urql` 5. The Preact binding uses Preact 10.7.2 or later and
+`@urql/preact` 5. Earlier Preact versions can leave TypeScript unable to find the
+declarations for `preact` and `preact/hooks`.
+
 Commit the tarballs in `vendor/tactiql/` with your `package.json` and lockfile. A fresh
 `npm ci` then works without the TactiQL checkout. If npm fails, the installer restores
 the manifest and lockfile unless something else edited the manifest. Review any changes
