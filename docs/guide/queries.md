@@ -175,6 +175,34 @@ turned on later) is missing from the response, and the guard says so. Build outp
 unchanged (same documents and ids, plain reads), and `setRuntimeGuard(false)` turns the
 check off too.
 
+### Passing data through a callback
+
+If a child needs a todo, pass it a prop typed `Todo`. If its API takes a callback,
+read the field in the callback and return the value the child displays. Here the
+query includes `author { name }` even though the child decides when to call `label`.
+
+```tsx
+// src/Byline.tsx
+import { startQuery } from './graphql';
+
+function Byline({ label }: { label: () => string }) {
+  return <small>By {label()}</small>;
+}
+
+export function LatestAuthor() {
+  const todo = startQuery().todos({ limit: 1 })[0];
+  return todo ? <Byline label={() => todo.author.name} /> : null;
+}
+```
+
+Returning the whole todo through a callback typed `() => any` hides the fields
+the child reads. TACTIQL1160 points out where the data loses its type.
+
+With `memo(Row, same)`, compare a todo by identity in `same`
+(`previous.todo === next.todo`). If the comparison needs a field such as the
+author's name, read it in the parent and pass it as a separate string prop.
+Reading into the todo in the comparison can give TACTIQL1001.
+
 ### What a query argument may be
 
 Allowed: literals, props and parameters (of a component or a hook), state, module
