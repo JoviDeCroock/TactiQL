@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readSourceText } from './source-text.ts';
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
@@ -389,6 +390,11 @@ export function isTestModule(config: Pick<ResolvedConfig, 'root' | 'tests'>, fil
 
 const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
 
+// Node keeps the first result of importing a module, even when it threw. Remember
+// which sources those cached modules came from. A changed import anywhere in
+// the config needs the same fresh process as a watcher's reload.
+const imported = new Map<string, string>();
+
 /**
  * The config of the project in `cwd`. With `serverComponents` in a Next.js project, and no
  * `next` options handed over (as `withTactiql()` does), its `next.config.*` is loaded for them:
@@ -399,13 +405,23 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
   if (!path || !existsSync(path)) {
     throw new Error(`tactiql: no config found in ${cwd}. Create a tactiql.config.ts that exports { schema: "schema.graphql" }.`);
   }
+  const versions = new Map<string, string>();
+  const configFiles = configModules(path, versions);
   let config: TactiqlConfig;
   try {
     if (path.endsWith('.json')) {
       config = jsonConfig(path, cwd);
+    } else if (configFiles.some((file) => imported.has(file) && imported.get(file) !== versions.get(file))) {
+      config = freshModule(path);
     } else {
-      const module = await import(pathToFileURL(path).href);
-      config = module.default ?? module;
+      for (const [file, version] of versions) imported.set(file, version);
+      try {
+        const module = await import(pathToFileURL(path).href);
+        config = module.default ?? module;
+      } catch (error) {
+        imported.set(path, '');
+        throw error;
+      }
     }
   } catch (error) {
     throw unloadable(path, error, cwd);
@@ -419,7 +435,7 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
       console.warn(`tactiql: could not load the Next.js config of ${root} (${(error as Error).message}); routes are looked for with Next.js's defaults (distDir ".next", pageExtensions tsx, ts, jsx, js).`);
     }
   }
-  return { ...resolveConfig(config, dirname(path), next), configFile: path, configFiles: configModules(path) };
+  return { ...resolveConfig(config, dirname(path), next), configFile: path, configFiles };
 }
 
 /**
@@ -429,31 +445,32 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
  * a dev server to show while it keeps the last config that loaded (`previous`).
  */
 export function reloadConfig(file: string, options: { next?: NextOptions; previous?: ResolvedConfig } = {}): ResolvedConfig {
-  let config: TactiqlConfig;
-  if (file.endsWith('.json')) {
-    config = jsonConfig(file, dirname(file));
-  } else {
-    const script = `const m = await import(${JSON.stringify(pathToFileURL(file).href)}); process.stdout.write(JSON.stringify(m.default ?? m));`;
-    try {
-      config = JSON.parse(execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', script], {
-        cwd: dirname(file),
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }));
-    } catch (error) {
-      const output = String((error as { stderr?: unknown }).stderr ?? '').trim() || (error as Error).message;
-      // Node prints the source line and a caret first: the error is the first line that names one.
-      const lines = output.split('\n');
-      const message = lines.find((line) => /^\w*Error\b|^\w+: /.test(line)) ?? lines[0];
-      const at = moduleLine(lines[0], dirname(file));
-      throw new Error(`tactiql: the config ${displayed(file, dirname(file))} could not be loaded${at ? ` (${at})` : ''}: ${message}`);
-    }
-  }
+  const config = file.endsWith('.json') ? jsonConfig(file, dirname(file)) : freshModule(file);
   const resolved = resolveConfig(config, dirname(file), options.next);
   // Without the Next.js options handed over (`withTactiql()`), the routes were found with
   // those of `next.config.*`, which this process does not load again: they stay.
   const next = !options.next && resolved.next && options.previous?.next ? options.previous.next : resolved.next;
   return { ...resolved, next, configFile: file, configFiles: configModules(file) };
+}
+
+function freshModule(file: string): TactiqlConfig {
+  // The config and its imports may log to stdout. Only the last line is ours.
+  const script = `const m = await import(${JSON.stringify(pathToFileURL(file).href)}); process.stdout.write('\\n' + JSON.stringify(m.default ?? m));`;
+  try {
+    const output = execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', script], {
+      cwd: dirname(file),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return JSON.parse(output.slice(output.lastIndexOf('\n') + 1));
+  } catch (error) {
+    const output = String((error as { stderr?: unknown }).stderr ?? '').trim() || (error as Error).message;
+    // Node prints the source line and a caret first: the error is the first line that names one.
+    const lines = output.split('\n');
+    const message = lines.find((line) => /^\w*Error\b|^\w+: /.test(line)) ?? lines[0];
+    const at = moduleLine(lines[0], dirname(file));
+    throw new Error(`tactiql: the config ${displayed(file, dirname(file))} could not be loaded${at ? ` (${at})` : ''}: ${message}`);
+  }
 }
 
 /** A JSON config, or a `tactiql:` error naming the line where it is not JSON (the file named from `base`). */
@@ -494,7 +511,7 @@ function moduleLine(line: string | undefined, base: string): string | undefined 
 }
 
 /** A config file and the project modules it imports, followed through theirs (by their relative specifiers). */
-function configModules(file: string): string[] {
+export function configModules(file: string, versions?: Map<string, string>): string[] {
   const out: string[] = [];
   const queue = [file];
   while (queue.length) {
@@ -508,6 +525,7 @@ function configModules(file: string): string[] {
       continue;
     }
     const specifiers = text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g);
+    const before = queue.length;
     for (const [, specifier] of specifiers) {
       const base = resolve(dirname(module), specifier!);
       // TypeScript's: `./shared.js` names `./shared.ts`.
@@ -516,6 +534,9 @@ function configModules(file: string): string[] {
         .find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
       if (found) queue.push(found);
     }
+    // Removing a file or changing which extension resolves can change the
+    // import even when the importing module has exactly the same bytes.
+    versions?.set(module, createHash('sha256').update(text).update('\0').update(JSON.stringify(queue.slice(before))).digest('hex'));
   }
   return out;
 }

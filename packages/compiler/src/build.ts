@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSyn
 import { sourceText } from './source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
-import { findConfigFile, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
+import { configModules, findConfigFile, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
@@ -219,7 +219,7 @@ export class BuildSession {
       this.config = typeof config === 'object' ? resolveConfig(config, real, this.options.next) : await loadConfig(real, config, this.options.next);
     } catch (error) {
       const file = typeof config === 'object' ? undefined : findConfigFile(real, config);
-      this.startupFiles = file ? [file] : [];
+      this.startupFiles = file ? configModules(file) : [];
       throw error;
     }
     this.startupFiles = [...this.config.schema, this.config.tsconfig, ...this.config.configFiles];
