@@ -24,18 +24,19 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-loader-catch-up
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** Runs the loader on a module as a Turbopack worker does: its code or the error it fails with, and what it told Turbopack to watch. */
-function load(options: LoaderOptions, file: string): Promise<{ code?: string; error?: string; files: string[]; directories: string[] }> {
+function load(options: LoaderOptions, file: string): Promise<{ code?: string; error?: string; files: string[]; directories: string[]; warnings: string[] }> {
   const files: string[] = [];
   const directories: string[] = [];
+  const warnings: string[] = [];
   return new Promise((resolve) => {
     tactiqlLoader.call({
       resourcePath: file,
       mode: 'development',
       getOptions: () => options,
-      async: () => (error, code) => resolve({ ...(error ? { error: error.message } : { code: code! }), files: [...new Set(files)].sort(), directories: [...new Set(directories)].sort() }),
+      async: () => (error, code) => resolve({ ...(error ? { error: error.message } : { code: code! }), files: [...new Set(files)].sort(), directories: [...new Set(directories)].sort(), warnings }),
       addDependency: (dependency) => void files.push(dependency),
       addContextDependency: (directory) => void directories.push(directory),
-      emitWarning: () => {},
+      emitWarning: (warning) => void warnings.push(warning.message),
     }, readFileSync(file, 'utf8'));
   });
 }
@@ -57,6 +58,9 @@ describe('next dev: a worker compiling on its own', () => {
       const waiting = await load(options, file);
       expect(waiting.code).toBe(before.code);
       expect(waiting.files).toContain(settings);
+      expect(waiting.warnings.join('\n')).toContain('settings.mjs');
+      expect(waiting.warnings.join('\n')).toContain('keeping the last config');
+      expect((await load(options, file)).warnings).toEqual([]);
       writeFileSync(settings, 'export default false;');
       const after = await load(options, file);
       expect(after.code).toContain('queries_viewerQuery');
