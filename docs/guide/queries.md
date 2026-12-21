@@ -78,6 +78,11 @@ different arguments apart. You keep writing `todo.comments({ first: 2 })`.
   row someone opens, [pass its ID to a panel with its own query](costs.md#what-a-change-costs).
 - TactiQL adds `__typename` and configured cache keys, by default `id` on types that
   have one. That’s why each comment includes `id` even though you only read `body`.
+- React calls a `memo` comparison function when the props change. A field read only
+  there, even in an imported function, doesn’t go into the row’s fragment. Compare
+  `before.todo === after.todo`, or pass the field as a separate prop such as
+  `authorId={todo.author?.id}` and compare `before.authorId === after.authorId`
+  alongside the other props that affect rendering.
 
 To trace a field back to the component that selected it, run
 `npx --no -- tactiql print TodoListQuery --json --fields`. If TactiQL can’t trace a
