@@ -215,11 +215,9 @@ export function generate(seed: number): Generated {
   const helperSink = read === 'nested' && drawnSink.name === 'key' ? helperSinks.find((sink) => sink.name === 'whole')! : drawnSink;
   // Every key of a row is a read of every field only where the row is typed with all of Todo's: one typed with some of
   // them (`Pick<>`, `Omit<>`, a structural type) holds the fields its type names, which the compiler selects, while the
-  // run's data has every field. (Nor by paths where the row is typed with some of Todo's fields: a function of the project
-  // that reads such a prop by a path leaves out the path's fields inside its object fields, typed or generic, on main
-  // 5d2146a1 too, which is open.)
-  const helped = helper !== 'none' && (helperSink.name !== 'whole' || receiver.name === 'whole') &&
-    !(helperSink.name === 'path' && (receiver.name === 'picked' || receiver.name === 'omitted'));
+  // run's data has every field. (A path into an object field of a row typed with some of them is refused: see
+  // memberPathsHanded.tsx.)
+  const helped = helper !== 'none' && (helperSink.name !== 'whole' || receiver.name === 'whole');
 
   const names = chain.map((_, index) => `Step${index + 1}`);
   const definitions: string[] = [];

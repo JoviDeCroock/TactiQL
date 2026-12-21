@@ -4184,6 +4184,22 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('genericUnboundSent.tsx').map((each) => each.split(' ')[1]).sort()).toEqual(
       ['TACTIQL1007', 'TACTIQL1007', 'TACTIQL1007', 'TACTIQL1351', 'TACTIQL1352', 'TACTIQL1352']);
   });
+  it('refuses data whose schema objects a function reads as fragments of their own, handed whole to a package that reads it by a path or a key', () => {
+    // Found by AN's probes (main 0af00860): each compiled clean without author.name (without todo.text for the props object):
+    // a parameter typed with some of a schema type's fields, or an object holding schema data, gets its members' fragments,
+    // and what get, pick or a table's column read below a member was in none. Also where a generic function of the project
+    // hands a prop so typed on, said at the prop, and a class component's props so typed (TACTIQL1001). A key that names no
+    // such member (`get(row, 'text')`) reads what the type names.
+    const name = 'memberPathsHanded.tsx';
+    expect(compile(name).diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '13:21 TACTIQL1007[read-by-member]', '16:30 TACTIQL1007[read-by-member]', '19:21 TACTIQL1007[read-by-member]', '22:40 TACTIQL1007[read-by-member]',
+      '25:21 TACTIQL1007[read-by-member]', '35:40 TACTIQL1007[read-by-member]', '43:27 TACTIQL1007[read-by-member]', '85:29 TACTIQL1001[function-component]',
+    ]);
+    // (Reading only fields the type names, the class's twin and `get(row, 'text')` are followed.)
+    const docs = reportedDocuments(name);
+    expect(flat(docs.memberPathsHanded_MemberPathQuietQuery!)).toMatch(/\btext\b/);
+    expect(flat(docs.memberPathsHanded_MemberPathClassTextQuery!)).toMatch(/\bdone\b.*\btext\b/);
+  });
   it("refuses a class component's props handed to a function of the project generic in them, given or made by a function it is given", () => {
     // Found by the oracle's generated programs (seed 50, the first). Was: each compiled clean with `todos { __typename }`:
     // the class's props are not followed, and the function's `T` names no field, so nothing read them and nothing was said.
