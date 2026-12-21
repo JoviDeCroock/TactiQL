@@ -5,9 +5,9 @@
  * (see `compile-server.ts`), or a loader worker that compiles on its own.
  */
 import { createHash } from 'node:crypto';
-import { appendFileSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
-import { BuildSession, codes, type NextOptions, type TactiqlConfig } from '@tactiql/compiler';
+import { BuildSession, codes, fileStamp, type NextOptions, type TactiqlConfig } from '@tactiql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
 /** What `withTactiql` passes the loader: plain data, as Turbopack requires. */
@@ -94,11 +94,11 @@ export interface CompileReply {
 
 interface Running {
   session: BuildSession;
-  /** Modification times of the project's sources, to find what changed since (see `catchUp`). */
-  times: Map<string, number | undefined>;
-  /** Changes when a file joins or leaves `times`: the version of the list a reply sends. */
+  /** File stamps of the project's sources, to find what changed since (see `catchUp`). */
+  stamps: Map<string, string | undefined>;
+  /** Changes when a file joins or leaves `stamps`: the version of the list a reply sends. */
   filesVersion: number;
-  manifest: { text: string; files: { file: string; time: number | undefined }[] } | undefined;
+  manifest: { text: string; files: { file: string; stamp: string | undefined }[] } | undefined;
   /** Closes the session and takes its listener off the process's end, which would keep a replaced session for good. */
   close(): void;
 }
@@ -126,21 +126,13 @@ export async function closeSessions(): Promise<void> {
   }
 }
 
-function mtime(file: string): number | undefined {
-  try {
-    return statSync(file).mtimeMs;
-  } catch {
-    return undefined;
-  }
-}
-
 /** A config and its imports need not be sources in the TypeScript project. */
-function inputTimes(session: BuildSession): Map<string, number | undefined> {
+function inputStamps(session: BuildSession): Map<string, string | undefined> {
   const compiler = session.compiler!;
-  const times = new Map<string, number | undefined>();
-  for (const file of compiler.sourceFiles()) times.set(file, mtime(file));
-  for (const file of compiler.configFiles()) times.set(file, mtime(file));
-  return times;
+  const stamps = new Map<string, string | undefined>();
+  for (const file of compiler.sourceFiles()) stamps.set(file, fileStamp(file));
+  for (const file of compiler.configFiles()) stamps.set(file, fileStamp(file));
+  return stamps;
 }
 
 /**
@@ -165,14 +157,14 @@ async function runningFor({ options, current, production }: CompileRequest, depe
     const running = (async () => {
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
-      const times = inputTimes(session);
+      const stamps = inputStamps(session);
       const atExit = () => session.close({ manifest: false });
       process.once('exit', atExit);
       const close = () => {
         process.off('exit', atExit);
         atExit();
       };
-      return { session, times, filesVersion: 0, manifest: undefined, close };
+      return { session, stamps, filesVersion: 0, manifest: undefined, close };
     })();
     entry = { options: key, session, running };
     sessions.set(id, entry);
@@ -196,15 +188,15 @@ async function runningFor({ options, current, production }: CompileRequest, depe
  */
 function catchUp(running: Running, warnings: string[]): void {
   const changes: FileChange[] = [];
-  for (const [file, before] of running.times) {
-    const now = mtime(file);
+  for (const [file, before] of running.stamps) {
+    const now = fileStamp(file);
     if (now === before) continue;
-    running.times.set(file, now);
+    running.stamps.set(file, now);
     changes.push({ file, event: now === undefined ? 'delete' : 'update' });
   }
   for (const change of projectFiles(running.session).changes()) {
-    if (change.event === 'create') running.times.set(change.file, mtime(change.file));
-    else running.times.delete(change.file);
+    if (change.event === 'create') running.stamps.set(change.file, fileStamp(change.file));
+    else running.stamps.delete(change.file);
     running.filesVersion++;
     if (!changes.some((known) => known.file === change.file)) changes.push(change);
   }
@@ -227,7 +219,7 @@ function catchUp(running: Running, warnings: string[]): void {
   // will ask for a write, so the first successful compile has to do it.
   if (session.lastChanged.length || session.compiler !== previous) running.manifest = undefined;
   if (session.compiler !== previous) {
-    running.times = inputTimes(session);
+    running.stamps = inputStamps(session);
     running.filesVersion++;
   }
 }
@@ -250,11 +242,11 @@ function writeManifest(running: Running): void {
     throw error;
   }
   const known = running.manifest;
-  if (known?.text === text && known.files.every(({ file, time }) => time !== undefined && mtime(file) === time)) return;
+  if (known?.text === text && known.files.every(({ file, stamp }) => stamp !== undefined && fileStamp(file) === stamp)) return;
   // The output may have been cleaned or overwritten by another worker. Record
   // only successful writes, so a failed rename never counts as a published file.
   session.writeManifest();
-  running.manifest = { text, files: session.manifestOutputs().map((file) => ({ file, time: mtime(file) })) };
+  running.manifest = { text, files: session.manifestOutputs().map((file) => ({ file, stamp: fileStamp(file) })) };
 }
 
 /** A line of `TACTIQL_NEXT_LOADER_TRACE`: a loader call, or a write of the operations snapshot. */
@@ -376,8 +368,8 @@ export async function compileModule(request: CompileRequest, { projectOnly = fal
     catchUp(running, reply.warnings);
     const result = session.transform(file, code);
     if (!result) return reply;
-    if (!running.times.has(file)) {
-      running.times.set(file, mtime(file));
+    if (!running.stamps.has(file)) {
+      running.stamps.set(file, fileStamp(file));
       running.filesVersion++;
     }
     reply.dependencies = [...result.dependencies];
@@ -421,7 +413,7 @@ export async function compileModule(request: CompileRequest, { projectOnly = fal
   } finally {
     if (reply.everyFile) {
       reply.filesVersion = running.filesVersion;
-      if (request.filesVersion !== running.filesVersion) reply.files = [...running.times.keys()];
+      if (request.filesVersion !== running.filesVersion) reply.files = [...running.stamps.keys()];
     }
     trace(request, scheduled, session.compiler?.checkerPid, reply);
   }

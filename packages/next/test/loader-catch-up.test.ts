@@ -6,7 +6,7 @@
  * gets it back rather than failing. Called as Turbopack calls the loader in a worker that
  * compiles on its own, on the Vite plugin's test project.
  */
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -139,12 +139,15 @@ export const viewer = defineQuery((query) => query.viewer?.name);`;
       expect(waiting.warnings.join('\n')).toContain('settings.mjs');
       expect(waiting.warnings.join('\n')).toContain('keeping the last config');
       expect((await load(options, file)).warnings).toEqual([]);
-      writeFileSync(settings, 'export default false;');
+      const saved = new Date('2024-01-02T03:04:05Z');
+      writeFileSync(settings, 'export default false;\n');
+      utimesSync(settings, saved, saved);
       const after = await load(options, file);
       expect(after.code).toContain('queries_viewerQuery');
       expect(after.code).not.toEqual(before.code);
       expect(after.files).toContain(settings);
       writeFileSync(settings, "export default ['id'];");
+      utimesSync(settings, saved, saved);
       expect((await load(options, file)).code).toBe(before.code);
     } finally {
       await closeSessions();
