@@ -8,7 +8,7 @@
  */
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { BuildSession, formatDiagnostic, type CheckResult, type Diagnostic, type ResolvedConfig } from '@tactiql/compiler';
+import { BuildSession, fileStamp, formatDiagnostic, type CheckResult, type Diagnostic, type ResolvedConfig } from '@tactiql/compiler';
 
 /** What the watch needs of the CLI's context. */
 export interface WatchContext {
@@ -140,11 +140,11 @@ export async function checkWatch(context: WatchContext, configFile: string, opti
   // A generator can temporarily leave a schema incomplete or missing. Wait
   // for an input to change before trying again, even with a short --poll.
   // Keep the other edits queued until there is a schema to check them with.
-  let failed: Map<string, number | undefined> | undefined;
+  let failed: Map<string, string | undefined> | undefined;
   try {
     while (!stopped) {
       const retry: string[] = [];
-      for (const [file, time] of failed ?? []) if (mtime(file) !== time) retry.push(file);
+      for (const [file, stamp] of failed ?? []) if (fileStamp(file) !== stamp) retry.push(file);
       if (!failed || retry.length) {
         const started = performance.now();
         try {
@@ -162,7 +162,7 @@ export async function checkWatch(context: WatchContext, configFile: string, opti
           if (!session.failed || !(error instanceof Error) || !error.message.startsWith('tactiql:') ||
               error.name === 'CheckerEnded' || !session.startupFiles.length) throw error;
           errors = 1;
-          failed = new Map(session.startupFiles.map((file) => [file, mtime(file)]));
+          failed = new Map(session.startupFiles.map((file) => [file, fileStamp(file)]));
           if (context.json) {
             const changed = (session.compiler ? session.lastChanged : retry).map((file) => context.display(file));
             process.stdout.write(JSON.stringify({ ...context.failure(error.message, started), changed }) + '\n');
@@ -180,14 +180,6 @@ export async function checkWatch(context: WatchContext, configFile: string, opti
     session.close({ manifest: false });
     options.signal?.removeEventListener('abort', stop);
     process.off('SIGINT', stop);
-  }
-}
-
-function mtime(file: string): number | undefined {
-  try {
-    return statSync(file).mtimeMs;
-  } catch {
-    return undefined;
   }
 }
 
