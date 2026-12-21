@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 const repo = dirname(import.meta.dirname);
@@ -73,8 +73,24 @@ try {
     console.log(`Verified ${file} (${bytes.length} bytes)`);
   }
   writeFileSync(join(staging, 'SHA256SUMS'), sums.join('\n') + '\n');
-  rmSync(output, { recursive: true, force: true });
-  renameSync(staging, output);
+  // A local rebuild of the same version replaces only the files this command owns.
+  // Keep the previous set intact until all archives and checksums are ready.
+  const previous = staging + '-previous';
+  if (existsSync(output)) {
+    assert(lstatSync(output).isDirectory(), `Expected a release directory at ${output}`);
+    const produced = new Set(readdirSync(staging));
+    for (const entry of readdirSync(output, { withFileTypes: true })) {
+      assert(entry.isFile() && produced.has(entry.name), `Refusing to replace unrelated file ${join(output, entry.name)}`);
+    }
+    renameSync(output, previous);
+  }
+  try {
+    renameSync(staging, output);
+  } catch (error) {
+    if (existsSync(previous)) renameSync(previous, output);
+    throw error;
+  }
+  if (existsSync(previous)) rmSync(previous, { recursive: true });
   console.log(`Release files in ${output}`);
 } finally {
   rmSync(staging, { recursive: true, force: true });

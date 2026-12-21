@@ -5,6 +5,7 @@ Every `tactiql` command, and the loop an agent runs with them.
 ## The CLI
 
 ```
+tactiql --version                 installed CLI version, even outside a project (-v for short)
 tactiql init [--agents]            config, codegen, the Vite plugin, the first component; --schema <url>: introspect
                                  (--header "Name: value"); --dry-run; --agents writes the agent guide into AGENTS.md
 tactiql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
