@@ -11,7 +11,7 @@ import { CombinedError, createRequest, stringifyVariables, type Client, type Doc
 import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, readCache, requestPolicyOf } from './client.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
 import { because, currentReason, refreshing as refreshingKey, requestOnItsWay, tagOf, watchRefreshing, type RequestTag } from './reasons.ts';
-import { answeredSince, lastWrite } from './ledger.ts';
+import { answeredSince, holdOnScreen, lastWrite } from './ledger.ts';
 import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, PreviousPages, QueryErrorEntry } from './index.ts';
@@ -1060,7 +1060,9 @@ export function createPages(host: PagesHost) {
 
   const subscribe = (feed: Feed, page: Page, context: Partial<OperationContext>) => {
     const request = createRequest(feed.query, page.variables);
-    const subscription = feed.client.executeQuery(request, context).subscribe((answer) => {
+    // A page holds its key for as long as it is subscribed (see `holdOnScreen`): an ask again of it is never kept back.
+    const holding = holdOnScreen(feed.client, { live: true, request });
+    const asked = feed.client.executeQuery(request, context).subscribe((answer) => {
       // Another reader's cache read that missed answers nothing this page asked (see `readCache`).
       if (missedElsewhere(answer, requestPolicyOf(feed.client, request, context.requestPolicy))) return;
       // A cache that kept the data of a result with errors hands them out again (see `carried`).
@@ -1069,6 +1071,12 @@ export function createPages(host: PagesHost) {
       if (!feed.active || !feed.pages.includes(page)) return;
       receive(feed, page, result);
     });
+    const subscription = {
+      unsubscribe() {
+        holding();
+        asked.unsubscribe();
+      },
+    };
     // A cached result arrives while subscribing; the page may be gone by now.
     if (feed.active && feed.pages.includes(page)) page.subscription = subscription;
     else subscription.unsubscribe();

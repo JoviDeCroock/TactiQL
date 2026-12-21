@@ -54,7 +54,7 @@ import {
   networkAnswer,
 } from './client.ts';
 import { isRestored, sharedRender, streams } from './hydration.ts';
-import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
+import { answeredSince, holdOnScreen, lastWrite, now as tickNow, shownAgain } from './ledger.ts';
 import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, isPartError, isRestoredPart, peeking, readingNow, refreshing as refreshingKey, restComing, restoredBySsr, tagOf, tagRequests, watchRefreshing, whenRead, type RequestCause } from './reasons.ts';
 import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
@@ -1122,7 +1122,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // A hidden page waits; becoming visible resumes it.
         if (stopped || !visible()) return;
         const request = site.request;
-        if (!request) return schedule(interval);
+        // Off the screen (a commit removed or hid it): no poll until it shows again.
+        if (!request || !site.live) return schedule(interval);
         busy = true;
         last = now();
         because({ reason: 'refetch', cause: { name: 'poll' } }, () => execute(request, 'network-only'))
@@ -1401,8 +1402,15 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       committed.add(client);
       site.live = true;
       site.request = request;
+      // A holder of its request until the passive cleanup lets go of its query (below).
+      holdOnScreen(client, site);
+      // Shown again (a boundary that hid it shows it): what was kept back while it was off the screen is asked.
+      if (request) shownAgain(client, request.key);
+      // Off the screen from this commit on: an ask again of its request is kept back until the
+      // passive cleanup lets go of its query (see `holdOnScreen`), or until it shows again.
       return () => void (site.live = false);
     }, [site, client, query, key, context, skipped]);
+    hooks.useEffect(() => holdOnScreen(client, site), [site, client]);
     // Mounted call sites register for optimistic updates as they commit.
     useLayoutEffect(
       () =>
