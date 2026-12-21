@@ -88,10 +88,10 @@ schema in the same process (`connect({ url, fetch, shared: true })`, used when `
 
 ## In the browser: `connect(signal)`
 
-A tab's client changes with sign-in: none before, one per account after. Make the client a signal of the token
-and give `connect()` the signal itself (`signals: true` in the config). Set the signal only in the browser: a
-module the server runs never makes it (TACTIQL1186), and `connect(session.value)` holds one client for good
-(TACTIQL1245).
+Make one client per account in a browser-only module (TACTIQL1186) with `signals: true`.
+Give `connect` the signal. `connect(session.value)` keeps one client for good (TACTIQL1245).
+Set the token and a new, non-secret session id in one `batch` at sign-in. Key the Provider by id to clear
+drafts and form errors. These React components use the `@preact/signals-react` Babel transform.
 
 ```tsx
 // src/session.ts
@@ -100,7 +100,7 @@ import { Client, cacheExchange, fetchExchange } from 'urql';
 import { connect, defineQuery } from './graphql';
 
 export const token = signal<string | null>(null);
-/** A client per token: a new account starts with an empty cache. */
+export const sessionId = signal<string | undefined>(undefined);
 export const session = computed(() =>
   token.value ? new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange], fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }) : null,
 );
@@ -110,16 +110,15 @@ export const me = api.live(viewer);
 
 // src/App.tsx
 import { Provider } from '@tactiql/runtime/react';
-import { me, session } from './session';
+import { me, session, sessionId } from './session';
 
 function Profile() {
   return <p>{me.data.value?.name}</p>;
 }
 
-/** Components run on the same client: the Provider gets the signal's value. */
 export function App() {
   const client = session.value;
-  return client ? <Provider value={client}><Profile /></Provider> : <p>Signed out</p>;
+  return client ? <Provider key={sessionId.value} value={client}><Profile /></Provider> : <p>Signed out</p>;
 }
 ```
 

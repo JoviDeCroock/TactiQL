@@ -162,12 +162,13 @@ Wrap the app in urql's `Provider` (re-exported from `@tactiql/runtime/react`) an
 components that call `startQuery()` under a `QueryBoundary` from the generated module
 (`tactiql init` writes `src/QueryRoot.tsx` with one): `Suspense` and an error boundary in one,
 which shows a first load that fails, with a retry ([Errors](queries.md#errors)). Subscriptions need
-urql's `subscriptionExchange` in the client. A component rendered under another client (a
-`Provider` with a new `value`: signing out and in as someone else) starts over there: nothing
-it showed, held or polled on the previous client stays on screen or is sent to it, its first
-load suspends and a failure goes to its boundary, also with `keepPrevious`. A `QueryBoundary`
-that shows the previous client's error starts its tree over too; an error of the client still
-above stays until its retry. For Preact, set
+urql's `subscriptionExchange` in the client. When a `Provider` gets a new client,
+queries start over and polling on the old client stops. The first load suspends and a failure goes to its boundary,
+even with `keepPrevious`. A `QueryBoundary` showing the previous client's error
+starts its tree over too. An error on the current client stays until retry.
+To clear local component state such as an unsaved draft
+when accounts change, also [key the Provider by session](definitions.md#sign-in-and-sign-out-connectsignal).
+For Preact, set
 `runtime: '@tactiql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
 
