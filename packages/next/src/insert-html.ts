@@ -4,7 +4,7 @@
  * components fetched while the server rendered them, ahead of their HTML.
  */
 import { useContext, type ReactNode } from 'react';
-import { ServerInsertedHTMLContext } from 'next/navigation';
+import { ServerInsertedHTMLContext } from 'next/navigation.js';
 
 export function useInsertHTML(): ((render: () => ReactNode) => void) | undefined {
   return useContext(ServerInsertedHTMLContext) ?? undefined;

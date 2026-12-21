@@ -4,6 +4,7 @@
  * installed Next.js declares must be one it knows; a new one fails here, by name, instead of
  * passing silently as some kind (it would be refused as a prerender until then).
  */
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, expect, it, vi } from 'vitest';
@@ -23,6 +24,16 @@ const declared = (): string[] => {
 };
 
 describe('the render scopes of the installed Next.js', () => {
+  it('loads the published helpers when a server imports them with native ESM', () => {
+    // Vitest and bundlers resolve extensionless imports and directories that Node rejects.
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { currentRender } from '@tactiql/next/request';
+      import { useInsertHTML } from '@tactiql/next/insert-html';
+      if (currentRender() !== undefined || typeof useInsertHTML !== 'function') process.exitCode = 1;
+    `], { cwd: import.meta.dirname, encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it('knows every store type Next.js declares', () => {
     const types = declared();
     expect(types.length).toBeGreaterThan(5);

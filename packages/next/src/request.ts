@@ -7,8 +7,8 @@
 // Not from 'next/server': this module is in the client components' bundle too (with
 // `<Hydrate>`, in `@tactiql/runtime/react`), where webpack builds refuse an import of `after`
 // from it. It runs on the server only.
-import { after } from 'next/dist/server/after';
-import { workUnitAsyncStorage } from 'next/dist/server/app-render/work-unit-async-storage.external';
+import { after } from 'next/dist/server/after/index.js';
+import { workUnitAsyncStorage } from 'next/dist/server/app-render/work-unit-async-storage.external.js';
 
 export interface RenderScope {
   kind: 'request' | 'private' | 'prerender' | 'cache';
