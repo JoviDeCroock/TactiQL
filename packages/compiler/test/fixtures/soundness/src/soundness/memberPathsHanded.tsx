@@ -18,7 +18,7 @@ function memberPathPicked(row: MemberPathRow) {
 function memberPathKeyed(row: MemberPathRow, key: string) {
   return String(get(row, key));
 }
-function memberPathHeld(holder: { author: User; label: string }) {
+function memberPathHeld(holder: { author: User | null; label: string }) {
   return `${holder.label} ${String(get(holder, 'author.name'))}`;
 }
 function memberPathProps(props: { todo: Todo }) {
