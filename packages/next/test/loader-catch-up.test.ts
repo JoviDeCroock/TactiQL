@@ -83,6 +83,12 @@ describe('next dev: a worker compiling on its own', () => {
     const original = readFileSync(schema);
     writeFileSync(schema, 'type Query {');
     try {
+      // Some Turbopack versions also send package code to the loader.
+      // Nothing in node_modules should need a working app schema.
+      const dependency = join(root, 'node_modules', 'example.js');
+      writeFileSync(dependency, 'export const value = 42;');
+      expect(await load(options, dependency)).toMatchObject({ code: 'export const value = 42;', files: [] });
+      expect(sessionCount(root)).toBe(0);
       for (const result of await Promise.all([load(options, file), load(options, join(root, 'src', 'name.ts'))])) {
         expect(result.error).toContain('Syntax Error');
         expect(result.files).toContain(schema);

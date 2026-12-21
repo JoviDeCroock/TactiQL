@@ -49,6 +49,9 @@ function apply(context: LoaderContext, key: string, code: string, reply: Compile
 
 export default function tactiqlLoader(this: LoaderContext, code: string): void {
   const callback = this.async();
+  // Next 15 can send the loader every dependency of the route despite
+  // the rule excluding foreign code. The compiler never transforms them.
+  if (/(?:^|[/\\])node_modules[/\\]/.test(this.resourcePath)) return callback(null, code);
   const given = this.getOptions();
   const { options, current } = currentOptions(given);
   const production = this.mode === 'production';
