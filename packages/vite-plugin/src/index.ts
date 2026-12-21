@@ -53,6 +53,7 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
   function watchOutside(): void {
     if (!server || !session.compiler) return;
     const files = new Set([...session.compiler.configFiles().filter((file) => !watchedByServer(file)), ...session.missingPackages()]);
+    if (session.configError) for (const file of session.startupFiles) if (!watchedByServer(file)) files.add(file);
     for (const file of outside) {
       if (files.has(file)) continue;
       unwatchFile(file);
@@ -103,28 +104,28 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
 
     async buildStart() {
       const watch = vite.command === 'build' && !!this.meta.watchMode;
-      if (watch && session.compiler) {
-        // `vite build --watch`: the compiler stays up between builds, and each catches up
-        // with what changed on disk (the bundler transforms the modules again).
-        session.rebuild();
-      } else {
-        // Vite's `isProduction` is what its client builds define `NODE_ENV` as: stripping
-        // documents follows the mode the runtime will see.
-        // In a dev server with hot updates, a module that holds live queries disposes them
-        // when an update replaces it (see `TransformOptions.hot`).
-        const serve = vite.command === 'serve';
-        try {
+      try {
+        if (watch && session.compiler) {
+          // `vite build --watch`: the compiler stays up between builds, and each catches up
+          // with what changed on disk (the bundler transforms the modules again).
+          session.rebuild();
+        } else {
+          // Vite's `isProduction` is what its client builds define `NODE_ENV` as: stripping
+          // documents follows the mode the runtime will see.
+          // In a dev server with hot updates, a module that holds live queries disposes them
+          // when an update replaces it (see `TransformOptions.hot`).
+          const serve = vite.command === 'serve';
           await session.start(vite.root, { serve, production: vite.isProduction, hot: serve && vite.server.hmr !== false });
-        } catch (error) {
-          // A broken schema can stop the first build before any module is transformed.
-          if (watch) for (const file of session.watchStartupFiles()) this.addWatchFile(file);
-          throw error;
+          heard.clear();
         }
-        heard.clear();
+      } catch (error) {
+        // A broken schema can stop a build before any module is transformed.
+        if (watch) for (const file of session.watchStartupFiles()) this.addWatchFile(file);
+        throw error;
       }
       // Watch files are per build. A build watches only the files it read, and a module it
       // does not bundle can feed a definition or context it does: the project's directories too.
-      for (const file of session.schemaFiles) this.addWatchFile(file);
+      for (const file of watch && session.configError ? session.watchStartupFiles() : session.schemaFiles) this.addWatchFile(file);
       if (watch) for (const directory of session.watchDirectories()) this.addWatchFile(directory);
       watchOutside();
       // The operations snapshot, kept current while the dev server or a watch build runs (not

@@ -450,8 +450,9 @@ saved the first time until that file is saved again.
 
 A change of `tactiql.config.*` (or of a module it imports) while a dev server, a watcher or
 `tactiql check --watch` runs loads it again, writes the generated module and compiles every
-module again; a config that does not load (a syntax error, a `refetch` that does not fit
-the schema) is reported and the last one that loaded stays in use. A different `backend`
+module again. If the edit fails, the watcher reports the error and keeps using the
+last config that loaded. If the new config imports a missing file or names a schema
+that hasn’t been generated yet, creating that file retries the edit. A different `backend`
 takes a restart. The tools that do not follow changes at all: `tactiql check`, `print`,
 `why`, `transform` and `persist` without `--watch`, and builds without watch mode, which
 read everything when they start.
