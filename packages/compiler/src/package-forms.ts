@@ -2949,7 +2949,7 @@ export abstract class PackageForms extends ReturnSummaries {
       let at = outer(use);
       if (how === 'awaited') {
         if (at.parent?.kind === k.AwaitExpression) starts.push({ node: at.parent, role });
-        else unfollowed.push({ at: use, why: 'it uses the promise of the data other than by awaiting it where it reads what it holds', kind: 'unfollowed' });
+        else unfollowed.push({ at: use, why: 'it uses the promise of the data other than by awaiting it where it reads what it holds', kind: 'shape' });
         continue;
       }
       if (how === 'values') {
@@ -2962,7 +2962,7 @@ export abstract class PackageForms extends ReturnSummaries {
             this.builtinCalled(parent as Ast.CallExpression)?.name === 'Object.values' && !items) {
           starts.push({ node: parent, role: 'list' });
         } else if (!(parent?.kind === k.ForInStatement && same((parent as Ast.ForInStatement).expression, at))) {
-          unfollowed.push({ at: use, why: 'it uses the record of the data other than by reading its values', kind: 'unfollowed' });
+          unfollowed.push({ at: use, why: 'it uses the record of the data other than by reading its values', kind: 'shape' });
         }
         continue;
       }
@@ -2972,7 +2972,7 @@ export abstract class PackageForms extends ReturnSummaries {
         const name = access?.name.kind === k.Identifier ? (access.name as Ast.Identifier).text : undefined;
         if (access && name !== undefined && name !== member && !(this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(access))).length)) continue;
         if (!access || name !== member) {
-          unfollowed.push({ at: use, why: 'it uses the object that makes the data other than by calling its method where it reads what it returns', kind: 'unfollowed' });
+          unfollowed.push({ at: use, why: 'it uses the object that makes the data other than by calling its method where it reads what it returns', kind: 'shape' });
           continue;
         }
         at = outer(access);
@@ -2986,7 +2986,7 @@ export abstract class PackageForms extends ReturnSummaries {
         made = awaited.parent?.kind === k.AwaitExpression ? awaited.parent : undefined;
       }
       if (made) starts.push({ node: made, role });
-      else unfollowed.push({ at: use, why: 'it uses the function that makes the data other than by calling it where it reads what it returns', kind: 'unfollowed' });
+      else unfollowed.push({ at: use, why: 'it uses the function that makes the data other than by calling it where it reads what it returns', kind: 'shape' });
     }
     return { starts, unfollowed };
   }
