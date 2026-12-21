@@ -19,6 +19,7 @@ export interface WatchContext {
   log(message: string): void;
   /** One line of JSON: the `check --json` envelope of a result. */
   envelope(result: CheckResult, ok: boolean, started: number): Record<string, unknown>;
+  failure(message: string, started: number): Record<string, unknown>;
 }
 
 export interface WatchOptions {
@@ -42,9 +43,6 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
   session.log = (message) => {
     if (!context.json) context.log(message);
   };
-  await session.start(config.root, { serve: false, production: false });
-  // The time of every module, for `rebuild()` to look at: a module whose event never comes.
-  session.watchProjectFiles();
   let last = new Map<string, string>();
   let errors = 0;
 
@@ -85,14 +83,10 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
     context.log(`[${stamp}] ${what}: ${errors} error(s), ${warnings} warning(s) in ${byFile.size} module(s), ${result.operations.length} operation(s) · ${time}ms. Watching…`);
   };
 
-  check([]);
-
   // What changed since the last check: reported by the file system under the root, and
   // found by looking (files outside it, packages that appear).
   const pending = new Map<string, 'create' | 'update' | 'delete'>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => {
-    timer = undefined;
     const compiler = session.compiler!;
     const known = new Set(compiler.projectFiles());
     const reported = [...pending].map(([file, event]) => ({ file, event: event === 'update' && !known.has(file) && existsSync(file) ? 'create' as const : event }));
@@ -105,41 +99,90 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
     const changed = session.lastChanged.filter((file) => file !== session.config.output);
     if (changed.length || configError) check(changed, configError);
   };
-  const schedule = (delay: number) => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(flush, delay);
+  const root = config.root;
+  let stopped = options.signal?.aborted ?? false;
+  let wake: (() => void) | undefined;
+  const stop = () => {
+    stopped = true;
+    wake?.();
   };
-  const root = session.config.root;
+  if (options.signal) options.signal.addEventListener('abort', stop, { once: true });
+  else process.once('SIGINT', stop);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let watcher: FSWatcher | undefined;
   try {
     if (options.poll === undefined) watcher = watch(root, { recursive: true }, (_, name) => {
       if (!name) return;
       const file = join(root, name.toString());
-      if (IGNORED.test(relative(root, file).split(sep).join('/')) || file === session.config.output) return;
+      if (IGNORED.test(relative(root, file).split(sep).join('/')) || file === context.config.output) return;
       // A directory's own events: what changed in it is reported for its files.
       if (isDirectory(file)) return;
       pending.set(file, existsSync(file) ? 'update' : 'delete');
-      schedule(80);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        wake?.();
+      }, 80);
     });
+    watcher?.on('error', () => watcher?.close());
   } catch {
     // No recursive watch on this platform: looking finds the changes, more slowly.
   }
   const poll = setInterval(() => {
-    if (!timer) flush();
+    if (!timer) wake?.();
   }, options.poll ?? 1000);
 
-  return new Promise<number>((resolve) => {
-    const stop = () => {
-      clearInterval(poll);
-      if (timer) clearTimeout(timer);
-      watcher?.close();
-      session.close();
-      process.off('SIGINT', stop);
-      resolve(errors ? 1 : 0);
-    };
-    if (options.signal) options.signal.addEventListener('abort', stop, { once: true });
-    else process.once('SIGINT', stop);
-  });
+  // A generator can temporarily leave a schema incomplete or missing. Wait
+  // for an input to change before trying again, even with a short --poll.
+  // Keep the other edits queued until there is a schema to check them with.
+  let failed: Map<string, number | undefined> | undefined;
+  try {
+    while (!stopped) {
+      const retry: string[] = [];
+      for (const [file, time] of failed ?? []) if (mtime(file) !== time) retry.push(file);
+      if (!failed || retry.length) {
+        const started = performance.now();
+        try {
+          if (!session.compiler) {
+            pending.clear();
+            await session.start(root, { serve: false, production: false });
+            session.watchProjectFiles();
+            check(retry);
+          } else {
+            flush();
+          }
+          failed = undefined;
+        } catch (error) {
+          if (!session.failed || !(error instanceof Error) || !error.message.startsWith('tactiql:') ||
+              error.name === 'CheckerEnded' || !session.startupFiles.length) throw error;
+          errors = 1;
+          failed = new Map(session.startupFiles.map((file) => [file, mtime(file)]));
+          if (context.json) {
+            const changed = (session.compiler ? session.lastChanged : retry).map((file) => context.display(file));
+            process.stdout.write(JSON.stringify({ ...context.failure(error.message, started), changed }) + '\n');
+          } else context.log(`${error.message}\nWatching…`);
+        }
+      }
+      if (!stopped) await new Promise<void>((resolve) => { wake = resolve; });
+      wake = undefined;
+    }
+    return errors ? 1 : 0;
+  } finally {
+    clearInterval(poll);
+    clearTimeout(timer);
+    watcher?.close();
+    session.close({ manifest: false });
+    options.signal?.removeEventListener('abort', stop);
+    process.off('SIGINT', stop);
+  }
+}
+
+function mtime(file: string): number | undefined {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return undefined;
+  }
 }
 
 function isDirectory(file: string): boolean {
