@@ -105,6 +105,12 @@ function use(dir, name) {
 
 try {
   const checksums = readFileSync(join(release, 'SHA256SUMS'), 'utf8').trim().split('\n');
+  const info = readFileSync(join(release, 'tactiql-build.json'));
+  assert(checksums.includes(createHash('sha256').update(info).digest('hex') + '  tactiql-build.json'), 'Build record checksum mismatch');
+  const build = JSON.parse(info);
+  assert.equal(build.version, version);
+  assert.equal(build.node, process.version);
+  if (process.env.GITHUB_ACTIONS === 'true') assert.equal(build.commit, process.env.GITHUB_SHA);
   for (const dir of readdirSync(packages, { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
     const root = join(packages, dir.name);

@@ -61,9 +61,11 @@ the pinned `tsrs` dependency in the root and compiler together and test both
 backends. Pack from a clean checkout. To pack without installing the test app,
 run `pnpm pack:release`. The pack command checks the actual tarballs
 for matching dependencies, entry points, generated files and licenses. It writes
-the archives and `SHA256SUMS` under `dist/release/<version>/`. Run
-`shasum -a 256 -c SHA256SUMS` there to check a copy. Record the source commit with
-the checksums. Neither the command nor CI publishes packages or creates a tag.
+the archives, `tactiql-build.json` and `SHA256SUMS` under `dist/release/<version>/`.
+Run `shasum -a 256 -c SHA256SUMS` there to check a copy. The build record
+identifies Node.js, pnpm and the source commit. A dirty checkout or a source
+archive without Git metadata gets `commit: null`. Use a clean checkout for
+a release. Neither the command nor CI publishes packages or creates a tag.
 
 ## Writing tests
 
