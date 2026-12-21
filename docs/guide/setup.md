@@ -225,8 +225,45 @@ npm install -D ./vendor/tactiql/tactiql-cli.tgz ./vendor/tactiql/tactiql-compile
 npx --no -- tactiql init
 ```
 
-The CLI and plugins depend on `@tactiql/compiler`. If your package manager tries to
-download it, override that dependency with the local compiler tarball.
+The CLI and plugins depend on `@tactiql/compiler` by version. With pnpm, point
+that dependency at the local archive **before** adding the packages. In a
+standalone app, add this entry to `pnpm-workspace.yaml` beside `package.json`.
+
+```yaml
+overrides:
+  '@tactiql/compiler': file:./vendor/tactiql/tactiql-compiler.tgz
+```
+
+In a workspace, put the override in the root `pnpm-workspace.yaml`. The path
+starts at the workspace root, so for an app in `apps/shop` use
+`file:./apps/shop/vendor/tactiql/tactiql-compiler.tgz`. For Next.js, also
+override `@tactiql/unplugin` with the path to `tactiql-unplugin.tgz`.
+
+For React and Vite, run these commands from the app directory.
+
+```sh
+pnpm add ./vendor/tactiql/tactiql-runtime.tgz urql@5 @urql/core@6
+pnpm add -D ./vendor/tactiql/tactiql-cli.tgz ./vendor/tactiql/tactiql-compiler.tgz ./vendor/tactiql/tactiql-vite-plugin.tgz
+pnpm exec tactiql init
+```
+
+For Yarn Classic or Bun, set the compiler dependency in `package.json` and
+use the same `file:` path for its override. Yarn Classic calls the override
+`resolutions`. Bun calls it `overrides`. For example, in a Yarn Classic app
+with the archives in `vendor/tactiql`, include this entry in `package.json`.
+
+```json
+{
+  "resolutions": {
+    "@tactiql/compiler": "file:vendor/tactiql/tactiql-compiler.tgz"
+  }
+}
+```
+
+Commit the overrides, archives and lockfile together. For a manual upgrade,
+pack into a new directory and update the paths in the overrides and
+`package.json` together before regenerating the lockfile. This gives each
+build its own path even when two builds share a version.
 
 ### Without Vite
 
