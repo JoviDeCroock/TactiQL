@@ -33,6 +33,45 @@ export async function lookUntil<T>(look: () => T | Promise<T>, done: (seen: T) =
 }
 
 /**
+ * Waits until `check` passes (returns without throwing, as an `expect` that holds), by `lookUntil`'s
+ * rule: a look every `every` ms, given up only after `timeout` ms and `timeout / every` looks; then
+ * it throws what the last look threw. `turn`, when given, runs before each look: a React test passes
+ * one that awaits `act()` over a short timer, so that what React queued under `act` is rendered
+ * before it looks. For "until it shows"; "nothing more happens" is a wait of its own.
+ */
+export async function untilPasses(check: () => void, { timeout = 2_000, every = 2, turn }: { timeout?: number; every?: number; turn?: () => unknown } = {}): Promise<void> {
+  const failed = await lookUntil(
+    async () => {
+      if (turn) await turn();
+      try {
+        check();
+        return undefined;
+      } catch (error) {
+        return { error };
+      }
+    },
+    (seen) => !seen,
+    { timeout, every },
+  );
+  if (failed) throw failed.error;
+}
+
+/**
+ * For a check that must come true and then stay true ("shows Bob, and nothing more was asked"): looks until `check`
+ * passes, by `untilPasses`'s rule, then waits `quiet()` and runs `check` once more. The first part waits for what has
+ * to come, however long a loaded machine takes; the quiet is the time something that must not come has to show up.
+ * A stall can only make the quiet pass more easily, never fail a right answer.
+ */
+export async function untilSteady(
+  check: () => void,
+  { quiet, ...look }: { quiet: () => unknown; timeout?: number; every?: number; turn?: () => unknown },
+): Promise<void> {
+  await untilPasses(check, look);
+  await quiet();
+  check();
+}
+
+/**
  * What each test that compiles the soundness project measured alone, on the first whole check of a fresh compiler (never
  * a warm one, which asks the checker less):
  * - `cpu`: its CPU seconds (user + sys from `time`, the larger of the two backends). Its limit is ten times that,

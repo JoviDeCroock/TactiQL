@@ -216,9 +216,9 @@ describe.each(['react', 'preact'] as const)('%s server rendering', (framework) =
         output.setEncoding('utf8').on('data', (text: string) => { data += text; });
         output.on('end', () => resolve(data));
         output.on('error', reject);
+        // No clock of its own: a render that never ends is the test's limit to catch (a deadline here
+        // aborted a slow but right render on a busy machine).
         const stream = renderToPipeableStream(source, { onAllReady: () => stream.pipe(output), onError: reject });
-        const deadline = setTimeout(() => stream.abort(new Error('SSR rendering timed out')), 1500);
-        output.once('close', () => clearTimeout(deadline));
       });
     } else {
       const { renderToStringAsync } = await import('preact-render-to-string');

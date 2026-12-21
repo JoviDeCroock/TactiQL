@@ -13,6 +13,7 @@ import { refetch } from '../../src/react.ts';
 import { requestLog, resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
 import { until } from '../scenarios.ts';
+import { untilSteady } from '../../../../vitest.shared.ts';
 
 vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
@@ -59,6 +60,13 @@ describe.each(caches)('a streamed page whose part did not come, hydrated on %s',
     React = await import('react');
     ReactDOM = await import('react-dom/client');
   });
+  /** Looks until `check` passes, letting React work between looks, then checks again after a quiet `ms` (untilSteady). */
+  const steady = (check: () => void, ms = 50) =>
+    untilSteady(check, {
+      timeout: 5_000,
+      turn: () => React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 2)))),
+      quiet: () => React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms)))),
+    });
   afterEach(async () => {
     pageState.ready = 'complete';
     await leave?.();
@@ -116,8 +124,7 @@ describe.each(caches)('a streamed page whose part did not come, hydrated on %s',
     const said = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const { server, container, errors } = await hydrate(flushes.map((flush) => flush.html).join(''));
-      await React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
-      expect({ text: container.textContent, requests: server.requests.length, hydrationErrors: errors.length, said: tactiqlLines(said) }).toEqual({ text: expect.stringMatching(shows), requests: 0, hydrationErrors: 0, said: [] });
+      await steady(() => expect({ text: container.textContent, requests: server.requests.length, hydrationErrors: errors.length, said: tactiqlLines(said) }).toEqual({ text: expect.stringMatching(shows), requests: 0, hydrationErrors: 0, said: [] }));
     } finally {
       said.mockRestore();
     }
@@ -168,21 +175,24 @@ describe.each(caches)('a streamed page whose part did not come, hydrated on %s',
         }
         reveal(container);
       });
-      await React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
-      expect({ text: container.textContent, requests: server.requests.length }).toEqual({ text: expect.stringMatching(shows), requests: 0 });
+      await steady(() => expect({ text: container.textContent, requests: server.requests.length }).toEqual({ text: expect.stringMatching(shows), requests: 0 }), 20);
       pageState.ready = 'complete';
       await React.act(async () => void window.dispatchEvent(new Event('load')));
-      await React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
-      expect({ text: container.textContent, requests: server.requests.length }).toEqual({ text: expect.stringMatching(shows), requests: 0 });
-      expect(tactiqlLines(said)).toEqual([]);
+      await steady(() => {
+        expect({ text: container.textContent, requests: server.requests.length }).toEqual({ text: expect.stringMatching(shows), requests: 0 });
+        expect(tactiqlLines(said)).toEqual([]);
+      }, 20);
       // retry asks the query once, and the part shows.
       await React.act(async () => seen.retry!());
-      await React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
-      expect({ text: container.textContent, requests: server.requests.map((request) => request.operation), sent: log.sent }).toEqual({
-        text: 'first;viewer me;hello',
-        requests: ['TodoPageQuery'],
-        sent: ['query TodoPageQuery (refetch: retry)'],
-      });
+      await steady(
+        () =>
+          expect({ text: container.textContent, requests: server.requests.map((request) => request.operation), sent: log.sent }).toEqual({
+            text: 'first;viewer me;hello',
+            requests: ['TodoPageQuery'],
+            sent: ['query TodoPageQuery (refetch: retry)'],
+          }),
+        100,
+      );
     } finally {
       said.mockRestore();
     }

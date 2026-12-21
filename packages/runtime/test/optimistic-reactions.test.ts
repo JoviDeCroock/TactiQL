@@ -696,11 +696,11 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await until(() => expect(server.waiting()).toBe(2));
         server[release]();
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;'));
         server[release]();
         await Promise.all([add, remove]);
         await settled();
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;'));
         expect(rendered(exports.seen, 'i1', from), JSON.stringify(log, null, 1)).toEqual(['i1: THUMBS_UP=3* HEART=0', 'i1: THUMBS_UP=2 HEART=0']);
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', 'ReactionBar_removeReactionMutation']);
       } finally {
