@@ -1950,6 +1950,7 @@ function build(bundler: Bundler, distDir: string, extra: Record<string, string> 
 
 interface Server {
   url: string;
+  manifest: string;
   output(): string;
   stop(): Promise<void>;
 }
@@ -2032,6 +2033,7 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   let said = 0;
   const server: Server = {
     url: `http://localhost:${port}`,
+    manifest: join(root, distDir, 'tactiql', 'persisted-operations.json'),
     output: () => output,
     async stop() {
       if (running.has(server)) for (const line of nextSaid(output.slice(said))) timings.push(`${testName()}next ${command} (${bundler}) said: ${line}`);
@@ -2643,8 +2645,10 @@ async function visit(server: Server, path: string): Promise<{ status: number; ht
   const response = await fetch(server.url + path);
   const html = await response.text();
   const entry = (await log(server)).find((entry) => entry.operation === 'queries_todoByIdQuery');
-  const manifest: Record<string, string> = JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8'));
-  return { status: response.status, html, document: entry && (entry.query ?? manifest[entry.documentId!]) };
+  // next dev sends the document itself. A request by id belongs to this server's build, even
+  // on a fresh checkout where no production build has written a manifest at the project root.
+  const document = entry?.query ?? (entry?.documentId ? JSON.parse(readFileSync(server.manifest, 'utf8'))[entry.documentId] : undefined);
+  return { status: response.status, html, document };
 }
 
 /** The example server holds the todos' comments (what a `<Later>` of the fixtures defers) until `releaseParts`. */
