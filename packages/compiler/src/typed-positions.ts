@@ -628,6 +628,7 @@ export abstract class TypedPositions extends FragmentOwners {
     provided: Sync.Type,
     declared: Sync.Type,
     values: (() => readonly Ast.Node[]) | undefined,
+    overwritten?: ReadonlySet<string>,
     seen = new Set<string>(),
     outer: readonly number[] = [],
   ): string | undefined {
@@ -639,14 +640,14 @@ export abstract class TypedPositions extends FragmentOwners {
       return values?.().some((value) => this.looseData(value).length) ? '' : undefined;
     }
     const source = this.constraintOf(this.withoutNullish(provided));
-    const target = this.withoutNullish(declared);
+    const target = this.withoutNullish(this.constraintOf(declared));
     if (source.id === target.id || !(source.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return undefined;
     const key = `${source.id}:${target.id}`;
     if (seen.has(key)) return undefined;
     seen.add(key);
     let enclosing = outer;
     const below = (from: Sync.Type, to: Sync.Type, step: string, origins?: () => readonly Ast.Node[]): string | undefined => {
-      const lost = this.erasedDataPath(from, to, origins, seen, enclosing);
+      const lost = this.erasedDataPath(from, to, origins, step ? undefined : overwritten, seen, enclosing);
       return lost === undefined ? undefined : step + lost;
     };
     if (source.flags & TypeFlags.Union || target.flags & TypeFlags.Union) {
@@ -658,20 +659,10 @@ export abstract class TypedPositions extends FragmentOwners {
     }
     const erased = !!(target.flags & TypeFlags.Any);
     if (!erased && !(target.flags & (TypeFlags.Object | TypeFlags.Intersection))) return undefined;
-    // At a function type without any properties, only the return value
-    // can expose a field to the callee. Ignore differences in arguments.
-    if (!erased && this.facts.callSignaturesOf(target).length && !this.checker.getPropertiesOfType(target).length &&
-        !this.checker.getIndexInfosOfType(target).length) {
-      for (const to of this.facts.callSignaturesOf(target)) {
-        const result = this.checker.getReturnTypeOfSignature(to);
-        if (result.isTypeParameter() || this.primitiveType(result)) continue;
-        for (const from of this.facts.callSignaturesOf(source)) {
-          const lost = below(this.checker.getReturnTypeOfSignature(from), result, '()');
-          if (lost !== undefined) return lost;
-        }
-      }
-      return undefined;
-    }
+    // At a function type without any properties, only the return value can
+    // expose a field. Follow non-scalar results below the recursion guard.
+    if (!erased && this.facts.callSignaturesOf(target).length && this.scalarResults(target) &&
+      !this.checker.getPropertiesOfType(target).length && !this.checker.getIndexInfosOfType(target).length) return undefined;
     // A tuple's number index is the union of every position. In [Todo, any] it
     // would put a Todo in the untyped slot even when that slot holds a string.
     if (!erased && this.checker.isTupleType(source) && this.checker.isTupleType(target)) {
@@ -729,6 +720,7 @@ export abstract class TypedPositions extends FragmentOwners {
     if (!members.length) return undefined;
     const fields = this.facts.typesOfSymbols(members);
     for (const [i, member] of members.entries()) {
+      if (overwritten?.has(member.name)) continue;
       const field = fields[i]!;
       if (field.flags & TypeFlags.Any || this.primitiveType(field)) continue;
       const to = erased ? target : this.facts.propertyType(target, member.name) ?? this.checker.getIndexTypeOfType(target, IndexKind.String);
@@ -738,6 +730,28 @@ export abstract class TypedPositions extends FragmentOwners {
       if (lost !== undefined) return lost;
     }
     return undefined;
+  }
+
+  /** A later named property replaces that member of an earlier spread. */
+  private overwrittenKeys(expression: Ast.Node): Set<string> | undefined {
+    const k = this.kind;
+    const spread = expression.parent;
+    if (!spread || (spread.kind !== k.JsxSpreadAttribute && spread.kind !== k.SpreadAssignment)) return;
+    const after = new Set<string>();
+    for (const item of (spread.parent as Ast.JsxAttributes | Ast.ObjectLiteralExpression).properties) {
+      if (item.pos < spread.end || item.kind === k.JsxSpreadAttribute || item.kind === k.SpreadAssignment) continue;
+      const name = this.nameOfProperty((item as Ast.PropertyAssignment).name);
+      if (name !== undefined) after.add(name);
+    }
+    return after;
+  }
+
+  /** A primitive or an unconstrained T exposes no untyped fields to the function body. */
+  private scalarResults(type: Sync.Type): boolean {
+    return this.facts.callSignaturesOf(type).every((s) => {
+      const result = this.constraintOf(this.checker.getReturnTypeOfSignature(s));
+      return result.isTypeParameter() || this.primitiveType(result);
+    });
   }
 
   /**
@@ -751,18 +765,15 @@ export abstract class TypedPositions extends FragmentOwners {
     if (!parameter || parameter.dotDotDotToken) return;
     const callback = this.isFunctionLiteral(expression);
     if (!callback && (this.carriedAt(expression).length || this.primitiveType(this.typeAt(expression)))) return;
-    const own = this.withoutNullish(this.typeAt(parameter));
+    const own = this.withoutNullish(this.constraintOf(this.typeAt(parameter)));
     const target = prop === undefined || own.flags & TypeFlags.Any ? own : this.facts.propertyType(own, prop);
     if (!target || !(target.flags & (TypeFlags.Any | TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return;
     // Many callbacks return a scalar or the parameter's own T. Rule those out
     // once at the parameter before asking for the type of each arrow.
-    if (callback && target.flags & TypeFlags.Object && this.facts.callSignaturesOf(target).every((s) => {
-      const result = this.checker.getReturnTypeOfSignature(s);
-      return result.isTypeParameter() || this.primitiveType(result);
-    })) return;
+    if (callback && target.flags & TypeFlags.Object && this.scalarResults(target)) return;
     const given = this.typeAt(expression);
     if (!(given.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union | TypeFlags.Unknown | TypeFlags.NonPrimitive))) return;
-    const lost = this.erasedDataPath(given, target, () => [expression]);
+    const lost = this.erasedDataPath(given, target, () => [expression], this.overwrittenKeys(expression));
     if (lost === undefined) return;
     if (this.diagnostics.some((d) => d.severity === 'error' && (
       d.start >= expression.pos && d.end <= expression.end ||

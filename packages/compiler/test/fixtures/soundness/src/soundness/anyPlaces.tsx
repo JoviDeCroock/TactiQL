@@ -148,3 +148,29 @@ export function UnknownSpread() {
   const item: unknown = todo;
   return <Unchecked {...{ item }} />;
 }
+
+function readGeneric<T extends { item: any }>(get: () => T) {
+  return get().item.author?.name;
+}
+
+function readMethod<T extends { get(): any }>(source: T) {
+  return source.get().author?.name;
+}
+
+export function Constrained() {
+  const todo = startQuery().todo({ id: '18' })!;
+  const source = { get: () => todo };
+  return [readGeneric(() => ({ item: todo })), readMethod(source)];
+}
+
+export function Replaced() {
+  const todo = startQuery().todo({ id: '19' })!;
+  const previous = { source: { get: () => todo } };
+  const source = { get: () => ({ done: todo.done }) };
+  return <><ViaProp {...previous} source={source} />{ViaProp({ ...previous, source })}</>;
+}
+
+// Each return type is a new instantiation of the same callable.
+type Step<T> = () => Step<T[]>;
+function advance(step: Step<unknown>) { return step(); }
+export function Steps(step: Step<string>) { return advance(step); }
