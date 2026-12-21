@@ -99,8 +99,11 @@ interface Running {
   /** Changes when a file joins or leaves `stamps`: the version of the list a reply sends. */
   filesVersion: number;
   manifest: { text: string; files: { file: string; stamp: string | undefined }[] } | undefined;
-  /** Closes the session and takes its listener off the process's end, which would keep a replaced session for good. */
-  close(): void;
+  /**
+   * Closes the session and takes its listener off the process's end, which would keep a replaced session for good.
+   * `ending`: the process ends, so a snapshot write still pending is made first (see `BuildSession.flushSnapshot`).
+   */
+  close(ending?: boolean): void;
 }
 
 /** One session per project and mode in this process, with the options it was made with. */
@@ -114,14 +117,15 @@ export function sessionCount(root: string): number {
 /**
  * Closes every session of this process (the shared compiler process as it ends). Nothing asks a
  * closed session of this process for its manifest, so none is built: it would keep a killed
- * build's compiler process and its checker running for seconds.
+ * build's compiler process and its checker running for seconds. A snapshot write a compile
+ * scheduled is made first: `next dev` stopped within its delay must not leave the snapshot stale.
  */
 export async function closeSessions(): Promise<void> {
   const all = [...sessions.values()];
   sessions.clear();
   for (const { running } of all) {
     try {
-      (await running).close();
+      (await running).close(true);
     } catch {}
   }
 }
@@ -158,11 +162,16 @@ async function runningFor({ options, current, production }: CompileRequest, depe
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
       const stamps = inputStamps(session);
-      const atExit = () => session.close({ manifest: false });
+      // The process ends: a snapshot write still pending is made first (a replaced session's is dropped: newer options win).
+      const atExit = () => {
+        session.flushSnapshot();
+        session.close({ manifest: false });
+      };
       process.once('exit', atExit);
-      const close = () => {
+      const close = (ending = false) => {
         process.off('exit', atExit);
-        atExit();
+        if (ending) session.flushSnapshot();
+        session.close({ manifest: false });
       };
       return { session, stamps, filesVersion: 0, manifest: undefined, close };
     })();

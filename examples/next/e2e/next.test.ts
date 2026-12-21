@@ -206,6 +206,8 @@ interface Logged {
   credentials: boolean;
   /** The member it was sent as, if any. */
   member?: string;
+  /** When the server took it (`Date.now()`). */
+  at: number;
   /** For an answer in parts (`@defer`): the payloads sent so far. */
   payloads?: number;
 }
@@ -3075,9 +3077,10 @@ function firstPartEnd(html: string, shell: string): number | undefined {
  * Loads a page in happy-dom as a browser does when the server streams it: what the server sent
  * until the shell `shell` names and the payload's root row is the document (see
  * `firstPartEnd`), which hydrates first (happy-dom parses a document only once it is whole, and
- * fires DOMContentLoaded then: LOADING holds it back); `rest` appends what the server sends
- * after, as it ends, running its scripts (React's that complete a boundary, Next's that feed the
- * payload), then the document is loaded.
+ * fires DOMContentLoaded then: LOADING holds it back), with what the server sends meanwhile
+ * appended as it comes (the caller holds the part on the server); `rest` appends what the server
+ * sends after, as it ends, running its scripts (React's that complete a boundary, Next's that
+ * feed the payload), then the document is loaded.
  */
 async function streamedLoad(browser: Browser, url: string, { shell, hydrated, timeout }: { shell: string; hydrated: (page: BrowserPage) => boolean; timeout: number }): Promise<{ page: BrowserPage; rest: Promise<void> }> {
   const response = streaming(url);
@@ -3088,10 +3091,24 @@ async function streamedLoad(browser: Browser, url: string, { shell, hydrated, ti
   documents.set(url, first.replace('<head>', `<head>${LOADING}`));
   const page = browser.newPage();
   await page.goto(url);
-  await until(() => hydrated(page), 20_000, () =>
-    `${url}: not hydrated. The first part ${rootRowAt(first) >= 0 ? 'held' : 'did not hold'} the payload's root row, and ended with: ${first.slice(-200)}. Console: ${page.virtualConsolePrinter.readAsString()}`);
+  // What the server sends while the shell hydrates, as it comes: the first part can end inside a payload row, or
+  // before a row the shell needs (a loaded server flushes in smaller pieces), and the shell hydrates only once those
+  // came. The part is held on the server, so none of this is the part.
+  let appended = first.length;
+  const more = () => {
+    const text = response.text();
+    const end = text.lastIndexOf('</script>') + '</script>'.length;
+    if (end <= appended) return;
+    appendStreamed(page, text.slice(appended, end));
+    appended = end;
+  };
+  await until(() => {
+    more();
+    return hydrated(page);
+  }, 20_000, () =>
+    `${url}: not hydrated. The first part ${rootRowAt(first) >= 0 ? 'held' : 'did not hold'} the payload's root row, and ended with: ${first.slice(-200)}; ${appended - first.length} characters came after it. Console: ${page.virtualConsolePrinter.readAsString()}`);
   const rest = response.done.then((html) => {
-    appendStreamed(page, html.slice(first.length));
+    appendStreamed(page, html.slice(appended));
     (page.mainFrame.window as unknown as { __e2eLoaded(): void }).__e2eLoaded();
   });
   return { page, rest };
@@ -3747,8 +3764,13 @@ describe('the operations snapshot the example commits', () => {
         rmSync(trace, { force: true });
         const server = await step(`${bundler} next dev ready`, () => serve('dev', bundler, `.next-e2e-plain-${bundler}`, { plain: true, env: { TACTIQL_NEXT_LOADER_TRACE: trace } }));
         try {
+          // Each page read to its end: /todos/t1 streams a Suspense boundary, whose modules compile after the status came.
           for (const path of ['/', '/todos/t1']) {
-            await step(`${bundler} ${path} answered`, async () => expect((await fetch(server.url + path)).status, `${bundler} ${path}`).toBe(200));
+            await step(`${bundler} ${path} answered`, async () => {
+              const response = await fetch(server.url + path);
+              const html = await response.text();
+              expect(response.status, `${bundler} ${path}: ${html.slice(0, 500)}`).toBe(200);
+            });
           }
           // A normal run serves GraphQL without the tests' log and controls.
           for (const method of ['GET', 'PATCH', 'DELETE']) {
@@ -4543,7 +4565,9 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it('renders server components with the data of the operations it sends, by id', async () => {
     await clear(server);
+    const began = Date.now();
     const html = await (await fetch(`${server.url}/todos/t1`)).text();
+    const ended = Date.now();
     // Server component, then a client component given a snapshot, then live readers, then the streamed boundary.
     expect(html).toContain('<h1 id="title">Write the compiler</h1>');
     expect(html).toMatch(/<p id="author"><img src="https:\/\/i.pravatar.cc\/32\?u=ada"[^>]*\/> by <!-- -->Ada<\/p>/);
@@ -4555,9 +4579,12 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(html).toContain('<li><img class="avatar" src="https://i.pravatar.cc/16?u=grace" alt="Grace" width="16" height="16"/>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
     expect(html).toMatch(/<p id="open-loading">.*<ul id="open"><li>Write the compiler<\/li>/s);
     // The page waits for the todo before it starts the other two side by side: those arrive in either order.
-    const [first, ...rest] = calls(await log(server));
-    expect(first).toEqual({ operation: 'queries_todoByIdQuery', variables: { id: 't1' }, persisted: true });
-    expect(rest.sort((a, b) => a.operation.localeCompare(b.operation))).toEqual([
+    // Each request whole on failure (who sent it, when): a request sent twice says by itself whose it was.
+    const entries = await log(server);
+    const said = JSON.stringify({ began, ended, entries: entries.map(({ query: _query, ...entry }) => entry) });
+    const [first, ...rest] = calls(entries);
+    expect(first, said).toEqual({ operation: 'queries_todoByIdQuery', variables: { id: 't1' }, persisted: true });
+    expect(rest.sort((a, b) => a.operation.localeCompare(b.operation)), said).toEqual([
       { operation: 'queries_commentsOfQuery', variables: { id: 't1' }, persisted: true },
       { operation: 'queries_slowOpenTodosQuery', variables: {}, persisted: true },
     ]);

@@ -97,6 +97,8 @@ export interface Logged {
   credentials: boolean;
   /** The member it was sent as (`Bearer user:<name>`, or the route's `member` cookie), if any. */
   member?: string;
+  /** When the server took it (`Date.now()`): what a test's failure says of the order of requests. */
+  at: number;
   /** For an answer in parts (`@defer`): how many payloads it has sent so far, the first one included. */
   payloads?: number;
 }
@@ -231,7 +233,7 @@ export async function execute(body: Body, authorization: string | null = null): 
   if (!source) return { errors: [{ message: `No document for the id ${body.documentId}`, extensions: { code: 'PERSISTED_QUERY_NOT_FOUND' } }] };
   const operation = body.operationName ?? /^(?:query|mutation|subscription) (\w+)/.exec(source)?.[1] ?? '';
   const credentials = authorization === `Bearer ${process.env.API_TOKEN ?? 'server-token'}`;
-  const entry: Logged = { operation, variables: body.variables ?? {}, persisted: body.query === undefined, credentials };
+  const entry: Logged = { operation, variables: body.variables ?? {}, persisted: body.query === undefined, credentials, at: Date.now() };
   if (body.query !== undefined) entry.query = body.query;
   if (body.documentId !== undefined) entry.documentId = body.documentId;
   const member = memberOf(authorization)?.name;

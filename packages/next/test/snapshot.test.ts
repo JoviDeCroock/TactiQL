@@ -12,6 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { BuildSession } from '@tactiql/compiler';
 import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import { closeSessions } from '../src/session-host.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 // Sessions in this process, where the test sees them: the shared compiler process has its own test (shared-compiler.test.ts).
@@ -71,6 +72,15 @@ describe('the operations snapshot with Next.js', { timeout: compileLimit(4) }, (
     const root = project('dev');
     await turbopack(root, 'development');
     await lookUntil(() => snapshot(root), (written) => written !== undefined, { timeout: 30_000, every: 100 });
+    expect(snapshot(root)).toContain('# queries_viewerQuery · query');
+  });
+
+  it('next dev (Turbopack) stopped right after a compile still writes the snapshot that compile scheduled', async () => {
+    const root = project('stopped');
+    await turbopack(root, 'development');
+    // The process ends within the write's delay: the shared compiler's end (SIGTERM, SIGINT, SIGHUP, its owner gone)
+    // and a worker's exit close the sessions so.
+    await closeSessions();
     expect(snapshot(root)).toContain('# queries_viewerQuery · query');
   });
 
