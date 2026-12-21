@@ -18,6 +18,43 @@ const production = { ...run, env: { ...process.env, NODE_ENV: 'production' } };
 const dependencies = { typescript: '5.9.3' };
 const entries = [];
 
+function install(cwd, dependencies) {
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: 'tactiql-consumer', private: true, type: 'module', dependencies }));
+  execSync('npm install --ignore-scripts --prefer-offline --no-audit --no-fund', { cwd, stdio: 'inherit' });
+}
+
+function typecheck(cwd, source, options = []) {
+  writeFileSync(join(cwd, 'entries.ts'), source);
+  execFileSync(process.execPath, [
+    'node_modules/typescript/bin/tsc', '--strict', '--noEmit', '--target', 'es2023',
+    '--module', 'esnext', '--moduleResolution', 'bundler', ...options, 'entries.ts',
+  ], { cwd, stdio: 'inherit' });
+}
+
+// The compiler brings graphql, Next.js brings React 19. Neither can supply a missing
+// import in an app that uses only the runtime with its own view library.
+function checkRuntime(binding, peers, exercise = '') {
+  const cwd = mkdtempSync(join(tmpdir(), 'tactiql-' + binding + '-'));
+  try {
+    copyFileSync(join(app, `tactiql-runtime-${version}.tgz`), join(cwd, 'runtime.tgz'));
+    install(cwd, {
+      '@tactiql/runtime': 'file:./runtime.tgz', '@urql/core': dependencies['@urql/core'],
+      typescript: dependencies.typescript, ...peers,
+    });
+    const source = `
+      import { connect } from '@tactiql/runtime/${binding}';
+      import { mock } from '@tactiql/runtime/testing';
+      if (typeof connect !== 'function' || typeof mock !== 'function') throw new Error('Missing runtime exports');
+      ${exercise}
+    `;
+    execFileSync(process.execPath, ['--input-type=module', '-e', source], { ...production, cwd });
+    typecheck(cwd, source);
+    console.log(`Checked the ${binding} runtime on its own.`);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
 // Use the peer versions of the frozen workspace install. No new ranges to maintain.
 function use(dir, name) {
   const resolved = manifest(join(dir, 'node_modules', name)).version;
@@ -44,8 +81,7 @@ try {
   }
   for (const name of ['react-dom', 'react-server-dom-webpack', '@types/react', '@types/react-dom']) use(join(packages, 'runtime'), name);
   use(repo, '@types/node');
-  writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'tactiql-consumer', private: true, type: 'module', dependencies }));
-  execSync('npm install --ignore-scripts --prefer-offline --no-audit --no-fund', run);
+  install(app, dependencies);
   const reported = execSync('npx --no -- tactiql --version', { cwd: app, encoding: 'utf8' }).trim();
   assert.equal(reported, version);
 
@@ -54,11 +90,7 @@ try {
   execFileSync(process.execPath, ['--input-type=module', '-e', imports.join('\n')], production);
   // The aggregate unplugin instance includes types for every third-party unplugin target.
   // Test the dedicated adapters against just their own bundlers.
-  writeFileSync(join(app, 'entries.ts'), imports.filter((_, i) => entries[i] !== '@tactiql/unplugin').join('\n'));
-  execFileSync(process.execPath, [
-    'node_modules/typescript/bin/tsc', '--strict', '--noEmit', '--target', 'es2023',
-    '--module', 'esnext', '--moduleResolution', 'bundler', '--types', 'node', 'entries.ts',
-  ], run);
+  typecheck(app, imports.filter((_, i) => entries[i] !== '@tactiql/unplugin').join('\n'), ['--types', 'node']);
 
   // React's loader turns the 'use client' modules into client references.
   copyFileSync(join(packages, 'runtime/test/flight/register.mjs'), join(app, 'register.mjs'));
@@ -68,6 +100,18 @@ try {
     assert.throws(() => startQuery(), /runs in a client component/);
   `], production);
   console.log(`Loaded ${entries.length} entry points from ${version} and checked the React server entry.`);
+  checkRuntime('react', {
+    react: '18.3.1', 'react-dom': '18.3.1', '@types/react': '18.3.33', '@types/react-dom': '18.3.7', urql: dependencies.urql,
+  }, `
+    import { createElement } from 'react';
+    import { renderToString } from 'react-dom/server';
+    import { Later, hydrationStream } from '@tactiql/runtime/react';
+    const row = createElement(Later, { fallback: 'error' }, createElement('b', null, 'loaded'));
+    const html = renderToString(hydrationStream().wrap(row));
+    if (!html.includes('<b>loaded</b>')) throw new Error(html);
+  `);
+  checkRuntime('preact', { preact: '10.29.8', '@urql/preact': dependencies['@urql/preact'] });
+  checkRuntime('signals', { '@preact/signals-core': dependencies['@preact/signals-core'] });
 } finally {
   rmSync(app, { recursive: true, force: true });
 }

@@ -47,9 +47,11 @@ the other tests read.
   production builds and development edits with both Turbopack and webpack.
 - Run `pnpm test:release` to pack the packages and install the exact archives in
   an empty npm app. It verifies checksums, loads the native ESM and React server
-  entries and checks the dedicated adapters on TypeScript 5.9. CI also checks
-  code generation, runs the compiler and type checker on each example, and builds
-  the apps and documentation.
+  entries and checks the dedicated adapters on TypeScript 5.9. Three smaller
+  apps install just the runtime with React 18, Preact 10 or signals. This catches
+  imports that only resolve when a different adapter or the compiler is installed.
+  CI also checks code generation, runs the compiler and type checker on each
+  example, and builds the apps and documentation.
 
 Keep the six public packages on one version. When changing the checker, update
 the pinned `tsrs` dependency in the root and compiler together and test both
