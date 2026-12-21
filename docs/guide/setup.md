@@ -227,7 +227,10 @@ download it, override that dependency with the local compiler tarball.
 `@tactiql/unplugin` is the same compiler for esbuild, Rollup, Rolldown, webpack and Rspack.
 It generates the schema module when the build starts, compiles the modules, fails the
 build on a diagnostic and writes the persisted manifest. Import the entry point for
-your bundler so TypeScript only needs that bundler’s types.
+your bundler so TypeScript only needs that bundler’s types. Each entry point also
+exports the types `TactiqlUnpluginOptions` and `BuildOptions`. Import those types
+from the same place as the plugin. The package root exposes the full unplugin
+instance, whose declarations refer to every bundler unplugin supports.
 
 ```ts fragment
 // build.mjs

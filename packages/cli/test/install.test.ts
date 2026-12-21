@@ -141,7 +141,14 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
         include: ['vite.config.ts', 'tactiql.config.ts', 'build.ts'],
       }, null, 2),
       // The app also builds a worker with esbuild. No types for webpack, Rspack, Rollup or Bun are installed.
-      'build.ts': "import type { Plugin } from 'esbuild';\nimport tactiql from '@tactiql/unplugin/esbuild';\nexport const plugins: Plugin[] = [tactiql({ production: true })];\n",
+      'build.ts': [
+        "import type { Plugin } from 'esbuild';",
+        "import tactiql, { type TactiqlUnpluginOptions, type BuildOptions } from '@tactiql/unplugin/esbuild';",
+        "const base: BuildOptions = { config: 'tactiql.config.ts' };",
+        "const options: TactiqlUnpluginOptions = { ...base, production: true };",
+        "export const plugins: Plugin[] = [tactiql(options)];",
+        '',
+      ].join('\n'),
       'vite.config.ts': "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n  plugins: [react()],\n});\n",
       'src/client.ts': "import { cacheExchange, Client, fetchExchange } from 'urql';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });\n",
       'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport { Provider } from 'urql';\nimport { client } from './client';\n\ncreateRoot(document.getElementById('root')!).render(<Provider value={client}><p /></Provider>);\n",
