@@ -60,7 +60,7 @@ function documents(code: string) {
  * Edits the project the same way between builds and checks each output: `build` builds
  * once more and returns the code of every output file.
  */
-async function follows(root: string, build: () => Promise<string>): Promise<void> {
+async function follows(root: string, build: () => Promise<string>, watch = false): Promise<void> {
   const first = documents(await build());
   expect(first.viewer).toContain('name');
   expect(first.viewer).not.toContain('email');
@@ -90,7 +90,17 @@ async function follows(root: string, build: () => Promise<string>): Promise<void
   // Only the schema changes: Settings gets an id, which every selection of it includes.
   expect(fourth.settings).toContain('theme');
   expect(fourth.settings).not.toContain(' id\\n');
-  edit(root, 'schema.graphql', 'type Settings {', 'type Settings {\n  id: ID!');
+  // A generator can delete the old schema before writing the new one. The
+  // failure in between must leave a watcher looking for the replacement.
+  const file = join(root, 'schema.graphql');
+  const schema = readFileSync(file, 'utf8');
+  if (watch) {
+    edited = Date.now();
+    rmSync(file);
+    await expect(build()).rejects.toThrow(/schema\.graphql/);
+  }
+  edited = Date.now();
+  writeFileSync(file, schema.replace('type Settings {', 'type Settings {\n  id: ID!'));
   expect(documents(await build()).settings).toContain(' id\\n');
 }
 
@@ -137,9 +147,13 @@ function builds(watcher: Watcher, output: () => string): () => Promise<string> {
       const last = history.at(-1);
       return !!last?.ended && Date.now() - last.ended > 1000 && history.some((build) => build.started >= edited);
     };
-    await lookUntil(() => !!failure || built(), (done) => done, { timeout: 60_000, every: 20 });
-    if (failure) throw failure;
+    await lookUntil(built, (done) => done, { timeout: 60_000, every: 20 });
     if (!built()) throw new Error(`no build after ${edited}`);
+    if (failure) {
+      const error = failure;
+      failure = undefined;
+      throw error;
+    }
     return output();
   };
 }
@@ -193,7 +207,7 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
       watch: rolldownPolling,
     }) as unknown as Watcher;
     try {
-      await follows(root, builds(watcher, () => output.code));
+      await follows(root, builds(watcher, () => output.code), true);
     } finally {
       await watcher.close();
     }
@@ -210,7 +224,7 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
       watch: rollupPolling,
     }) as unknown as Watcher;
     try {
-      await follows(root, builds(watcher, () => output.code));
+      await follows(root, builds(watcher, () => output.code), true);
     } finally {
       await watcher.close();
     }

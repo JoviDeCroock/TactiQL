@@ -183,7 +183,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
         // A rebuild in watch mode (or of an esbuild context): catch up with what changed on
         // disk, files created in the project and deleted from it included.
         try {
-          if (updates.length) session.changed(updates);
+          if (updates.length) for (const module of session.changed(updates)) stale.add(module);
           for (const module of session.rebuild()) stale.add(module);
         } catch (error) {
           return failedStart(this, error, rollupWatch);
@@ -256,9 +256,9 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
     },
 
     watchChange(id, change) {
-      // These hosts report all changes just before buildStart in the same make
-      // hook. Handle them together so a failed reload can fail that compilation.
-      if (watchWebpack) {
+      // Reload in buildStart so a failed reload can register watch files
+      // for a deleted schema and fail only the current compilation.
+      if (watchWebpack || framework === 'rollup' || framework === 'rolldown') {
         pending.push({ file: id, event: change.event });
         return;
       }
