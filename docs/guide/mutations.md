@@ -1025,7 +1025,10 @@ export function Retitle({ id }: { id: string }) {
   `api.live`, `api.watch`) is asked again after a mutation's result only where the patch
   cannot be the whole answer. The request log says why (`cause.rule`), and the mutation's
   entry lists the readers left alone (`skipped`, with the rule's words: `patched`, `holds
-  none of its objects`):
+  none of its objects`). A component's query stops being a reader at the commit that removes
+  the component: a mutation that settles as the other screen shows asks nothing for it, also
+  before React runs the effects' cleanups. One that a Suspense boundary hides while it suspends
+  again keeps what it shows, and is asked once it shows again:
 
   | The reader | is asked again | `cause.rule` |
   | --- | --- | --- |
