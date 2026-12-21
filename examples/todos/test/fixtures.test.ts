@@ -10,10 +10,14 @@
  *   the Vite plugin does a test's, built with the argument check on and run with
  *   NODE_ENV=development, so the runtime guard is on and reading a field the fixture
  *   lacks throws (one process for all).
+ *
+ * Each project is a copy (`copyProject`): the entry goes into its `src`, where its config sees it,
+ * and other test files compile the examples themselves meanwhile.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Compiler, fixtureOf, loadConfig, writeSchemaModule } from '@tactiql/compiler';
@@ -21,10 +25,12 @@ import tactiql from '@tactiql/vite-plugin';
 import { build, type PluginOption } from 'vite';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { copyProject } from './project-copy.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const examples = join(here, '..', '..');
 const printed = join(here, 'printed');
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-fixtures-')));
 
 interface Case {
   component: string;
@@ -35,7 +41,10 @@ interface Case {
 
 interface Project {
   name: string;
+  /** The copy the test compiles and writes in. */
   root: string;
+  /** The project in the repository. */
+  source: string;
   /** Where the framework's packages resolve from. */
   packages: string;
   preact: boolean;
@@ -47,10 +56,13 @@ interface Project {
 const projects: Project[] = [
   ...readdirSync(examples)
     .filter((name) => readdirSync(join(examples, name)).includes('vite.config.ts'))
-    .map((name) => ({ name, root: join(examples, name), packages: join(examples, name) })),
-  { name: 'printed', root: printed, packages: join(examples, 'todos') },
+    .map((name) => ({ name, source: join(examples, name), packages: join(examples, name) })),
+  { name: 'printed', source: printed, packages: join(examples, 'todos') },
+].map((project) => {
+  const root = join(scratch, project.name);
   // In the sources the tsconfig names, as a test of the project is (`src/TodoCard.test.tsx`): the plugin compiles it.
-].map((project) => ({ ...project, preact: false, generated: '', cases: [], dir: join(project.root, 'src', 'tactiql-fixtures') }));
+  return { ...project, root, preact: false, generated: '', cases: [], dir: join(root, 'src', 'tactiql-fixtures') };
+});
 
 /** Whether a module exports a binding of this name. */
 const exports = (source: string, name: string) =>
@@ -60,7 +72,7 @@ const exports = (source: string, name: string) =>
 /** Each component of a project that receives schema data, with the fixture printed for each of its props. */
 async function load(project: Project): Promise<void> {
   const config = await loadConfig(project.root);
-  if (project.root === printed) writeSchemaModule(config);
+  if (project.source === printed) writeSchemaModule(config);
   project.preact = config.runtime.includes('preact');
   project.generated = config.output;
   const compiler = await Compiler.create(config);
@@ -153,7 +165,7 @@ const rendered = new Map<string, { name: string; html?: string; error?: string; 
 
 beforeAll(async () => {
   for (const project of projects) {
-    rmSync(project.dir, { recursive: true, force: true });
+    copyProject(project.source, project.root, project.packages);
     await load(project);
     mkdirSync(project.dir, { recursive: true });
     writeFileSync(join(project.dir, 'entry.tsx'), entryOf(project));
@@ -167,14 +179,14 @@ beforeAll(async () => {
   const tsc = join(dirname(createRequire(join(examples, 'todos', 'package.json')).resolve('typescript/package.json')), 'bin', 'tsc');
   let output = '';
   try {
-    output = execFileSync(process.execPath, [tsc, '-b', ...projects.map((project) => join(project.dir, 'tsconfig.json'))], { cwd: examples, encoding: 'utf8' });
+    output = execFileSync(process.execPath, [tsc, '-b', ...projects.map((project) => join(project.dir, 'tsconfig.json'))], { cwd: scratch, encoding: 'utf8' });
   } catch (error) {
     output = String((error as { stdout?: string }).stdout ?? error);
   }
   const lines = output.split('\n').filter((line) => / error TS\d+/.test(line));
-  for (const project of projects) checked.set(project.name, lines.filter((line) => line.startsWith(relative(examples, project.dir))));
+  for (const project of projects) checked.set(project.name, lines.filter((line) => line.startsWith(relative(scratch, project.dir))));
   // An error of no project's entry (a broken config, say) fails them all.
-  const elsewhere = lines.filter((line) => !projects.some((project) => line.startsWith(relative(examples, project.dir))));
+  const elsewhere = lines.filter((line) => !projects.some((project) => line.startsWith(relative(scratch, project.dir))));
   if (elsewhere.length) for (const project of projects) checked.get(project.name)!.push(...elsewhere);
 
   const previous = process.env.NODE_ENV;
@@ -216,9 +228,7 @@ beforeAll(async () => {
   for (const [name, list] of Object.entries(results)) rendered.set(name, list as never);
 }, compileLimit(9));
 
-afterAll(() => {
-  for (const project of projects) rmSync(project.dir, { recursive: true, force: true });
-});
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 it.each(projects.map((project) => project.name))('renders each component of %s on the fixture printed for it, which type-checks as printed', (name) => {
   const project = projects.find((candidate) => candidate.name === name)!;
