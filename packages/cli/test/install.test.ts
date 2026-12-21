@@ -97,6 +97,23 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
     expect(readdirSync(vendor)).toEqual(['earlier.tgz']);
   });
 
+  it('loads the Next.js config when npm omits development packages', () => {
+    const root = join(scratch, 'next-app');
+    mkdirSync(root);
+    const { next } = JSON.parse(readFileSync(join(repo, 'examples/next/package.json'), 'utf8')).dependencies;
+    writeFileSync(join(root, 'package.json'), JSON.stringify({
+      name: 'next-app', private: true, type: 'module',
+      dependencies: { next, react: '^19.0.0', 'react-dom': '^19.0.0' },
+      devDependencies: { '@tactiql/next': 'file:missing-previous-next.tgz' },
+    }));
+    writeFileSync(join(root, 'next.config.mjs'), "import { withTactiql } from '@tactiql/next';\nexport default withTactiql({});\n");
+    const install = run(process.execPath, [installer, '--built'], root, { npm_config_omit: 'dev', npm_config_ignore_scripts: 'true' });
+    expect(install.status, install.stderr).toBe(0);
+    // next start evaluates this file again on the production server.
+    const config = run(process.execPath, ['next.config.mjs'], root, { NODE_ENV: 'production' });
+    expect(config.status, config.stderr).toBe(0);
+  });
+
   it('installs, checks, builds with Vite and renders after npm ci --omit=dev', () => {
     const files: Record<string, string> = {
       'package.json': JSON.stringify({

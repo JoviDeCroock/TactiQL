@@ -264,6 +264,10 @@ name, so type-check the sources, not the output. `tactiql persist` writes the ma
 
 ### Next.js
 
+Keep `@tactiql/next` in `dependencies`. The source installer does this for you.
+`next start` loads your config again on the production server, so the import
+below must still work after `npm ci --omit=dev`.
+
 ```ts fragment
 // next.config.ts
 import { withTactiql } from '@tactiql/next';
