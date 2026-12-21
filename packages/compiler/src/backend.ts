@@ -3,10 +3,12 @@
  * (tsgo) and `tsrs` (the Rust port) ship the same JavaScript API surface, so the
  * backend is just a package whose `sync`, `ast`, `fs` and `ast/scanner` entries are loaded at runtime.
  */
-import type * as Sync from 'typescript/sync';
-import type * as Ast from 'typescript/ast';
-import type * as Fs from 'typescript/fs';
-import type * as Scanner from 'typescript/ast/scanner';
+// These specifiers also appear in the declarations an app reads through defineConfig.
+// tsrs ships with the compiler even when the app's TypeScript predates the native API.
+import type * as Sync from 'tsrs/sync';
+import type * as Ast from 'tsrs/ast';
+import type * as Fs from 'tsrs/fs';
+import type * as Scanner from 'tsrs/ast/scanner';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
