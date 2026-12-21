@@ -124,6 +124,23 @@ async function signIn(browser: Browser, name: string): Promise<BrowserPage> {
 }
 
 describe('a page rendered on the server, hydrated in the browser', () => {
+  it('gives the renderer the local GraphQL origin behind a reverse proxy', async () => {
+    const app = await startServer({
+      production: true,
+      dist,
+      async render({ origin, res }) {
+        res.end(origin);
+      },
+    });
+    try {
+      const page = stream(app.url, { host: 'dashboard.example' });
+      await page.done;
+      expect(page.text()).toBe(app.url);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('a signed-in visitor: the server asks each query once as them, the browser asks nothing; then the page is live', async () => {
     const browser = newBrowser();
     try {

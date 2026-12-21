@@ -91,7 +91,7 @@ export async function startServer({ production = false, dist = join(root, 'dist'
         return void res.end();
       }
       const { template, render } = await page(req);
-      await render({ origin: `http://${req.headers.host}`, cookie: req.headers.cookie, userAgent: req.headers['user-agent'], template, res });
+      await render({ origin, cookie: req.headers.cookie, userAgent: req.headers['user-agent'], template, res });
     } catch (error) {
       console.error(error);
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });
@@ -100,8 +100,11 @@ export async function startServer({ production = false, dist = join(root, 'dist'
   });
   await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
   const address = server.address() as AddressInfo;
+  // The renderer sends the visitor's cookie to our own GraphQL endpoint.
+  // A reverse proxy can give the incoming request a different public host.
+  const origin = `http://127.0.0.1:${address.port}`;
   return {
-    url: `http://127.0.0.1:${address.port}`,
+    url: origin,
     close: async () => {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
