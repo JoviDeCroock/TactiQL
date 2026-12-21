@@ -344,17 +344,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
     const fd = openSync(log, 'w');
     try {
       const file = compiler.sourceFiles().find((each) => each.endsWith('TodoList.tsx'))!;
-      // The compiler's watchdog with ticks of 20 ms, and its line in a file: the limits are counted in ticks.
+      // Start the short watchdog only for the request we stop. A slow earlier
+      // request can otherwise write a second warning before the simulated hang.
       const slot = watchdogOf(compiler);
       await slot.watchdog!.close();
-      slot.watchdog = new Watchdog(pid, { limits: { idleTicks: 5, idleCpu: 0.05, ceiling: 100_000, warnTicks: 3, settleTicks: 2 }, tickMs: 20, lateMs: 2000, fd });
+      slot.watchdog = undefined;
       // Past the transform's first requests, into the module's analysis, the checker stops: it answers nothing and uses no CPU.
       let armed = 20;
       const transport = transportOf(compiler);
       for (const name of ['requestSync', 'requestBinarySync'] as const) {
         const send = transport[name]!.bind(transport);
         transport[name] = (...args: unknown[]) => {
-          if (--armed === 0) process.kill(pid, 'SIGSTOP');
+          if (--armed === 0) {
+            slot.watchdog = new Watchdog(pid, {
+              limits: { idleTicks: 5, idleCpu: 0.05, ceiling: 100_000, warnTicks: 3, settleTicks: 2 },
+              tickMs: 20, lateMs: 2000, fd,
+            });
+            process.kill(pid, 'SIGSTOP');
+          }
           return send(...args);
         };
       }
