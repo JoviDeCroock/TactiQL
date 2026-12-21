@@ -113,7 +113,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
     } finally {
       compiler.close();
     }
-  }, compileLimit(10));
+    // A warm and a cold check per edit: 12.4 s user + sys CPU alone on typescript, 10.2 on tsrs (Dec 21).
+  }, compileLimit(13));
 
   it('checks the project after the edit under check --watch as a cold compiler does', async () => {
     const { root } = copy();
@@ -130,7 +131,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
     } finally {
       session.close();
     }
-  }, compileLimit(8));
+    // A session and a cold check per edit: 16.7 s user + sys CPU alone on typescript, 14.6 on tsrs (Dec 21).
+  }, compileLimit(17));
 
   it('serves every module after the edit in dev as a cold session does', async () => {
     const { root } = copy();
@@ -159,7 +161,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
     } finally {
       session.close();
     }
-  }, compileLimit(8));
+    // A session and a cold session per edit, every module served: 17.0 s user + sys CPU alone on typescript, 14.6 on tsrs (Dec 21).
+  }, compileLimit(17));
 
   it('reports one query written twice in the module a cold compiler does, whichever order the files came into the program', async () => {
     const { root } = copy();
@@ -181,7 +184,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
     } finally {
       compiler.close();
     }
-  }, compileLimit(6));
+    // A warm and a cold check of the project: 6.5 s user + sys CPU alone on typescript, 5.4 on tsrs (Dec 21).
+  }, compileLimit(7));
 
   it('gives what a cold compiler gives, in its order, when modules making one name come into the program in the order opposite to their paths', async () => {
     const { root } = copy();
@@ -234,5 +238,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
     } finally {
       compiler.close();
     }
-  }, compileLimit(8));
+    // A warm check and two cold ones of the project: 10.9 s user + sys CPU alone on typescript, 9.0 on tsrs (Dec 21).
+  }, compileLimit(11));
 });
