@@ -45,9 +45,10 @@ the other tests read.
   render after `npm ci --omit=dev`.
 - Run `pnpm build` and `pnpm --filter tactiql-example-next test:e2e` to exercise
   production builds and development edits with both Turbopack and webpack.
-- Run `pnpm test:release` to pack the packages and install the exact archives in
-  an empty npm app. It verifies checksums, loads the native ESM and React server
-  entries and checks the dedicated adapters on TypeScript 5.9. Three smaller
+- Run `pnpm test:release` to pack the packages and install the exact archives
+  into two clean apps, one with npm and one with pnpm's isolated dependencies.
+  It verifies checksums, loads the native ESM and React server entries and
+  checks the dedicated adapters on TypeScript 5.9. Three smaller
   apps install the minimum supported peers for React, Preact and signals.
   The React and Preact apps render a boundary, and the Preact app checks the urql
   types with GraphQL 17 installed. This catches imports that only resolve when

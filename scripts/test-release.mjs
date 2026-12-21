@@ -13,10 +13,51 @@ const packages = join(repo, 'packages');
 const version = manifest(join(packages, 'compiler')).version;
 const release = join(repo, 'dist', 'release', version);
 const app = mkdtempSync(join(tmpdir(), 'tactiql-consumer-'));
-const run = { cwd: app, stdio: 'inherit' };
-const production = { ...run, env: { ...process.env, NODE_ENV: 'production' } };
+const production = { stdio: 'inherit', env: { ...process.env, NODE_ENV: 'production' } };
 const dependencies = { typescript: '5.9.3' };
 const entries = [];
+
+function checkApp(cwd, manager) {
+  const runner = manager === 'npm' ? 'npx --no --' : 'pnpm exec';
+  const reported = execSync(`${runner} tactiql --version`, { cwd, encoding: 'utf8' }).trim();
+  assert.equal(reported, version);
+
+  // Native ESM catches imports a bundler would resolve by guessing a file extension or index.js.
+  const imports = entries.map((name, i) => `import * as p${i} from ${JSON.stringify(name)};`);
+  execFileSync(process.execPath, ['--input-type=module', '-e', imports.join('\n')], { ...production, cwd });
+  // The aggregate unplugin instance includes types for every third-party unplugin target.
+  // Test the dedicated adapters against just their own bundlers.
+  typecheck(cwd, imports.filter((_, i) => entries[i] !== '@tactiql/unplugin').join('\n'), ['--types', 'node']);
+
+  // React's loader turns the 'use client' modules into client references.
+  copyFileSync(join(packages, 'runtime/test/flight/register.mjs'), join(cwd, 'register.mjs'));
+  execFileSync(process.execPath, ['--conditions=react-server', '--import', './register.mjs', '--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { startQuery } from '@tactiql/runtime/react';
+    assert.throws(() => startQuery(), /runs in a client component/);
+  `], { ...production, cwd });
+  console.log(`Loaded ${entries.length} entry points installed by ${manager} at ${version} and checked the React server entry.`);
+}
+
+// npm can hoist an undeclared dependency into reach of another package. Test
+// the same archives with pnpm's isolated node_modules and local overrides.
+function checkPnpm() {
+  const cwd = mkdtempSync(join(tmpdir(), 'tactiql-pnpm-'));
+  try {
+    for (const archive of readdirSync(app)) {
+      if (archive.endsWith('.tgz')) copyFileSync(join(app, archive), join(cwd, archive));
+    }
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify({
+      name: 'tactiql-consumer', private: true, type: 'module', dependencies, packageManager: manifest(repo).packageManager,
+    }));
+    const overrides = ['@tactiql/compiler', '@tactiql/unplugin'].map(name => `  '${name}': ${dependencies[name]}`);
+    writeFileSync(join(cwd, 'pnpm-workspace.yaml'), ['nodeLinker: isolated', 'overrides:', ...overrides, ''].join('\n'));
+    execSync('pnpm install --ignore-scripts --prefer-offline', { cwd, stdio: 'inherit' });
+    checkApp(cwd, 'pnpm');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
 
 function install(cwd, dependencies) {
   writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: 'tactiql-consumer', private: true, type: 'module', dependencies }));
@@ -82,24 +123,8 @@ try {
   for (const name of ['react-dom', 'react-server-dom-webpack', '@types/react', '@types/react-dom']) use(join(packages, 'runtime'), name);
   use(repo, '@types/node');
   install(app, dependencies);
-  const reported = execSync('npx --no -- tactiql --version', { cwd: app, encoding: 'utf8' }).trim();
-  assert.equal(reported, version);
-
-  // Native ESM catches imports a bundler would resolve by guessing a file extension or index.js.
-  const imports = entries.map((name, i) => `import * as p${i} from ${JSON.stringify(name)};`);
-  execFileSync(process.execPath, ['--input-type=module', '-e', imports.join('\n')], production);
-  // The aggregate unplugin instance includes types for every third-party unplugin target.
-  // Test the dedicated adapters against just their own bundlers.
-  typecheck(app, imports.filter((_, i) => entries[i] !== '@tactiql/unplugin').join('\n'), ['--types', 'node']);
-
-  // React's loader turns the 'use client' modules into client references.
-  copyFileSync(join(packages, 'runtime/test/flight/register.mjs'), join(app, 'register.mjs'));
-  execFileSync(process.execPath, ['--conditions=react-server', '--import', './register.mjs', '--input-type=module', '-e', `
-    import assert from 'node:assert/strict';
-    import { startQuery } from '@tactiql/runtime/react';
-    assert.throws(() => startQuery(), /runs in a client component/);
-  `], production);
-  console.log(`Loaded ${entries.length} entry points from ${version} and checked the React server entry.`);
+  checkApp(app, 'npm');
+  checkPnpm();
   checkRuntime('react', {
     react: '18.0.0', 'react-dom': '18.0.0', '@types/react': '18.3.33', '@types/react-dom': '18.3.7', urql: '5.0.0',
   }, `
