@@ -8,6 +8,7 @@
  */
 import type { Lost } from './analysis-results.ts';
 import type { CallLike, FnNode, Input, SinkContext } from './analysis-types.ts';
+import { ELEMENT } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
 import { codes } from './diagnostics.ts';
@@ -40,6 +41,10 @@ export abstract class TypedPositions extends FragmentOwners {
   protected abstract importNote(type: string, file: string): string;
   /** Whether an expected type (a type parameter's constraint) names no fields: `any`, `unknown`, `never`, `object` or a primitive (in `PackageForms`). */
   protected abstract isLoose(expected: Sync.Type): boolean;
+  /** The functions a callee runs, followed through bindings that cannot change: a `const` initialized with one (`const useData = useViewer`), a property of a `const` object literal the module does not write (`const hooks = { useViewer }`, `hooks.useViewer`), and both branches of a conditional. Undefined when any of them cannot be followed. Only syntax the hook's module follows back from the function is accepted, so both agree on which calls read its data (in `ReturnSummaries`). */
+  abstract calledFunctions(expression: Ast.Node, depth?: number): FnNode[] | undefined;
+  /** The items a spread argument hands on, in order, where the compiler can read them: a list written in place (`f(...[todos, 'text'])`, spreads of such lists inside), or a `const` of this module holding one that no code writes (`const args = [todos, 'text'] as const`). Undefined for anything else (in `FragmentSpreads`). */
+  protected abstract spreadItems(expression: Ast.Node, depth?: number): Ast.Node[] | undefined;
   /** Query data in a value the checker types loosely (in `PackageForms`). */
   protected abstract looseData(expression: Ast.Node): readonly string[];
   /** The members of each type, a union taken apart, without null and undefined (in `PackageForms`). */
@@ -670,7 +675,22 @@ export abstract class TypedPositions extends FragmentOwners {
     // The checker has forgotten an unknown's origin. Look back through the
     // values at this member before ruling out an object passed as unknown.
     if (provided.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive) && declared.flags & TypeFlags.Any) {
-      return values?.().some((value) => this.looseData(value).length) ? '' : undefined;
+      for (const value of values?.() ?? []) {
+        if (this.carriedAt(value).length || this.looseData(value).length) return '';
+        // The unknown can hide the whole container (including a function).
+        // Recover the type before its cast or annotation and compare again.
+        const inner = this.skipOuter(value);
+        const variable = inner.kind === this.kind.Identifier ? this.declarationOf(inner) : undefined;
+        const initial = variable?.getSourceFile().fileName === this.file && variable.kind === this.kind.VariableDeclaration
+          ? (variable as Ast.VariableDeclaration).initializer : undefined;
+        const source = initial ?? inner;
+        const key = 'value:' + keyOf(source);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const lost = this.erasedDataPath(this.typeAt(source), declared, () => [source], undefined, seen, outer);
+        if (lost !== undefined) return lost;
+      }
+      return undefined;
     }
     const target = this.withoutNullish(this.constraintOf(declared));
     const erased = !!(target.flags & TypeFlags.Any);
@@ -710,7 +730,8 @@ export abstract class TypedPositions extends FragmentOwners {
       const slots = this.facts.typeArguments(target);
       if (items.length === slots.length) {
         for (const [i, item] of items.entries()) {
-          const lost = below(item, slots[i]!, `[${i}]`);
+          const origins = values && (() => values().flatMap((value) => this.spreadItems(value)?.slice(i, i + 1) ?? []));
+          const lost = below(item, slots[i]!, `[${i}]`, origins);
           if (lost !== undefined) return lost;
         }
         return undefined;
@@ -721,7 +742,8 @@ export abstract class TypedPositions extends FragmentOwners {
     if (this.facts.isList(source)) {
       const item = this.checker.getIndexTypeOfType(source, IndexKind.Number);
       const as = erased ? target : this.checker.getIndexTypeOfType(target, IndexKind.Number);
-      return item && as ? below(item, as, '[]') : undefined;
+      const origins = values && (() => values().flatMap((value) => this.propertyValues(value, ELEMENT).values));
+      return item && as ? below(item, as, '[]', origins) : undefined;
     }
     // Promise<T> and Map<K, V> carry their arguments. Following every method of
     // the library instead walks the DOM and an infinite chain of then() results.
@@ -745,7 +767,8 @@ export abstract class TypedPositions extends FragmentOwners {
       const result = this.checker.getReturnTypeOfSignature(signature);
       const returns = erased ? [target] : this.facts.callSignaturesOf(target).map((s) => this.checker.getReturnTypeOfSignature(s));
       for (const to of returns) {
-        const lost = below(result, to, '()');
+        const origins = values && (() => values().flatMap((value) => this.getterReturns(value)));
+        const lost = below(result, to, '()', origins);
         if (lost !== undefined) return lost;
       }
     }
@@ -777,6 +800,12 @@ export abstract class TypedPositions extends FragmentOwners {
       if (lost !== undefined) return lost;
     }
     return undefined;
+  }
+
+  /** The body can still show the origin of a result annotated as unknown. */
+  private getterReturns(value: Ast.Node): Ast.Node[] {
+    return (this.calledFunctions(value) ?? []).flatMap((fn) =>
+      fn.body && fn.getSourceFile().fileName === this.file ? this.returnsOf(fn) : []);
   }
 
   /** A later named property replaces that member of an earlier spread. */

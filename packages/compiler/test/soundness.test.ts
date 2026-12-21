@@ -2358,6 +2358,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.untypedTags_TypedTagQuery).toMatch(/\bdone\b/);
   });
 
+  it('reports callback results that pass through unknown on their way to any', () => {
+    const problems = compile('getterUnknown.ts').diagnostics;
+    expect(problems.map((d) => [d.line, d.code, d.recipe])).toEqual([
+      ...[14, 15, 16, 17, 18, 19, 38, 39].map((line) => [line, 'TACTIQL1160', 'return-read-fields']),
+      ...[40, 41].map((line) => [line, 'TACTIQL1160', 'type-parameter']),
+    ]);
+    expect(reportedDocuments('getterUnknown.ts').getterUnknown_ScalarQuery).toMatch(/\btext\b/);
+  });
+
   it('says of schema data handed to a place of a project function the checker types any what it says of a parameter written any: a prop, a child, a spread, a member, implicit any, the error type', () => {
     // Each was a warning that nothing is read, or nothing at all for the spread. Now TACTIQL1160 at the annotation, as for
     // `show(todo: any)`: one for the component a JSX element and a call both hand the data to (`MemberAny`).

@@ -794,6 +794,7 @@ analysis.
 | `foreignComputed` | 1 | nodes | an imported const's initializer (`computed()`) |
 | `liveHandoff` | 2 | path | the file of the function a call runs |
 | `aliasHandoff` | 1 | identity |  |
+| `erasedDataPath` | 1 | path | only for a declaration in this module, checks what the initializer stored as unknown |
 | `dataContext` | 1 | nodes | a context const's initializer |
 | `contextReadersOf` | 1 | identity |  |
 | `providesContext` | 1 | identity |  |
