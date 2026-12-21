@@ -13,6 +13,7 @@
  * object holding it that hand that object on whole (`{...props}`, `rest` of `({ title, ...rest })`), which the walk
  * follows as a container of the data. Nothing here asks the checker (see SOUNDNESS.md).
  */
+import { ELEMENT } from './analyze-tables.ts';
 import type { Ast } from './backend.ts';
 import type { GenericFn } from './generic-effects.ts';
 
@@ -36,10 +37,10 @@ export interface HolderStarts {
 const DEPTH = 6;
 
 /**
- * Where data at member path `path` (names, the data's own role last) of parameter `index` is used in `fn`: a read of
+ * Where data at member path `path` of a parameter or a getter call is used in `fn`: a read of
  * that member down to the data is a start of role `role`; the object holding it handed on whole is a start of role `box`.
  */
-export function holderStarts(fn: GenericFn, index: number, path: readonly string[], role: 'item' | 'list', relations: HolderRelations): HolderStarts {
+export function holderStarts(fn: GenericFn, index: number | Ast.Node, path: readonly string[], role: 'item' | 'list', relations: HolderRelations): HolderStarts {
   const k = relations.kind;
   const starts: { node: Ast.Node; role: StartRole }[] = [];
   let unfollowed: Ast.Node | undefined;
@@ -67,13 +68,15 @@ export function holderStarts(fn: GenericFn, index: number, path: readonly string
     const parent = use.parent;
     if (parent?.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === use) {
       // `props.data` reads down to the data; `props.width`, `props.onSelect(...)` another member.
-      if ((parent as Ast.PropertyAccessExpression).name.text === rest[0]) holder(parent, rest.slice(1), depth);
+      if (rest[0] === ELEMENT) starts.push({ node: use, role: 'list' });
+      else if ((parent as Ast.PropertyAccessExpression).name.text === rest[0]) holder(parent, rest.slice(1), depth);
       return;
     }
     if (parent?.kind === k.ElementAccessExpression && (parent as Ast.ElementAccessExpression).expression === use) {
       const name = memberName((parent as Ast.ElementAccessExpression).argumentExpression);
       // (A member by a key the compiler cannot tell may be the data's: the object, followed whole.)
-      if (name === undefined) starts.push({ node: use, role: 'box' });
+      if (rest[0] === ELEMENT) holder(parent, rest.slice(1), depth);
+      else if (name === undefined) starts.push({ node: use, role: 'box' });
       else if (name === rest[0]) holder(parent, rest.slice(1), depth);
       return;
     }
@@ -124,6 +127,10 @@ export function holderStarts(fn: GenericFn, index: number, path: readonly string
       bind(binding.name!, rest.slice(1), depth + 1);
     }
   };
+  if (typeof index !== 'number') {
+    holder(index, path, 0);
+    return { starts, ...(unfollowed ? { unfollowed } : {}) };
+  }
   const parameter = fn.parameters[index];
   if (!parameter || !fn.body) return { starts, unfollowed: parameter ?? fn };
   if (!path.length && parameter.name.kind === k.Identifier) {

@@ -924,6 +924,7 @@ export abstract class TypedPositions extends FragmentOwners {
       own = slot ?? this.checker.getIndexTypeOfType(own, IndexKind.Number) ?? own;
     }
     const target = prop === undefined || own.flags & TypeFlags.Any ? own : this.facts.propertyType(own, prop);
+    if (target && target.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive)) this.noteGetterReader(node, fn, item ?? this.typeAt(expression));
     if (!target || !(target.flags & (TypeFlags.Any | TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return;
     // Many callbacks return a scalar or the parameter's own T. Rule those out
     // once at the parameter before asking for the type of each arrow.

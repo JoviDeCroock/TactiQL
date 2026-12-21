@@ -3166,9 +3166,9 @@ export class Compiler implements AnalysisHost {
         for (const provider of found) analyses.add(provider);
         return found;
       },
-      bindersOf: (fn, index, path) => {
+      bindersOf: (fn, index, path, forResult) => {
         importers.add(fileOf(fn));
-        const found = compiler.bindersOf(fn, index, path);
+        const found = compiler.bindersOf(fn, index, path, forResult);
         for (const bound of found.fns) analyses.add(fileOf(bound));
         return found;
       },
@@ -4042,8 +4042,8 @@ export class Compiler implements AnalysisHost {
     return this.analysisOf(variable.getSourceFile().fileName)?.heldValues(variable, name, depth);
   }
 
-  bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
-    const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${index}:${path.join('.')}`;
+  bindersOf(fn: FnNode, index: number, path: readonly string[], forResult = false): Binders {
+    const key = `${forResult ? 'result:' : ''}${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${index}:${path.join('.')}`;
     return this.binders.get(key, () => {
       const found = new Map<string, FnNode>();
       const seen = new Set<string>();
@@ -4061,7 +4061,7 @@ export class Compiler implements AnalysisHost {
           return;
         }
         const sites = this.callSitesOf(callee);
-        const passes = sites.map((site) => this.analysisOf(site.getSourceFile().fileName)?.callbacksPassed(site, at, into));
+        const passes = sites.map((site) => this.analysisOf(site.getSourceFile().fileName)?.callbacksPassed(site, at, into, forResult));
         // A function literal nothing names: the call it is handed to calls it (`columns.map((column) => ...)`).
         if (!sites.length && (callee.kind === k.ArrowFunction || callee.kind === k.FunctionExpression)) {
           passes.push(this.analysisOf(callee.getSourceFile().fileName)?.literalBinders(callee, at, into));

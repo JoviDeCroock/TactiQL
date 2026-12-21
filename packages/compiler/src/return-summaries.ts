@@ -42,6 +42,7 @@ export abstract class ReturnSummaries extends BindingWrites {
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** Whether a node is a call, with no arguments, of a parameter of `fn` that it never assigns (`make()`) (in `PackageForms`). */
   protected abstract calledParameter(node: Ast.Node, fn: FnNode): boolean;
+  protected abstract checkLooseGetter(call: Ast.CallExpression, type: Sync.Type): void;
   /** What a function of this module does with data at parameter `index` of a type parameter (`items` true: a list of it), as `checkBody` finds it, symbolic in the keys its other parameters are given. Kept per function: each call binds it (in `PackageForms`). */
   abstract genericEffects(fn: FnNode, index: number, items: boolean, depth: number, called?: Called): Effects | undefined;
   /** Where a function of the project takes data at a position of one of its own type parameters: as the value (`row: T`) or as the items of a list (`items: readonly T[]`). Undefined anywhere else, where its parameter's type says what it reads (in `PackageForms`). */
@@ -223,11 +224,14 @@ export abstract class ReturnSummaries extends BindingWrites {
       // An object literal may hold functions it makes, which no type says carry data, a
       // value of a type parameter is whatever the caller passes (`<T>(t: T) => ({ item: t })`),
       // and a library's box holds what it was given (`Object.groupBy(todos, ...)`, a `Map`).
-      // A function can return the caller's data or a query as unknown. Keep its origin for the next caller.
-      if (!carried && !(this.typeAt(node).flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive)) &&
-        this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression &&
-        !this.typeHolds(this.typeAt(node)) && !this.heldTypenames(this.typeAt(node)).length &&
-        !(this.inGeneric(node) && this.mentionsTypeParameter(this.typeAt(node), 0)) && !this.madeList(node)) continue;
+      // A function can return the caller's data or a query as unknown. An
+      // object it made or got from another function can hold the data at a
+      // member typed unknown. Keep the origin across local bindings too.
+      const type = this.typeAt(node);
+      if (!carried && !(type.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive)) &&
+        inner.kind !== this.kind.ObjectLiteralExpression &&
+        !this.typeHolds(type) && !this.heldTypenames(type).length && !this.holdsUnknown(type) &&
+        !(this.inGeneric(node) && this.mentionsTypeParameter(type, 0)) && !this.madeList(node)) continue;
       this.returned(fn, name, this.resolve(node), carried, node, path, depth, out);
     }
     return out;
@@ -822,6 +826,7 @@ export abstract class ReturnSummaries extends BindingWrites {
       const callees = this.calleesOf(call);
       const { TypeFlags } = this.host.backend.sync;
       const type = this.typeAt(call);
+      if (!callees.length && !this.primitiveType(type)) this.checkLooseGetter(call, this.withoutNullish(type));
       const possible = type.flags & (TypeFlags.Object | TypeFlags.Unknown | TypeFlags.NonPrimitive | TypeFlags.Any);
       if (!(possible && callees.length && callees.every((fn) => fn.body && !isExternalPath(fn.getSourceFile().fileName))) &&
         !this.carriedAt(call).length && !this.typeHolds(type) && !this.isObjectish(type) &&

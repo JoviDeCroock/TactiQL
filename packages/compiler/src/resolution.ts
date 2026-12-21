@@ -139,6 +139,7 @@ export abstract class Resolution extends ContextData {
   protected values = new Map<string, Value>();
   /** `heldTypenames` by type id: lists and collections of the same types recur in a module. */
   private held = new Map<number, readonly string[]>();
+  private withUnknown = new Set<number>();
   private sealed = new Map<string, boolean>();
   private resolving = new Set<string>();
   /** Why the state of a `useState` is not followed, by its holder's key (see `heldState`). */
@@ -3078,6 +3079,12 @@ export abstract class Resolution extends ContextData {
     return held;
   }
 
+  /** Reuse the walk for schema names to notice a member typed unknown. */
+  protected holdsUnknown(type: Sync.Type): boolean {
+    this.heldTypenames(type);
+    return this.withUnknown.has(type.id);
+  }
+
   private heldTypenamesUncached(type: Sync.Type): readonly string[] {
     const part = this.partOfSchemaType(type);
     if (part.length) return part;
@@ -3085,7 +3092,7 @@ export abstract class Resolution extends ContextData {
     if (carried.length && this.facts.direct(this.withoutNullish(type)).length) return carried;
     // Beside the schema types it names, a type may hold boxes of others (`Map<User, { todo: Todo }[]>`).
     const names = new Set<string>(carried);
-    this.collectHeld(type, names, 0, new Set());
+    if (this.collectHeld(type, names, 0, new Set())) this.withUnknown.add(type.id);
     return names.size > carried.length ? [...names].sort() : carried;
   }
 
@@ -3113,16 +3120,22 @@ export abstract class Resolution extends ContextData {
    * elements of lists and tuples, and the type arguments of other generic types
    * (`Map<string, { todo: Todo }[]>`). A schema type is not looked into.
    */
-  private collectHeld(type: Sync.Type, names: Set<string>, depth: number, seen: Set<number>): void {
-    if (seen.has(type.id)) return;
+  private collectHeld(type: Sync.Type, names: Set<string>, depth: number, seen: Set<number>): boolean {
+    if (seen.has(type.id)) return false;
     seen.add(type.id);
     const { TypeFlags } = this.host.backend.sync;
     for (const name of this.facts.carried(type)) names.add(name);
+    let hidden = !!(type.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive));
     if (type.flags & TypeFlags.Union) {
-      for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) this.collectHeld(member, names, depth, seen);
+      for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) {
+        if (this.collectHeld(member, names, depth, seen)) hidden = true;
+      }
     } else if (depth < 4 && type.flags & TypeFlags.Object && !this.facts.direct(type).length) {
-      for (const child of this.facts.containerChildren(type)) this.collectHeld(child, names, depth + 1, seen);
+      for (const child of this.facts.containerChildren(type)) {
+        if (this.collectHeld(child, names, depth + 1, seen)) hidden = true;
+      }
     }
+    return hidden;
   }
 
   /** Whether an expression is a list of objects the code makes (see `listOfObjects`), whose type says nothing of schema data. */

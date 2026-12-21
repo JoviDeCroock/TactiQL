@@ -312,11 +312,17 @@ export abstract class Callbacks extends PackageForms {
    * an element for an index of a list (`const [first] = columns`), and the values of the
    * pairs `Object.entries(object)` makes (`[key, value]`).
    */
-  protected functionsAlong(start: Ast.Node, path: readonly string[]): Passed {
+  protected functionsAlong(start: Ast.Node, path: readonly string[], followBound = false): Passed {
     const out: Passed = { fns: [], params: [] };
     const found = this.valuesAlong(start, path);
     for (const value of found.values) {
-      const inner = this.callbacksIn(value);
+      let inner = this.callbacksIn(value);
+      if (followBound && !inner.fns.length && !inner.params.length) {
+        const bound = this.boundOf(value);
+        // Bound arguments shift parameter positions, but the query the
+        // function itself returns still comes from its original body.
+        if (bound) inner = this.callbacksIn(bound.fn);
+      }
       out.fns.push(...inner.fns);
       out.params.push(...inner.params);
       out.unknown ??= inner.unknown;
@@ -3359,11 +3365,11 @@ export abstract class Callbacks extends PackageForms {
    * function it calls (argument `index`, then `path` into it): for `bindersOf`, which
    * collects the functions bound to a callback across the project.
    */
-  callbacksPassed(node: CallLike, index: number, path: readonly string[]): Passed {
+  callbacksPassed(node: CallLike, index: number, path: readonly string[], forResult: boolean): Passed {
     const k = this.kind;
     const out: Passed = { fns: [], params: [] };
     const descend = (expression: Ast.Node, rest: readonly string[]): void => {
-      const found = this.functionsAlong(expression, rest);
+      const found = this.functionsAlong(expression, rest, forResult);
       out.fns.push(...found.fns);
       out.params.push(...found.params);
       // (Something passed that may be any function is reported where it is passed: see `bindCallbacks`. A value typed
@@ -3371,8 +3377,12 @@ export abstract class Callbacks extends PackageForms {
       if (found.unknown && this.typedAnyValue(found.unknown)) out.untyped ??= found.unknown;
     };
     if (this.isCallLike(node)) {
-      const arg = node.arguments?.[index];
-      if (arg && arg.kind !== k.SpreadElement) descend(arg, path);
+      if (forResult) {
+        for (const arg of this.argumentsAt(node, index)) descend(arg, path);
+      } else {
+        const arg = node.arguments?.[index];
+        if (arg && arg.kind !== k.SpreadElement) descend(arg, path);
+      }
       return out;
     }
     const [name, ...rest] = path;

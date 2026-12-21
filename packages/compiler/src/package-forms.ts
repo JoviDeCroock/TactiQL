@@ -9,7 +9,7 @@ import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullTy
 import type { Entry, Slot } from './analysis-results.ts';
 import type { CallLike, FnNode, FormKey, FormUses, Input, ParamPath, SinkContext, Target, Value, Write } from './analysis-types.ts';
 import { lazyValue, readableWithout } from './analyze-functions.ts';
-import { EMPTY, HOOKS_THAT_DO_NOT_THROW, MAP_KEYED, QUIET_ANY_CALLEES, REPORTED, WHOLE_READERS, WIDE_KEY } from './analyze-tables.ts';
+import { ELEMENT, EMPTY, HOOKS_THAT_DO_NOT_THROW, MAP_KEYED, QUIET_ANY_CALLEES, REPORTED, WHOLE_READERS, WIDE_KEY } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath, isLanguageLibPath, ITEM_CALLBACKS, ROW_MEMBERS, takesAsValue } from './builtins.ts';
 import type { ChildInstance, ChildProp } from './children-columns.ts';
@@ -3835,6 +3835,116 @@ export abstract class PackageForms extends ReturnSummaries {
     return kept;
   }
 
+  /** A caller passing a getter can hide its query result behind unknown.
+   * A test of its identity needs no fields, but reading through a cast does. */
+  protected checkLooseGetter(call: Ast.CallExpression, type: Sync.Type): void {
+    const { TypeFlags } = this.host.backend.sync;
+    if (type.flags & TypeFlags.Object && this.isExternalCall(call)) return;
+    // A field with arguments (todo.comments(...)) is a call of a member
+    // of a parameter too. Its result has its own schema type and readers.
+    if (this.facts.carried(type).length && this.facts.direct(this.withoutNullish(this.listItem(type) ?? type)).length) return;
+    const callee = this.invokedBy(call)?.fn ?? call.expression;
+    const value = this.boundOf(callee)?.fn ?? callee;
+    const param = this.paramPathOf(value) ?? this.restGetter(value);
+    if (!param?.fn.body) return;
+    if (type.flags & TypeFlags.Any) {
+      // An explicitly untyped parameter or return is checked at the argument.
+      const parameter = param.fn.parameters[param.index];
+      if (!parameter || parameter.dotDotDotToken) return;
+      let declared = this.typeAt(parameter);
+      for (const key of param.path) declared = this.facts.propertyType(this.withoutNullish(declared), key) ?? declared;
+      if (declared.flags & TypeFlags.Any ||
+          this.facts.callSignaturesOf(declared).some((s) => this.checker.getReturnTypeOfSignature(s).flags & TypeFlags.Any)) return;
+    }
+    const effects = this.looseUseOf(param.fn, call);
+    const used = (e: Effects) => e.reads.length || e.transfers.length || e.unresolved.length;
+    if (!used(effects)) return;
+    // An await is a new starting point. The caller can test the result
+    // without reading it, or take it apart long after it made the promise.
+    const awaited = !effects.reads.length && !effects.transfers.length &&
+      effects.unresolved.every((use) => use.kind === 'shape' && use.at.parent?.kind === this.kind.AwaitExpression)
+      ? effects.unresolved.map((use) => use.at.parent!) : undefined;
+    if (awaited) {
+      const item = this.listItem(this.checker.getAwaitedType(type) ?? type);
+      if (item && !this.looselyTyped(item) && !this.holdsUnknown(item) &&
+          awaited.every((node) => !this.looseUseOf(param.fn, node, [], true).reads.length)) return;
+    }
+    const lost = this.host.bindersOf(param.fn, param.index, param.path, true).fns.find((owner) => {
+      if (owner.getSourceFile().fileName === this.file && this.diagnostics.some((d) =>
+        d.code === codes.typedAny && d.start <= owner.getStart(this.sourceFile) && d.end >= owner.end)) return false;
+      let read = false;
+      this.visitQueryReturns(this.host.summaryFor(owner), [], (path) => {
+        if (read) return;
+        // A generic helper ties its result to the concrete type each caller
+        // supplies. Only a getter that hides the result itself loses that link.
+        const result = type.flags & TypeFlags.TypeParameter
+          ? this.checker.getReturnTypeOfSignature(this.facts.declaredSignature(owner)) : type;
+        const place = this.hiddenGetterPath(result, path, !!(type.flags & TypeFlags.Any));
+        if (!place) return;
+        read = !awaited && !place.path.length && !place.list ||
+          (awaited ?? [call]).some((node) => used(this.looseUseOf(param.fn, node, place.path, place.list)));
+      });
+      return read;
+    });
+    if (!lost || this.diagnostics.some((d) => d.severity === 'error' && d.start <= call.getStart(this.sourceFile) && d.end >= call.end)) return;
+    this.report('error', codes.callbackReturn, call,
+      `"${this.text(call.expression)}" returns query data from the function at ${this.host.position(lost)}. Its type hides the fields read here. ` +
+      'Read the fields in the callback and return those, or pass the data itself as a typed parameter.',
+      { recipe: 'return-from-parameters' });
+  }
+
+  /** A call of args[1] on a rest tuple receives the next positional argument. */
+  private restGetter(value: Ast.Node): ParamPath | undefined {
+    const node = this.skipOuter(value);
+    if (node.kind !== this.kind.ElementAccessExpression) return;
+    const access = node as Ast.ElementAccessExpression;
+    const base = this.skipOuter(access.expression);
+    if (base.kind !== this.kind.Identifier) return;
+    const parameter = this.declarationOf(base);
+    if (parameter?.kind !== this.kind.Parameter || !(parameter as Ast.ParameterDeclaration).dotDotDotToken) return;
+    const fn = parameter.parent;
+    if (!this.isFnNode(fn) || fn.getSourceFile().fileName !== this.file) return;
+    const index = this.literalKey(access.argumentExpression);
+    if (index && /^(0|[1-9]\d*)$/.test(index)) return { fn, index: fn.parameters.length - 1 + Number(index), path: [] };
+    return undefined;
+  }
+
+  /** A query summary names members but does not include list indices. The
+   * type at the call says where an index can appear and what it exposes. */
+  private hiddenGetterPath(result: Sync.Type, path: readonly string[], cast: boolean): { path: string[]; list: boolean } | undefined {
+    const { TypeFlags, IndexKind } = this.host.backend.sync;
+    let type = this.withoutNullish(this.checker.getAwaitedType(result) ?? result);
+    const keys: string[] = [];
+    const throughList = () => {
+      if (!this.facts.isList(type)) return false;
+      type = this.withoutNullish(this.checker.getIndexTypeOfType(type, IndexKind.Number) ?? type);
+      return true;
+    };
+    for (const name of path) {
+      if (throughList()) keys.push(ELEMENT);
+      keys.push(name);
+      if (this.looselyTyped(type) || type.flags & TypeFlags.Any) continue;
+      const member = this.facts.propertyType(type, name);
+      if (!member) return undefined;
+      type = this.withoutNullish(member);
+    }
+    const list = throughList();
+    if (cast || this.looselyTyped(type) ||
+        type.flags & TypeFlags.Object && !this.facts.direct(type).length && !this.typeHolds(type)) return { path: keys, list };
+    return undefined;
+  }
+
+  private looseUseOf(fn: FnNode, node: Ast.Node, path: readonly string[] = [], items = false): Effects {
+    const found = holderStarts(fn as GenericFn, node, path, items ? 'list' : 'item',
+      { kind: this.kind, uses: (name) => this.usesOf(name), isConst: (name) => this.isConstName(name) });
+    const effects = checkBody(fn as GenericFn, this.bodyRelations(fn, 0,
+      (item) => this.looselyTyped(this.typeAt(item)), () => {}, this.looseRelations(0)),
+      { index: -1, items, starts: found.starts });
+    return found.unfollowed
+      ? { ...effects, unresolved: [...effects.unresolved, { at: found.unfollowed, why: 'it takes apart the object holding the data', kind: 'unfollowed' }] }
+      : effects;
+  }
+
   /** Follow a loosely typed value from the expression that supplies it,
    * just as a loosely typed parameter is followed from its uses. */
   protected checkLooseUse(node: Ast.Node, given: Ast.Node, type: Sync.Type, own = false): void {
@@ -3851,9 +3961,7 @@ export abstract class PackageForms extends ReturnSummaries {
       lost();
       return;
     }
-    const effects = checkBody(fn as GenericFn, this.bodyRelations(fn, 0,
-      (item) => this.looselyTyped(this.typeAt(item)), () => {}, this.looseRelations(0)),
-      { index: -1, items: false, starts: [{ node, role: 'item' }] });
+    const effects = this.looseUseOf(fn, node);
     const typenames = [...new Set(targets.map((target) => target.set.type))];
     const followed = this.sayLoose(effects, { expression: node, typenames, targets, lead,
       name: this.functionName(fn) ?? 'this function', typeText, list: false, fn });

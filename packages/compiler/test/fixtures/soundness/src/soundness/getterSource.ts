@@ -13,3 +13,8 @@ export function queryPair(): { shown: unknown; other: unknown } {
   const todo = startQuery().todos({ limit: 2 })[0]!;
   return { shown: { text: todo.text }, other: todo };
 }
+
+export function queryNested() {
+  const pair = queryPair();
+  return { pair };
+}

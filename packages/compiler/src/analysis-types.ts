@@ -101,7 +101,7 @@ export interface AnalysisHost {
    * The functions project code passes for a function-typed parameter of `fn` (at
    * `index`, then `path` into it), followed through components that pass it on.
    */
-  bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders;
+  bindersOf(fn: FnNode, index: number, path: readonly string[], forResult?: boolean): Binders;
   /**
    * Where any module of the project may change what a `const` list or object holds (see
    * `ModuleAnalysis.writesList`), searched in the modules that can name it; undefined when none does.
