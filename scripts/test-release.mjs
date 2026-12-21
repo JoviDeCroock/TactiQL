@@ -1,0 +1,73 @@
+// Run after pack:release. The app lives outside the workspace so it cannot pick up
+// a missing dependency or a type from this checkout.
+import assert from 'node:assert/strict';
+import { execFileSync, execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const repo = dirname(import.meta.dirname);
+const manifest = dir => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+const packages = join(repo, 'packages');
+const version = manifest(join(packages, 'compiler')).version;
+const release = join(repo, 'dist', 'release', version);
+const app = mkdtempSync(join(tmpdir(), 'tactiql-consumer-'));
+const run = { cwd: app, stdio: 'inherit' };
+const production = { ...run, env: { ...process.env, NODE_ENV: 'production' } };
+const dependencies = { typescript: '5.9.3' };
+const entries = [];
+
+// Use the peer versions of the frozen workspace install. No new ranges to maintain.
+function use(dir, name) {
+  const resolved = manifest(join(dir, 'node_modules', name)).version;
+  if (name in dependencies) assert.equal(dependencies[name], resolved, `Conflicting versions of ${name}`);
+  dependencies[name] = resolved;
+}
+
+try {
+  const checksums = readFileSync(join(release, 'SHA256SUMS'), 'utf8').trim().split('\n');
+  for (const dir of readdirSync(packages, { withFileTypes: true })) {
+    if (!dir.isDirectory()) continue;
+    const root = join(packages, dir.name);
+    const pkg = manifest(root);
+    if (pkg.private) continue;
+    const archive = `tactiql-${dir.name}-${version}.tgz`;
+    copyFileSync(join(release, archive), join(app, archive));
+    const hash = createHash('sha256').update(readFileSync(join(app, archive))).digest('hex');
+    assert(checksums.includes(hash + '  ' + archive), `Checksum mismatch for ${archive}`);
+    dependencies[pkg.name] = 'file:./' + archive;
+    for (const name of Object.keys(pkg.peerDependencies ?? {})) use(root, name);
+    for (const key of Object.keys(pkg.exports)) {
+      if (key !== './package.json') entries.push(pkg.name + key.slice(1));
+    }
+  }
+  for (const name of ['react-dom', 'react-server-dom-webpack', '@types/react', '@types/react-dom']) use(join(packages, 'runtime'), name);
+  use(repo, '@types/node');
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'tactiql-consumer', private: true, type: 'module', dependencies }));
+  execSync('npm install --ignore-scripts --prefer-offline --no-audit --no-fund', run);
+  const reported = execSync('npx --no -- tactiql --version', { cwd: app, encoding: 'utf8' }).trim();
+  assert.equal(reported, version);
+
+  // Native ESM catches imports a bundler would resolve by guessing a file extension or index.js.
+  const imports = entries.map((name, i) => `import * as p${i} from ${JSON.stringify(name)};`);
+  execFileSync(process.execPath, ['--input-type=module', '-e', imports.join('\n')], production);
+  // The aggregate unplugin instance includes types for every third-party unplugin target.
+  // Test the dedicated adapters against just their own bundlers.
+  writeFileSync(join(app, 'entries.ts'), imports.filter((_, i) => entries[i] !== '@tactiql/unplugin').join('\n'));
+  execFileSync(process.execPath, [
+    'node_modules/typescript/bin/tsc', '--strict', '--noEmit', '--target', 'es2023',
+    '--module', 'esnext', '--moduleResolution', 'bundler', '--types', 'node', 'entries.ts',
+  ], run);
+
+  // React's loader turns the 'use client' modules into client references.
+  copyFileSync(join(packages, 'runtime/test/flight/register.mjs'), join(app, 'register.mjs'));
+  execFileSync(process.execPath, ['--conditions=react-server', '--import', './register.mjs', '--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { startQuery } from '@tactiql/runtime/react';
+    assert.throws(() => startQuery(), /runs in a client component/);
+  `], production);
+  console.log(`Loaded ${entries.length} entry points from ${version} and checked the React server entry.`);
+} finally {
+  rmSync(app, { recursive: true, force: true });
+}

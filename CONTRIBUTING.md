@@ -45,12 +45,16 @@ the other tests read.
   render after `npm ci --omit=dev`.
 - Run `pnpm build` and `pnpm --filter tactiql-example-next test:e2e` to exercise
   production builds and development edits with both Turbopack and webpack.
-- Run `pnpm pack:release`. CI also checks code generation, runs the compiler and
-  type checker on each example, and builds the apps and documentation.
+- Run `pnpm test:release` to pack the packages and install the exact archives in
+  an empty npm app. It verifies checksums, loads the native ESM and React server
+  entries and checks the dedicated adapters on TypeScript 5.9. CI also checks
+  code generation, runs the compiler and type checker on each example, and builds
+  the apps and documentation.
 
 Keep the six public packages on one version. When changing the checker, update
 the pinned `tsrs` dependency in the root and compiler together and test both
-backends. Pack from a clean checkout. The pack command checks the actual tarballs
+backends. Pack from a clean checkout. To pack without installing the test app,
+run `pnpm pack:release`. The pack command checks the actual tarballs
 for matching dependencies, entry points, generated files and licenses. It writes
 the archives and `SHA256SUMS` under `dist/release/<version>/`. Run
 `shasum -a 256 -c SHA256SUMS` there to check a copy. Record the source commit with
