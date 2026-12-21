@@ -4,7 +4,7 @@
  * config that does not parse is the user's to fix: the error names the file and the line.
  */
 import { spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -103,7 +103,11 @@ it('persist leaves an open reader its whole manifest and a new reader the replac
   const file = join(dir, 'operations.json');
   const old = '{"old":"query Old { name }"}\n';
   writeFileSync(target, old, { mode: 0o600 });
-  if (process.platform !== 'win32') symlinkSync('deployed.json', file);
+  if (process.platform !== 'win32') {
+    // The deploy group can update the file even when the builder's umask is 022.
+    chmodSync(target, 0o660);
+    symlinkSync('deployed.json', file);
+  }
   const reader = openSync(target, 'r');
   try {
     const output = process.platform === 'win32' ? target : file;
@@ -111,7 +115,7 @@ it('persist leaves an open reader its whole manifest and a new reader the replac
     expect(readFileSync(reader, 'utf8')).toBe(old);
     expect(readFileSync(output, 'utf8')).toBe('{}\n');
     expect(realpathSync(output)).toBe(target);
-    if (process.platform !== 'win32') expect(statSync(target).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(target).mode & 0o777).toBe(0o660);
     const inode = statSync(target).ino;
     expect((await tactiql(dir, 'persist', output)).status).toBe(0);
     expect(statSync(target).ino).toBe(inode);

@@ -1,4 +1,4 @@
-import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 /**
@@ -24,7 +24,10 @@ export function writeManifestFile(file: string, text: string): void {
   const directory = mkdtempSync(join(parent, '.tactiql-'));
   try {
     const temporary = join(directory, 'manifest');
-    writeFileSync(temporary, text, { mode: prior ? prior.mode & 0o777 : 0o666 });
+    writeFileSync(temporary, text, { mode: prior ? 0o600 : 0o666 });
+    // The builder's umask applies to new files. Replacing an existing one
+    // must keep its permission bits, including group access for deployment.
+    if (prior) chmodSync(temporary, prior.mode & 0o777);
     renameSync(temporary, file);
   } finally {
     rmSync(directory, { recursive: true, force: true });
