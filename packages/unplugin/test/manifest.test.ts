@@ -9,12 +9,15 @@ import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
+import { rolldown } from 'rolldown';
 import { rollup } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import { tactiql } from '../src/index.ts';
+import tactiqlRolldown from '../src/rolldown.ts';
 import tactiqlRollup from '../src/rollup.ts';
+import { addManifestConflict } from '../../compiler/test/manifestConflict.ts';
 import { makeProject, scratch, sources, write } from '../../vite-plugin/test/served.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -33,6 +36,26 @@ const manifest = (root: string) => readFileSync(join(root, 'persisted-operations
 const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
 describe('the persisted manifest', () => {
+  for (const tool of ['Rollup', 'Rolldown'] as const) {
+    it(`${tool} keeps a manifest conflict in unbundled modules after closing the compiler`, async () => {
+      const root = makeProject(`conflict-${tool}`, 'typescript');
+      const input = join(root, 'src', 'entry.ts');
+      write(root, 'src/entry.ts', 'export const entry = true;');
+      const previous = '{"old":"query Old { viewer { id } }"}\n';
+      write(root, 'persisted-operations.json', previous);
+      addManifestConflict(root);
+      const bundle = tool === 'Rollup'
+        ? await rollup({ input, plugins: [tactiqlRollup({ root })] })
+        : await rolldown({ input, plugins: [tactiqlRolldown({ root })] });
+      try {
+        await expect(bundle.write({ dir: join(root, 'dist'), format: 'esm' })).rejects.toThrow('a_list_PageQuery');
+        expect(manifest(root)).toBe(previous);
+      } finally {
+        await bundle.close();
+      }
+    }, compileLimit(1));
+  }
+
   it('is the same file from tactiql persist, Rollup, esbuild and webpack', { timeout: compileLimit(2) }, async () => {
     const root = makeProject('manifest', 'typescript');
     // A module no bundle imports: its operation is the project's too.

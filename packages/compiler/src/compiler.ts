@@ -492,7 +492,8 @@ export function manifestText(operations: Iterable<LinkedOperation>, root?: strin
     if (other && other.id !== operation.id) {
       // Named in the order of their files, whatever order the operations came in.
       const [first, second] = [name(other.file), name(operation.file)].sort();
-      throw new Error(`tactiql: two operations are named "${operation.name}" (${first} and ${second}). Rename one of the functions or modules.`);
+      throw Object.assign(new Error(`tactiql: two operations are named "${operation.name}" (${first} and ${second}). Rename one of the functions or modules.`),
+        { code: codes.duplicateName });
     }
     named.set(operation.name, operation);
   }

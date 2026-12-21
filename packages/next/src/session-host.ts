@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
-import { BuildSession, type NextOptions, type TactiqlConfig } from '@tactiql/compiler';
+import { BuildSession, codes, type NextOptions, type TactiqlConfig } from '@tactiql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
 /** What `withTactiql` passes the loader: plain data, as Turbopack requires. */
@@ -98,7 +98,7 @@ interface Running {
   times: Map<string, number | undefined>;
   /** Changes when a file joins or leaves `times`: the version of the list a reply sends. */
   filesVersion: number;
-  manifest: string | undefined;
+  manifest: { text: string; files: { file: string; time: number | undefined }[] } | undefined;
   /** Closes the session and takes its listener off the process's end, which would keep a replaced session for good. */
   close(): void;
 }
@@ -223,6 +223,9 @@ function catchUp(running: Running, warnings: string[]): void {
   } finally {
     session.log = log;
   }
+  // The last operation can disappear. In that case no module with operations
+  // will ask for a write, so the first successful compile has to do it.
+  if (session.lastChanged.length || session.compiler !== previous) running.manifest = undefined;
   if (session.compiler !== previous) {
     running.times = inputTimes(session);
     running.filesVersion++;
@@ -240,13 +243,18 @@ function writeManifest(running: Running): void {
   let text: string;
   try {
     text = session.manifest();
-  } catch {
-    // Two operations share a name: the module that has one reports TACTIQL2001.
-    return;
+  } catch (error) {
+    // In dev the module with a duplicate name reports TACTIQL2001. A production
+    // build may bundle neither module, but must still ship a complete manifest.
+    if (session.mode.serve && error instanceof Error && 'code' in error && error.code === codes.duplicateName) return;
+    throw error;
   }
-  if (text === running.manifest) return;
-  running.manifest = text;
+  const known = running.manifest;
+  if (known?.text === text && known.files.every(({ file, time }) => time !== undefined && mtime(file) === time)) return;
+  // The output may have been cleaned or overwritten by another worker. Record
+  // only successful writes, so a failed rename never counts as a published file.
   session.writeManifest();
+  running.manifest = { text, files: session.manifestOutputs().map((file) => ({ file, time: mtime(file) })) };
 }
 
 /** A line of `TACTIQL_NEXT_LOADER_TRACE`: a loader call, or a write of the operations snapshot. */
@@ -392,7 +400,7 @@ export async function compileModule(request: CompileRequest, { projectOnly = fal
       reply.error = { kind: 'diagnostics', message: result.errors.map((error) => session.message(error, file, code).text).join('\n\n') };
       return reply;
     }
-    if (result.operations.length) writeManifest(running);
+    if (result.operations.length || !running.manifest) writeManifest(running);
     // `next build`: operations renamed since the committed snapshot, said once, as `tactiql codegen --check` says it.
     const renamed = request.production && result.operations.length ? session.renameNote() : undefined;
     if (renamed) reply.warnings.push(renamed);

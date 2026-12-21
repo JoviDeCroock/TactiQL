@@ -1,16 +1,15 @@
 // Run the production browser bundles without the test runner's DOM or Node globals.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { compileLimit } from '../vitest.shared.ts';
-import { state } from '../examples/ssr/server/graphql.ts';
+import { reset, state } from '../examples/ssr/server/graphql.ts';
 import { startServer } from '../examples/ssr/server/index.ts';
 
 process.env.NODE_ENV = 'production';
-const browser = await chromium.launch({ timeout: compileLimit(3) });
 const errors = [];
 
-async function tab() {
+async function tab(browser) {
   // A separate cookie jar for each visitor.
   const page = await browser.newPage();
   page.setDefaultTimeout(compileLimit(3));
@@ -21,8 +20,8 @@ async function tab() {
   return page;
 }
 
-async function switchAccounts() {
-  const page = await tab();
+async function switchAccounts(browser) {
+  const page = await tab(browser);
   // This app has an in-page GraphQL server. Serve just the built files.
   await page.route('**/*', route => {
     const { origin, pathname } = new URL(route.request().url());
@@ -46,13 +45,14 @@ async function switchAccounts() {
   console.log('Checked account switching and form submission in Preact.');
 }
 
-async function hydrateVisitors() {
+async function hydrateVisitors(browser) {
+  reset();
   const app = await startServer({ production: true });
   const { promise, resolve } = Promise.withResolvers();
   state.comments = () => promise;
   const visitors = ['Ada', 'Grace'];
   try {
-    const pages = await Promise.all(visitors.map(() => tab()));
+    const pages = await Promise.all(visitors.map(() => tab(browser)));
     // Both visitors must see their own page while the same deferred part
     // is still in flight. Do not rely on how quickly the server answers.
     await Promise.all(pages.map(async (page, index) => {
@@ -65,10 +65,10 @@ async function hydrateVisitors() {
     await Promise.all(pages.map(async page => {
       await page.waitForLoadState('load');
       await page.locator('.comments').nth(2).waitFor();
-      await page.getByRole('button', { name: 'More' }).click();
+      await page.getByRole('button', { name: 'More' }).press('Enter');
       await page.locator('#feed li').nth(3).waitFor();
     }));
-    // Hydration reuses the streamed results. Only the two clicks need a
+    // Hydration reuses the streamed results. Only the two page advances need a
     // browser request, one for each account.
     assert.deepEqual(state.requests.filter(r => r.from === 'browser').map(r => [r.user, r.operation]).sort(), [
       ['ada', 'App_Feed_feedPagesQuery'],
@@ -82,10 +82,16 @@ async function hydrateVisitors() {
   }
 }
 
-try {
-  await switchAccounts();
-  await hydrateVisitors();
-  assert.deepEqual(errors, []);
-} finally {
-  await browser.close();
+// On a small, text-only shell WebKit can defer the animation frame React
+// uses to reveal a streamed boundary until the entire response has ended.
+for (const engine of [chromium, webkit]) {
+  console.log(`Checking ${engine.name()}.`);
+  const browser = await engine.launch({ timeout: compileLimit(3) });
+  try {
+    if (engine === chromium) await switchAccounts(browser);
+    await hydrateVisitors(browser);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
 }

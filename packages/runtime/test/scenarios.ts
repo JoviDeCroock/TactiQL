@@ -1417,19 +1417,27 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'pr
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
     server.requests.length = 0;
-    server.delay = (_number, vars) => vars.offset === 4 ? 1 : 100;
+    const earlier = gate();
+    const before = server.responses;
+    server.hold = (_number, vars) => vars.offset === 4 ? undefined : earlier.promise;
     seen.renders = [];
     const refreshed = refetch(seen.feed);
     await until(() => expect(server.requests).toHaveLength(1));
     const more = seen.feed!.loadMore();
-    // The page loadMore asked for answers first; it is shown only against the refetched pages.
-    await until(() => expect(server.responses).toBe(2 + 1));
-    server.todos.unshift({ id: 't0', text: 't0' });
+    // The new page answers before the insertion. The two refetched pages
+    // see the insertion, however long a render took in between.
+    try {
+      await until(() => expect(server.responses).toBe(before + 1));
+      server.todos.unshift({ id: 't0', text: 't0' });
+    } finally {
+      earlier.release();
+    }
     await Promise.all([refreshed, more]);
-    await until(() => expect(seen.feed!.loading).toBe(false));
-    await sleep(50);
+    await steady(() => {
+      expect(seen.feed!.loading).toBe(false);
+      expect(view.text()).toBe('t0,t1,t2,t3,t4,t5 +');
+    }, 50);
     expect(seen.renders.filter((ids) => new Set(ids).size !== ids.length)).toEqual([]);
-    expect(view.text()).toBe('t0,t1,t2,t3,t4,t5 +');
   });
   it('keeps the previous query data on a refetch with partial GraphQL errors', async () => {
     const server = createServer();
@@ -1450,16 +1458,24 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'pr
       await seen.feed!.loadMore();
       await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
       server.requests.length = 0;
-      server.delay = (_number, vars) => (vars[key] === first ? 150 : 5);
+      const earlier = gate();
+      const before = server.responses;
+      server.hold = (_number, vars) => vars[key] === third ? undefined : earlier.promise;
       const refreshed = refetch(seen.feed);
       await until(() => expect(server.requests.some(({ variables }) => variables[key] === first)).toBe(true));
       let shown: string | undefined;
       const more = seen.feed!.loadMore().then(() => void (shown = view.text()));
-      await until(() => expect(server.requests.some(({ variables }) => variables[key] === third)).toBe(true));
-      await sleep(40);
-      // The third page answered, but the refetched pages before it are not in yet.
-      expect(shown).toBeUndefined();
-      expect(seen.feed!.loading).toBe(true);
+      try {
+        await until(() => expect(server.responses).toBe(before + 1));
+        expect(server.requests.some(({ variables }) => variables[key] === third)).toBe(true);
+        // The third page answered, but the refetched pages before it are not in yet.
+        await steady(() => {
+          expect(shown).toBeUndefined();
+          expect(seen.feed!.loading).toBe(true);
+        }, 40);
+      } finally {
+        earlier.release();
+      }
       await Promise.all([more, refreshed]);
       await until(() => expect(view.text()).toBe('t1,t2,t3,t4,t5,t6 +'));
       expect(seen.feed!.loading).toBe(false);
@@ -1470,10 +1486,17 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'pr
     const server = createServer();
     start(server, h(List, null));
     await until(() => expect(view.text()).toBe('t1,t2 +'));
-    server.delay = (_number, vars) => (vars.offset === 0 ? 60 : 5);
+    const earlier = gate();
+    const before = server.responses;
+    server.hold = (_number, vars) => vars.offset === 0 ? earlier.promise : undefined;
     server.failIf = (vars) => vars.offset === 0;
     const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
     const more = seen.feed!.loadMore();
+    try {
+      await until(() => expect(server.responses).toBe(before + 1));
+    } finally {
+      earlier.release();
+    }
     expect(await refreshed).toBe('rejected');
     await more;
     expect(view.text()).toBe('t1,t2 +');

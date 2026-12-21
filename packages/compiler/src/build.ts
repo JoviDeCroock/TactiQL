@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './builtins.ts';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { sourceText } from './source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
+import { writeManifestFile } from './manifest-file.ts';
 import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
@@ -180,7 +181,7 @@ export class BuildSession {
    */
   private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
   /** The manifest when the compiler closed (see `close`). */
-  private closedManifest: string | undefined;
+  private closedManifest: { text: string } | { error: unknown } | undefined;
   /** Where packages the project imports would appear (see `Compiler.missingPackages`). */
   private missing: string[] = [];
   /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
@@ -626,7 +627,10 @@ export class BuildSession {
   manifest(): string {
     if (this.interrupted) throw this.interrupted.error;
     const compiler = this.compiler;
-    if (!compiler && this.closedManifest !== undefined) return this.closedManifest;
+    if (!compiler && this.closedManifest) {
+      if ('error' in this.closedManifest) throw this.closedManifest.error;
+      return this.closedManifest.text;
+    }
     const operations = [...this.operations.values()].flat();
     if (compiler) for (const file of compiler.sourceFiles()) if (!this.operations.has(file)) operations.push(...compiler.operationsOf(file));
     return manifestText(operations, this.config.root);
@@ -648,30 +652,21 @@ export class BuildSession {
     return undefined;
   }
 
-  /**
-   * Writes the manifest, when persisted operations are on: to `buildManifest`, and to the
-   * configured path unless this is a development build with a `buildManifest` (see
-   * `BuildOptions`). A file that already holds it is left alone.
-   */
-  writeManifest(): void {
+  /** The build's own manifest, and the configured one unless a dev server has its own. */
+  manifestOutputs(): string[] {
     const configured = this.config.persisted?.manifest;
-    if (!configured) return;
+    if (!configured) return [];
     const own = this.options.buildManifest && resolve(this.config.root, this.options.buildManifest);
-    const files = [own, (!own || (this.mode.production && !this.mode.serve)) && configured].filter((file): file is string => !!file);
+    if (!own || own === configured) return [configured];
+    return this.mode.production && !this.mode.serve ? [own, configured] : [own];
+  }
+
+  /** Writes the persisted operations. A file that already holds the manifest is left alone. */
+  writeManifest(): void {
+    const files = this.manifestOutputs();
     if (!files.length) return;
     const text = this.manifest();
-    for (const file of files) {
-      let current: string | undefined;
-      try {
-        current = readFileSync(file, 'utf8');
-      } catch {}
-      if (current === text) continue;
-      mkdirSync(dirname(file), { recursive: true });
-      // Whole or not at all, for a server reading it while it is written.
-      const temporary = `${file}.${process.pid}.tmp`;
-      writeFileSync(temporary, text);
-      renameSync(temporary, file);
-    }
+    for (const file of files) writeManifestFile(file, text);
   }
 
   /**
@@ -803,9 +798,11 @@ export class BuildSession {
     // manifest asked for after the build ended (Rollup's generateBundle) has them still.
     if (manifest && this.compiler && this.config?.persisted && !this.failed) {
       try {
-        this.closedManifest = this.manifest();
-      } catch {
-        // Two operations share a name: asking for the manifest again says so.
+        this.closedManifest = { text: this.manifest() };
+      } catch (error) {
+        // After closing, only bundled modules remain in this.operations. A
+        // second attempt from just those modules could hide a conflict.
+        this.closedManifest = { error };
       }
     }
     this.compiler?.close();

@@ -55,11 +55,12 @@ the other tests read.
   a different adapter or the compiler is installed.
   CI also checks code generation, runs the compiler and type checker on each
   example, and builds the apps and documentation.
-  To run the browser checks locally, install Chromium once with
-  `pnpm exec playwright-core install --only-shell chromium`, then run
+  To run the browser checks locally, install the browsers once with
+  `pnpm exec playwright-core install --only-shell chromium webkit`, then run
   `pnpm test:browser`. It builds the session and streaming examples, submits a
   form after an account switch and opens two live streams in separate cookie
-  jars. CI runs the same checks against the apps it already built.
+  jars. Chromium and WebKit must show both visitors their own pages before
+  the last part arrives. CI runs the checks against the apps it already built.
 
 Keep the six public packages on one version. When changing the checker, update
 the pinned `tsrs` dependency in the root and compiler together and test both
