@@ -50,7 +50,7 @@ function typeErrors(lines: string[]): string[] {
     writeFileSync(join(dir, 'widened.ts'), [...lines.map((line) => line.replaceAll('$app', project)), ''].join('\n'));
     const require = createRequire(import.meta.url);
     const tsc = join(dirname(require.resolve('typescript/package.json')), 'bin', 'tsc');
-    const { stdout } = spawnSync(process.execPath, [tsc, '-p', dir], { cwd: scratch, encoding: 'utf8' });
+    const { stdout } = spawnSync(process.execPath, [tsc, '-p', dir, '--pretty', 'false'], { cwd: scratch, encoding: 'utf8' });
     return stdout.split('\n').filter((line) => /^\S/.test(line));
   } finally {
     rmSync(scratch, { recursive: true, force: true });
