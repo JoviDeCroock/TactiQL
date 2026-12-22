@@ -92,5 +92,7 @@ export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName, q
     expect(counts.edits['a line added above everything']).toBe(modules);
     expect(counts.edits['the module deleted, then created again']).toBe(modules);
     expect(counts.steps).toBeGreaterThan(modules * 4);
+    // An error in every project's shared files would leave only absent snapshots to compare.
+    expect(counts.snapshots).toBeGreaterThan(0);
   }, compileLimit(quietSeconds));
 }

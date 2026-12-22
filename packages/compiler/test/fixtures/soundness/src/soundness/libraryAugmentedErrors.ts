@@ -1,22 +1,8 @@
 import { startQuery } from '../graphql';
 
-// Members the project adds to library types. Their code is a patched prototype (`Array.prototype.eachTodo = ...`) the
+// Members libraryAugmentations.ts adds to library types. Their code is a patched prototype (`Array.prototype.eachTodo = ...`) the
 // compiler does not see: what it reads of the data, gives back, or calls a function with, is not followed. Each is
 // TACTIQL1007 at the access, never a read left out of the query.
-declare global {
-  interface ReadonlyArray<T> {
-    eachItem(visit: (item: T) => unknown): void;
-    readonly firstItem: T | undefined;
-    countDone(): number;
-  }
-  interface Array<T> {
-    lastItem(): T | undefined;
-  }
-  interface Set<T> {
-    anyItem(): T | undefined;
-  }
-}
-
 export function CallsAdded() {
   const todos = startQuery().todos({ limit: 2 });
   todos.eachItem((todo) => todo.text);

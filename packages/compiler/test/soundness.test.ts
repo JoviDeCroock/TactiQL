@@ -1075,7 +1075,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // One imported from a module of the project is not the global either; the global with members a project file adds
     // to it is still the library's.
     expect(compile('mutationPromiseImported.ts').diagnostics).toEqual([]);
-    expect(errors('mutationPromiseAugmented.ts')).toEqual(['13:10 TACTIQL1350']);
+    expect(errors('mutationPromiseAugmented.ts')).toEqual(['7:10 TACTIQL1350']);
   });
 
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
@@ -3890,7 +3890,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // happened to read. Now TACTIQL1351 asks for the fields by name, in the literal that holds the data where one does.
     const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
     expect(errors('wholeReadErrors.ts').sort(byLine)).toEqual(
-      ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '62:35'].map((at) => `${at} TACTIQL1351`));
+      ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '56:35'].map((at) => `${at} TACTIQL1351`));
     expect(exported('wholeReadErrors.ts')).toHaveLength(10);
     // The global JSON is the global's under a project's augmentation (AugmentedGlobal), and a package's JSON is not it:
     // its stringify is a library typed to read any field, TACTIQL1352 (was nothing before the library rule).

@@ -474,7 +474,8 @@ class Build {
   constructor(root: string, backend: BackendName, snapshot: string, config: MatrixConfig = {}) {
     this.root = root;
     this.snapshot = snapshot;
-    this.session = new BuildSession({ config: { ...config, root, schema: 'schema.graphql', backend, snapshot } as never });
+    // Exercise changes to what mutations carry for queries in other modules (see anchorModule).
+    this.session = new BuildSession({ config: { mutationResults: 'shared', ...config, root, schema: 'schema.graphql', backend, snapshot } as never });
   }
   /** Starts the session and compiles every module, in the program's order or the reverse of it. */
   async start(order: 'given' | 'reversed' = 'given'): Promise<void> {

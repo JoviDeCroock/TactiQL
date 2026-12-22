@@ -1,28 +1,7 @@
 import { startQuery } from '../graphql';
 
-// Library types the project adds members to. A `declare global` interface adds types, not code: each is still the
-// library's, whose code is the language's. As the augmentation is global, every fixture of this project compiles with
-// it too. (`Promise`: mutationPromiseAugmented.ts.)
-declare global {
-  interface Array<T> {
-    readonly tag?: string;
-  }
-  interface Set<T> {
-    readonly tag?: string;
-  }
-  interface Map<K, V> {
-    readonly tag?: string;
-  }
-  interface Iterator<T, TReturn, TNext> {
-    readonly tag?: string;
-  }
-  interface Date {
-    readonly tag?: string;
-  }
-  interface Error {
-    readonly tag?: string;
-  }
-}
+// The interfaces in libraryAugmentations.ts add types to the library. The methods used here
+// still run the language's own code.
 
 class Tagged extends Map<string, number> {}
 class Failed extends Error {}
