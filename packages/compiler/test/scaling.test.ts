@@ -970,7 +970,7 @@ const sorted = (files: readonly string[]) => [...files].sort();
 
 describe('what an edit costs a session', () => {
   const backend = BACKEND;
-  const edits = ['utility', 'hook', 'leaf', 'widely', 'sharedField'] as const;
+  const edits = ['utility', 'hook', 'leaf', 'widelyMarkup', 'widely', 'sharedField'] as const;
   /** Apps of 100 and 400 modules: request counts are the same on every run, so four times the size is all a ratio needs. */
   const SMALL = 20;
   const LARGE = 80;
@@ -1026,13 +1026,21 @@ describe('what an edit costs a session', () => {
     expect(small.edits.global!.requests).toBeLessThan(small.handOut / 100);
   });
 
+  it('the markup of a component every feature renders: no document changes', () => {
+    expect([small.edits.widelyMarkup!.affected, large.edits.widelyMarkup!.affected]).toEqual([[], []]);
+  });
+
   it('the requests of a component every feature renders and of a comment at the end of a global declaration file, held to their record', () => {
-    const made = { widely: [small.edits.widely!.requests, large.edits.widely!.requests], global: [small.edits.global!.requests] };
+    const made = {
+      widelyMarkup: [small.edits.widelyMarkup!.requests, large.edits.widelyMarkup!.requests],
+      widely: [small.edits.widely!.requests, large.edits.widely!.requests],
+      global: [small.edits.global!.requests],
+    };
     console.log(`checker requests on ${backend}, ${SMALL} and ${LARGE} features: ${JSON.stringify(made)}`);
     // Counts are the same on every run and under any load. At most 1.5 times the record (as `MEASURES`): a count that
     // goes up is a finding; one that goes down is recorded again.
-    const RECORDED = { widely: [2706, 10_506], global: [6] };
-    for (const name of ['widely', 'global'] as const) {
+    const RECORDED = { widelyMarkup: [2705, 10_505], widely: [2706, 10_506], global: [6] };
+    for (const name of ['widelyMarkup', 'widely', 'global'] as const) {
       made[name].forEach((count, index) => expect(count, `${name} at ${[SMALL, LARGE][index]} features: recorded ${RECORDED[name][index]}`).toBeLessThanOrEqual(Math.ceil(RECORDED[name][index]! * 1.5)));
     }
   });

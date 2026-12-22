@@ -108,6 +108,7 @@ export const EDITS = {
   leaf: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: "{format0(text)} {todo.note({ locale: 'en' })}", what: "a leaf component reads a field with arguments: its page's query changes" },
   sharedField: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: '{format0(text)} {todo.tags.join()}', what: "a leaf component reads a field no query selected: its page's query; with Graphcache every mutation result of the type too (mutationResults: 'shared')" },
   hook: { file: join('f0', 'use0.ts'), from: 'return startQuery().viewer;', to: 'return startQuery().viewer;\n  // edited', what: 'a module of hooks: no document changes' },
+  widelyMarkup: { file: join('shared', 'Label.tsx'), from: '<b>{user.name}</b>', to: '<b className="label">{user.name}</b>', what: 'a component every feature renders changes its markup: no document changes' },
   widely: { file: join('shared', 'Label.tsx'), from: '{user.name}', to: '{user.name}{user.avatar({ size: 16 })}', what: 'a component every feature renders: every page query changes' },
   global: { file: 'jsx.d.ts', from: '', to: '\n// edited\n', what: 'a global declaration file: every module may change' },
 } satisfies Record<string, Edit>;
