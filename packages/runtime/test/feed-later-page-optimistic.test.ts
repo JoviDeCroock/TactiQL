@@ -296,7 +296,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.hold = ['Mutation'];
         const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
         await until(() => expect(server.waiting()).toBe(1));
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;'));
         server.release();
         await assigning;
         await settled();
@@ -315,7 +315,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.fail = ['assignMutation'];
         const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
         await until(() => expect(server.waiting()).toBe(1));
-        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;'));
         server.release();
         await assigning.catch(() => undefined);
         await settled();
