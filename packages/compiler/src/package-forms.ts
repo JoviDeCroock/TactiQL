@@ -58,6 +58,8 @@ export abstract class PackageForms extends ReturnSummaries {
   protected abstract enumeratesArgument(call: Ast.CallExpression, index: number): boolean;
   /** A function of the project handed where a library call calls it with schema data (`todos.map(byText)`, `todos.toSorted(compare)`, `Array.from(todos, label)`) is followed as if called there with that data, `todos.map((todo) => byText(todo))`: a parameter of a schema type gets a fragment (its slot, spread by the caller), one typed by what it reads (`{ text: string }`, `Pick<Todo, 'text'>`, `<T extends { text: string }>`) selects that, one typed unknown what it is cast to inside (else it is data handed whole: TACTIQL1096 when nothing reads it), and one typed any, or with any below it (`readonly any[]` handed a list), is TACTIQL1160. `only` keeps the parameters a callee of the project calls with the data alongside (in `FragmentSpreads`). */
   protected abstract followHanded(node: CallLike, input: Input, fn: FnNode, entry: Entry | undefined, targets: readonly Target[], expression: Ast.Node, only?: (index: number) => boolean): void;
+  /** The parameters stored in a callee, also through a property assignment (in `Callbacks`). */
+  protected abstract getterAliases(value: Ast.Node): ParamPath[];
   /** The functions the caller supplied at the path of a getter (in `Callbacks`). */
   abstract getterSources(reader: GetterReader, use: Pick<ParamPath, 'index' | 'path'>): FnNode[];
   /** The module an identifier of this module is imported from, as the import names it (in `Callbacks`). */
@@ -3853,7 +3855,7 @@ export abstract class PackageForms extends ReturnSummaries {
     const direct = this.paramPathOf(value) ?? this.restGetter(value);
     if (direct) return this.checkGetterResult(call, type, direct);
     // A parameter may have been stored first, as in const holder = { load }.
-    for (const param of this.functionsCalled(value).params) this.checkGetterResult(call, type, param);
+    for (const param of this.getterAliases(value)) this.checkGetterResult(call, type, param);
     for (const param of this.storedGetters(value)) this.checkGetterResult(call, type, param);
   }
 

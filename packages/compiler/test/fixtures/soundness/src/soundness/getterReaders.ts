@@ -54,3 +54,15 @@ export class RowLoader {
 export function keep(load: () => unknown) {
   return { load };
 }
+
+export function readAssigned(load: () => unknown) {
+  function first() {}
+  first.row = load;
+  const second = () => undefined;
+  const alias = second;
+  Object.assign(alias, { row: load });
+  return [
+    (first.row() as any).text,
+    (second as any).row().text,
+  ];
+}

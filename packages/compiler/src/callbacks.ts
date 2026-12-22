@@ -332,6 +332,37 @@ export abstract class Callbacks extends PackageForms {
     return out;
   }
 
+  /** A callback stored on a local name before it is called, including an assignment
+   * to a function's own property (`holder.load = load`, `Object.assign(holder, { load })`). */
+  protected getterAliases(value: Ast.Node): ParamPath[] {
+    const k = this.kind;
+    const member = this.calleeMember(value);
+    if (!member?.name || member.receiver.kind !== k.Identifier) return this.functionsCalled(value, 'parameters').params;
+    // Follow const aliases of the holder. Stop at a property since a field
+    // on two different instances can have the same declaration.
+    const binding = (node: Ast.Node) => {
+      const target = this.calleeTarget(node);
+      return target && !target.receiver ? target.name : node;
+    };
+    const receiver = binding(member.receiver);
+    const symbol = this.symbolAt(receiver);
+    if (!symbol) return [];
+    const params: ParamPath[] = [];
+    for (const entry of this.membersNamed(member.name)) {
+      if (!entry.value || entry.holder.kind !== k.Identifier) continue;
+      if (this.symbolAt(binding(entry.holder))?.id !== symbol.id || entry.builtin && !entry.builtin()) continue;
+      params.push(...this.functionsCalled(entry.value, 'parameters').params);
+    }
+    // A function literal or declaration has no initial properties. For a member
+    // absent from its type, the assignments above are all it can have received here.
+    if (member.nameNode.kind === k.Identifier && !this.symbolAt(member.nameNode)) {
+      const holder = this.declarationOf(receiver);
+      const initial = holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).initializer;
+      if (holder?.kind === k.FunctionDeclaration || initial && this.isFunctionLiteral(this.skipOuter(initial))) return params;
+    }
+    return [...params, ...this.functionsCalled(value, 'parameters').params];
+  }
+
   /** The getters this module passes, including a callback forwarded by another reader. */
   getterSources(reader: GetterReader, use: Pick<ParamPath, 'index' | 'path'>): FnNode[] {
     const owners: FnNode[] = [];
@@ -439,7 +470,7 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /** The functions a callee may be: as `callbacksIn` finds them, and through `bindingSource` for a name bound by a pattern or a loop. */
-  protected functionsCalled(callee: Ast.Node): Passed {
+  protected functionsCalled(callee: Ast.Node, only?: 'parameters'): Passed {
     const node = this.skipOuter(callee);
     // The `run` of one of several actions (`const run = useEither(flag)`, a hook returning `flag ? remove : archive`).
     const actions = node.kind === this.kind.Identifier || node.kind === this.kind.PropertyAccessExpression ? this.actionsOf(node) : undefined;
@@ -452,7 +483,7 @@ export abstract class Callbacks extends PackageForms {
       if (source && 'param' in source) return { fns: [], params: [source.param] };
       if (source) return this.functionsAlong(source.expression, source.path);
     }
-    return this.callbacksIn(node);
+    return this.callbacksIn(node, undefined, 0, only);
   }
 
   /**
@@ -2617,7 +2648,7 @@ export abstract class Callbacks extends PackageForms {
    * function around it that it passes on, the first part the compiler cannot tell (`unknown`), and each such part
    * (`unknowns`: `flag ? made() : madeOther()` has two).
    */
-  protected callbacksIn(expression: Ast.Node, out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] }, depth = 0): Passed & { unknown?: Ast.Node } {
+  protected callbacksIn(expression: Ast.Node, out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] }, depth = 0, only?: 'parameters'): Passed & { unknown?: Ast.Node } {
     const k = this.kind;
     const node = this.skipOuter(expression);
     if (this.isFunctionLiteral(node) || (this.isFnNode(node) && node.body)) {
@@ -2729,6 +2760,9 @@ export abstract class Callbacks extends PackageForms {
         return out;
       }
     }
+    // Only a concrete function or a value out of sight can remain here. When
+    // looking for a stored parameter neither needs a type from the checker.
+    if (only === 'parameters') return out;
     const fn = this.functionFromExpression(node);
     if (fn) {
       out.fns.push(fn);

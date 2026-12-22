@@ -123,6 +123,23 @@ export function page(key: 'text' | 'done') {
     expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
   }, compileLimit(1));
 
+  it('checks a method added to an imported function without asking for its type at each call', async () => {
+    const calls = Array.from({ length: 24 }, () => '(label as any).reset(); alias.reset();');
+    const { result, requests } = await check(`import { startQuery } from './graphql';
+import { label } from './label';
+const alias = label as any;
+export function page() {
+  ${calls.join(' ')}
+  return label(startQuery().todo({ id: 'x' })!.text);
+}`, 'Page.ts', {
+      'label.ts': `export const label = (text: string) => text.trim();
+Object.assign(label, { reset: () => undefined });`,
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toMatch(/\btext\b/);
+    expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
+  }, compileLimit(1));
+
   it('checks a local function for writes without asking for its type at every call', async () => {
     const calls = Array.from({ length: 48 }, () => 'label()');
     const { result, requests } = await check(`import { startQuery } from './graphql';

@@ -2427,7 +2427,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         ...[42, 44, 45].map((line) => ({
           file: file(name), line, code: 'TACTIQL1056', recipe: 'return-from-parameters',
         })),
-        ...[2, 7, 16, 20, 29, 34, 40, 50, 50].map((line) => ({
+        ...[2, 7, 16, 20, 29, 34, 40, 50, 50, 65, 66].map((line) => ({
           file: readers, line, code: 'TACTIQL1056', recipe: 'return-from-parameters',
         })),
       ]);
