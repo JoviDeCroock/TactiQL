@@ -5726,6 +5726,14 @@ export abstract class Callbacks extends PackageForms {
         }
         return;
       }
+      // Either of two values (`columns: wide ? fullColumns : compactColumns`): each walked, as when it is given alone.
+      if (value.kind === k.ConditionalExpression) {
+        for (const branch of [(value as Ast.ConditionalExpression).whenTrue, (value as Ast.ConditionalExpression).whenFalse]) {
+          if (named) namedElements.add(keyOf(this.skipOuter(branch)));
+          walk(branch, type, keyed, mapped, path, depth + 1);
+        }
+        return;
+      }
       if (value.kind === k.Identifier) {
         // A const, of this module or another (`import { columns } from './columns'`, see `importedRegistry`): its value as
         // written, where no module changes what it holds (the host's `listWriter`); else what its type says, below.

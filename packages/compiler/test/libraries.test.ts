@@ -70,7 +70,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
 
   it('selects the same for a table on either version, with the cell rendered by flexRender or <table.FlexRender>', () => {
     const v8 = fields('tableV8.tsx');
-    expect(v8).toEqual({ FnColumn: ['done'], KeyColumn: ['text'], HelperKeys: ['done', 'text'], CellReads: ['text'], Legacy: ['text'], HelperFn: [] });
+    // Columns chosen with `?:` between two lists of the module: each followed (was: TACTIQL1352 and TACTIQL1001 local-list,
+    // whose advice, a const of this module or a list made in the function, the code already followed).
+    expect(v8).toEqual({ FnColumn: ['done'], KeyColumn: ['text'], HelperKeys: ['done', 'text'], CellReads: ['text'], Legacy: ['text'], HelperFn: [],
+      ChosenColumns: ['done', 'text'] });
     expect(errors('tableV8.tsx')).toEqual(['50:46 TACTIQL1001']);
     expect(fields('tableV9.tsx')).toEqual({ ...v8, HelperFn: [] });
     // `<table.FlexRender cell={cell} />` renders what the table was given, whose columns are followed where it is made: no

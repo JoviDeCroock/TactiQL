@@ -56,3 +56,10 @@ export function HelperFn() {
   const table = useTable({ features, data: todos, columns: fnColumns });
   return table.getRowModel().rows.length;
 }
+
+// Either list of this module, chosen by a prop: each is followed, as when it is given alone.
+export function ChosenColumns({ wide }: { wide: boolean }) {
+  const todos = startQuery().todos({ limit: 3 });
+  const table = useTable({ features, data: todos, columns: wide ? cellColumns : doneColumns });
+  return table.getRowModel().rows.length;
+}

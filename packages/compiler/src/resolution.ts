@@ -240,6 +240,9 @@ export abstract class Resolution extends ContextData {
       // (Data in a box it is lost with, `Record<string, Todo>`, too.)
       // (A fixture of `mock()`, in a list or not, holds no data of a query: it selects nothing.)
       if (lost(value) && !this.isEmptyLiteral(present[index]!) && !value.why && this.isMockValue(present[index]!)) continue;
+      // (Nor a list or object written in this module that nothing puts into, `wide ? fullColumns : compactColumns`: as when
+      // it is given alone, see `sink`.)
+      if (lost(value) && !value.why && this.madeHere(present[index]!, 0, true)) continue;
       if (lost(value) && !this.isEmptyLiteral(present[index]!) && !this.sealedHelper(present[index]!) &&
           (this.carriedAt(present[index]!).length || (!!value.why && this.heldTypenames(this.typeAt(present[index]!)).length > 0))) {
         return { targets: EMPTY.targets, why: value.why ?? this.untracedStep(present[index]!) };
@@ -459,13 +462,14 @@ export abstract class Resolution extends ContextData {
    * Whether a value provably did not come from a query: an object or array literal
    * whose parts that are typed as schema data are such values too, a `const` holding
    * one, or what `mock()` of `@tactiql/runtime/testing` returns. Passed where a fragment
-   * is expected, it selects nothing.
+   * is expected, it selects nothing. With `kept`, a `const` counts only where no module
+   * puts anything into it (`listWriter`).
    */
-  protected madeHere(expression: Ast.Node, depth = 0): boolean {
+  protected madeHere(expression: Ast.Node, depth = 0, kept = false): boolean {
     const k = this.kind;
     const node = this.skipOuter(expression);
     if (depth > 8) return false;
-    const part = (value: Ast.Node) => !this.carriedAt(value).length || this.madeHere(value, depth + 1);
+    const part = (value: Ast.Node) => !this.carriedAt(value).length || this.madeHere(value, depth + 1, kept);
     switch (node.kind) {
       case k.NullKeyword:
         return true;
@@ -475,19 +479,20 @@ export abstract class Resolution extends ContextData {
         if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return false;
         const variable = declaration as Ast.VariableDeclaration;
         if (!variable.initializer || !this.isConstName(variable.name)) return false;
+        if (kept && this.host.listWriter(variable)) return false;
         // A collection made empty that nothing is put into or handed on from (`new Map<string, Todo[]>()`, copied by `new Map(empty)`).
         const initializer = this.skipOuter(variable.initializer);
         if (initializer.kind === k.NewExpression && this.isEmptyContainer(initializer) && variable.name.kind === k.Identifier) {
           return this.fillsOf(variable.name as Ast.Identifier, (variable.name as Ast.Identifier).text, undefined, true) === undefined;
         }
-        return this.madeHere(variable.initializer, depth + 1);
+        return this.madeHere(variable.initializer, depth + 1, kept);
       }
       case k.ArrayLiteralExpression:
         return (node as Ast.ArrayLiteralExpression).elements.every((element) =>
-          element.kind === k.SpreadElement ? this.madeHere((element as Ast.SpreadElement).expression, depth + 1) : part(element));
+          element.kind === k.SpreadElement ? this.madeHere((element as Ast.SpreadElement).expression, depth + 1, kept) : part(element));
       case k.ObjectLiteralExpression:
         return (node as Ast.ObjectLiteralExpression).properties.every((property) => {
-          if (property.kind === k.SpreadAssignment) return this.madeHere((property as Ast.SpreadAssignment).expression, depth + 1);
+          if (property.kind === k.SpreadAssignment) return this.madeHere((property as Ast.SpreadAssignment).expression, depth + 1, kept);
           if (property.kind === k.PropertyAssignment) return part((property as Ast.PropertyAssignment).initializer);
           if (property.kind === k.ShorthandPropertyAssignment) return part((property as Ast.ShorthandPropertyAssignment).name);
           return true; // methods and accessors: code
@@ -495,11 +500,11 @@ export abstract class Resolution extends ContextData {
       case k.CallExpression: {
         // A fixture in a signal, for a component that takes the signal of its data.
         const held = this.signalHeld(node);
-        return held ? this.madeHere(held, depth + 1) : this.isMockValue(node, depth);
+        return held ? this.madeHere(held, depth + 1, kept) : this.isMockValue(node, depth);
       }
       case k.ConditionalExpression: {
         const conditional = node as Ast.ConditionalExpression;
-        return this.madeHere(conditional.whenTrue, depth + 1) && this.madeHere(conditional.whenFalse, depth + 1);
+        return this.madeHere(conditional.whenTrue, depth + 1, kept) && this.madeHere(conditional.whenFalse, depth + 1, kept);
       }
     }
     return this.isFunctionLiteral(node);
