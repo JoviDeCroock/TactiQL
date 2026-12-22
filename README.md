@@ -102,6 +102,7 @@ where to add it, and prints a component for your schema.
 | --- | --- |
 | [Setup and build](docs/guide/setup.md) | Install, `tactiql.config.ts`, Vite, other bundlers, Next.js, persisted operations |
 | [Reading data](docs/guide/queries.md) | The rules the compiler follows, query arguments, patterns, fragment arguments, query options, refetching, errors |
+| [Supported patterns](docs/guide/patterns.md) | The code you can rely on, what is refused, and what to write instead |
 | [Mutations, subscriptions and the cache](docs/guide/mutations.md) | `startMutation`, `useAction`, optimistic updates, `patch`/`insert`/`remove`, Graphcache, client state |
 | [Lists and pagination](docs/guide/pagination.md) | Feeds with `startPages()`, lists that belong to an object |
 | [Definitions, preloading and signals](docs/guide/definitions.md) | Queries outside components, `connect`, reading an object by its key, operation directives, `api.live` |

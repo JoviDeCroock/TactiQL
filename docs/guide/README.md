@@ -14,6 +14,7 @@ follows the data back to `startQuery()` and builds the GraphQL document for you.
 | --- | --- |
 | [Setup and build](setup.md) | Install, `tactiql.config.ts`, Vite, other bundlers, Next.js, persisted operations |
 | [Reading data](queries.md) | The rules the compiler follows, query arguments, patterns, fragment arguments, query options, refetching, errors |
+| [Supported patterns](patterns.md) | The code you can rely on, what is refused, and what to write instead |
 | [Mutations, subscriptions and the cache](mutations.md) | `startMutation`, `useAction`, optimistic updates, `patch`/`insert`/`remove`, Graphcache, client state |
 | [Lists and pagination](pagination.md) | Feeds with `startPages()`, lists that belong to an object |
 | [Definitions, preloading and signals](definitions.md) | Queries outside components, `connect`, reading an object by its key, operation directives, `api.live` |

@@ -1719,4 +1719,4 @@ query never shows data that came with errors, so there are none to read.
 
 ---
 
-Next: [Mutations, subscriptions and the cache](mutations.md) · [All guides](README.md)
+Next: [Supported patterns](patterns.md) · [All guides](README.md)
