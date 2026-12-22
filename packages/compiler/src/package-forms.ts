@@ -5230,6 +5230,11 @@ export abstract class PackageForms extends ReturnSummaries {
           declaration.getSourceFile().fileName === this.sourceFile.fileName && this.isContainer((declaration as Ast.VariableDeclaration).initializer!)) return;
       if (declaration?.kind === this.kind.Parameter && this.isReduceAccumulator(declaration as Ast.ParameterDeclaration)) return;
     }
+    // `ref.current = todo` of a ref the compiler follows (see `heldRef`): what is read through the ref is selected where it is read.
+    if (target.kind === this.kind.PropertyAccessExpression && (target as Ast.PropertyAccessExpression).name.text === 'current') {
+      const ref = this.declarationOf(this.skipOuter((target as Ast.PropertyAccessExpression).expression));
+      if (ref?.kind === this.kind.VariableDeclaration && this.heldRef(ref as Ast.VariableDeclaration)) return;
+    }
     const expected = this.typeAt(target);
     const where = `"${this.text(target)}" is a property, and reads of a property cannot be followed back to what is assigned to it`;
     if (carried.length && this.facts.carried(expected).length) {

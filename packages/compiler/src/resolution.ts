@@ -141,7 +141,7 @@ export abstract class Resolution extends ContextData {
   private held = new Map<number, readonly string[]>();
   private withUnknown = new Set<number>();
   private sealed = new Map<string, boolean>();
-  private resolving = new Set<string>();
+  protected resolving = new Set<string>();
   /** Why the state of a `useState` is not followed, by its holder's key (see `heldState`). */
   protected stateRefusals = new Map<string, string>();
   /** Bumped whenever a cycle cuts resolution short; values computed meanwhile are not cached. */
@@ -152,6 +152,8 @@ export abstract class Resolution extends ContextData {
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** Why a value that lives across renders is not traced, and what to do instead. */ /** `const [items, setItems] = useState(...)` where the setter appends to the list (`setItems((previous) => [...previous, ...more])`): pages kept in state (in `ReturnSummaries`). */
   protected abstract accumulates(call: Ast.CallExpression): boolean;
+  /** `ref.current` of a `const ref = useRef(...)` set and read in one component: one more name for what it is given (in `BindingWrites`). */
+  protected abstract heldRef(variable: Ast.VariableDeclaration): Value | undefined;
   /** The functions given to `useAction(fn)` that `expression` may run (see `actionOf`): also one of several, as a conditional, `??` or `||` holds them, or a hook returns them (`return flag ? remove : archive`, an early `return` of another), with what a hook returns of its parameters taken from what its call passes (`own ?? fallback` with `own` not passed is `fallback`). Undefined when any of them cannot be followed; empty when none runs (`undefined`) (in `FragmentSpreads`). */
   protected abstract actionsOf(expression: Ast.Node, path?: readonly (string | number)[], depth?: number, calls?: readonly Ast.CallExpression[]): FnNode[] | undefined;
   /** What calling a callback parameter returns (`const picked = props.pick(todos)`): what each function bound to it returns of its parameters, replayed on what this call passes. Data a bound function gets from elsewhere cannot be added to, so it is an error. With no function bound in the project, the result can only be checked by the development guard: it reads from what this call passes, as a library function's would (in `Callbacks`). */
@@ -1000,6 +1002,10 @@ export abstract class Resolution extends ContextData {
       // `RefObject`: a property of that name of the project's own type, `{ value: Todo }`, is no ref.)
       const symbol = access.kind === this.kind.PropertyAccessExpression ? this.symbolAt((access as Ast.PropertyAccessExpression).name) : undefined;
       const declared = !symbol || !symbol.declarations.length || symbol.declarations.some((handle) => isExternalPath(handle.path));
+      // `ref.current` of a `const ref = useRef(...)` of a component set and read there: what is assigned to it (see `heldRef`).
+      const ref = declared && name === 'current' && this.skipOuter(receiver).kind === this.kind.Identifier ? this.declarationOf(this.skipOuter(receiver)) : undefined;
+      const held = ref?.kind === this.kind.VariableDeclaration ? this.heldRef(ref as Ast.VariableDeclaration) : undefined;
+      if (held) return held;
       if (declared && (this.carriedAt(access).length || this.typeHolds(this.typeAt(access)))) {
         // Unless what it is read from cannot be traced for a reason of its own (`set.values().next().value`).
         return { targets: EMPTY.targets, why: member.why ?? base.why ?? this.acrossRenders(`"${this.text(access)}"`) };
@@ -1574,7 +1580,7 @@ export abstract class Resolution extends ContextData {
       const callbackType = row ? this.rowsTypename(row) : undefined;
       let message = this.keptMessage(holder, callbackType ?? types[0] ?? 'schema');
       if (count) message += ` It is ${holder.kind === 'store' ? 'used' : holder.kind === 'class' || holder.kind === 'callback' ? 'read' : 'read or set'} in ${count} other place${count > 1 ? 's' : ''} (listed as related), which this fixes too.`;
-      const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' || this.dataHandedToHook(holder) ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
+      const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' || this.handedToHook(holder) ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
       const folded = this.diagnostic('error', codes.untraceable, start, at.end, message, { recipe, related: related.length ? related : undefined });
       replaced.set(members[0]!, folded);
       for (const member of members.slice(1)) replaced.set(member, undefined);
@@ -1614,30 +1620,43 @@ export abstract class Resolution extends ContextData {
         (refused ? `and ${refused}. ` : 'so where they are read the compiler cannot tell which query\'s data they hold, or whether that query has changed since. ') +
         `Pages appended to state one after another are what ${START_PAGES}() is for: it reads each page from its query and keeps them all current.`;
     }
-    const handed = this.dataHandedToHook(holder);
+    const handed = this.handedToHook(holder);
     if (handed) {
       return `"${holder.name}" holds ${data} that ${hook} gives back from what it was handed ("${this.shortText(handed)}"), and the compiler cannot see into ${hook}, ` +
         `so where "${holder.name}" is read it cannot tell which query's data that is. Hand ${hook} plain rows made from the query's data, ` +
         `const rows = ${many}.map((${one}) => ({ id: ${one}.id, ... })), and read the fields of those rows instead.`;
     }
-    const followed = `State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "${holder.name}" is fetched like a read of that data. `;
+    const ref = hook === 'useRef';
+    const reduced = hook === 'useReducer';
+    const followed = ref
+      ? `A ref is followed when this component uses it only as "${holder.name}.current", which it reads and assigns whole with data of a query it starts or of its props; then a read of "${holder.name}.current" is fetched like a read of that data. `
+      : reduced
+        ? `A reducer's state is followed when its reducer is a function of this module handed to this useReducer alone, and ${holder.setter ?? 'dispatch'} is only called here, with data of a query it starts or of its props; then a read of "${holder.name}" is fetched like a read of that data. `
+        : `State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "${holder.name}" is fetched like a read of that data. `;
+    const setHere = ref ? `Assign it whole only here (${holder.name}.current = ${one})` : reduced ? `Call ${holder.setter ?? 'dispatch'} only here` : 'Set it only here';
     if (holder.list) {
       return `"${holder.name}" keeps a list of ${type} across renders (${hook}), ` +
-        (refused ? `and ${refused}. ${followed}Set it only here, or keep` : 'so where it is read the compiler cannot tell which query\'s data it holds, or whether that query has changed since. Keep') +
+        (refused ? `and ${refused}. ${followed}${ref ? `Assign it whole only here (${holder.name}.current = [...${holder.name}.current, ${one}])` : setHere}, or keep` : 'so where it is read the compiler cannot tell which query\'s data it holds, or whether that query has changed since. Keep') +
         ' ' +
-        `the order as ids: ${hook}(() => ${many}.map((${one}) => ${one}.id)), and look each ${one} up in the query's current data ` +
+        `the order as ids: ${hook}(${ref ? '' : '() => '}${many}.map((${one}) => ${one}.id)), and look each ${one} up in the query's current data ` +
         `(${many}.find((${one}) => ${one}.id === id)). A ${one} the query brings later is not in the order until its id is added.`;
     }
     const id = `${holder.name}Id`;
     if (refused) {
       return `"${holder.name}" keeps a ${type === 'schema' ? 'schema object' : type} across renders (${hook}), and ${refused}. ${followed}` +
-        `Set it only here, or keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : `${hook}(${one}.id)`}) and look the ${one} up in the query's current data: ` +
+        `${setHere}, or keep the id instead (${reduced ? `${holder.setter ?? 'dispatch'}({ type: 'pick', id: ${one}.id })` : holder.setter ? `${holder.setter}(${one}.id)` : `${hook}(${one}.id)`}) and look the ${one} up in the query's current data: ` +
         `${many}.find((${one}) => ${one}.id === ${id}).`;
     }
     return `"${holder.name}" keeps a ${type === 'schema' ? 'schema object' : type} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
       'or whether that query has changed since. ' +
       `Keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
       `${many}.find((${one}) => ${one}.id === ${id}).`;
+  }
+
+  /** `dataHandedToHook`, except for a ref or a reducer's state the compiler would follow but for the refusal it says: that is the cause. */
+  private handedToHook(holder: KeptHolder): Ast.Node | undefined {
+    if (holder.kind === 'state' && (holder.hook === 'useRef' || holder.hook === 'useReducer') && this.stateRefusals.has(holder.key)) return undefined;
+    return this.dataHandedToHook(holder);
   }
 
   /**
@@ -2005,7 +2024,8 @@ export abstract class Resolution extends ContextData {
     if (!this.carriedAt(first).length && !this.typeHolds(this.typeAt(first))) return undefined;
     return {
       key: `state:${declaration.getStart(this.sourceFile)}`, kind: 'state', name: (first as Ast.Identifier).text, hook, setter, call,
-      list: this.isListType(this.typeAt(first)),
+      // (What a ref holds: the type of its `current`.)
+      list: this.isListType(hook === 'useRef' ? this.facts.propertyType(this.typeAt(first), 'current') ?? this.typeAt(first) : this.typeAt(first)),
       ...(this.accumulates(call) ? { pages: true } : {}),
     };
   }

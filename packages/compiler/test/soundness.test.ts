@@ -1509,6 +1509,60 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[1]!.message).toContain('State is followed when this component is the only place it is set');
   });
 
+  it('follows a ref set and read in one component, and fetches what is read through it whatever its conditions', () => {
+    const { operations, diagnostics } = compile('keptRef.tsx');
+    expect(failures(diagnostics)).toEqual([]);
+    const document = (name: string) => operations.find((operation) => operation.name === `keptRef_${name}Query`)!.document;
+    // Assigned on a click, read in a handler; the query's own read keeps its condition.
+    expect(document('RefPicked')).toMatch(/author \{\s+__typename\s+name\s+\}/);
+    expect(document('RefPicked')).toContain('done @include(if: $show)');
+    // Made with the query's data and assigned in an effect; read under a condition, fetched under none.
+    expect(document('RefLast')).toMatch(/comments\(first: 2\)(?! @include)/);
+    expect(document('RefLast')).not.toContain('@include');
+    // A list assigned from itself.
+    expect(document('RefSeen')).toMatch(/\bdone\b/);
+  });
+
+  it('refuses a ref handed on, changed in place or given data it cannot trace, naming the shape that is followed', () => {
+    const diagnostics = failures(compile('keptRefRefused.tsx').diagnostics).filter((diagnostic) => diagnostic.code === 'TACTIQL1001');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.recipe}`)).toEqual([
+      '22:85 keep-the-order', '31:38 keep-the-id', '38:26 keep-the-order', '12:13 keep-the-id',
+    ]);
+    expect(diagnostics[0]!.message).toContain('"pushed.current" is changed in place at keptRefRefused.tsx:22:65 (`pushed.current.push(todo)`)');
+    expect(diagnostics[0]!.message).toContain('Assign it whole only here (pushed.current = [...pushed.current, todo]), or keep the order as ids: useRef(todos.map((todo) => todo.id))');
+    expect(diagnostics[1]!.message).toContain('"parsed.current" is given at keptRefRefused.tsx:32:47 (`JSON.parse(text) as Todo`), which is not data of a query the compiler follows here');
+    expect(diagnostics[2]!.message).toContain('"aliased.current" holds a list or collection and is handed on at keptRefRefused.tsx:40:11 (`rows = aliased.current`), where what is put into it is out of sight');
+    expect(diagnostics[3]!.message).toContain('"kept" is handed on at keptRefRefused.tsx:12:3 (`keepFirst(kept, todos)`), where what is assigned to "kept.current" is out of sight');
+    expect(diagnostics[3]!.message).toContain('A ref is followed when this component uses it only as "kept.current"');
+  });
+
+  it("follows a reducer's state set from what dispatch is given here, and fetches what is read through it whatever its conditions", () => {
+    const { operations, diagnostics } = compile('keptReducer.tsx');
+    expect(failures(diagnostics)).toEqual([]);
+    const document = (name: string) => operations.find((operation) => operation.name === `keptReducer_${name}Query`)!.document;
+    // A named reducer: a member set from the action, read under a condition, fetched under none; a list built from itself.
+    expect(document('ReducerPicked')).toMatch(/author \{\s+__typename\s+name\s+\}/);
+    expect(document('ReducerPicked')).not.toContain('@include');
+    expect(document('ReducerPicked')).toMatch(/\bdone\b/);
+    // A reducer written in place, whose state is the data.
+    expect(document('ReducerInline')).toContain('comments(first: 2)');
+  });
+
+  it("refuses a reducer's state it cannot follow, naming why and the shape that is followed", () => {
+    // (Lines 61 and 62, the init function and the reducer beside it: what React calls them with is said of each too.)
+    const diagnostics = failures(compile('keptReducerRefused.tsx').diagnostics).filter((diagnostic) => diagnostic.line < 61 || diagnostic.line > 62);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '42:56 TACTIQL1001 keep-the-id', '56:58 TACTIQL1001 keep-the-id', '66:45 TACTIQL1001 keep-the-id', '18:44 TACTIQL1001 keep-the-id', '32:49 TACTIQL1001 keep-the-id',
+    ]);
+    // Before, a first state holding data made the state that data alone, whatever the reducer returned: nothing was said.
+    expect(diagnostics[0]!.message).toContain('its reducer returns `JSON.parse(action.text) as Todo` at keptReducerRefused.tsx:37:20, which is not data of a query the compiler follows here');
+    expect(diagnostics[1]!.message).toContain('its reducer changes the state in place at keptReducerRefused.tsx:49:9 (`list = state.list`), which the compiler does not follow (return a new state instead');
+    expect(diagnostics[2]!.message).toContain('"useReducer" is given an init function at keptReducerRefused.tsx:66:52 (`pickFirst`), whose result the compiler does not follow');
+    expect(diagnostics[3]!.message).toContain('"dispatch" is handed on at keptReducerRefused.tsx:18:44 (`dispatch`), where what it is given is out of sight (hand on a function that calls it instead');
+    expect(diagnostics[4]!.message).toContain('its reducer "exportedReducer" is exported, and another module may call it with actions of its own');
+    expect(diagnostics[4]!.message).toContain("A reducer's state is followed when its reducer is a function of this module handed to this useReducer alone");
+  });
+
   it('one diagnostic for each store of slices, middleware, setState, subscribe and getState', () => {
     const diagnostics = failures(compile('keptStoreMiddleware.tsx').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${/The store "(\w+)"/.exec(diagnostic.message)?.[1]}`)).toEqual([
@@ -2961,9 +3015,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was: a row put in through `useMemo`'s object or a `let` set once was TACTIQL1007; through `useRef`'s `current` or
     // `useState`'s state, and with no fill at all (`useState(index)`), TACTIQL1001 at the hook; `[box, row]` of `useEffect`
     // was a hand-off (TACTIQL1001); none selected what is read of the rows put in.
+    // A ref used only as `ref.current` and assigned whole is followed to what it is given (`heldRef`): read in `KeptOnly`
+    // (was TACTIQL1001 at 37:80), assigned another object in `RefSet` and never read (was TACTIQL1007 at 63:17).
     const result = compile('libraryFillsHooks.tsx');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toEqual(
-      ['37:80 TACTIQL1001', '63:17 TACTIQL1007', '69:22 TACTIQL1001', '71:46 TACTIQL1001', '77:10 TACTIQL1001', '81:27 TACTIQL1001'].sort());
+      ['69:22 TACTIQL1001', '71:46 TACTIQL1001', '77:10 TACTIQL1001', '81:27 TACTIQL1001'].sort());
     // Returned after a test (`ok && ref.current`, `ok || kept`): was "handed on ... Fill it where it is read", the advice for
     // one handed to a call; said as returned.
     for (const [line, at] of [[77, 77], [81, 82]] as const) {
@@ -2980,7 +3036,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       for (const query of ['Query', 'Query2']) expect(fields(name + query), name + query).toEqual(['done', 'text']);
     }
     // Kept with nothing put in, or replaced: as before objects were followed through their fills.
-    expect(fields('KeptOnlyQuery')).toEqual(['text']);
+    // (`KeptOnly` reads `done` through the ref, now followed.)
+    expect(fields('KeptOnlyQuery')).toEqual(['done', 'text']);
     for (const name of ['StateSetQuery', 'StateSetQuery2', 'RefSetQuery']) expect(fields(name), name).toEqual(['done', 'text']);
   });
 

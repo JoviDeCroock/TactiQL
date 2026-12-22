@@ -9,12 +9,22 @@ import type { CallLike, FnNode, OperationMeta, PagesMeta, ParamPath, PropertyVal
 import { dedupeTargets, lateTargets, lazyValue, within } from './analyze-functions.ts';
 import { CYCLE, DEPENDENCY_HOOKS, EMPTY, REPORTED, RESERVED } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
-import { FILLER_CALLS, FILLERS, isExternalPath, ITEM_CALLBACKS, ONE_ITEM, SAME_ITEMS } from './builtins.ts';
+import { ARRAY_MUTATORS, FILLER_CALLS, FILLERS, isExternalPath, ITEM_CALLBACKS, ONE_ITEM, SAME_ITEMS } from './builtins.ts';
 import { START_PAGES, START_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import { keyOf, same } from './node-keys.ts';
 import { Resolution } from './resolution.ts';
 import { framed, type Lazy } from './text-reads.ts';
+
+/** A `useReducer` the compiler follows (see `heldReducer`). */
+interface ReducerUse {
+  reducer: FnNode;
+  initial: Ast.Node;
+  /** What the reducer returns, each way out. */
+  returned: readonly Ast.Node[];
+  /** What each call of `dispatch` here is given. */
+  dispatched: readonly Ast.Node[];
+}
 
 export abstract class BindingWrites extends Resolution {
   /** The states of `useState` whose values are being worked out (see `heldState`). */
@@ -25,6 +35,10 @@ export abstract class BindingWrites extends Resolution {
   protected heldElements = new Map<string, Ast.BindingElement>();
   /** See `setterNames`. */
   private setters: ReadonlySet<string> | undefined;
+  /** The `useReducer` calls of this module by the reducer function each is handed (see `reducerSite`). */
+  private reducerCalls: Map<FnNode, Ast.CallExpression[]> | undefined;
+  /** What `reducerUse` found for each `useReducer` call, by its key: a string says why it is not followed. */
+  private reducerUses = new Map<string, ReducerUse | string>();
   /** Functions whose fills of a parameter are being worked out (see `helperFills`). */
   private helpersFilling = new Set<FnNode>();
   /** Names this module assigns to anywhere; bindings with other names are never written. */
@@ -46,6 +60,8 @@ export abstract class BindingWrites extends Resolution {
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** What a name a pattern binds holds, where the pattern is one the compiler follows itself: the state of `useState` (`const [render, setRender] = useState(() => renderText)`: what its initializer returns, as React calls a function it is given, or the value; and what each call of the setter here sets, a function being an update React calls); a computed key (`const { [kind]: Widget } = widgets`: what `widgets[kind]` picks). Undefined for any other declaration (in `FragmentSpreads`). */
   protected abstract boundValues(declaration: Ast.Node | undefined, depth: number): PropertyValues | undefined;
+  protected abstract refValues(variable: Ast.VariableDeclaration): PropertyValues | undefined;
+  protected abstract callAround(expression: Ast.Node): Ast.CallExpression | Ast.NewExpression | undefined;
   /** The call or element a function is handed to where a form gives it values: a function literal written there (through object and array literals and a JSX attribute), or a function of this module (declared, or a `const` of a function literal) every use of which is so handed to the same form. Undefined otherwise (in `PackageForms`). */
   protected abstract formCallbackSite(fn: Ast.Node): Ast.Node | undefined;
   /** The accumulator of a `reduce` callback written inline, starting from a list, record or collection made there (`todos.reduce((acc, todo) => { acc[todo.id] = todo; return acc; }, {})`): nothing else holds it, so what the callback puts in is what the result holds (in `PackageForms`). */
@@ -1494,8 +1510,10 @@ export abstract class BindingWrites extends Resolution {
     const key = `binding:${keyOf(element)}`;
     const known = this.values.get(key);
     if (known) return known;
+    const cycles = this.cycles;
     const value = this.resolveBindingElementUncached(element);
-    this.values.set(key, value);
+    // (Not while a state it depends on is worked out: what it found is incomplete, see `resolve`.)
+    if (this.cycles === cycles || !this.statesResolving.size) this.values.set(key, value);
     return value;
   }
 
@@ -1504,8 +1522,19 @@ export abstract class BindingWrites extends Resolution {
     const pattern = element.parent;
     const owner = pattern.parent;
     // `const [selected, setSelected] = useState<Todo | null>(null)`: one more name for what it is given.
-    const held = pattern.kind === k.ArrayBindingPattern && owner.kind === k.VariableDeclaration ? this.heldState(element) : undefined;
+    // `const [state, dispatch] = useReducer(reducer, initial)`: what the first state and the reducer's returns hold.
+    const held = pattern.kind === k.ArrayBindingPattern && owner.kind === k.VariableDeclaration ? this.heldState(element) ?? this.heldReducer(element) : undefined;
     if (held) return held;
+    // The state of a `useReducer` it does not follow, holding data: what the reducer returns may be any query's, whatever
+    // the first state holds (which is all the library's result would say, see `libraryResult`).
+    if (pattern.kind === k.ArrayBindingPattern && owner.kind === k.VariableDeclaration && same((pattern as Ast.ArrayBindingPattern).elements[0], element) &&
+        element.name?.kind === k.Identifier) {
+      const made = (owner as Ast.VariableDeclaration).initializer && this.skipOuter((owner as Ast.VariableDeclaration).initializer!);
+      if (made?.kind === k.CallExpression && this.hookName((made as Ast.CallExpression).expression) === 'useReducer' && this.isExternalCall(made as Ast.CallExpression) &&
+          (this.carriedAt(element.name).length || this.typeHolds(this.typeAt(element.name)))) {
+        return { targets: EMPTY.targets, why: this.acrossRenders('"useReducer"') };
+      }
+    }
     let source: Value;
     if (owner.kind === k.VariableDeclaration) source = this.resolveVariable(owner as Ast.VariableDeclaration);
     else if (owner.kind === k.Parameter) source = this.resolveParameter(owner as Ast.ParameterDeclaration);
@@ -1631,6 +1660,448 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /**
+   * `ref.current` of a `const ref = useRef<Todo | null>(null)` of a component or a hook, set and read there
+   * (`ref.current = todo` in a handler, then `ref.current.author.name`): one more name for the data it is given, as
+   * the state of `heldState` is. Every value it gets is seen (`refValues`): what it is made with, and each assignment
+   * to `ref.current` in this module. The ref is used only as `ref.current`, never handed on (`<input ref={ref} />`,
+   * `keep(ref)`), and what it holds is not changed in place (`ref.current.push(todo)`). A read through it is
+   * selected whatever its conditions (late): it may hold an object of an earlier render's result. Undefined for anything
+   * else, which stays the diagnostic of data kept across renders.
+   */
+  protected heldRef(variable: Ast.VariableDeclaration): Value | undefined {
+    const k = this.kind;
+    if (variable.getSourceFile() !== this.sourceFile || variable.name.kind !== k.Identifier) return undefined;
+    // In a function: a ref of a component or a hook, not a module's.
+    let owner: Ast.Node | undefined = variable.parent;
+    while (owner && owner.kind !== k.SourceFile && !this.isFnNode(owner)) owner = owner.parent;
+    if (!owner || owner.kind === k.SourceFile) return undefined;
+    const key = `ref:${keyOf(variable)}`;
+    const known = this.heldStates.get(key);
+    if (known !== undefined) return known ?? undefined;
+    const partial = this.statesResolving.get(key);
+    if (partial) {
+      this.cycles++;
+      return partial.length ? { targets: lateTargets(dedupeTargets(partial)) } : CYCLE;
+    }
+    const targets: Target[] = [];
+    this.statesResolving.set(key, targets);
+    const cycles = this.cycles;
+    let result: Value | undefined;
+    const refuse = (why: string | undefined): undefined => {
+      if (why) this.stateRefusals.set(`state:${variable.getStart(this.sourceFile)}`, why);
+      return undefined;
+    };
+    try {
+      result = this.heldRefValue(variable, targets, refuse);
+      return result;
+    } finally {
+      this.statesResolving.delete(key);
+      if (this.cycles === cycles || !this.statesResolving.size) this.heldStates.set(key, result ?? null);
+    }
+  }
+
+  /** What `heldRef` finds once nothing else is in progress for the ref: the union of its values, or why not. */
+  private heldRefValue(variable: Ast.VariableDeclaration, targets: Target[], refuse: (why: string | undefined) => undefined): Value | undefined {
+    const k = this.kind;
+    const bound = this.refValues(variable);
+    if (!bound) return undefined;
+    if (bound.unknown || bound.params.length) return refuse(bound.unknown && this.keptLost.get(keyOf(bound.unknown)));
+    const label = (variable.name as Ast.Identifier).text;
+    const changed = this.refChangedInPlace(variable);
+    if (changed) return refuse(`"${label}.current" is changed in place at ${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow`);
+    // A list or collection it holds, under another name (`const rows = ref.current`, `f(ref.current)`): what is put into it there is out of sight.
+    const handed = this.refContainerHanded(variable);
+    if (handed) return refuse(`"${label}.current" holds a list or collection and is handed on at ${this.host.position(handed)} (\`${this.shortText(handed)}\`), where what is put into it is out of sight`);
+    const made = this.skipOuter(variable.initializer!) as Ast.CallExpression;
+    for (const value of bound.values) {
+      if (this.isNullish(value) || this.isEmptyArray(value)) continue;
+      const found = this.resolve(value);
+      if (found === CYCLE) continue;
+      if (!found.targets.length || found.why) {
+        const inside = value.getStart(this.sourceFile) >= made.getStart(this.sourceFile) && value.end <= made.end;
+        return refuse(`${this.usedAt(inside ? 'useRef' : `${label}.current`, 'given', value)}, which is not data of a query the compiler follows here`);
+      }
+      targets.push(...found.targets);
+    }
+    return targets.length ? { targets: lateTargets(dedupeTargets(targets)) } : undefined;
+  }
+
+  /**
+   * Where `ref.current` of a ref whose `current` is a list or a collection is used whole, other than read (a member, an
+   * element, a method that does not change it, iterated with `for…of` or `[...]`) or assigned: a name for it, an argument,
+   * a prop, a return. Undefined when it is not a container, or is only read and assigned.
+   */
+  private refContainerHanded(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+    const k = this.kind;
+    const name = (variable.name as Ast.Identifier).text;
+    let found: Ast.Node | undefined;
+    let container: boolean | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (node.kind === k.PropertyAccessExpression && (node as Ast.PropertyAccessExpression).name.text === 'current') {
+        const receiver = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+        if (receiver.kind === k.Identifier && (receiver as Ast.Identifier).text === name && same(this.declarationOf(receiver), variable)) {
+          let outer: Ast.Node = node;
+          while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+          const parent = outer.parent;
+          const read = !!parent && (((parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) && same((parent as Ast.PropertyAccessExpression).expression, outer)) ||
+            (this.isAssignment(parent) && same(parent.left, outer)) || parent.kind === k.ForOfStatement ||
+            (parent.kind === k.SpreadElement && parent.parent?.kind === k.ArrayLiteralExpression));
+          if (!read) {
+            container ??= this.isContainerType(this.withoutNullish(this.typeAt(node)));
+            if (container) found = parent ?? outer;
+          }
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    return found;
+  }
+
+  /**
+   * Where what a ref holds is changed in place rather than replaced: `ref.current.push(todo)`,
+   * `ref.current[0] = todo`, `ref.current.todo = todo`. Undefined when every use of `ref.current`
+   * reads it or assigns it whole.
+   */
+  private refChangedInPlace(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const name = (variable.name as Ast.Identifier).text;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (node.kind === k.PropertyAccessExpression && (node as Ast.PropertyAccessExpression).name.text === 'current') {
+        const receiver = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+        if (receiver.kind === k.Identifier && (receiver as Ast.Identifier).text === name && same(this.declarationOf(receiver), variable)) {
+          let outer: Ast.Node = node;
+          while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+          const member = outer.parent;
+          if (member && (member.kind === k.PropertyAccessExpression || member.kind === k.ElementAccessExpression) &&
+              same((member as Ast.PropertyAccessExpression).expression, outer)) {
+            let around: Ast.Node = member;
+            while (around.parent && this.isWrapper(around.parent)) around = around.parent;
+            const parent = around.parent;
+            const assigned = parent && this.isAssignment(parent) && same(parent.left, around);
+            const updated = parent && (parent.kind === k.DeleteExpression || parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression);
+            const method = member.kind === k.PropertyAccessExpression ? (member as Ast.PropertyAccessExpression).name.text : undefined;
+            const called = method !== undefined && parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).expression, around) &&
+              (ARRAY_MUTATORS.has(method) || FILLERS.has(method) || method === 'delete' || method === 'clear');
+            if (assigned || updated || called) found = parent;
+          }
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    return found;
+  }
+
+  /**
+   * The state of a `const [state, dispatch] = useReducer(reducer, initial)` of a component or a hook, whose reducer is
+   * a function of this module handed to this call alone (written in place, or declared here and not exported): one more
+   * name for the data it is given, as the state of `heldState` is. What it holds is what `initial` and each value the
+   * reducer returns hold (`state`, returned as it was, adds nothing); the reducer's `state` is the state, and its
+   * `action` each value `dispatch` is given here (`dispatch({ type: 'pick', todo })`). `dispatch` is only called, never
+   * handed on. A read through the state is selected whatever its conditions (late), each member too. Undefined for
+   * anything else, which stays the diagnostic of data kept across renders.
+   */
+  protected heldReducer(element: Ast.BindingElement): Value | undefined {
+    const k = this.kind;
+    const pattern = element.parent as Ast.ArrayBindingPattern;
+    if (element.getSourceFile() !== this.sourceFile || element.dotDotDotToken || !same(pattern.elements[0], element)) return undefined;
+    const variable = pattern.parent as Ast.VariableDeclaration;
+    const made = variable.initializer && this.skipOuter(variable.initializer);
+    if (made?.kind !== k.CallExpression || this.hookName((made as Ast.CallExpression).expression) !== 'useReducer' ||
+        !this.isExternalCall(made as Ast.CallExpression)) return undefined;
+    const key = `reducer:${keyOf(element)}`;
+    const known = this.heldStates.get(key);
+    if (known !== undefined) return known ?? undefined;
+    // The reducer's own `state` (`{ ...state, picked }`): what the other values give it.
+    if (this.statesResolving.has(key)) {
+      this.cycles++;
+      return CYCLE;
+    }
+    this.statesResolving.set(key, []);
+    const cycles = this.cycles;
+    let result: Value | undefined;
+    try {
+      const use = this.reducerUse(made as Ast.CallExpression);
+      if (typeof use === 'string') {
+        this.stateRefusals.set(`state:${variable.getStart(this.sourceFile)}`, use);
+        return undefined;
+      }
+      const stateParameter = use.reducer.parameters[0];
+      const leaves = use.returned.filter((leaf) => {
+        const name = this.skipOuter(leaf);
+        return !(name.kind === k.Identifier && stateParameter && same(this.declarationOf(name), stateParameter));
+      });
+      const value = this.union([use.initial, ...leaves]);
+      if (value === CYCLE || (!value.targets.length && !value.members && !value.lazy && !value.why)) return undefined;
+      const why = value.why ?? (value.computed?.length || value.param || value.result || value.feed
+        ? `${this.usedAt('useReducer', 'given', use.reducer)} as its reducer, whose state the compiler does not follow (a computed key, a function, a feed)` : undefined);
+      if (why) {
+        this.stateRefusals.set(`state:${variable.getStart(this.sourceFile)}`, why);
+        return undefined;
+      }
+      result = this.lateValue(value);
+    } finally {
+      this.statesResolving.delete(key);
+      if (this.cycles === cycles || !this.statesResolving.size) this.heldStates.set(key, result ?? null);
+    }
+    // Each member of what it is given, once the state is known (a member read of the state, `[...state.seen, todo]`, is then
+    // complete): data the compiler cannot trace there is said here, of the state, rather than where it is read.
+    if (result && this.heldStates.get(key) === result) {
+      const use = this.reducerUse(made as Ast.CallExpression) as ReducerUse;
+      const why = this.untracedMember([use.initial, ...use.returned]);
+      if (why) {
+        this.heldStates.set(key, null);
+        this.stateRefusals.set(`state:${variable.getStart(this.sourceFile)}`, why);
+        return undefined;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Where the first state or a value the reducer returns puts data the compiler cannot trace into a member (`{ picked:
+   * JSON.parse(text) as Todo }`), said like a state's (see `heldStateValue`); undefined when each member is data it
+   * follows, plain values or nothing. (A member deeper down is said where it is read.)
+   */
+  private untracedMember(values: readonly Ast.Node[]): string | undefined {
+    const k = this.kind;
+    for (const value of values) {
+      const literal = this.skipOuter(value);
+      if (literal.kind !== k.ObjectLiteralExpression) continue;
+      for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+        const member = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : undefined;
+        if (!member || this.isNullish(member) || this.isEmptyArray(member)) continue;
+        const found = this.resolve(member);
+        if (found === CYCLE || found.targets.length || found.members || found.lazy || found.param) continue;
+        if (found.why || this.carriedAt(member).length) {
+          return value === values[0]
+            ? `${this.usedAt('useReducer', 'given', member)}, which is not data of a query the compiler follows here`
+            : `its reducer returns \`${this.foreignText(member)}\` at ${this.host.position(member)}, which is not data of a query the compiler follows here`;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** A value whose targets, and those of each member, are late (see `Target`): it may be one of an earlier render. */
+  private lateValue(value: Value): Value {
+    if (value === CYCLE) return value;
+    const lazy = new Map<string, Lazy<Value>>();
+    for (const [name, nodes] of value.members ?? []) lazy.set(name, this.settled(() => this.lateValue(this.union(nodes))));
+    for (const [name, get] of value.lazy ?? []) lazy.set(name, this.settled(() => this.lateValue(get())));
+    return { targets: lateTargets(value.targets), ...(lazy.size ? { lazy } : {}), ...(value.open ? { open: true } : {}), ...(value.page ? { page: true } : {}) };
+  }
+
+  /**
+   * A member computed when read, kept once it is complete: a read made while it depends on itself (`[...state.seen, todo]`
+   * read for `state.seen`) gives what is found so far, and is computed again next time (see `resolve`).
+   */
+  private settled(get: () => Value): Lazy<Value> {
+    let done = false;
+    let value: Value = EMPTY;
+    return framed(() => {
+      if (done) return value;
+      const cycles = this.cycles;
+      const found = get();
+      if (this.cycles === cycles || (!this.resolving.size && !this.statesResolving.size)) {
+        done = true;
+        value = found;
+      }
+      return found;
+    });
+  }
+
+  /**
+   * The reducer, the first state, what the reducer returns and what `dispatch` is given, of a `useReducer` call the
+   * compiler follows (see `heldReducer`), or why it does not.
+   */
+  private reducerUse(made: Ast.CallExpression): ReducerUse | string {
+    const key = keyOf(made);
+    const known = this.reducerUses.get(key);
+    if (known !== undefined) return known;
+    const found = this.findReducerUse(made);
+    this.reducerUses.set(key, found);
+    return found;
+  }
+
+  private findReducerUse(made: Ast.CallExpression): ReducerUse | string {
+    const k = this.kind;
+    const [given, initial, init] = made.arguments;
+    if (init) return `${this.usedAt('useReducer', 'given an init function', init)}, whose result the compiler does not follow (compute the first state in place: useReducer(reducer, init(arg)))`;
+    const reducer = given && this.reducerFunction(given);
+    if (!reducer || !initial) return `${this.usedAt('useReducer', 'given a reducer', given ?? made)} that is not a function of this module the compiler sees`;
+    // A reducer declared by name is handed to this call alone: called or handed anywhere else, its `action` is more than what is dispatched here.
+    if (!this.isFunctionLiteral(reducer)) {
+      const name = (reducer as Ast.FunctionDeclaration).name ?? ((reducer.parent as Ast.VariableDeclaration | undefined)?.name);
+      const symbol = name?.kind === k.Identifier ? this.symbolAt(name) : undefined;
+      if (!symbol) return `${this.usedAt('useReducer', 'given a reducer', given!)} that is not a function of this module the compiler sees`;
+      const statement = reducer.kind === k.FunctionDeclaration ? reducer : reducer.parent?.parent?.parent;
+      if ((statement as Ast.FunctionDeclaration | undefined)?.modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) {
+        return `its reducer "${this.text(name!)}" is exported, and another module may call it with actions of its own`;
+      }
+      for (const handle of this.referencesTo(symbol)) {
+        const reference = handle.resolve();
+        if (!reference || same(reference, name) || this.within(reference, given!)) continue;
+        return `its reducer ${this.usedAt(this.text(name!), 'used', this.callAround(reference) ?? reference)} besides this useReducer, where it may be given actions of its own`;
+      }
+    }
+    if (this.reducerSite(reducer) !== made) return `its reducer is handed to more than one useReducer`;
+    const changed = this.reducerChangesState(reducer);
+    if (changed) {
+      return `its reducer changes the state in place at ${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow ` +
+        '(return a new state instead: { ...state, list: [...state.list, action.todo] })';
+    }
+    const returned = this.returnedExpressions(reducer);
+    if (!returned) return `${this.usedAt('useReducer', 'given a reducer', given!)} whose returns the compiler does not see`;
+    // What `dispatch` is given: each call of it here. Handed on (a prop, a hook of the project), it may be given anything.
+    const dispatched: Ast.Node[] = [];
+    const pattern = made.parent?.kind === k.VariableDeclaration ? (made.parent as Ast.VariableDeclaration).name : undefined;
+    const second = pattern?.kind === k.ArrayBindingPattern ? (pattern as Ast.ArrayBindingPattern).elements[1] : undefined;
+    const dispatch = second?.kind === k.BindingElement ? (second as Ast.BindingElement).name : undefined;
+    if (dispatch && dispatch.kind !== k.Identifier) return `its dispatch is destructured, and the compiler does not follow what it is given`;
+    const symbol = dispatch && this.symbolAt(dispatch);
+    if (dispatch && !symbol) return `its dispatch is not a name the compiler can follow`;
+    for (const handle of symbol ? this.referencesTo(symbol) : []) {
+      const reference = handle.resolve();
+      if (!reference || same(reference, dispatch)) continue;
+      const call = reference.parent;
+      if (this.isDependencyList(call)) continue;
+      if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).expression, reference)) {
+        const use = this.callAround(reference) ?? reference;
+        return `${this.usedAt(this.text(dispatch!), 'handed on', use)}, where what it is given is out of sight (hand on a function that calls it instead: (todo) => ${this.text(dispatch!)}({ type: 'pick', todo }))`;
+      }
+      const [action] = (call as Ast.CallExpression).arguments;
+      if (action) dispatched.push(action);
+    }
+    return { reducer, initial, returned: this.returnedLeaves(returned), dispatched };
+  }
+
+  /**
+   * Where a reducer changes the state it is given rather than returning a new one: an assignment into it (`state.picked =
+   * todo`), a call that changes what it holds (`state.list.push(todo)`), or a name for a list or collection of it
+   * (`const list = state.list`), which may be changed under that name. Also the parameter given a new value (`state =
+   * ...`), which `return state` would not show. Undefined when it only reads it.
+   */
+  private reducerChangesState(reducer: FnNode): Ast.Node | undefined {
+    const k = this.kind;
+    const parameter = reducer.parameters[0];
+    if (!parameter || parameter.name.kind !== k.Identifier || !reducer.body) return undefined;
+    const name = (parameter.name as Ast.Identifier).text;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (node.kind === k.Identifier && (node as Ast.Identifier).text === name && !same(node, parameter.name) && same(this.declarationOf(node), parameter)) {
+        // Up the chain of members read from it: `state`, `state.list`, `state.list[0]`.
+        let outer: Ast.Node = node;
+        for (;;) {
+          while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+          const parent = outer.parent;
+          if (parent && (parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) && same((parent as Ast.PropertyAccessExpression).expression, outer)) {
+            const method = parent.kind === k.PropertyAccessExpression ? (parent as Ast.PropertyAccessExpression).name.text : undefined;
+            const call = parent.parent;
+            if (method !== undefined && call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, parent)) {
+              if (ARRAY_MUTATORS.has(method) || FILLERS.has(method) || method === 'delete' || method === 'clear') found = call;
+              return;
+            }
+            outer = parent;
+            continue;
+          }
+          if (parent && ((this.isAssignment(parent) && same(parent.left, outer)) || parent.kind === k.DeleteExpression ||
+              parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression)) {
+            found = parent;
+            return;
+          }
+          // A name for a list or collection of it, which may be changed under that name.
+          if (parent?.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, outer) && !same(outer, node) &&
+              this.isContainerType(this.withoutNullish(this.typeAt(outer)))) found = parent;
+          return;
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(reducer.body);
+    return found;
+  }
+
+  /** The function a `useReducer` is handed as its reducer: one written in place, or a function or a `const` of one declared in this module. */
+  private reducerFunction(given: Ast.Node): FnNode | undefined {
+    const k = this.kind;
+    const inner = this.skipOuter(given);
+    if (this.isFunctionLiteral(inner)) return inner as FnNode;
+    if (inner.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(inner);
+    if (declaration?.getSourceFile() !== this.sourceFile) return undefined;
+    if (declaration.kind === k.FunctionDeclaration && (declaration as Ast.FunctionDeclaration).body) return declaration as FnNode;
+    if (declaration.kind !== k.VariableDeclaration || !this.isConstName((declaration as Ast.VariableDeclaration).name)) return undefined;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    const fn = initializer && this.skipOuter(initializer);
+    return fn && this.isFunctionLiteral(fn) ? fn as FnNode : undefined;
+  }
+
+  /** The one `useReducer` call of this module a function is handed to as its reducer. */
+  private reducerSite(fn: FnNode): Ast.CallExpression | undefined {
+    const k = this.kind;
+    if (!this.reducerCalls) {
+      const calls = new Map<FnNode, Ast.CallExpression[]>();
+      const visit = (node: Ast.Node): void => {
+        if (node.kind === k.CallExpression && (node as Ast.CallExpression).arguments.length && this.hookName((node as Ast.CallExpression).expression) === 'useReducer') {
+          const reducer = this.reducerFunction((node as Ast.CallExpression).arguments[0]!);
+          if (reducer) calls.set(reducer, [...(calls.get(reducer) ?? []), node as Ast.CallExpression]);
+        }
+        node.forEachChild(visit);
+      };
+      visit(this.sourceFile);
+      this.reducerCalls = calls;
+    }
+    const calls = this.reducerCalls.get(fn);
+    return calls?.length === 1 ? calls[0] : undefined;
+  }
+
+  /** A parameter of the reducer of a `useReducer` the compiler follows: the state as it was (the first), what `dispatch` is given (the second). */
+  private reducerParameter(fn: FnNode, parameter: Ast.ParameterDeclaration): Value | undefined {
+    const k = this.kind;
+    if (fn.getSourceFile() !== this.sourceFile) return undefined;
+    // (By the syntax first: a function handed to a `useReducer` of this module.)
+    const made = this.reducerSite(fn);
+    if (!made || !this.isExternalCall(made)) return undefined;
+    const use = this.reducerUse(made);
+    if (typeof use === 'string') return undefined;
+    const pattern = made.parent?.kind === k.VariableDeclaration ? (made.parent as Ast.VariableDeclaration).name : undefined;
+    const first = pattern?.kind === k.ArrayBindingPattern ? (pattern as Ast.ArrayBindingPattern).elements[0] : undefined;
+    if (first?.kind !== k.BindingElement) return undefined;
+    const working = this.statesResolving.has(`reducer:${keyOf(first)}`);
+    // A state the compiler does not follow: its reducer's parameters are what they were without it.
+    if (!working && !this.heldReducer(first as Ast.BindingElement)) return undefined;
+    if (same(fn.parameters[0], parameter)) {
+      // Being worked out: what the other values give it.
+      if (working) {
+        this.cycles++;
+        return CYCLE;
+      }
+      return this.resolveBindingElement(first as Ast.BindingElement);
+    }
+    if (same(fn.parameters[1], parameter)) return use.dispatched.length ? this.union(use.dispatched) : EMPTY;
+    return undefined;
+  }
+
+  /** Whether a callee is the `dispatch` of a `useReducer` the compiler follows (see `heldReducer`). */
+  protected followedDispatch(callee: Ast.Node): boolean {
+    const k = this.kind;
+    const name = this.skipOuter(callee);
+    if (name.kind !== k.Identifier || !this.setterNames().has((name as Ast.Identifier).text)) return false;
+    const dispatch = this.declarationOf(name);
+    if (dispatch?.kind !== k.BindingElement || dispatch.getSourceFile() !== this.sourceFile || dispatch.parent.kind !== k.ArrayBindingPattern) return false;
+    const pattern = dispatch.parent as Ast.ArrayBindingPattern;
+    const state = pattern.elements[0];
+    return same(pattern.elements[1], dispatch) && state?.kind === k.BindingElement && pattern.parent.kind === k.VariableDeclaration &&
+      !!this.heldReducer(state as Ast.BindingElement);
+  }
+
+  /**
    * Whether an expression names the state a pattern element declares (`order` in
    * `[...order].reverse()`), or an updater's `previous` of it.
    */
@@ -1736,6 +2207,9 @@ export abstract class BindingWrites extends Resolution {
     // `setSelected((previous) => ...)`: the state as it was.
     const state = same(fn.parameters[0], parameter) ? this.updatedState(fn) : undefined;
     if (state) return this.resolveBindingElement(state);
+    // The reducer of a `useReducer` the compiler follows: the state as it was, and what `dispatch` is given.
+    const reduced = this.reducerParameter(fn, parameter);
+    if (reduced) return reduced;
 
     // `<Ctx.Consumer>{(value) => ...}</Ctx.Consumer>`: what the context holds, read like useContext(Ctx).
     const consumers = this.consumerElementsOf(fn);

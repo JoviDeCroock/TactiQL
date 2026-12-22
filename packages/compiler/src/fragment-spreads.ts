@@ -1008,10 +1008,10 @@ export abstract class FragmentSpreads extends Callbacks {
   /**
    * What `ref.current` may hold, of a `const ref = useRef(value)` of this module: the value,
    * and each one assigned to `ref.current` here. Unknown when the ref is handed on (`<input
-   * ref={ref} />`, a function given it), which may set it; undefined for a variable that
+   * ref={ref} />`, a function given it; not a hook's list of dependencies), which may set it; undefined for a variable that
    * `useRef` does not make.
    */
-  private refValues(variable: Ast.VariableDeclaration): PropertyValues | undefined {
+  protected refValues(variable: Ast.VariableDeclaration): PropertyValues | undefined {
     const k = this.kind;
     const made = variable.initializer && this.skipOuter(variable.initializer);
     if (made?.kind !== k.CallExpression || variable.name.kind !== k.Identifier || this.hookName((made as Ast.CallExpression).expression) !== 'useRef' ||
@@ -1024,6 +1024,8 @@ export abstract class FragmentSpreads extends Callbacks {
     const label = (variable.name as Ast.Identifier).text;
     for (const reference of references) {
       const access = reference.parent;
+      // A dependency of a hook (`useEffect(..., [ref])`) is compared, never written into.
+      if (this.isDependencyList(access)) continue;
       if (access?.kind !== k.PropertyAccessExpression || !same((access as Ast.PropertyAccessExpression).expression, reference) ||
           (access as Ast.PropertyAccessExpression).name.text !== 'current') {
         const use = this.callAround(reference) ?? reference;

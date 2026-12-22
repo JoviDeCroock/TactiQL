@@ -4674,7 +4674,8 @@ export abstract class Callbacks extends PackageForms {
   /** Something passed where the callee has no fragment slot: the place it lands decides what to select. */
   protected sinkInput(input: Input, context: SinkContext): void {
     // `setSelected(todo)` of a state the compiler follows: what is read through the state is selected where it is read.
-    if (context.node.kind === this.kind.CallExpression && this.followedSetter((context.node as Ast.CallExpression).expression)) return;
+    if (context.node.kind === this.kind.CallExpression && (this.followedSetter((context.node as Ast.CallExpression).expression) ||
+        this.followedDispatch((context.node as Ast.CallExpression).expression))) return;
     if (!input.spread && this.memberHandedOut(input, context)) return;
     // Landing in a rest parameter of the project's: what the function reads of its items is one
     // TACTIQL1001 there, saying how to pass the list (see `restParameterWhy`).

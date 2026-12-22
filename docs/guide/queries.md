@@ -619,8 +619,8 @@ fragment CommentItem_comment on Comment { author { id name } body id }
 
 **3. Keep a selection as an id in state**, and look it up in the current data, so it shows the
 current object after a refetch. (State this component sets from its own data is followed too, but
-keeps the object it was given, see [State, stores and class components](#state-stores-and-class-components);
-refs and stores are not followed; context is, pattern 9.)
+keeps the object it was given, see [State, stores and class components](#state-stores-and-class-components),
+and so are a reducer's state and a ref it sets; stores are not followed; context is, pattern 9.)
 
 ```tsx
 // src/TodoPicker.tsx
@@ -834,9 +834,9 @@ into the query of every provider. See [Data through context](#data-through-conte
 ## State, stores and class components
 
 The compiler follows schema data through parameters, props, context and the code of the
-project, and through a `useState` that only its own component sets. It does not follow it into
-other things that keep a value across renders: state whose setter is handed on, `useRef` or a
-store. Such a value may hold an object of a query that has changed since, and the compiler
+project, and through a `useState`, a `useReducer` or a `useRef` that only its own component
+sets. It does not follow it into other things that keep a value across renders: state whose
+setter or `dispatch` is handed on, a ref handed on or a store. Such a value may hold an object of a query that has changed since, and the compiler
 cannot see who reads it, so it cannot add the fields they read. Keep ids, or plain objects made
 from the data, and look the schema objects up in the query's current data. `tactiql check`
 reports each state or store once (TACTIQL1001), where the query's data is handed to it, says why
@@ -874,6 +874,60 @@ query SelectedQuery { todos_eae30699: todos(limit: 20) { id status text } }
 The state keeps the object it was given: after a refetch or new variables it shows the older
 values until it is set again. In development the console says so the first time, once for each
 component and state. To show the current object, keep the id, as in [pattern 3](#patterns).
+
+**A ref set in its own component** is followed the same way: what it is made with and each
+value assigned to `ref.current` there, used only as `ref.current` (a hook's list of dependencies
+too), never handed on (`<input ref={ref} />`, a function given it) and never changed in place
+(`ref.current.push(todo)`: assign a new list, `ref.current = [...ref.current, todo]`).
+
+```tsx
+// src/Picked.tsx
+import { useRef } from 'react';
+import { startQuery, type Todo } from './graphql';
+export function Picked() {
+  const todos = startQuery().todos({ limit: 20 });
+  const picked = useRef<Todo | null>(null);
+  return (
+    <div>
+      {todos.map((todo) => (
+        <button key={todo.id} onClick={() => { picked.current = todo; }}>{todo.text}</button>
+      ))}
+      <button onClick={() => alert(picked.current?.status)}>Show</button>
+    </div>
+  );
+}
+```
+
+**A reducer's state** is followed when its reducer is a function of the module handed to that
+`useReducer` alone (written in place, or declared there and not exported) and `dispatch` is only
+called in the component: the state holds what the first state and each value the reducer returns
+hold, and the reducer's action is what each `dispatch` there is given. The reducer returns a new
+state rather than changing the one it is given (`{ ...state, list: [...state.list, action.todo] }`,
+not `state.list.push(action.todo)`). To let a child choose, hand it a function that calls
+`dispatch`, not `dispatch` itself.
+
+```tsx
+// src/Chosen.tsx
+import { useReducer } from 'react';
+import { startQuery, type Todo } from './graphql';
+type Choice = { chosen: Todo | null };
+type Choose = { type: 'choose'; todo: Todo } | { type: 'clear' };
+function choose(state: Choice, action: Choose): Choice {
+  return action.type === 'choose' ? { chosen: action.todo } : { ...state, chosen: null };
+}
+export function Chosen() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [state, dispatch] = useReducer(choose, { chosen: null });
+  return (
+    <div>
+      {todos.map((todo) => (
+        <button key={todo.id} onClick={() => dispatch({ type: 'choose', todo })}>{todo.text}</button>
+      ))}
+      {state.chosen && <p>{state.chosen.status}</p>}
+    </div>
+  );
+}
+```
 
 **A selection that a child sets** (the setter passed as a prop): keep the id, as in
 [pattern 3](#patterns).
