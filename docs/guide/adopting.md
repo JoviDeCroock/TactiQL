@@ -4,9 +4,15 @@ Moving an urql, Graphcache, Apollo Client or Relay app over, one screen at a tim
 
 ## Starting with one feature in a large app
 
-By default TactiQL checks the whole TypeScript project. If you’re moving the
-catalog first, you can give TactiQL a smaller project while the app keeps its
-usual type check. Create `tsconfig.tactiql.json` next to the app’s tsconfig.
+TactiQL loads the whole TypeScript project and analyses the part that can hold its data: the files
+that import the generated module, directly or through other files, and everything those files
+import. In the rest of the app it looks only at syntax and import paths, so moving one screen of a large app
+needs no setup. A global declared with a schema type (`declare global { var viewer: User }`) is seen by every
+file, so then it analyses every file.
+
+If your first screens import much of the app and `tactiql check` is slow, you can give TactiQL a
+smaller project while the app keeps its usual type check. To move the catalog first, create
+`tsconfig.tactiql.json` next to the app’s tsconfig.
 
 ```json
 {
