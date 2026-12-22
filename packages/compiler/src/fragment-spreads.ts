@@ -3486,7 +3486,9 @@ export abstract class FragmentSpreads extends Callbacks {
       return;
     }
     if (depth < 4 && this.holdsInMembers(row)) {
-      for (const property of this.checker.getPropertiesOfType(row)) {
+      const properties = this.checker.getPropertiesOfType(row);
+      this.facts.prefetchPropertyTypes(properties, row, mine);
+      for (const property of properties) {
         const at = this.facts.propertyType(row, property.name);
         const typed = this.facts.propertyType(mine, property.name);
         if (!at || !typed || !this.heldTypenames(at).length) continue;

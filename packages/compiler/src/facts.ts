@@ -109,6 +109,23 @@ export class TypeFacts {
     return this.propertyTypes.get(key);
   }
 
+  /** The analysis will read the same names on the value and on the parameter
+   * it goes to. Cache even a missing member, as propertyType does. */
+  prefetchPropertyTypes(properties: readonly Sync.Symbol[], given?: Sync.Type, expected?: Sync.Type): void {
+    if (properties.length < 2) return;
+    const missing: { key: string; type: Sync.Type; name: string }[] = [];
+    for (const type of given?.id === expected?.id ? [given] : [given, expected]) {
+      if (!type) continue;
+      for (const { name } of properties) {
+        const key = `${type.id}:${name}`;
+        if (!this.propertyTypes.has(key)) missing.push({ key, type, name });
+      }
+    }
+    if (missing.length < 2) return;
+    const types = this.api.batch(...missing.map(({ type, name }) => this.checker.getTypeOfPropertyOfType.gen(type, name)));
+    missing.forEach(({ key }, i) => this.propertyTypes.set(key, types[i]));
+  }
+
   /** The type without null and undefined, asked once per type. */
   nonNullable(type: Sync.Type): Sync.Type {
     let found = this.nonNullables.get(type.id);

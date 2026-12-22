@@ -44,6 +44,38 @@ export function page() { return display({ render: (todo) => todo.text }); }`);
     expect(requests('getTypeOfPropertyOfType', 'getTypesOfType', 'getSignaturesOfType', 'getSymbolOfType', 'getParameterType', 'batchRequests')).toBeLessThan(32);
   }, compileLimit(1));
 
+  it('checks both sides of a tuple passed to a callback together', async () => {
+    const { result, requests } = await check(`import { startQuery } from './graphql';
+const last = (row: readonly [number, { text: string }]) => row[1].text;
+export function page() {
+  return startQuery().todos({ limit: 2 }).map((todo, at) => [at, todo] as const).map(last).join();
+}`);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toMatch(/\btext\b/);
+    expect(requests('getTypeOfPropertyOfType', 'batchRequests')).toBeLessThan(16);
+  }, compileLimit(1));
+
+  it('checks spread props and a named object without looking up each property separately', async () => {
+    const props = Array.from({ length: 48 }, (_, i) => `label${i}: string;`).join(' ');
+    const labels = Array.from({ length: 48 }, (_, i) => `label${i}: 'title',`).join(' ');
+    const { result, requests } = await check(`import { startQuery } from './graphql';
+import { Title, label } from 'views';
+export function Page() {
+  const values = { ${labels} todo: startQuery().todo({ id: 'x' })! };
+  return [<Title {...values} />, label(values)];
+}`, 'Page.tsx', {
+      'views.d.ts': `declare namespace JSX { interface Element { type: unknown; props: unknown } }
+declare module 'views' {
+  export const Title: (props: { ${props} todo: { text: string } }) => JSX.Element;
+  export function label(props: { ${props} todo: { done: boolean } }): string;
+}`,
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toMatch(/\btext\b/);
+    expect(result.operations[0]!.document).toMatch(/\bdone\b/);
+    expect(requests('getTypeOfPropertyOfType', 'batchRequests')).toBeLessThan(24);
+  }, compileLimit(1));
+
   it('checks the parameters of a constructor together and follows the getter in the last slot', async () => {
     const options = Array.from({ length: 48 }, (_, i) => `readonly field${i}: Option`);
     const { result, requests } = await check(`import { startQuery } from './graphql';

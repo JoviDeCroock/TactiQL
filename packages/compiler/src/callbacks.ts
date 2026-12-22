@@ -3589,8 +3589,9 @@ export abstract class Callbacks extends PackageForms {
     };
     // Only the properties its type has are passed; the type checker sees to the rest. For a library's, the lists of the data
     // first: one that cannot be seen is said once, by the name of its rows (`rowData`), not of its options (`gridOptions`).
-    const properties = this.checker.getPropertiesOfType(given);
+    const properties = this.checker.getPropertiesOfType(given).filter(({ name }) => !overridden.has(name));
     const fromPackage = !context.fn && properties.length > 0 && this.packageCode(node);
+    this.facts.prefetchPropertyTypes(properties, fromPackage ? given : undefined, wanted);
     const rows = (property: Sync.Symbol) => {
       const type = this.facts.propertyType(given, property.name);
       const list = type && this.withoutNullish(type);
@@ -3599,7 +3600,6 @@ export abstract class Callbacks extends PackageForms {
     const ordered = fromPackage ? [...properties.filter(rows), ...properties.filter((property) => !rows(property))] : properties;
     for (const property of ordered) {
       const name = property.name;
-      if (overridden.has(name)) continue;
       // Spread into a place of a function of the project the checker types any (`<Row {...{ todo }} />` of `Row(props: any)`,
       // a member `todo: any`): TACTIQL1160, as for the prop written out (see `anyParameter`).
       const placed = expected && (expected.flags & this.host.backend.sync.TypeFlags.Any ? expected : wanted && this.facts.propertyType(wanted, name));

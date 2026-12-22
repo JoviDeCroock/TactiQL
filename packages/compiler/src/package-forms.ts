@@ -4712,7 +4712,10 @@ export abstract class PackageForms extends ReturnSummaries {
     }
     if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection))) return;
     const properties = this.checker.getPropertiesOfType(type);
-    for (const property of properties) {
+    const passed = value.param && !value.members ? properties
+      : properties.filter(({ name }) => value.members?.has(name) || value.lazy?.has(name));
+    this.facts.prefetchPropertyTypes(passed, type);
+    for (const property of passed) {
       const nodes = value.members?.get(property.name);
       const propertyType = this.facts.propertyType(type, property.name);
       if (!propertyType) continue;
