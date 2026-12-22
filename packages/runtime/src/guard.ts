@@ -598,6 +598,8 @@ export function verifyHeld(held: unknown, current: readonly unknown[], name: str
  * or as current again. Does nothing to data the guard does not wrap.
  */
 export function markStale(value: unknown, stale: boolean): void {
+  // Production wraps nothing: returning first lets a bundler drop the guard's maps and proxies.
+  if (process.env.NODE_ENV === 'production') return;
   const target = typeof value === 'object' && value !== null ? guarded.get(value) : undefined;
   const run = target && origins.get(target)?.run;
   if (run && !!run.stale !== stale) run.stale = stale;
@@ -626,6 +628,7 @@ export function sentVariables<T extends Readonly<Record<string, unknown>> | unde
  * `unguarded(value)` there.
  */
 export function unguarded<T>(value: T): T {
+  if (process.env.NODE_ENV === 'production') return value;
   return ((typeof value === 'object' && value !== null && guarded.get(value)) || value) as T;
 }
 
@@ -635,6 +638,7 @@ export function unguarded<T>(value: T): T {
  * (a copy). Data the guard never wrapped is returned as it is.
  */
 export function guardAs<T>(value: T, like: unknown): T {
+  if (process.env.NODE_ENV === 'production') return value;
   const origin = typeof like === 'object' && like !== null ? origins.get(unguarded(like)) : undefined;
   return origin ? (wrap(value, origin) as T) : value;
 }

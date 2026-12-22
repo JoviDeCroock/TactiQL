@@ -40,6 +40,8 @@ export interface Measured {
   readonly gzip: number;
   readonly bytes: number;
   readonly modules: ReadonlyMap<string, number>;
+  /** The chunk's code. */
+  readonly code: string;
 }
 
 /**
@@ -70,15 +72,16 @@ export function sizeProjects(scratch: string): string {
 const EXTERNAL = /^(react|react-dom|preact)(\/|$)/;
 
 /** Builds one app for production and measures its chunk. */
-export async function measure(scratch: string, app: SizeApp): Promise<Measured> {
+export async function measure(scratch: string, app: SizeApp, mode: 'production' | 'development' = 'production'): Promise<Measured> {
   const root = join(scratch, app.project);
-  const outDir = join(scratch, 'dist', app.name);
+  const outDir = join(scratch, 'dist', `${app.name}-${mode}`);
   const config: InlineConfig = {
     root,
     configFile: false,
     logLevel: 'silent',
-    mode: 'production',
-    plugins: app.project === 'urql' ? [] : [tactiql()],
+    mode,
+    // A development build checks reads as the dev server does (`verify`).
+    plugins: app.project === 'urql' ? [] : [tactiql({ verify: mode === 'development' })],
     ...(app.project === 'preact' ? { oxc: { jsx: { runtime: 'automatic', importSource: 'preact' } } } : {}),
     build: {
       outDir,
@@ -92,7 +95,7 @@ export async function measure(scratch: string, app: SizeApp): Promise<Measured> 
   };
   // Vite's production mode is NODE_ENV's, which vitest sets to "test".
   const previous = process.env.NODE_ENV;
-  process.env.NODE_ENV = 'production';
+  process.env.NODE_ENV = mode;
   let output: Rolldown.RolldownOutput | Rolldown.RolldownOutput[];
   try {
     output = (await build(config)) as Rolldown.RolldownOutput | Rolldown.RolldownOutput[];
@@ -106,7 +109,7 @@ export async function measure(scratch: string, app: SizeApp): Promise<Measured> 
   for (const [id, info] of Object.entries(chunk!.modules)) {
     if (info.renderedLength) modules.set(moduleName(id), (modules.get(moduleName(id)) ?? 0) + info.renderedLength);
   }
-  return { gzip: gzipSync(chunk!.code, { level: 9 }).length, bytes: chunk!.code.length, modules };
+  return { gzip: gzipSync(chunk!.code, { level: 9 }).length, bytes: chunk!.code.length, modules, code: chunk!.code };
 }
 
 /** A module by its package and file: `@tactiql/runtime/optimistic.js`, `urql`, `app`. */

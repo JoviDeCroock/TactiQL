@@ -233,13 +233,13 @@ against the same app with the query alone.
 | Feature | What turns it on | KB gzip | On top of |
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
-| Queries | `startQuery()` | 54.2 | urql alone |
+| Queries | `startQuery()` | 52.2 | urql alone |
 | Mutations | `startMutation()` | 0.2 | Queries |
 | Optimistic updates | `optimistic`, `patch`, `insert` or `remove` in a call | 0.0 | Mutations |
 | Feeds | `startPages()` | 0.3 | Queries |
 | Server rendering | `<Hydrate>` | 11.7 | Queries |
-| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 53.3 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 60.1 | urql alone |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 51.3 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 58.2 | urql alone |
 
 The numbers are measured again by the repository's tests, so they change with the code.
 

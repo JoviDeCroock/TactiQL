@@ -38,4 +38,23 @@ describe('the size of an app', () => {
     // The KB column within 0.3 KB of what was measured: a number that moved further is recorded again.
     documented.forEach((row, index) => expect(Math.abs(rowKb(row) - rowKb(measured[index]!)), `${row}\nmeasured: ${measured[index]}`).toBeLessThanOrEqual(0.3));
   }, compileLimit(6));
+
+  it('leaves development-only code out of a production build, which a development build has', async () => {
+    // A read with arguments: development builds check them (verifyArguments).
+    const app = APPS.find((candidate) => candidate.name === 'mutation')!;
+    const production = (await measure(scratch, app)).code;
+    const development = (await measure(scratch, app, 'development')).code;
+    // What is left in production of each, by a sentence of its own.
+    const left = Object.entries(DEVELOPMENT_ONLY).filter(([, sentence]) => production.includes(sentence)).map(([area]) => area);
+    const missing = Object.entries(DEVELOPMENT_ONLY).filter(([, sentence]) => !development.includes(sentence)).map(([area]) => area);
+    expect(missing, 'not in a development build: the sentence no longer tells its code').toEqual([]);
+    expect(left, 'in a production build').toEqual([]);
+  }, compileLimit(2));
 });
+
+/** Development-only code, each by a sentence only it has. */
+const DEVELOPMENT_ONLY: Record<string, string> = {
+  'the guard of reads the operation does not select': 'the compiler did not see this read',
+  'the check of the arguments a read is made with': 'which another site\'s value is under',
+  'the guard of reads of a part that has not come': 'that brings it did not come',
+};

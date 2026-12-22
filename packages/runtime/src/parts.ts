@@ -17,6 +17,8 @@ import { CombinedError, makeOperation, type Client, type Operation, type Operati
 // Types only: the runtime never loads the graphql package (an app need not have it installed).
 import type { DocumentNode, GraphQLError, SelectionSetNode } from 'graphql';
 import { pipe, subscribe } from 'wonka';
+
+declare const process: { env: { NODE_ENV?: string } };
 import { queryError } from './errors.ts';
 import { notePartKeys, unguarded } from './guard.ts';
 import { carried } from './client.ts';
@@ -743,8 +745,8 @@ const onPath = (path: readonly string[], partPath: readonly string[]) =>
   path.length === partPath.length && partPath.every((step, index) => (step === '*' ? /^\d+$/.test(String(path[index])) : step === path[index]));
 
 // The development guard reads a key missing from an object a part arrives on as a part not come
-// yet (or that did not come), not as a field the operation does not select.
-notePartKeys((object, path, artifact, key) => {
+// yet (or that did not come), not as a field the operation does not select. Production has no guard.
+if (process.env.NODE_ENV !== 'production') notePartKeys((object, path, artifact, key) => {
   for (const part of artifact.parts ?? []) {
     if (!onPath(path, part.path) || !keysOf(artifact, part).has(key)) continue;
     const place = places_.get(object)?.find((candidate) => candidate.label === part.label);
