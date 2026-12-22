@@ -4,11 +4,12 @@
  * it, and what a command writes back keeps the mark and the line ends.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { copyExample } from '../../compiler/test/example-copy.ts';
 
 const bin = join(import.meta.dirname, '..', 'bin', 'tactiql.js');
 const todos = join(import.meta.dirname, '..', '..', '..', 'examples', 'todos');
@@ -46,8 +47,7 @@ describe.each(['typescript', 'tsrs'])('the commands on files with a byte order m
   const project = (files: Record<string, string>, marked = false) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), `tactiql-cli-bom-${backend}-`)));
     roots.push(root);
-    cpSync(todos, root, { recursive: true, filter: (path) => !relative(todos, path).split('/').includes('node_modules') });
-    symlinkSync(join(todos, 'node_modules'), join(root, 'node_modules'));
+    copyExample(todos, root);
     rmSync(join(root, 'tactiql.config.ts'));
     writeFileSync(join(root, 'tactiql.config.json'), (marked ? MARK : '') + JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend }));
     for (const [file, text] of Object.entries(files)) writeFileSync(join(root, file), text);

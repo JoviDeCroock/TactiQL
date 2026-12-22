@@ -2,9 +2,9 @@
  * What an editor asks of reads (reads.ts): the read at a position, or every read in a range, what it selects, where it
  * lands and the operations that fetch it because of it; every read of a field in the project. All plain data.
  */
-import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { Kind, parse, visit } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
@@ -27,6 +27,7 @@ import {
   type SnapshotField,
   why,
 } from '../src/index.ts';
+import { copyExample } from './example-copy.ts';
 import { withinMeasure } from './measures.ts';
 
 const here = import.meta.dirname;
@@ -53,8 +54,7 @@ afterAll(() => {
 function deprecatedCopy(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-reads-')));
   copies.push(root);
-  cpSync(todos, root, { recursive: true, filter: (path) => !relative(todos, path).startsWith('node_modules') });
-  symlinkSync(join(todos, 'node_modules'), join(root, 'node_modules'));
+  copyExample(todos, root);
   const schema = join(root, 'schema.graphql');
   const text = readFileSync(schema, 'utf8');
   const deprecated = text.replace(/(type Todo implements Node \{[^}]*?\n {2}text: String!)/, '$1 @deprecated(reason: "Use title.")');

@@ -4,12 +4,13 @@
  * from disk, given as a buffer, given by a bundler); what writes a file back with edits puts the mark back, and keeps
  * its line ends. CR LF line ends throughout, as the files that have a mark usually have them.
  */
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { copyExample } from './example-copy.ts';
 import { applyFixes, BuildSession, Compiler, hoverAt, readSnapshot, resolveConfig, type BackendName } from '../src/index.ts';
 
 const todos = join(import.meta.dirname, '..', '..', '..', 'examples', 'todos');
@@ -35,8 +36,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a file that starts with a by
   const project = async (text: string) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), `tactiql-bom-${backend}-`)));
     roots.push(root);
-    cpSync(todos, root, { recursive: true, filter: (path) => !relative(todos, path).split('/').includes('node_modules') });
-    symlinkSync(join(todos, 'node_modules'), join(root, 'node_modules'));
+    copyExample(todos, root);
     const item = join(root, 'src', 'TodoItem.tsx');
     writeFileSync(item, text);
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend }));

@@ -3,10 +3,11 @@
  * messages, keeps every message the server sent, and waits for the next one that matches.
  */
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Compiler, loadConfig } from '@tactiql/compiler';
+import { copyExample as copyProject } from '../../compiler/test/example-copy.ts';
 import { runJob } from '../src/lsp/jobs.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -56,8 +57,7 @@ interface Message {
 
 /** A copy of the todos example to edit, its packages linked, with a JSON config naming the backend. */
 export function copyTodos(root: string, backend: string): string {
-  cpSync(todos, root, { recursive: true, filter: (path) => !relative(todos, path).split('/').includes('node_modules') });
-  symlinkSync(join(todos, 'node_modules'), join(root, 'node_modules'));
+  copyProject(todos, root);
   rmSync(join(root, 'tactiql.config.ts'));
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend }));
   return root;
@@ -65,10 +65,7 @@ export function copyTodos(root: string, backend: string): string {
 
 /** A copy of an example to edit, its packages linked. */
 export function copyExample(name: string, root: string): string {
-  const from = join(todos, '..', name);
-  cpSync(from, root, { recursive: true, filter: (path) => !relative(from, path).split('/').some((part) => part === 'node_modules' || part === '.next') });
-  symlinkSync(join(from, 'node_modules'), join(root, 'node_modules'));
-  return root;
+  return copyProject(join(todos, '..', name), root);
 }
 
 export const uriOf = (path: string) => pathToFileURL(path).href;
