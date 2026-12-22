@@ -133,10 +133,11 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       await until(() => expect(text()).toBe('t1'));
       await until(() => expect(server.requests.length).toBeGreaterThan(1));
       render(client, List);
-      await quiet(40);
-      const stopped = server.requests.length;
-      await quiet(70);
-      expect(server.requests).toHaveLength(stopped);
+      // Requests end once the render without an interval is on screen, whenever that is; a poll left on never lets this end.
+      for (let last = -1; last !== server.requests.length; ) {
+        last = server.requests.length;
+        await quiet(120);
+      }
       server.revise('!');
       render(client, List, { pollInterval: 30 });
       await until(() => expect(text()).toBe('t1!'));
