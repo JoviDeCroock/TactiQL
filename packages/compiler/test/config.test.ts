@@ -83,8 +83,8 @@ describe('runtime setting', () => {
     const exports = JSON.parse(readFileSync(join(here, '..', '..', 'runtime', 'package.json'), 'utf8')).exports as Record<string, unknown>;
     // `./package.json` is for tools that read the package's version. `./testing` has fixtures for tests: it starts no queries, and is no runtime for the generated module;
     // `./insert-html` and `./request` are where a framework puts its HTML streaming hook, its render store and
-    // `after()` (Next.js's), for `<Hydrate>`.
-    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => entry !== './package.json').filter((entry) => RUNTIME_ENTRIES[`@tactiql/runtime${entry.slice(1)}`] || !/testing|signals|insert-html|request/.test(entry)).map((entry) => `@tactiql/runtime${entry.slice(1)}`).sort());
+    // `after()` (Next.js's), for `<Hydrate>`. `./feeds` is a feature compiled code installs where it is used (features.ts).
+    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => entry !== './package.json').filter((entry) => RUNTIME_ENTRIES[`@tactiql/runtime${entry.slice(1)}`] || !/testing|signals|insert-html|request|feeds/.test(entry)).map((entry) => `@tactiql/runtime${entry.slice(1)}`).sort());
   });
 
   it('rejects a module of your own that lacks what the generated module imports', async () => {

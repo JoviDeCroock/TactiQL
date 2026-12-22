@@ -22,6 +22,7 @@ const EXPORTS: Readonly<Record<string, string>> = {
   defineQuery: 'none: an artifact and functions the compiler made',
   definePages: 'none: an artifact and functions the compiler made',
   fetchQuery: 'none: a definition and its variables',
+  installFeeds: 'none: nothing (fills the feeds slot of the runtime)',
   persistedHash: 'none: a document',
   toDocument: 'none: an artifact',
   withTypenames: 'none: an artifact and an operation context',

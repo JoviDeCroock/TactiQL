@@ -77,6 +77,8 @@ const BUNDLERS: Record<string, Bundle> = {
       input: join(root, 'src', `${entry}.ts`),
       external: outside,
       transform: { define: { 'process.env.NODE_ENV': '"production"' } },
+      // `'use client'` of the runtime's server modules, said of every bundle that includes them.
+      onLog: () => {},
       plugins: [tactiqlRolldown({ root, config: { schema: 'schema.graphql' } })],
     });
     const { output } = await bundle.generate({ format: 'esm', minify: true });
@@ -87,6 +89,8 @@ const BUNDLERS: Record<string, Bundle> = {
     const bundle = await rollup({
       input: join(root, 'src', `${entry}.ts`),
       external: outside,
+      // `'use client'` and the runtime's import cycles, said of every bundle.
+      onwarn: () => {},
       plugins: [
         tactiqlRollup({ root, config: { schema: 'schema.graphql' } }),
         {

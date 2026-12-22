@@ -144,11 +144,14 @@ describe('features', () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = reactDOM.createRoot(container);
+    // React logs the error the boundary caught.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       root.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { fallback: (error: Error) => error.message }, h(Feed))));
       await until(() => expect(container.textContent).toContain('startPages() needs @tactiql/runtime/feeds, which is not loaded'));
       expect(container.textContent).toContain("import { installFeeds } from '@tactiql/runtime/feeds'; installFeeds();");
     } finally {
+      logged.mockRestore();
       root.unmount();
       container.remove();
     }
