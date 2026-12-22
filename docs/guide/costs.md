@@ -223,6 +223,26 @@ jobs:
 package that has the config (`working-directory:`). Add `--fail-on new-operation,list-field`
 to make those changes fail the check until someone looks.
 
+## What the runtime weighs
+
+What each feature adds to the JavaScript an app ships, in KB after gzip, measured on a
+production Vite build of a small app per row with React or Preact left out. "On top of" names
+the app it is compared with: a mutation is an app with one query and one mutation, measured
+against the same app with the query alone.
+
+| Feature | What turns it on | KB gzip | On top of |
+| --- | --- | --- | --- |
+| urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
+| Queries | `startQuery()` | 54.2 | urql alone |
+| Mutations | `startMutation()` | 0.2 | Queries |
+| Optimistic updates | `optimistic`, `patch`, `insert` or `remove` in a call | 0.0 | Mutations |
+| Feeds | `startPages()` | 0.3 | Queries |
+| Server rendering | `<Hydrate>` | 11.7 | Queries |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 53.3 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 60.1 | urql alone |
+
+The numbers are measured again by the repository's tests, so they change with the code.
+
 ## Data flows the compiler follows
 
 Schema data can move through your code; the compiler follows it back to the query that fetches it:

@@ -108,7 +108,7 @@ where to add it, and prints a component for your schema.
 | [Parts that come later](docs/guide/later.md) | `<Later>` (`@defer`), a part of a page with its own query |
 | [Server rendering](docs/guide/server.md) | React server components, `<Hydrate>`, server actions, signed-in apps |
 | [Testing and debugging](docs/guide/testing.md) | The fixture client, `requestLog`, components given data, why a query fetched |
-| [Costs and data flow](docs/guide/costs.md) | The operations snapshot, `tactiql diff` in pull requests, what the compiler can follow |
+| [Costs and data flow](docs/guide/costs.md) | The operations snapshot, `tactiql diff` in pull requests, [what the runtime weighs](docs/guide/costs.md#what-the-runtime-weighs), what the compiler can follow |
 | [Adopting TactiQL](docs/guide/adopting.md) | Moving an urql, Graphcache, Apollo Client or Relay app over one screen at a time |
 | [The CLI and coding agents](docs/guide/cli.md) | Every `tactiql` command, and the loop an agent runs with them |
 | [Errors and how to fix them](docs/guide/errors.md) | Every `TACTIQL` code with its fix |
