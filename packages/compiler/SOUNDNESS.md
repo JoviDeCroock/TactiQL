@@ -973,7 +973,7 @@ analysis.
 | `mentions` | 1 | identity |  |
 | `refChanged` | 1 | identity |  |
 | `usesOfName` | 1 | identity |  |
-| `isStateSetter` | 1 | own |  |
+| `stateOfSetter` | 1 | own |  |
 | `heldReducer` | 1 | identity |  |
 | `reducerFunction` | 1 | own |  |
 | `followedDispatch` | 1 | own |  |

@@ -442,6 +442,7 @@ export class ModuleAnalysis extends FragmentSpreads {
         return name ? [name, this.rootOf(expression)] : [];
       });
     }));
+    this.checkAnyState(calls);
     for (const call of calls) this.spreadsFor(call);
     for (const tagged of tags) this.spreadsForTag(tagged);
     for (const store of stores) this.storeInProperty(store);
@@ -453,6 +454,7 @@ export class ModuleAnalysis extends FragmentSpreads {
     this.checkAnyTyped(casts);
     this.reportAnyInside();
     this.checkAnyCalls(calls);
+    this.checkHandedSetters();
     this.checkUntypedCalls(calls, tags);
     this.checkUntypedTags(calls);
     this.checkUndeclaredProps(calls);

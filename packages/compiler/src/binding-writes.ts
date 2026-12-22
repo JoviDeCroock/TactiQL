@@ -2173,14 +2173,25 @@ export abstract class BindingWrites extends Resolution {
 
   /** Whether a callee is the setter of a `useState` or the dispatch of a `useReducer` of this module. */
   private isStateSetter(callee: Ast.Node): boolean {
+    return !!this.stateOfSetter(callee);
+  }
+
+  /**
+   * The `useState` or `useReducer` call of this module whose setter or dispatch a callee is, with the element that names
+   * its state (none in `const [, setPicked] = ...`). Undefined for any other callee.
+   */
+  protected stateOfSetter(callee: Ast.Node): { made: Ast.CallExpression; state: Ast.BindingElement | undefined; hook: 'useState' | 'useReducer' } | undefined {
     const k = this.kind;
     const setter = this.declarationOf(callee);
-    if (setter?.kind !== k.BindingElement || setter.getSourceFile() !== this.sourceFile || setter.parent.kind !== k.ArrayBindingPattern) return false;
-    const variable = setter.parent.parent;
+    if (setter?.kind !== k.BindingElement || setter.getSourceFile() !== this.sourceFile || setter.parent.kind !== k.ArrayBindingPattern) return undefined;
+    const pattern = setter.parent as Ast.ArrayBindingPattern;
+    const variable = pattern.parent;
     const made = variable.kind === k.VariableDeclaration && (variable as Ast.VariableDeclaration).initializer
       ? this.skipOuter((variable as Ast.VariableDeclaration).initializer!) : undefined;
     const hook = made?.kind === k.CallExpression ? this.hookName((made as Ast.CallExpression).expression) : undefined;
-    return same((setter.parent as Ast.ArrayBindingPattern).elements[1], setter) && (hook === 'useState' || hook === 'useReducer');
+    if (!same(pattern.elements[1], setter) || (hook !== 'useState' && hook !== 'useReducer')) return undefined;
+    const state = pattern.elements[0];
+    return { made: made as Ast.CallExpression, state: state?.kind === k.BindingElement ? state as Ast.BindingElement : undefined, hook };
   }
 
   /**
@@ -2430,7 +2441,7 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /** The function a `useReducer` is handed as its reducer: one written in place, or a function or a `const` of one declared in this module. */
-  private reducerFunction(given: Ast.Node): FnNode | undefined {
+  protected reducerFunction(given: Ast.Node): FnNode | undefined {
     const k = this.kind;
     const inner = this.skipOuter(given);
     if (this.isFunctionLiteral(inner)) return inner as FnNode;
@@ -2536,7 +2547,7 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /** The names the second element of `const [a, b] = call(...)` declares anywhere in this module: what may be a state's setter. */
-  private setterNames(): ReadonlySet<string> {
+  protected setterNames(): ReadonlySet<string> {
     if (this.setters) return this.setters;
     const k = this.kind;
     const names = new Set<string>();

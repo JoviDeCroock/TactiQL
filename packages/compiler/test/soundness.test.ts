@@ -2559,6 +2559,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(own).toEqual([`TACTIQL1160[${recipe}]`]);
   });
 
+  // Each was silent (AnyStatePickRow said TACTIQL1352 with a fix that left it so): only the fields the component names were
+  // fetched, and a read through the state (author.name) not.
+  it.each([
+    ['AnyStatePicked', 'useState<Todo | null>(null)'], ['AnyStateCast', 'useState<Todo | null>(null)'], ['AnyStateList', 'useState<Todo[]>([])'],
+    ['AnyStateRecord', 'useState<Todo | null>(null)'], ['AnyStateUpdater', 'useState<Todo | null>(null)'],
+    ['AnyStateFound', 'useState<Todo | undefined>()'], ['AnyStateIndexed', 'useState<Record<string, Todo>>({})'],
+    ['AnyStateReducer', '(_: Todo | null, next: Todo)'], ['AnyStateForEach', 'useState<Todo | null>(null)'],
+    ['AnyStatePickRow', 'Type "picked" as Todo'], ['AnyStateScalar', undefined], ['AnyStatePlain', undefined],
+  ])('reports schema data given to a state typed any, with the type to write: %s', (name, advice) => {
+    const lines = readFileSync(file('anyStateErrors.tsx'), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    const own = compile('anyStateErrors.tsx').diagnostics.filter((d) => d.line >= start && d.line <= end);
+    expect(own.map((d) => `${d.code}[${d.recipe}]`)).toEqual(advice ? [`TACTIQL1160[${name === 'AnyStatePickRow' ? 'type-parameter' : 'remove-any'}]`] : []);
+    if (advice) expect(own[0]!.message).toContain(advice);
+  });
+
   it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
     const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
     const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;

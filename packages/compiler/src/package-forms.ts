@@ -50,6 +50,8 @@ export abstract class PackageForms extends ReturnSummaries {
   private formsGate: boolean | undefined;
   /** Schema data put where `any` stands in the type of the place: reported after the other checks (see `reportAnyInside`). */
   private anyPending: Ast.Node[] = [];
+  /** The setter and dispatch calls `checkAnyState` reported: what they are given is not TACTIQL1352's. */
+  private anyStateCalls = new Set<string>();
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** TACTIQL1016 where the type the data is passed as is some of a schema type's fields (`Omit<Todo, 'id'>`) and includes one that takes arguments: names the field and the type, and both ways out, a Pick of what is read or the field left out (in `Callbacks`). */
@@ -1691,6 +1693,8 @@ export abstract class PackageForms extends ReturnSummaries {
   protected libraryReadsAnything(input: Input, context: SinkContext, expected: Sync.Type): boolean {
     const k = this.kind;
     const node = context.node;
+    // (Given to a setter of this module's state typed with any: TACTIQL1160 says it, with the state's type to write.)
+    if (this.anyStateCall(node)) return false;
     // (Spread into an object written in the call, `isEqual({ ...todo }, {})`, it hands every field it has, as itself would.)
     if (input.spread && (!this.isCallLike(node) || input.name !== undefined)) return false;
     // (Also data typed so that it says nothing of it where it is handed, `rows as readonly unknown[]`, a const annotated
@@ -1706,6 +1710,22 @@ export abstract class PackageForms extends ReturnSummaries {
     if (path === this.host.generatedPath || !!tactiqlPackageOf(path)) return false;
     const declaration = signature.declaration.resolve();
     if (!declaration || (declaration as { body?: Ast.Node }).body) return false;
+    // A function type written in the project as a prop's or a parameter's (`onPick: (todo: any) => void`; not an interface's
+    // method, or a list of them that another module fills): the code that reads what it is given is the
+    // project's, and the parameter typed any is the place to type (TACTIQL1160), not a package's that reads what it is handed.
+    if (declaration.kind === k.FunctionType && (declaration.parent?.kind === k.PropertySignature || declaration.parent?.kind === k.Parameter) &&
+        !isExternalPath(path) && typed.length && expected.flags & this.host.backend.sync.TypeFlags.Any) {
+      const own = this.checker.typeToString(this.typeAt(input.expression));
+      const parameter = this.isCallLike(node) ? (declaration as Ast.SignatureDeclaration).parameters?.[input.index] : undefined;
+      const name = parameter && parameter.name.kind === k.Identifier ? `"${this.text(parameter.name)}"` : undefined;
+      const callee = this.shortText(this.isCallLike(node) ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
+      this.report('error', codes.typedAny, input.expression,
+        `"${this.shortText(input.expression)}" is schema data (${own}) handed to "${callee}"${name ? `, whose parameter ${name} is typed any` : ', typed any there'}, where any ` +
+          `stands for it or for data inside it, so the fields read from it there cannot be followed back to the query and are not fetched. ` +
+          `Type ${name ?? 'it'} as ${own} where "${callee}" is typed${this.importNote(own, this.file)}.`,
+        { recipe: 'type-parameter' });
+      return true;
+    }
     // A test's assertion typed any or unknown (chai's `expect(val: any)`, node's `deepEqual(actual: unknown)`): it compares
     // the whole value, and a field the expected value has and the fetched one lacks fails it out loud (`ASSERTION_PACKAGES`).
     if (this.assertionPackage(declaration)) return false;
@@ -5102,6 +5122,220 @@ export abstract class PackageForms extends ReturnSummaries {
     this.report('error', codes.typedAny, at,
       `${lost} ${written ? `Leave the type arguments out, or write ${own} in them` : argument ? `Type the parameter as ${own}` : `Type it as ${own}`}${this.importNote(own, this.file)}.`,
       { recipe: argument && !written ? 'type-parameter' : 'remove-any' });
+  }
+
+  /**
+   * Schema data given to the setter of a `useState` or the `dispatch` of a `useReducer` of this module where the state's
+   * type, or the reducer's action, has `any` in place of it or of data inside it (`useState<any>(null)`, then
+   * `setPicked(todo)`; `useState(null as any)`; an index typed any, `Record<string, any>`): the fields read from the
+   * state are read untyped, so not followed (TACTIQL1160). Also what an updater returns (`setPicked(() => todo)`).
+   */
+  protected checkAnyState(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    for (const call of calls) {
+      if (call.kind !== k.CallExpression) continue;
+      const callee = this.skipOuter((call as Ast.CallExpression).expression);
+      const argument = (call as Ast.CallExpression).arguments[0];
+      // (By name first: the checker is asked only of calls that may be a setter's, given data.)
+      if (!argument || argument.kind === k.SpreadElement || callee.kind !== k.Identifier || !this.setterNames().has((callee as Ast.Identifier).text)) continue;
+      const given = this.skipOuter(argument);
+      const values = this.isFunctionLiteral(given) ? this.returnsOf(given as FnNode) : [argument];
+      const found = values.map((value) => ({ value, data: this.placedData(value) })).filter((each) => !!each.data);
+      if (!found.length) continue;
+      const state = this.stateOfSetter(callee);
+      if (!state) continue;
+      for (const { value, data } of found) {
+        // (What an updater returns where the setter takes `any`: the function itself is put there.)
+        const place = this.checker.getContextualType(value as Ast.Expression) ?? (same(value, argument) ? undefined : this.checker.getContextualType(argument as Ast.Expression));
+        if (!place) continue;
+        const indexed = !this.anyStands(place, this.typeAt(value)) && this.anyIndexed(place);
+        if (!indexed && !this.anyStands(place, this.typeAt(value))) continue;
+        this.anyStateCalls.add(keyOf(call));
+        this.reportAnyState(callee as Ast.Identifier, state, value, data!, indexed);
+        break;
+      }
+    }
+  }
+
+  /**
+   * A setter or dispatch of a state of this module typed with `any`, handed on where it is given schema data
+   * (`<Row onPick={setPicked} />` with `onPick: (todo: Todo) => void`): what it is given is read from the state untyped
+   * (TACTIQL1160), as when it is called here with the data (see `checkAnyState`).
+   */
+  protected checkHandedSetters(): void {
+    const k = this.kind;
+    const names = this.setterNames();
+    if (!names.size) return;
+    const { SignatureKind } = this.host.backend.sync;
+    const handed: Ast.Identifier[] = [];
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.Identifier) {
+        if (!names.has((node as Ast.Identifier).text)) return;
+        let at: Ast.Node = node;
+        while (at.parent?.kind === k.ParenthesizedExpression) at = at.parent;
+        const parent = at.parent;
+        if (!parent) return;
+        if ((parent.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute) ||
+            ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, at)) ||
+            (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, at)) ||
+            parent.kind === k.ShorthandPropertyAssignment) handed.push(node as Ast.Identifier);
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    for (const reference of handed) {
+      const state = this.stateOfSetter(reference);
+      if (!state?.state?.name) continue;
+      const held = this.typeAt(state.state.name);
+      if (!this.anyStands(held) && !this.anyIndexed(held)) continue;
+      const place = this.checker.getContextualType(reference as Ast.Expression);
+      const signature = place && this.checker.getSignaturesOfType(this.withoutNullish(place), SignatureKind.Call)[0];
+      const given = signature && signature.getParameters().length ? this.facts.parameterType(signature, 0) : undefined;
+      const carried = given ? this.facts.carried(this.withoutNullish(given)) : [];
+      if (!given || !carried.length) continue;
+      // (Where another error stands, TACTIQL1055 for a component of the project that calls it: that one's fix comes first.)
+      const start0 = reference.getStart(this.sourceFile);
+      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= start0 && diagnostic.end >= reference.end)) continue;
+      const named = state.state.name.kind === k.Identifier ? `"${this.text(state.state.name)}"` : 'the state';
+      const own = this.checker.typeToString(given);
+      const made = state.made;
+      const written = made.typeArguments?.length === 1 ? this.text(made.typeArguments[0]!) : undefined;
+      let at: Ast.Node = reference;
+      while (at.parent?.kind === k.ParenthesizedExpression) at = at.parent;
+      const where = at.parent?.kind === k.JsxExpression ? `<${this.shortText((at.parent.parent!.parent!.parent as Ast.JsxOpeningElement).tagName)} ${this.text((at.parent.parent as Ast.JsxAttribute).name)}>`
+        : at.parent?.kind === k.CallExpression || at.parent?.kind === k.NewExpression ? `${this.shortText((at.parent as Ast.CallExpression).expression)}()` : 'an object';
+      const start = made.arguments[0] ? this.text(made.arguments[0]).replace(/\s+as\s+any$/, '') : '';
+      const type = state.hook === 'useState' && (written === undefined || written === 'any') ? `${own}${start === 'null' && !/\bnull\b/.test(own) ? ' | null' : !start && !/\bundefined\b/.test(own) ? ' | undefined' : ''}` : undefined;
+      this.report('error', codes.typedAny, reference,
+        `"${reference.text}" is handed to ${where}, which gives it schema data (${own}), and the state ${named} is typed ` +
+          `${written ?? this.checker.typeToString(held)}, where any stands for it or for data inside it, so the fields read from ${named} cannot be followed back to ` +
+          `the query and are not fetched. ${type ? `Type the state by the data: ${this.text(made.expression)}<${type}>(${start})` : `Write ${own} where any stands in the state's type`}` +
+          `${this.importNote(own, this.file)}.`, { recipe: 'remove-any' });
+    }
+  }
+
+  /** Whether `checkAnyState` reported a call: TACTIQL1352 does not say it again. */
+  protected anyStateCall(node: Ast.Node): boolean {
+    return this.anyStateCalls.has(keyOf(node));
+  }
+
+  /**
+   * The schema data a value given to a state puts in it: the value itself, or a member or item of an object or list
+   * written there (`{ todo }`, `[...todos]`), either branch of a condition or a default. Not what is cast (a cast to
+   * `any` is `checkAnyTyped`'s) and not a key (`[todo.id]: true`).
+   */
+  private placedData(value: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let node = value;
+    while (node.kind === k.ParenthesizedExpression) node = (node as Ast.ParenthesizedExpression).expression;
+    if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression || node.kind === k.SatisfiesExpression) return undefined;
+    if (node.kind === k.ObjectLiteralExpression) {
+      for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+        const inside = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+            : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
+        const found = inside && this.placedData(inside);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (node.kind === k.ArrayLiteralExpression) {
+      for (const element of (node as Ast.ArrayLiteralExpression).elements) {
+        const found = this.placedData(element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element);
+        if (found) return element.kind === k.SpreadElement ? node : found;
+      }
+      return undefined;
+    }
+    if (node.kind === k.ConditionalExpression) {
+      return this.placedData((node as Ast.ConditionalExpression).whenTrue) ?? this.placedData((node as Ast.ConditionalExpression).whenFalse);
+    }
+    if (node.kind === k.BinaryExpression) {
+      const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+      if (operator === k.QuestionQuestionToken || operator === k.BarBarToken || operator === k.AmpersandAmpersandToken) {
+        return this.placedData((node as Ast.BinaryExpression).left) ?? this.placedData((node as Ast.BinaryExpression).right);
+      }
+      return undefined;
+    }
+    return this.carriedAt(node).length ? node : undefined;
+  }
+
+  /** Whether a type, or a member of it as a union, reads by an index typed any (`Record<string, any>`, `{ [id: string]: any }`). */
+  private anyIndexed(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    return members.some((member) => !!(member.flags & TypeFlags.Object) &&
+      this.checker.getIndexInfosOfType(member).some((info) => !!(info.valueType.flags & TypeFlags.Any)));
+  }
+
+  private reportAnyState(callee: Ast.Identifier, state: { made: Ast.CallExpression; state: Ast.BindingElement | undefined; hook: 'useState' | 'useReducer' },
+    value: Ast.Node, data: Ast.Node, indexed: boolean): void {
+    const k = this.kind;
+    const { made, hook } = state;
+    const shown = (type: Sync.Type) => this.checker.typeToString(type);
+    const own = shown(this.typeAt(data));
+    const named = state.state?.name?.kind === k.Identifier ? `"${this.text(state.state.name)}"` : 'the state';
+    const lost = (holder: string) => `"${this.shortText(data)}" is schema data (${own}) given to ${callee.text}, and ${holder}, where any stands for it or ` +
+      `for data inside it, so the fields read from ${named} cannot be followed back to the query and are not fetched.`;
+    // The value the state starts with, without a cast to any (`useState(null as any)`).
+    const startsWith = (initial: Ast.Node | undefined): string => {
+      if (!initial) return '';
+      let inner = initial;
+      while (inner.kind === k.ParenthesizedExpression) inner = (inner as Ast.ParenthesizedExpression).expression;
+      if ((inner.kind === k.AsExpression || inner.kind === k.TypeAssertionExpression) && (inner as Ast.AsExpression).type.kind === k.AnyKeyword) inner = (inner as Ast.AsExpression).expression;
+      return this.text(inner);
+    };
+    const orEmpty = (type: string, initial: Ast.Node | undefined): string => {
+      const start = initial && startsWith(initial);
+      const empty = !start ? 'undefined' : start === 'null' ? 'null' : start === 'undefined' ? 'undefined' : undefined;
+      return empty && !new RegExp(`\\b${empty}\\b`).test(type) ? `${type} | ${empty}` : type;
+    };
+    // The type to write where `any` is written once (`any[]`, `Record<string, any>`): the data's, or its item's for a list.
+    const inPlace = (written: string): string | undefined => {
+      if ((written.match(/\bany\b/g) ?? []).length !== 1) return undefined;
+      const type = this.withoutNullish(this.typeAt(data));
+      const item = /\bany\[\]/.test(written) && this.facts.isList(type) ? this.checker.getIndexTypeOfType(type, this.host.backend.sync.IndexKind.Number) : undefined;
+      return written.replace(/\bany\b/, item ? shown(item) : own);
+    };
+    let message: string;
+    if (hook === 'useState') {
+      const written = made.typeArguments?.length === 1 ? this.text(made.typeArguments[0]!) : undefined;
+      const initial = made.arguments[0];
+      const valueType = shown(this.typeAt(value));
+      // (The data the whole value where an index stands for it, `Record<string, any>` given a Todo: the data's type.)
+      const whole = same(this.placedData(value), value) || same(data, value);
+      const type = written === undefined || written === 'any' || (indexed && whole) ? orEmpty(valueType, initial) : inPlace(written);
+      const holder = written !== undefined ? `the state ${named} is typed ${written}` : `the state ${named} is typed ${shown(this.typeAt(state.state?.name ?? made))} by what it starts with`;
+      message = `${lost(holder)} ${type
+        ? `Type the state by the data: ${this.text(made.expression)}<${type}>(${startsWith(initial)})${this.importNote(type, this.file)}.`
+        : `Type the state by the data: write ${own} where any stands in its type${this.importNote(own, this.file)}.`}`;
+    } else {
+      const reducer = made.arguments[0] && this.reducerFunction(made.arguments[0]);
+      const typedAny = (parameter: Ast.ParameterDeclaration) => {
+        let found = false;
+        const visit = (node: Ast.Node): void => {
+          if (node.kind === k.AnyKeyword) found = true;
+          else if (!found) node.forEachChild(visit);
+        };
+        if (parameter.type) visit(parameter.type);
+        return found;
+      };
+      const parameters = reducer?.parameters ?? [];
+      const loose = parameters.filter((parameter) => !parameter.type || typedAny(parameter));
+      const actionType = shown(this.typeAt(value));
+      const written = parameters.map((parameter, index) => {
+        if (!loose.includes(parameter)) return this.text(parameter);
+        const type = index === 1 ? actionType : index === 0 ? orEmpty(actionType, made.arguments[1]) : undefined;
+        return type ? `${this.text(parameter.name)}: ${type}` : this.text(parameter);
+      });
+      const holder = loose.length ? `the reducer's ${loose.map((parameter) => `"${this.text(parameter.name)}"`).join(' and ')} ${loose.length > 1 ? 'are' : 'is'} typed any`
+        : `the reducer's action is typed ${shown(this.checker.getContextualType(value as Ast.Expression) ?? this.typeAt(value))}`;
+      message = `${lost(holder)} ${loose.length && parameters.length <= 2
+        ? `Type the reducer's parameters by the data: (${written.join(', ')})${this.importNote(actionType, this.file)}.`
+        : loose.length ? `Type the reducer's parameters by the data, with ${own} where any stands${this.importNote(own, this.file)}.`
+          : `Write ${own} where any stands in the action's type${this.importNote(own, this.file)}.`}`;
+    }
+    this.report('error', codes.typedAny, data, message, { recipe: 'remove-any' });
   }
 
   private isLooseList(expected: Sync.Type): boolean {
