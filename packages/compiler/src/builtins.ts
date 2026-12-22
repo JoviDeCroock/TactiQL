@@ -47,9 +47,9 @@ export const RETURNS_RECEIVER = new Set(['sort', 'reverse', 'fill', 'copyWithin'
 /** Methods of `Map` and `Set` that change what `size` reads. */
 export const COLLECTION_MUTATORS = new Set(['set', 'add', 'delete', 'clear']);
 /** Methods that put values into a list or collection (see `withFills`). */
-export const FILLERS = new Set(['push', 'unshift', 'splice', 'set', 'add']);
+export const FILLERS = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add']);
 /** A filler called on a name (`list.push(`, `m.get(key)!.push(`): the name. */
-export const FILLER_CALLS = /([\w$]+)\s*!?\s*\.\s*(?:push|unshift|splice|set|add)\s*\(/g;
+export const FILLER_CALLS = /([\w$]+)\s*!?\s*\.\s*(?:push|unshift|splice|fill|set|add)\s*\(/g;
 /** Methods of a list or collection whose result holds the same items (see `takenOut`). */
 export const SAME_ITEMS = new Set(['values', 'entries', 'slice', 'sort', 'reverse', 'toSorted', 'toReversed', 'concat', 'flat', 'filter']);
 /** Methods that hand each item to their callback's first parameter, or return one of them. */

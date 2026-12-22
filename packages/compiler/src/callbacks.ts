@@ -4859,6 +4859,9 @@ export abstract class Callbacks extends PackageForms {
         return;
       }
     }
+    // A parameter typed so that it says nothing (`value: object`) of a function of the project that only compares it
+    // (`value === last`, `Object.is(value, last)`): nothing is read of it.
+    if (carried.length && input.name === undefined && context.fn?.body && this.isLoose(expected) && this.comparedOnly(context.fn, input.index)) return;
     // A parameter typed unknown that the function casts to what it reads (`(todo as { text: string }).text`): that is selected.
     const casts = carried.length && input.name === undefined && context.fn && this.isLoose(expected) ? this.castTypesOfParameter(context.fn, input.index) : [];
     for (const cast of casts) this.sink(input.expression, cast, undefined);
@@ -4868,6 +4871,24 @@ export abstract class Callbacks extends PackageForms {
     // (`<Inner {...props} />` of a higher-order component), where nothing says it.
     if (input.name !== undefined && context.fn && !this.isCallLike(context.node) && this.spreadsParameter(context.fn, input.index)) return;
     this.sink(input.expression, expected, this.unseen(context, { index: input.index, name: input.name }));
+  }
+
+  /** Whether a function only compares a parameter (`value === last`, `Object.is(value, last)`), named and never changed. */
+  private comparedOnly(fn: FnNode, index: number): boolean {
+    const k = this.kind;
+    const parameter = fn.parameters[index];
+    if (!parameter || parameter.name.kind !== k.Identifier || parameter.dotDotDotToken) return false;
+    return this.usesOfName(parameter.name as Ast.Identifier).every((use) => {
+      let node: Ast.Node = use;
+      while (node.parent?.kind === k.ParenthesizedExpression) node = node.parent;
+      const parent = node.parent;
+      if (parent?.kind === k.BinaryExpression) {
+        const operator = (parent as Ast.BinaryExpression).operatorToken.kind;
+        return [k.EqualsEqualsEqualsToken, k.ExclamationEqualsEqualsToken, k.EqualsEqualsToken, k.ExclamationEqualsToken].includes(operator);
+      }
+      return parent?.kind === k.CallExpression && this.text((parent as Ast.CallExpression).expression) === 'Object.is' &&
+        (parent as Ast.CallExpression).arguments.some((argument) => same(argument, node));
+    });
   }
 
   /**

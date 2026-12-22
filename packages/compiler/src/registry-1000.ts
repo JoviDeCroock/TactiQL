@@ -554,6 +554,17 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'add-where-made',
+        when: 'A component or function puts the data into a list, Map or Set it is given (a prop, a parameter), and what reads it is where the caller made it',
+        title: 'Take a function that adds it where the list is made',
+        before: 'function Adder({ items }: { items: Todo[]; onAdd: (todo: Todo) => void }) {\n  return <Pick onPick={(todo) => items.push(todo)} />;\n}',
+        after: 'function Adder({ onAdd }: { items: Todo[]; onAdd: (todo: Todo) => void }) {\n  return <Pick onPick={onAdd} />;\n}',
+        setup: "function Pick({ onPick }: { onPick: (todo: Todo) => void }) {\n  const todo = startQuery().todo({ id: '1' });\n  return <button onClick={() => todo && onPick(todo)} />;\n}\n" +
+          '{{recipe}}\nexport function Page() {\n  const [items, setItems] = useState<Todo[]>([]);\n' +
+          '  return <><Adder items={items} onAdd={(todo) => setItems([...items, todo])} />{items.map((todo) => <p key={todo.id}>{todo.text}</p>)}</>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'callback-of-type-parameter',
         when: 'A generic function of the project calls a function the caller passes with the data, and that function\'s parameter is not typed with the type parameter',
         title: 'Type the callback\'s parameter with the type parameter, so the function each call passes is followed',

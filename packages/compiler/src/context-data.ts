@@ -37,6 +37,9 @@ export abstract class ContextData extends TypedPositions {
   protected abstract functionsAlong(start: Ast.Node, path: readonly string[]): Passed;
   /** `new Map()` or `new Set()` of the standard library, given nothing or an empty list (in `Resolution`). */
   protected abstract isEmptyCollection(node: Ast.Node): boolean;
+  protected abstract saysNothing(type: Sync.Type): boolean;
+  protected abstract looseContainer(type: Sync.Type): boolean;
+  protected abstract withoutNull(type: Sync.Type): Sync.Type;
   /** `[]` or `{}`, cast or not (`[] as Todo[]`, the seed of a `reduce`): typed to hold schema data, it holds none (in `Resolution`). */
   protected abstract isEmptyLiteral(node: Ast.Node): boolean;
   /** An object type, or a union or intersection with one: what may hold schema data under a structural type (in `PackageForms`). */
@@ -521,13 +524,20 @@ export abstract class ContextData extends TypedPositions {
     const source = this.typeAt(this.memoized(expression));
     const given = props ? this.facts.propertyType(source, 'value') : source;
     if (!given) return;
-    const lost = this.erasedDataPath(given, expected, () => props ? this.propertyValues(expression, 'value').values : [expression]);
+    let lost = this.erasedDataPath(given, expected, () => props ? this.propertyValues(expression, 'value').values : [expression]);
+    // `createContext<unknown>(null)`, `createContext<object | null>(null)`: its readers, in any module, cast the value and read
+    // what they like, as of `any`. (A Map or Set of them too.)
+    const values = props ? this.propertyValues(expression, 'value').values : [expression];
+    const loose = lost === undefined && (this.saysNothing(expected) || this.looseContainer(this.withoutNull(expected))) &&
+      values.some((value) => this.carriedAt(value).length || this.mayHoldSchema(value));
+    if (loose) lost = '';
     if (lost === undefined) return;
     if (this.diagnostics.some((d) => d.severity === 'error' && d.start >= expression.pos && d.end <= expression.end)) return;
     const action = lost.includes('()') ? 'Provide the query data itself and read it from a typed context' :
       `Keep the query type in createContext, for example \`createContext<${this.checker.typeToString(this.withoutNullish(given))} | null>(null)\``;
+    const as = loose ? this.checker.typeToString(this.withoutNull(expected)) : 'any';
     this.report('error', codes.typedAny, expression,
-      `The context ${this.text(named)} types value${lost} as any. Its readers can read fields the query does not fetch. ${action}, or pass the data as a typed prop.`,
+      `The context ${this.text(named)} types value${lost} as ${as}. Its readers can read fields the query does not fetch. ${action}, or pass the data as a typed prop.`,
       { recipe: 'type-context-value' });
   }
 

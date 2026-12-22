@@ -818,14 +818,16 @@ export abstract class BindingWrites extends Resolution {
     }
     // Copied (`new Map(groups)`): the copy holds the same lists, and may be filled however it is named.
     const copied = !member && new RegExp(`new\\s+(Map|Set|WeakMap|WeakSet|Array)\\s*(<[^(]*>)?\\s*\\(\\s*${escaped}\\s*[,)]`).test(text);
-    if (!new RegExp(`(^|[^\\w$])${escaped}${path}\\s*(:[^;)]*)?(\\)\\s*)?(\\.\\s*(push|unshift|splice|set|add)\\s*\\(|\\[[^\\]]*\\]\\s*=[^=])`).test(text) &&
-        (member || !new RegExp(`=\\s*${escaped}\\s*[;\\n]`).test(text)) &&
+    // A member's list named again (`const out = acc.open`): found through the checker (see `fillsOf`).
+    const aliased = !!member && new RegExp(`=\\s*${escaped}${path}\\s*[;\\n]`).test(text);
+    if (!new RegExp(`(^|[^\\w$])${escaped}${path}\\s*(:[^;)]*)?(\\)\\s*)?(\\.\\s*(push|unshift|splice|fill|set|add)\\s*\\(|\\[[^\\]]*\\]\\s*=[^=])`).test(text) &&
+        (member || !new RegExp(`=\\s*${escaped}\\s*[;\\n]`).test(text)) && !aliased &&
         // A list kept in it, filled where it is read by key (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`).
         (member || !new RegExp(`(^|[^\\w$])${escaped}\\s*(\\[|\\.\\s*get\\s*\\()`).test(text)) &&
         // Its member filled through a key computed where it is filled (`groups[todo.done ? 'a' : 'b'].push(todo)`).
-        !(member && new RegExp(`(^|[^\\w$])${escaped}\\s*\\[[^\\]]*\\]\\s*\\.\\s*(push|unshift|splice|set|add)\\s*\\(`).test(text)) &&
+        !(member && new RegExp(`(^|[^\\w$])${escaped}\\s*\\[[^\\]]*\\]\\s*\\.\\s*(push|unshift|splice|fill|set|add)\\s*\\(`).test(text)) &&
         !elsewhere && !copied) return 'none';
-    return elsewhere || copied ? 'references' : 'local';
+    return elsewhere || copied || aliased ? 'references' : 'local';
   }
 
   /**
@@ -911,6 +913,7 @@ export abstract class BindingWrites extends Resolution {
       const args = (call as Ast.CallExpression).arguments;
       if (method === 'push' || method === 'unshift' || method === 'add') filled.push(...args);
       else if (method === 'splice') filled.push(...args.slice(2));
+      else if (method === 'fill') filled.push(...args.slice(0, 1));
       // A Map's keys and values both: `[...map]` hands out pairs of them.
       else if (method === 'set') filled.push(...args.slice(0, 2));
     };
@@ -1060,7 +1063,14 @@ export abstract class BindingWrites extends Resolution {
           if (typedBy) hiddenBy ??= parent;
           return;
         }
-        // Another name for it (`const out = list`): what goes through that name counts too.
+        // Another name for it (`const out = list`): what goes through that name counts too. (For a member, `const out =
+        // acc.open`, the list itself.)
+        if (member && declared.kind === k.Identifier && this.isConstName(declared) && depth < 8) {
+          const through = this.fillsOf(declared as Ast.Identifier, label, undefined, true, typedBy);
+          if (typeof through === 'string') heldWhy ??= through;
+          else if (through) filled.push(...through);
+          return;
+        }
         const alias = !member && declared.kind === k.Identifier && this.isConstName(declared) ? this.checker.getSymbolAtLocation(declared) : undefined;
         if (alias && depth < 8) {
           scan(declared, alias, depth + 1, shared);
@@ -1282,7 +1292,7 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /** Whether values of a type are lists or collections the code can put into: an array, a `Map`, a `Set`, a record, or a tuple holding one. */
-  private isContainerType(type: Sync.Type, depth = 0): boolean {
+  protected isContainerType(type: Sync.Type, depth = 0): boolean {
     const { TypeFlags, SignatureKind } = this.host.backend.sync;
     const base = this.withoutNullishType(type);
     if (base.flags & TypeFlags.Union) return (base as Sync.UnionOrIntersectionType).getTypes().some((member) => this.isContainerType(member, depth));
@@ -2123,7 +2133,7 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /** The uses of a name a declaration binds, in the function it is declared in (or the module). */
-  private usesOfName(name: Ast.Identifier): Ast.Identifier[] {
+  protected usesOfName(name: Ast.Identifier): Ast.Identifier[] {
     const k = this.kind;
     const declaration = name.parent;
     let scope: Ast.Node = declaration;

@@ -331,6 +331,8 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
   const into = propertyOf(host, node, 'into');
   const value = event ? undefined : propertyOf(host, node, 'value');
   if (!into) return; // the type checker says it is missing
+  // What the value gives the list is checked here (TACTIQL1129), whatever its option's type says (`object` for a list of objects with no key).
+  if (value) host.place(value);
   /** For a subscription: where each event has the list's object, or undefined where it has none (reported). */
   const eventOf = (element: string): InsertCheck['event'] | undefined => {
     if (!event) return undefined;

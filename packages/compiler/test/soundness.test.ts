@@ -1609,6 +1609,40 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(closed).toMatch(/\btext\b/);
   });
 
+  it('follows data put into a list in place where the list is made here, and refuses it where the list is given', () => {
+    // Before, each picker selected nothing, and only the generic helper was said: what reads the list was not fetched.
+    const { operations, diagnostics } = compile('fillsInPlace.tsx');
+    const picked = (n: number) => operations.find((operation) => operation.name === `fillsInPlace_FipPick${n}Query`)!.document;
+    // Followed: a member list under another name, `fill` on a member and on a list, a function of the module given a list made here.
+    for (const n of [2, 6, 7, 8, 11]) expect(picked(n)).toMatch(/\bname\b/);
+    expect(failures(diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe ?? ''}`)).toEqual([
+      // (A generic helper given a list made here is said at the call too, though its puts are followed.)
+      '33:53 TACTIQL1007 keep-in-caller',
+      '52:54 TACTIQL1007 keep-in-caller',
+      // Object.assign onto an object made before it.
+      '43:73 TACTIQL1007 keep-the-id',
+      // A prop pushed into, a member of the props unshifted into, a function of the module given a prop's list (at the call).
+      '46:51 TACTIQL1007 add-where-made',
+      '49:60 TACTIQL1007 add-where-made',
+      '55:51 TACTIQL1007 add-where-made',
+    ]);
+    // Accepted: ids and strings put in.
+    expect(operations.find((operation) => operation.name === 'fillsInPlace_FipIdsQuery')!.document).toMatch(/\btext\b/);
+  });
+
+  it('says data put where its type says nothing of what is read (any, unknown, object, a Map, Set or context of them), as for unknown', () => {
+    // Before, only Record<string, unknown> (TACTIQL1013) and a member or parameter typed unknown (TACTIQL1096) were said;
+    // another module (looseHolderReads.ts) reads fields of what is stored that nobody selects.
+    const { diagnostics } = compile('looseHolderPuts.tsx');
+    const at = (code: string) => diagnostics.filter((diagnostic) => diagnostic.code === code).map((diagnostic) => diagnostic.line).sort((a, b) => a - b);
+    // Map any/unknown/object, Set, WeakMap value, push/unshift/splice, new Map stored, member typed object/unknown, parameter object/unknown, global.
+    expect(at('TACTIQL1096')).toEqual([5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23]);
+    expect(at('TACTIQL1013')).toEqual([8]);
+    expect(at('TACTIQL1160')).toEqual([17, 18]);
+    expect(diagnostics.find((diagnostic) => diagnostic.line === 17)!.message).toContain('types value as unknown');
+    expect(diagnostics.find((diagnostic) => diagnostic.line === 15)!.message).toContain('{ text: t.text }');
+  });
+
   it('one diagnostic for each store of slices, middleware, setState, subscribe and getState', () => {
     const diagnostics = failures(compile('keptStoreMiddleware.tsx').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${/The store "(\w+)"/.exec(diagnostic.message)?.[1]}`)).toEqual([
@@ -4313,7 +4347,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // of which it has none. Written to, handed on or assigned through an alias (Assigned, Assign, Handed, Aliased,
     // RowAssigned), the object counts as one from elsewhere and the reads stay said, never selected for the literal's
     // value alone; so are a list from a parameter, a member from a spread, one under a computed key and a `let`.
-    expect(errors('madeLists.tsx').sort()).toEqual(['100:69 TACTIQL1001', '104:62 TACTIQL1001', '108:61 TACTIQL1001', '112:15 TACTIQL1001', '113:59 TACTIQL1001', '119:59 TACTIQL1001', '71:15 TACTIQL1007', '72:59 TACTIQL1001', '79:59 TACTIQL1001', '84:8 TACTIQL1352', '85:59 TACTIQL1001', '92:17 TACTIQL1007', '93:59 TACTIQL1001', '99:20 TACTIQL1007']);
+    expect(errors('madeLists.tsx').sort()).toEqual(['100:69 TACTIQL1001', '104:62 TACTIQL1001', '108:61 TACTIQL1001', '112:15 TACTIQL1001', '113:59 TACTIQL1001', '119:59 TACTIQL1001', '71:15 TACTIQL1007',
+      // (78:31: Object.assign onto it, as the assignment of its property at 71:15.)
+      '72:59 TACTIQL1001', '78:31 TACTIQL1007', '79:59 TACTIQL1001', '84:8 TACTIQL1352', '85:59 TACTIQL1001', '92:17 TACTIQL1007', '93:59 TACTIQL1001', '99:20 TACTIQL1007']);
     const docs = reportedDocuments('madeLists.tsx');
     const selects = (query: string, fields: string) => expect(flat(docs[`madeLists_${query}`]!)).toContain(fields);
     selects('ConstObjectQuery', 'todos { __typename text }');
