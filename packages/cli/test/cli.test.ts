@@ -10,6 +10,7 @@ import { askFewer, main, nearestName, typenamesText, useCompilerPool } from '../
 import { compileLimit } from '../../../vitest.shared.ts';
 import { monorepo } from '../../compiler/test/monorepo-world.ts';
 import { copyRuntime, linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { oneAtATime } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'tactiql.js');
@@ -60,7 +61,11 @@ interface Run {
  * Runs the CLI's entry here, in a directory, as `node bin/tactiql.js ...args` would there, capturing what it prints and its exit code;
  * on a compiler of its own with `own`.
  */
-async function runHere(cwd: string, args: string[], own = false): Promise<Run> {
+function runHere(cwd: string, args: string[], own = false): Promise<Run> {
+  return oneAtATime(() => runCaptured(cwd, args, own));
+}
+
+async function runCaptured(cwd: string, args: string[], own: boolean): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
   const saved = { log: console.log, error: console.error, warn: console.warn, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };

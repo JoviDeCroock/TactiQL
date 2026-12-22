@@ -13,6 +13,7 @@ import { Compiler } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main, useCompilerPool } from '../dist/index.js';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { oneAtATime } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app');
@@ -94,7 +95,11 @@ interface Run {
   json?: any;
 }
 
-async function tactiql(cwd: string, ...args: string[]): Promise<Run> {
+function tactiql(cwd: string, ...args: string[]): Promise<Run> {
+  return oneAtATime(() => captured(cwd, args));
+}
+
+async function captured(cwd: string, args: string[]): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
   const saved = { log: console.log, error: console.error, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };

@@ -16,6 +16,7 @@ import { Compiler, resolveConfig, type LinkedOperation } from '@tactiql/compiler
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { main, useCompilerPool } from '../dist/index.js';
+import { oneAtATime } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'tactiql.js');
@@ -167,7 +168,10 @@ describe.each([['without Graphcache', false], ['with Graphcache', true]] as cons
 
 describe('a throw in tactiql itself, at the command boundary', () => {
   /** Runs `main` here on a compiler whose linking of AccountPageQuery throws. */
-  async function thrown(root: string, args: string[], env: Record<string, string> = {}) {
+  function thrown(root: string, args: string[], env: Record<string, string> = {}) {
+    return oneAtATime(() => captured(root, args, env));
+  }
+  async function captured(root: string, args: string[], env: Record<string, string>) {
     const out: string[] = [];
     const err: string[] = [];
     const saved = { log: console.log, error: console.error, exitCode: process.exitCode, env: { ...process.env } };

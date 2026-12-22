@@ -13,8 +13,26 @@ export interface Run {
   stderr: string;
 }
 
-/** Runs `tactiql ...args` in `cwd`, capturing stdout, stderr and the exit code. */
-export async function runCli(cwd: string, args: string[]): Promise<Run> {
+/** The run under way of those that replace the process's console (see `oneAtATime`). */
+let running: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs `run` once the run before it ended: for a run that replaces the process's console to capture what it prints. A run a
+ * test left going (it timed out, and Vitest does not stop what it awaited) would otherwise print into the next run's
+ * capture, and put back the console under it, so the next test would read the other's report as its own.
+ */
+export function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+  const next = running.then(run);
+  running = next.catch(() => undefined);
+  return next;
+}
+
+/** Runs `tactiql ...args` in `cwd`, capturing stdout, stderr and the exit code (one run at a time, see `oneAtATime`). */
+export function runCli(cwd: string, args: string[]): Promise<Run> {
+  return oneAtATime(() => runAlone(cwd, args));
+}
+
+async function runAlone(cwd: string, args: string[]): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
   const saved = { log: console.log, error: console.error, warn: console.warn, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };
