@@ -247,9 +247,9 @@ interface Run {
   sent: { operation: string; variables: Record<string, unknown> | undefined }[];
 }
 
-/** Compiled code without the install of the runtime's feeds above a feed's operation: these runs have a `startPages()` of their own. */
+/** Compiled code without the installs of the runtime's feeds and mutations above its operations: these runs have a `startPages()` and a `startMutation()` of their own. */
 const runnable = <T extends { code?: string | undefined }>(result: T): T =>
-  ({ ...result, ...(result.code === undefined ? {} : { code: result.code.replace(/import \{ installFeeds as ([\w$]+) \} from "[^"]*";\1\(\);/, '') }) });
+  ({ ...result, ...(result.code === undefined ? {} : { code: result.code.replace(/import \{ install(?:Feeds|Mutations) as ([\w$]+) \} from "[^"]*";\1\(\);/g, '') }) });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) => {
   let compiler: Compiler;
