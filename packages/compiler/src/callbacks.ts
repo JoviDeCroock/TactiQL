@@ -9,7 +9,7 @@
 import { getNamedType, isCompositeType, type GraphQLField } from 'graphql';
 import { basename } from 'node:path';
 import type { Entry, FixtureSite, Member, Passed, Slot } from './analysis-results.ts';
-import type { CallLike, FnNode, Input, ParamPath, PropertyValues, SinkContext, Target, Value } from './analysis-types.ts';
+import type { CallLike, FnNode, GetterReader, Input, ParamPath, PropertyValues, SinkContext, Target, Value } from './analysis-types.ts';
 import { mergeFeedOrigins, readableWithout } from './analyze-functions.ts';
 import { ANY_MEMBER, ASSERTION_PACKAGES, BUILTIN_WRITES, CALLS_DEEP, CYCLE, DEFAULT_KEY_NAMES, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING, MAX_CALLBACK_HOPS, PROTOTYPE, REPORTED } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
@@ -333,10 +333,15 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /** The getters this module passes, including a callback forwarded by another reader. */
-  getterSources(expression: Ast.Node, path: readonly string[]): readonly FnNode[] {
-    const found = this.functionsAlong(expression, path, true);
-    for (const param of found.params) found.fns.push(...this.host.bindersOf(param.fn, param.index, param.path, true).fns);
-    return found.fns;
+  getterSources(reader: GetterReader, use: Pick<ParamPath, 'index' | 'path'>): FnNode[] {
+    const owners: FnNode[] = [];
+    for (const input of reader.inputs) {
+      if (input.index !== use.index || input.name !== undefined && use.path[0] !== input.name) continue;
+      const found = this.functionsAlong(input.expression, input.name === undefined ? use.path : use.path.slice(1), true);
+      owners.push(...found.fns);
+      for (const param of found.params) owners.push(...this.host.bindersOf(param.fn, param.index, param.path, true).fns);
+    }
+    return owners;
   }
 
   /** The values `functionsAlong` finds the functions of. */

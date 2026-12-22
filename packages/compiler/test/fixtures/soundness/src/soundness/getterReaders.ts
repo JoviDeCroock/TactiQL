@@ -46,6 +46,11 @@ export class RowLoader {
     this.reload = reload;
   }
   read() {
-    return [(this.load() as any).author?.name, (this.reload() as any).author?.name];
+    const { reload } = this;
+    return [(this.load() as any).author?.name, (reload() as any).author?.name];
   }
+}
+
+export function keep(load: () => unknown) {
+  return { load };
 }

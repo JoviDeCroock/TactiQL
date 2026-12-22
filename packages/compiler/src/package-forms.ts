@@ -23,6 +23,9 @@ import { tactiqlPackageOf } from './own-packages.ts';
 import { ReturnSummaries } from './return-summaries.ts';
 import type { Lazy } from './text-reads.ts';
 
+/** For a field read from a particular instance, site is the call that made it. */
+type GetterParameter = ParamPath & { site?: number };
+
 export abstract class PackageForms extends ReturnSummaries {
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   /** Data handed whole to code that reads what it likes of it; `keyed` when that code reads it by any key (`Record<string, unknown>`). */
@@ -55,6 +58,8 @@ export abstract class PackageForms extends ReturnSummaries {
   protected abstract enumeratesArgument(call: Ast.CallExpression, index: number): boolean;
   /** A function of the project handed where a library call calls it with schema data (`todos.map(byText)`, `todos.toSorted(compare)`, `Array.from(todos, label)`) is followed as if called there with that data, `todos.map((todo) => byText(todo))`: a parameter of a schema type gets a fragment (its slot, spread by the caller), one typed by what it reads (`{ text: string }`, `Pick<Todo, 'text'>`, `<T extends { text: string }>`) selects that, one typed unknown what it is cast to inside (else it is data handed whole: TACTIQL1096 when nothing reads it), and one typed any, or with any below it (`readonly any[]` handed a list), is TACTIQL1160. `only` keeps the parameters a callee of the project calls with the data alongside (in `FragmentSpreads`). */
   protected abstract followHanded(node: CallLike, input: Input, fn: FnNode, entry: Entry | undefined, targets: readonly Target[], expression: Ast.Node, only?: (index: number) => boolean): void;
+  /** The functions the caller supplied at the path of a getter (in `Callbacks`). */
+  abstract getterSources(reader: GetterReader, use: Pick<ParamPath, 'index' | 'path'>): FnNode[];
   /** The module an identifier of this module is imported from, as the import names it (in `Callbacks`). */
   protected abstract importedFrom(name: string): string | undefined;
   /** The literal a `const` of another module of the project holds, when it is a list or an object written out there (`export const columns: Column<Todo>[] = [{ cell: ... }]`) that neither that module nor this one adds to: a registry of functions, followed like one written in this module (in `FragmentSpreads`). */
@@ -3849,32 +3854,44 @@ export abstract class PackageForms extends ReturnSummaries {
     if (direct) return this.checkGetterResult(call, type, direct);
     // A parameter may have been stored first, as in const holder = { load }.
     for (const param of this.functionsCalled(value).params) this.checkGetterResult(call, type, param);
-    for (const param of this.constructorGetters(value)) this.checkGetterResult(call, type, param);
+    for (const param of this.storedGetters(value)) this.checkGetterResult(call, type, param);
   }
 
-  /** A callback passed to a constructor, invoked there or through the field it initializes. */
-  private constructorGetters(value: Ast.Node): ParamPath[] {
+  /** A callback stored on an instance or the object a factory returns. */
+  private storedGetters(value: Ast.Node): GetterParameter[] {
     const k = this.kind;
-    const member = this.calleeMember(value);
-    const name = member?.nameNode ?? this.skipOuter(value);
-    const declared = name.kind === k.Identifier ? this.declarationOf(name) : undefined;
-    if (!declared?.parent || declared.getSourceFile().fileName !== this.file) return [];
-    if (declared.kind === k.Parameter && declared.parent.kind === k.Constructor) {
+    const target = this.calleeTarget(value);
+    const symbol = target?.symbol;
+    const handle = symbol?.valueDeclaration ?? symbol?.declarations[0];
+    if (!target || !handle || isExternalPath(handle.path)) return [];
+    const property = handle.resolve();
+    let receiver = target.receiver;
+    const seen = new Set<number>();
+    while (receiver?.kind === k.Identifier && !seen.has(receiver.pos)) {
+      seen.add(receiver.pos);
+      receiver = this.skipOuter(this.writtenValue(receiver));
+    }
+    const site = receiver && this.isCallLike(receiver) && receiver.getSourceFile().fileName === this.file ? receiver.pos : undefined;
+    const held = property?.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name :
+      property?.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : undefined;
+    const declared = site !== undefined && held ? this.declarationOf(this.skipOuter(held)) : property;
+    if (!declared?.parent) return [];
+    if (declared.kind === k.Parameter && (declared.parent.kind === k.Constructor || site !== undefined)) {
       const fn = this.implementationOf(declared.parent);
       const index = fn?.parameters.findIndex((p) => p.pos === declared.pos);
-      return fn && index !== undefined && index >= 0 ? [{ fn, index, path: [] }] : [];
+      return fn && index !== undefined && index >= 0 ? [{ fn, index, path: [], site }] : [];
     }
-    if (!member?.name || declared.kind !== k.PropertyDeclaration) return [];
+    if (!target.receiver || declared.kind !== k.PropertyDeclaration) return [];
     const fn = this.implementationOf(declared.parent);
     if (!fn?.body) return [];
-    const params: ParamPath[] = [];
+    const params: GetterParameter[] = [];
     const visit = (node: Ast.Node) => {
       if (node.kind === k.BinaryExpression) {
         const assignment = node as Ast.BinaryExpression;
         const key = this.calleeMember(assignment.left);
-        if (assignment.operatorToken.kind === k.EqualsToken && key?.receiver.kind === k.ThisKeyword && key.name === member.name) {
+        if (assignment.operatorToken.kind === k.EqualsToken && key?.receiver.kind === k.ThisKeyword && key.name === target.text) {
           const param = this.ownParamPath(assignment.right, fn);
-          if (param) params.push({ fn, ...param });
+          if (param) params.push({ fn, ...param, site });
         }
       }
       if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
@@ -3883,8 +3900,9 @@ export abstract class PackageForms extends ReturnSummaries {
     return params;
   }
 
-  private checkGetterResult(call: Ast.CallExpression, type: Sync.Type, param: ParamPath): void {
-    if (!param.fn.body) return;
+  private checkGetterResult(call: Ast.CallExpression, type: Sync.Type, param: GetterParameter): void {
+    const { body } = param.fn;
+    if (!body) return;
     const { TypeFlags } = this.host.backend.sync;
     const around = this.functionOf(call);
     const reader = around && this.isFnNode(around) ? around : param.fn;
@@ -3927,15 +3945,21 @@ export abstract class PackageForms extends ReturnSummaries {
       });
       return read;
     };
-    const lost = this.host.bindersOf(param.fn, param.index, param.path, true).fns.find(loses);
+    // A read on the instance itself belongs to that call, even when another caller hands
+    // the same constructor a getter whose result still holds query data.
+    const file = param.fn.getSourceFile().fileName;
+    const made = param.site === undefined ? undefined : this.getterReaders.find((r) =>
+      r.site === param.site && r.file === file && r.start === body.pos);
+    const getters = made ? this.getterSources(made, param) : this.host.bindersOf(param.fn, param.index, param.path, true).fns;
+    const lost = getters.find(loses);
     const start = call.getStart(this.sourceFile);
     if (this.diagnostics.some((d) => d.severity === 'error' && d.start <= start && d.end >= call.end)) return;
     const message = (owner: FnNode) =>
       `"${this.text(call.expression)}" returns query data from the function at ${this.host.position(owner)}. Its type hides the fields read here. ` +
       'Read the fields in the callback and return those, or pass the data itself as a typed parameter.';
     if (lost) this.report('error', codes.callbackReturn, call, message(lost), { recipe: 'return-from-parameters' });
-    else this.getterUses.push({
-      body: param.fn.body.pos, index: param.index, path: param.path,
+    else if (!made && file === this.file) this.getterUses.push({
+      body: body.pos, index: param.index, path: param.path,
       check: (owner) => loses(owner)
         ? this.diagnostic('error', codes.callbackReturn, start, call.end, message(owner), { recipe: 'return-from-parameters' })
         : undefined,
@@ -3946,18 +3970,15 @@ export abstract class PackageForms extends ReturnSummaries {
   // Keep the unresolved reads to check against the arguments the caller actually passed.
   private readonly getterUses: { body: number; index: number; path: readonly string[]; check: (owner: FnNode) => Diagnostic | undefined }[] = [];
 
-  getterProblems(reader: GetterReader, caller: { getterSources(expression: Ast.Node, path: readonly string[]): readonly FnNode[] }): Diagnostic[] {
+  getterProblems(reader: GetterReader, caller: PackageForms): Diagnostic[] {
     const problems: Diagnostic[] = [];
     for (const use of this.getterUses) {
       if (reader.start !== use.body) continue;
-      for (const input of reader.inputs) {
-        if (input.index !== use.index || input.name !== undefined && use.path[0] !== input.name) continue;
-        for (const owner of caller.getterSources(input.expression, input.name === undefined ? use.path : use.path.slice(1))) {
-          const problem = use.check(owner);
-          if (problem) {
-            problems.push(problem);
-            break;
-          }
+      for (const owner of caller.getterSources(reader, use)) {
+        const problem = use.check(owner);
+        if (problem) {
+          problems.push(problem);
+          break;
         }
       }
     }

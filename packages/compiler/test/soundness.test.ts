@@ -2413,6 +2413,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const owner = file('getterSource.ts');
     const readers = file('getterReaders.ts');
     const original = readFileSync(owner, 'utf8');
+    const body = readFileSync(readers, 'utf8');
     const compiler = compilerOf(name);
     const problems = () => failures(compiler.check([file(name)]).diagnostics);
     expect(problems()).toEqual([]);
@@ -2422,20 +2423,30 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         { file: file(name), code: 'TACTIQL1160', recipe: 'return-read-fields' },
         { file: file(name), code: 'TACTIQL1160', recipe: 'return-read-fields' },
         { file: file(name), code: 'TACTIQL1160', message: expect.stringContaining('"after"') },
-        ...[2, 7, 16, 20, 29, 34, 40, 49, 49].map((line) => ({
+        // The second instance holds a plain load and the imported query in reload.
+        ...[42, 44, 45].map((line) => ({
+          file: file(name), line, code: 'TACTIQL1056', recipe: 'return-from-parameters',
+        })),
+        ...[2, 7, 16, 20, 29, 34, 40, 50, 50].map((line) => ({
           file: readers, line, code: 'TACTIQL1056', recipe: 'return-from-parameters',
         })),
       ]);
       expect(failures(compile(name).diagnostics)).toEqual(problems());
+      // Reassigning the field changes the source of the read without changing the class type.
+      compiler.update({ overlay: { [readers]: body.replace('this.reload = reload;', 'this.reload = load;') } });
+      expect(problems().filter((d) => d.file === file(name) && d.code === 'TACTIQL1056').map((d) => d.line)).toEqual([42, 45]);
       // Only the member read as any matters. Changing which one holds the
       // original object keeps the getter's type and all caller text the same.
-      compiler.update({ overlay: { [owner]: original.replace('shown: { text: todo.text }, other: todo', 'shown: todo, other: { text: todo.text }') } });
+      compiler.update({ overlay: {
+        [readers]: body,
+        [owner]: original.replace('shown: { text: todo.text }, other: todo', 'shown: todo, other: { text: todo.text }'),
+      } });
       expect(problems()).toMatchObject([
         { code: 'TACTIQL1160', message: expect.stringContaining('load().shown') },
         { file: readers, line: 11, code: 'TACTIQL1056', recipe: 'return-from-parameters' },
       ]);
     } finally {
-      compiler.update({ overlay: { [owner]: original } });
+      compiler.update({ overlay: { [owner]: original, [readers]: body } });
     }
     expect(problems()).toEqual([]);
     expect(failures(compile(name).diagnostics)).toEqual([]);

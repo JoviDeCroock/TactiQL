@@ -1,5 +1,5 @@
 import { pickedRow, queryLater, queryNested, queryPair, queryRow } from './getterSource';
-import { compare, readAlias, readBoxed, readCallback, readLater, readMember, readPicked, readRest, readResult, RowLoader } from './getterReaders';
+import { compare, keep, readAlias, readBoxed, readCallback, readLater, readMember, readPicked, readRest, readResult, RowLoader } from './getterReaders';
 
 function read(load: () => any) {
   return load().text;
@@ -32,4 +32,16 @@ function show(load: () => { shown: any; other: unknown }) {
 
 export function FromPair() {
   return [show(queryPair), readMember({ load: queryNested })];
+}
+
+export function FromHolder() {
+  const first = new RowLoader(queryRow, queryRow);
+  const second = new RowLoader(() => ({ text: 'ready' }), queryRow);
+  const { load } = first;
+  return [
+    (load() as any).text,
+    (second.load() as any).text,
+    (second.reload() as any).text,
+    (keep(queryRow).load() as any).text,
+  ];
 }
