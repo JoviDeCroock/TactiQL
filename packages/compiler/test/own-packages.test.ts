@@ -72,6 +72,9 @@ describe("which files are TactiQL's own", () => {
     const other = write(join(dir, 'app', 'node_modules', '@tactiql', 'shop', 'dist', 'index.d.ts'), '');
     expect(isOwnPackagePath(installed)).toBe(false);
     expect(tactiqlPackageOf(installed)).toBe('@tactiql/runtime');
+    const dependency = join(dir, 'app', 'node_modules', '@tactiql', 'runtime', 'node_modules', 'other');
+    expect(tactiqlPackageOf(join(dependency, 'index.d.ts'))).toBeUndefined();
+    expect(tactiqlPackageOf(join(dependency, 'node_modules', '@tactiql', 'next', 'index.d.ts').replaceAll('/', '\\'))).toBe('@tactiql/next');
     expect(tactiqlPackageOf(other)).toBeUndefined();
     expect(tactiqlPackageOf(source)).toBe('@tactiql/runtime');
     // A workspace link: the checker names a file by its real path, the package's.

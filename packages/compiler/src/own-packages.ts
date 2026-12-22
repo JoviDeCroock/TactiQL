@@ -107,7 +107,11 @@ export function isOwnPackagePath(path: string): boolean {
  */
 export function tactiqlPackageOf(path: string): string | undefined {
   const normal = path.replace(/\\/g, '/');
-  const installed = /.*\/node_modules\/(@tactiql\/[^/]+)\//.exec(normal)?.[1];
-  if (installed) return TACTIQL_PACKAGES.has(installed) ? installed : undefined;
-  return ownPackageOf(normal);
+  // Only the last node_modules owns the file. Searching for it once also
+  // avoids trying the entire suffix at each character of a project path.
+  const modules = '/node_modules/';
+  const index = normal.lastIndexOf(modules);
+  if (index < 0) return ownPackageOf(normal);
+  const installed = /^(@tactiql\/[^/]+)\//.exec(normal.slice(index + modules.length))?.[1];
+  return installed && TACTIQL_PACKAGES.has(installed) ? installed : undefined;
 }
