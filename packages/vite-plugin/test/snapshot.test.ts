@@ -3,6 +3,8 @@
  * a module changes, once changes settle, and never writes a file that would be the same (a
  * write it makes is not a change that starts another: no watcher loop). A build writes none.
  */
+import { createServer as createHttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,12 +57,39 @@ function serve(root: string): Promise<ViteDevServer> {
 }
 
 describe('the operations snapshot in development', { timeout: compileLimit(1) }, () => {
-  it('the dev server writes it at start and after a reader changes', async () => {
+  it('the dev server writes it at start and after a reader changes, a step at a time between requests', async () => {
     const root = project('dev');
-    const server = await serve(root);
+    let session: BuildSession | undefined;
+    const start = BuildSession.prototype.start;
+    BuildSession.prototype.start = function (this: BuildSession, ...args: Parameters<BuildSession['start']>) {
+      session = this;
+      return start.apply(this, args);
+    };
+    const server = await serve(root).finally(() => {
+      BuildSession.prototype.start = start;
+    });
+    // The server's requests over HTTP, as a browser sends them: how many steps of the write ran while each was in flight.
+    const during: number[] = [];
+    let arrived: (() => void) | undefined;
+    const http = createHttpServer((request, response) => {
+      const at = session!.snapshotSlices;
+      expect(session!.snapshotPending).toBe(true);
+      arrived?.();
+      response.once('finish', () => during.push(session!.snapshotSlices - at));
+      server.middlewares(request, response);
+    });
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
     try {
       // Started: written once the compiler is up (a server compiles on its first request, or its warmup).
       await server.transformRequest('/src/queries.ts');
+      // A request while the first write is under way (a hold of the test's own keeps it under way until the request
+      // comes): the plugin holds the write from then until the answer, so no step runs in between.
+      await lookUntil(() => session!.snapshotSlices, (slices) => slices > 0 && session!.snapshotPending, { timeout: 60_000, every: 1 });
+      arrived = session!.hold();
+      const response = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/src/contact.ts?during`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('viewerContact');
+      expect(during).toEqual([0]);
       const first = await until(root, '# queries_viewerQuery');
       expect(first).toContain('# queries_viewerQuery · query · src/queries.ts');
       expect(first).not.toContain('email');
@@ -70,6 +99,7 @@ describe('the operations snapshot in development', { timeout: compileLimit(1) },
       const second = await until(root, 'email');
       expect(second).toContain('    #@ read at src/contact.ts › viewerContact\n    email\n');
     } finally {
+      await new Promise((resolve) => http.close(resolve));
       await server.close();
     }
   });

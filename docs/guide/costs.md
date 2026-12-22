@@ -149,7 +149,10 @@ line, `+ title (deprecated)`, `+ viewer { login name } (deprecated: login)`), `r
   `withTactiql()` in `next dev` with webpack. A dev server writes it once saves settle, from the
   modules the save compiled again: the operations made of a changed module are made again, the
   others kept; only the first write, and the one after a schema change or a module with
-  errors, checks the whole project. esbuild does not say whether a context watches, so
+  errors, checks the whole project. It makes the file a module or an operation at a time between
+  its other work, and the Vite plugin makes no more of it while a request is being answered: a page
+  asked for meanwhile waits at most for the one under way. A save before it is done starts it
+  again, and the file is written whole, at the end. esbuild does not say whether a context watches, so
   `--watch` and `serve` write it from the first rebuild on: after the first save, not at
   start (`tactiql codegen` does that). None writes a file that would be the same. `tactiql check`
   of the whole project fails when it is stale (TACTIQL1340) and names the command, and `tactiql

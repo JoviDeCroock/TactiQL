@@ -93,6 +93,14 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
 
     configureServer(devServer) {
       server = devServer;
+      // The snapshot is written in steps between requests (`scheduleSnapshot`): none runs from when a request comes until
+      // it is answered, so a page waits for one step at most.
+      devServer.middlewares.use((_request, response, next) => {
+        const release = session.hold();
+        response.once('finish', release);
+        response.once('close', release);
+        next();
+      });
     },
 
     configResolved(resolved) {
