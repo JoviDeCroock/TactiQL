@@ -2424,18 +2424,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         { file: file(name), code: 'TACTIQL1160', recipe: 'return-read-fields' },
         { file: file(name), code: 'TACTIQL1160', message: expect.stringContaining('"after"') },
         // The second instance holds a plain load and the imported query in reload.
-        ...[42, 44, 45].map((line) => ({
+        ...[42, 44, 45, 54].map((line) => ({
           file: file(name), line, code: 'TACTIQL1056', recipe: 'return-from-parameters',
         })),
-        // The copies and the cycle carry the getter. The preview method returns a plain object.
-        ...[2, 7, 16, 20, 29, 34, 40, 50, 50, 79, 83, 84, 85, 86, 87, 88, 89, 90].map((line) => ({
+        // The copies, cycle, defaults and built-ins carry the getter. The preview,
+        // the array length and the promise handlers that ignore the row read no fields.
+        ...[2, 7, 16, 20, 29, 34, 40, 50, 50, 79, 83, 84, 85, 86, 87, 88, 89, 90, 100, 101, 102, 103, 104, 105].map((line) => ({
           file: readers, line, code: 'TACTIQL1056', recipe: 'return-from-parameters',
         })),
+        { file: readers, line: 116, code: 'TACTIQL1160', recipe: 'return-read-fields' },
       ]);
       expect(failures(compile(name).diagnostics)).toEqual(problems());
       // Reassigning the field changes the source of the read without changing the class type.
       compiler.update({ overlay: { [readers]: body.replace('this.reload = reload;', 'this.reload = load;') } });
-      expect(problems().filter((d) => d.file === file(name) && d.code === 'TACTIQL1056').map((d) => d.line)).toEqual([42, 45]);
+      expect(problems().filter((d) => d.file === file(name) && d.code === 'TACTIQL1056').map((d) => d.line)).toEqual([42, 45, 54]);
       // Only the member read as any matters. Changing which one holds the
       // original object keeps the getter's type and all caller text the same.
       compiler.update({ overlay: {

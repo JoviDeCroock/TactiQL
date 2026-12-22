@@ -578,6 +578,8 @@ export abstract class Callbacks extends PackageForms {
     while (holder.parent && this.isWrapper(holder.parent)) holder = holder.parent;
     const call = holder.parent;
     if (call?.kind === k.CallExpression) {
+      // An immediately called function has no declaration to find references to.
+      if (same((call as Ast.CallExpression).expression, holder)) return this.callbacksPassed(call as Ast.CallExpression, index, path, true);
       const at = (call as Ast.CallExpression).arguments.findIndex((arg) => same(arg, holder));
       const member = this.calleeMember((call as Ast.CallExpression).expression);
       // `fns.forEach((fn, key, map) => ...)` of a `const` Map written out: its values, its keys, itself.
@@ -2233,7 +2235,7 @@ export abstract class Callbacks extends PackageForms {
    * spread array written out (`cb(...[a, b])`, `const args = [a] as const; cb(...args)`),
    * and from a spread of anything else on, any element of it or any argument after it.
    */
-  private argumentsAt(call: Ast.CallExpression | Ast.NewExpression, index: number): Ast.Node[] {
+  protected argumentsAt(call: Ast.CallExpression | Ast.NewExpression, index: number): Ast.Node[] {
     return this.pickArgument(this.expandArguments(call.arguments ?? []), index);
   }
 

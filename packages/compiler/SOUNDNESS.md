@@ -679,6 +679,7 @@ analysis.
 | `unfollowedByType` | 1 | nodes | the declaration of the function a use of the data is handed to in a generic function's body, for whether the project declares it without a body (`declare function send(value: unknown): void`), in whichever file it is |
 | `builtinCalled` | 2 | path | whether a callee and its receiver are declared in the standard library (`lib.*.d.ts`), for what a generic helper's body does with the data |
 | `bodyRelations` | 3 | mixed | the body of a project function a generic helper hands the data to, in whichever file it is (nodes, through `calleeFunction` and the callee's name); whether `Boolean` is the standard library's (path) |
+| `getterDefaults` | 1 | own | the binding of a local getter and defaults on the way to it in a destructuring pattern |
 | `restGetter` | 1 | own | whether the indexed tuple is a rest parameter of this function |
 | `storedGetters` | 3 | nodes | the constructor parameter or assignment that initializes a field, or the parameter a factory returns as a property |
 | `getterAliases` | 1 | nodes | whether a receiver with no declared member of that name is a function declaration or is initialized with a function |

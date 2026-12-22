@@ -1,5 +1,5 @@
 import { pickedRow, queryLater, queryNested, queryPair, queryRow } from './getterSource';
-import { compare, keep, readAlias, readAssigned, readBoxed, readCallback, readLater, readMember, readPicked, readRest, readResult, RowLoader } from './getterReaders';
+import { compare, forward, keep, readAlias, readAssigned, readBoxed, readCallback, readIndirect, readLater, readMember, readPicked, readRest, readResult, RowLoader } from './getterReaders';
 
 function read(load: () => any) {
   return load().text;
@@ -44,5 +44,14 @@ export function FromHolder() {
     (second.reload() as any).text,
     (keep(queryRow).load() as any).text,
     readAssigned(queryRow),
+  ];
+}
+
+export function FromCallbacks() {
+  return [
+    readIndirect(queryRow),
+    forward(queryRow),
+    [1].map(queryRow).map((row) => (row as any).text),
+    Promise.resolve(1).then(queryRow).then(() => true),
   ];
 }

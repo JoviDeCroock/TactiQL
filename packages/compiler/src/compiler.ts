@@ -5695,7 +5695,8 @@ export class Compiler implements AnalysisHost {
         seen.add(key);
         for (const problem of owner.diagnostics) {
           if (problem.start < start || problem.end > end) continue;
-          if (problem.code === codes.callbackReturn || problem.code === codes.untraceable && problem.recipe === 'pass-as-parameter') imported.push(problem);
+          if (problem.code === codes.callbackReturn || problem.code === codes.typedAny ||
+              problem.code === codes.untraceable && problem.recipe === 'pass-as-parameter') imported.push(problem);
         }
         for (const next of owner.getterReaders) if (next.site >= start && next.site < end) readers.push({ caller: owner, reader: next });
       }

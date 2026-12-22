@@ -869,7 +869,12 @@ export abstract class TypedPositions extends FragmentOwners {
    * part of the getter's own operation. */
   private getterOrigins(value: Ast.Node): Origin[] {
     const out: Origin[] = [];
-    for (const fn of this.functionsCalled(this.boundOf(value)?.fn ?? value).fns) {
+    const found = this.functionsCalled(this.boundOf(value)?.fn ?? value);
+    // A function forwarding a parameter to an untyped reader can hide
+    // the same query data as a caller passing the getter itself.
+    const getters = [...found.fns];
+    for (const param of found.params) getters.push(...this.host.bindersOf(param.fn, param.index, param.path, true).fns);
+    for (const fn of getters) {
       if (!fn.body) continue;
       const file = fn.getSourceFile().fileName;
       if (isExternalPath(file)) continue;

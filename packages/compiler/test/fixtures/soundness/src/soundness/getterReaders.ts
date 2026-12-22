@@ -92,3 +92,26 @@ export function readAssigned(load: () => unknown) {
     reader.read(),
   ];
 }
+
+export function readIndirect(load: () => unknown, { run = load }: { run?: () => unknown } = {}) {
+  const box: any = {};
+  box.run = load;
+  return [
+    (run() as any).text,
+    [1].map(...[run] as const).map((row) => (row as any).text),
+    Array.from([1], box.run).map((row) => (row as any).text),
+    (([null] as unknown[]).reduce(load, null) as any).text,
+    Promise.resolve().then(load).then((row) => (row as any).text),
+    Promise.reject().then(undefined, load).then((row) => (row as any).text),
+    [1].map(load).length,
+    Promise.resolve().then(load).then((row) => row === null),
+  ];
+}
+
+function untyped(load: () => any) {
+  return load().text;
+}
+
+export function forward(load: () => unknown) {
+  return untyped(load);
+}
