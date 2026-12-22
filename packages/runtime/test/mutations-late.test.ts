@@ -8,6 +8,7 @@
  * React only: the registry and the store are below the bindings, which call them alike.
  */
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -89,11 +90,32 @@ const line = (sent: Sent) => [sent.operation, ...Object.entries(sent.variables).
  * the modules with a mutation or a subscription are imported once the screens' queries mounted,
  * else before anything renders.
  */
-async function world(late: boolean) {
+async function world(late: boolean, cache: 'document' | 'Graphcache' = 'document') {
   const runtime = await fresh();
   const server = createServer();
+  /** Requests whose answer the server holds back, by operation name: their data is as it was when they came. */
+  const holding = new Map<string, () => void>();
+  const held = new Set<string>();
+  const fetch = async (url: unknown, init?: { body?: unknown }) => {
+    const answer = server.fetch(url, init);
+    const body = JSON.parse(String(init?.body)) as { query: string };
+    const name = /^\s*query (\w+)/.exec(body.query)?.[1] ?? '';
+    if (!held.has(name)) return answer;
+    held.delete(name);
+    await new Promise<void>((resolve) => holding.set(name, resolve));
+    return answer;
+  };
+  /** Holds the answer of the next request of `operation`; what it returns releases it once it was asked. */
+  const hold = (operation: string) => {
+    held.add(operation);
+    return async () => {
+      await until(() => expect(holding.has(operation)).toBe(true));
+      holding.get(operation)!();
+      holding.delete(operation);
+    };
+  };
   const connect = () =>
-    runtime.screen.connect({ url: 'http://127.0.0.1:9/graphql', fetch: server.fetch, preferGetMethod: false, directives: { inContext: { country: 'CA' } }, exchanges: [cacheExchange, subscriptionExchange({ forwardSubscription: server.forwardSubscription as never }), fetchExchange] }).client as Client;
+    runtime.screen.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: { inContext: { country: 'CA' } }, exchanges: [cache === 'Graphcache' ? graphcache() : cacheExchange, subscriptionExchange({ forwardSubscription: server.forwardSubscription as never }), fetchExchange] }).client as Client;
   const loaded = new Map<string, Record<string, any>>();
   const load = async (file: string) => {
     if (!loaded.has(file)) loaded.set(file, await runtime.load(file));
@@ -129,16 +151,16 @@ async function world(late: boolean) {
       container.remove();
     }
   };
-  return { ...runtime, server, connect, load, mount, settled, close, sent: () => server.requests.map(line) };
+  return { ...runtime, server, hold, connect, load, mount, settled, close, sent: () => server.requests.map(line) };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
 
 /** Runs a scenario installed from the start and installed late: what it shows and sends, and whether the store was there when it ended. */
-async function both(scenario: (w: World) => Promise<unknown>) {
+async function both(scenario: (w: World) => Promise<unknown>, cache: 'document' | 'Graphcache' = 'document') {
   const outcomes = [];
   for (const late of [false, true]) {
-    const w = await world(late);
+    const w = await world(late, cache);
     try {
       const shown = await scenario(w);
       outcomes.push({ shown, sent: w.sent(), store: !!w.features.features.store });
@@ -213,6 +235,37 @@ describe('the store of mutations loaded after queries mounted', () => {
       return view.text();
     });
     expect(early!.shown).toBe('t1 uno open;watch: uno;');
+    expect(late).toEqual(early);
+  }, compileLimit(2));
+
+  // The document cache and Graphcache: which answer is newer is told differently by each (a refetch the document cache asks; Graphcache's own data).
+  it.each(['document', 'Graphcache'] as const)('takes a query\'s answer held on the wire while the store loaded and a mutation of its object ran as when the store was there: %s', async (cache) => {
+    const [early, late] = await both(async (w) => {
+      const { ById, Comments } = w.screen;
+      const client = w.connect();
+      const view = w.mount();
+      view.render(client, h(ById, { key: 'a', id: 't1' }));
+      await w.settled();
+      // The comments' request goes out now, and its answer (t1 open) comes after the toggle settled.
+      const release = w.hold('Screen_CommentsQuery');
+      view.render(client, h(ById, { key: 'a', id: 't1' }), h(Comments, { key: 'b', id: 't1' }));
+      await until(() => expect(w.sent()).toContain('Screen_CommentsQuery t1'));
+      // The mutation's component beside the screen, which waits on the comments.
+      const { Mutator, handles } = await w.load('Mutator.tsx');
+      w.mount().render(client, h(Mutator));
+      await until(() => expect(handles.toggle).toBeTypeOf('function'));
+      // The toggle settled; the screen still waits on the comments (the document cache's) or shows t1 done (Graphcache's).
+      expect(await handles.toggle('t1')).toBe(true);
+      await release();
+      await w.settled();
+      return view.text();
+    }, cache);
+    expect(early!.shown).toBe('t1 one done;comments: t1 done first;');
+    // The held comments are asked again (their answer is older than the toggle). With the document cache the todo is
+    // too, as stale: its view, hidden while the boundary waited on the comments, shows again with the cache's answer from
+    // before the toggle.
+    const again = cache === 'document' ? ['Screen_CommentsQuery t1', 'Screen_ByIdQuery t1'] : ['Screen_CommentsQuery t1'];
+    expect(early!.sent).toEqual(['Screen_ByIdQuery t1', 'Screen_CommentsQuery t1', 'Mutator_toggle_toggleMutation t1', ...again]);
     expect(late).toEqual(early);
   }, compileLimit(2));
 
