@@ -24,7 +24,7 @@ This list is fixed for the 0.1 releases. Three things follow from that:
 | Tell types apart | `node.__typename === 'User'` | [The rules](queries.md#the-rules) |
 | Pass arguments | Literals, props, and state or constants from before `startQuery()`, converted in place with `Number(x)` or `text.trim()` | [Arguments](queries.md#what-a-query-argument-may-be) |
 | Hand a child a callback | The callback reads the field and returns the value the child shows | [Callbacks](queries.md#passing-data-through-a-callback) |
-| Remember a selection | Keep its id in state and look it up in the query's list | [State](queries.md#state-stores-and-class-components) |
+| Remember a selection | Keep its id in state and look it up in the query's list, or keep the object in a `useState`, `useReducer` or `useRef` that only its own component sets | [State](queries.md#state-stores-and-class-components) |
 | Share through context | A context made at the top of a module with a `null` default | [Context](queries.md#data-through-context) |
 | Query outside a component | `defineQuery()` at the top of a module, run by its name | [Definitions](definitions.md#queries-outside-components) |
 | Load more | `startPages()` with two functions written in the call | [Lists and pagination](pagination.md) |
