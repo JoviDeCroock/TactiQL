@@ -154,6 +154,7 @@ export abstract class Resolution extends ContextData {
   protected abstract accumulates(call: Ast.CallExpression): boolean;
   /** `ref.current` of a `const ref = useRef(...)` set and read in one component: one more name for what it is given (in `BindingWrites`). */
   protected abstract heldRef(variable: Ast.VariableDeclaration): Value | undefined;
+  protected abstract refChangedInPlace(variable: Ast.VariableDeclaration): boolean;
   /** The functions given to `useAction(fn)` that `expression` may run (see `actionOf`): also one of several, as a conditional, `??` or `||` holds them, or a hook returns them (`return flag ? remove : archive`, an early `return` of another), with what a hook returns of its parameters taken from what its call passes (`own ?? fallback` with `own` not passed is `fallback`). Undefined when any of them cannot be followed; empty when none runs (`undefined`) (in `FragmentSpreads`). */
   protected abstract actionsOf(expression: Ast.Node, path?: readonly (string | number)[], depth?: number, calls?: readonly Ast.CallExpression[]): FnNode[] | undefined;
   /** What calling a callback parameter returns (`const picked = props.pick(todos)`): what each function bound to it returns of its parameters, replayed on what this call passes. Data a bound function gets from elsewhere cannot be added to, so it is an error. With no function bound in the project, the result can only be checked by the development guard: it reads from what this call passes, as a library function's would (in `Callbacks`). */
@@ -997,18 +998,27 @@ export abstract class Resolution extends ContextData {
     if (type.flags & this.host.backend.sync.TypeFlags.Never && !member.targets.length && this.schema.isFieldName(name)) {
       return this.impossibleRead(base, access, receiver, name, undefined);
     }
+    const refOf = (): Ast.Node | undefined =>
+      name === 'current' && this.skipOuter(receiver).kind === this.kind.Identifier ? this.declarationOf(this.skipOuter(receiver)) : undefined;
     if (!member.targets.length && !member.param && !member.members && !member.lazy && (name === 'current' || name === 'value')) {
       // A ref or a store: whatever it holds was put there in some earlier render. (Declared by a library, React's
       // `RefObject`: a property of that name of the project's own type, `{ value: Todo }`, is no ref.)
       const symbol = access.kind === this.kind.PropertyAccessExpression ? this.symbolAt((access as Ast.PropertyAccessExpression).name) : undefined;
       const declared = !symbol || !symbol.declarations.length || symbol.declarations.some((handle) => isExternalPath(handle.path));
       // `ref.current` of a `const ref = useRef(...)` of a component set and read there: what is assigned to it (see `heldRef`).
-      const ref = declared && name === 'current' && this.skipOuter(receiver).kind === this.kind.Identifier ? this.declarationOf(this.skipOuter(receiver)) : undefined;
+      const ref = declared ? refOf() : undefined;
       const held = ref?.kind === this.kind.VariableDeclaration ? this.heldRef(ref as Ast.VariableDeclaration) : undefined;
       if (held) return held;
       if (declared && (this.carriedAt(access).length || this.typeHolds(this.typeAt(access)))) {
         // Unless what it is read from cannot be traced for a reason of its own (`set.values().next().value`).
         return { targets: EMPTY.targets, why: member.why ?? base.why ?? this.acrossRenders(`"${this.text(access)}"`) };
+      }
+    } else if (name === 'current' && (member.targets.length || member.members || member.lazy)) {
+      // What a ref of a component holds, read as what it was made with (`useRef({ list: [...todos] })`): unless it is
+      // changed in place somewhere (`ref.current.list.push(todo)`), which that would not show (see `refChangedInPlace`).
+      const ref = refOf();
+      if (ref?.kind === this.kind.VariableDeclaration && this.refChangedInPlace(ref as Ast.VariableDeclaration)) {
+        return { targets: EMPTY.targets, why: this.acrossRenders(`"${this.text(access)}"`) };
       }
     }
     return member;
@@ -2020,12 +2030,13 @@ export abstract class Resolution extends ContextData {
     const second = elements?.[1]?.kind === k.BindingElement ? (elements[1] as Ast.BindingElement).name : undefined;
     const setter = second?.kind === k.Identifier ? (second as Ast.Identifier).text : undefined;
     if (!first || first.kind !== k.Identifier) return undefined;
+    // (What a ref holds: the type of its `current`.)
+    const held = hook === 'useRef' ? this.facts.propertyType(this.typeAt(first), 'current') ?? this.typeAt(first) : this.typeAt(first);
     // State of plain values (a count, an id) is not the subject.
-    if (!this.carriedAt(first).length && !this.typeHolds(this.typeAt(first))) return undefined;
+    if (!this.carriedAt(first).length && !this.typeHolds(held)) return undefined;
     return {
       key: `state:${declaration.getStart(this.sourceFile)}`, kind: 'state', name: (first as Ast.Identifier).text, hook, setter, call,
-      // (What a ref holds: the type of its `current`.)
-      list: this.isListType(hook === 'useRef' ? this.facts.propertyType(this.typeAt(first), 'current') ?? this.typeAt(first) : this.typeAt(first)),
+      list: this.isListType(held),
       ...(this.accumulates(call) ? { pages: true } : {}),
     };
   }

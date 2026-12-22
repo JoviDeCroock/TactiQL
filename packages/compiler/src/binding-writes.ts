@@ -9,7 +9,10 @@ import type { CallLike, FnNode, OperationMeta, PagesMeta, ParamPath, PropertyVal
 import { dedupeTargets, lateTargets, lazyValue, within } from './analyze-functions.ts';
 import { CYCLE, DEPENDENCY_HOOKS, EMPTY, REPORTED, RESERVED } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
-import { ARRAY_MUTATORS, FILLER_CALLS, FILLERS, isExternalPath, ITEM_CALLBACKS, ONE_ITEM, SAME_ITEMS } from './builtins.ts';
+import {
+  ARRAY_CALLBACKS, ARRAY_MUTATORS, ARRAY_READS, COERCION_METHODS, COLLECTION_MUTATORS, FILLER_CALLS, FILLERS, isExternalPath, ITEM_CALLBACKS,
+  ITEM_RESULTS, MAP_READS, ONE_ITEM, RETURNS_RECEIVER, SAME_ITEMS,
+} from './builtins.ts';
 import { START_PAGES, START_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import { keyOf, same } from './node-keys.ts';
@@ -26,7 +29,24 @@ interface ReducerUse {
   dispatched: readonly Ast.Node[];
 }
 
+/** A walk of `changeFrom`: what a value the compiler follows is handed back through, and the names already walked. */
+interface ChangeWalk {
+  /** Functions whose `return` of it hands it back where it is followed: the reducer, an updater, a callback of a read. */
+  returns: ReadonlySet<Ast.Node>;
+  seen: Set<Ast.Node>;
+}
+
+/** Functions that only read what they are handed (see `changeFrom`). */
+const READ_CALLS = new Set([
+  'String', 'Number', 'Boolean', 'BigInt', 'JSON.stringify', 'Object.keys', 'Object.is', 'Array.isArray', 'structuredClone', 'Object.freeze',
+  'Object.isFrozen', 'Number.isFinite', 'Number.isInteger', 'Number.isNaN', 'isNaN', 'isFinite', 'parseInt', 'parseFloat', 'encodeURIComponent',
+]);
+
 export abstract class BindingWrites extends Resolution {
+  /** See `changeable`, by type id. */
+  private changeables = new Map<number, boolean>();
+  /** See `refChangedInPlace`. */
+  private refChanges = new Map<Ast.Node, boolean>();
   /** The states of `useState` whose values are being worked out (see `heldState`). */
   private statesResolving = new Map<string, Target[]>();
   /** What `heldState` found for each state, null when it is not followed. */
@@ -1640,6 +1660,16 @@ export abstract class BindingWrites extends Resolution {
     const bound = this.boundValues(element, 0);
     if (!bound) return undefined;
     if (bound.unknown || bound.params.length) return refuse(bound.unknown && this.keptLost.get(keyOf(bound.unknown)));
+    const changed = this.stateChanged(element);
+    if (changed) {
+      const name = this.text(element.name!);
+      // (With no setter declared: the one it would be.)
+      const second = pattern.elements[1];
+      const setter = second?.kind === this.kind.BindingElement ? this.text(second) : `set${name[0]!.toUpperCase()}${name.slice(1)}`;
+      const fresh = this.facts.isList(this.withoutNullishType(this.typeAt(element.name!))) ? `[...${name}, todo]` : `{ ...${name}, picked: todo }`;
+      return refuse(`"${name}" may be changed in place at ${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow ` +
+        `(give ${setter} a new value instead: ${setter}(${fresh}))`);
+    }
     // Values that need the state come last, so they see what the others give it.
     const values = [...bound.values].sort((a, b) => Number(this.mentions(a, element)) - Number(this.mentions(b, element)));
     for (const value of values) {
@@ -1700,6 +1730,29 @@ export abstract class BindingWrites extends Resolution {
     }
   }
 
+  /**
+   * Where a state may be changed in place (see `changeFrom`): each use of it, and of an updater's `previous`. Undefined
+   * when each only reads it, or nothing it holds can change.
+   */
+  private stateChanged(element: Ast.BindingElement): Ast.Node | undefined {
+    const k = this.kind;
+    if (element.name?.kind !== k.Identifier || !this.changeable(this.typeAt(element.name))) return undefined;
+    const walk: ChangeWalk = { returns: this.rendering(element), seen: new Set() };
+    const changed = this.namesChanged(element.name, walk, true, 0);
+    if (changed) return changed;
+    const setter = (element.parent as Ast.ArrayBindingPattern).elements[1];
+    if (setter?.kind !== k.BindingElement || (setter as Ast.BindingElement).name?.kind !== k.Identifier) return undefined;
+    for (const reference of this.usesOfName((setter as Ast.BindingElement).name as Ast.Identifier)) {
+      const call = reference.parent;
+      const update = call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, reference) && (call as Ast.CallExpression).arguments[0];
+      const fn = update && this.skipOuter(update);
+      const previous = fn && this.isFunctionLiteral(fn) ? fn.parameters[0] : undefined;
+      const found = previous && this.namesChanged(previous.name, { returns: new Set([...walk.returns, fn as Ast.Node]), seen: walk.seen }, true, 0, true);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
   /** What `heldRef` finds once nothing else is in progress for the ref: the union of its values, or why not. */
   private heldRefValue(variable: Ast.VariableDeclaration, targets: Target[], refuse: (why: string | undefined) => undefined): Value | undefined {
     const k = this.kind;
@@ -1707,11 +1760,7 @@ export abstract class BindingWrites extends Resolution {
     if (!bound) return undefined;
     if (bound.unknown || bound.params.length) return refuse(bound.unknown && this.keptLost.get(keyOf(bound.unknown)));
     const label = (variable.name as Ast.Identifier).text;
-    const changed = this.refChangedInPlace(variable);
-    if (changed) return refuse(`"${label}.current" is changed in place at ${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow`);
-    // A list or collection it holds, under another name (`const rows = ref.current`, `f(ref.current)`): what is put into it there is out of sight.
-    const handed = this.refContainerHanded(variable);
-    if (handed) return refuse(`"${label}.current" holds a list or collection and is handed on at ${this.host.position(handed)} (\`${this.shortText(handed)}\`), where what is put into it is out of sight`);
+    if (this.refChangedInPlace(variable)) return undefined;
     const made = this.skipOuter(variable.initializer!) as Ast.CallExpression;
     for (const value of bound.values) {
       if (this.isNullish(value) || this.isEmptyArray(value)) continue;
@@ -1727,15 +1776,40 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /**
-   * Where `ref.current` of a ref whose `current` is a list or a collection is used whole, other than read (a member, an
-   * element, a method that does not change it, iterated with `for…of` or `[...]`) or assigned: a name for it, an argument,
-   * a prop, a return. Undefined when it is not a container, or is only read and assigned.
+   * Whether what a `const ref = useRef(...)` of a component or a hook holds may be changed in place (see `refChanged`),
+   * kept with why for the diagnostic of the ref (see `keptMessage`).
    */
-  private refContainerHanded(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+  protected refChangedInPlace(variable: Ast.VariableDeclaration): boolean {
+    const k = this.kind;
+    let known = this.refChanges.get(variable);
+    if (known !== undefined) return known;
+    known = false;
+    const made = variable.initializer && this.skipOuter(variable.initializer);
+    let owner: Ast.Node | undefined = variable.parent;
+    while (owner && owner.kind !== k.SourceFile && !this.isFnNode(owner)) owner = owner.parent;
+    if (variable.getSourceFile() === this.sourceFile && variable.name.kind === k.Identifier && owner && owner.kind !== k.SourceFile &&
+        made?.kind === k.CallExpression && this.hookName((made as Ast.CallExpression).expression) === 'useRef') {
+      const changed = this.refChanged(variable);
+      if (changed) {
+        known = true;
+        this.stateRefusals.set(`state:${variable.getStart(this.sourceFile)}`, `"${this.text(variable.name)}.current" may be changed in place at ` +
+          `${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow`);
+      }
+    }
+    this.refChanges.set(variable, known);
+    return known;
+  }
+
+  /**
+   * Where what a ref holds may be changed in place (see `changeFrom`): each use of `ref.current` but an assignment of
+   * it whole, which `refValues` sees. Undefined when each only reads it, or nothing it holds can change.
+   */
+  private refChanged(variable: Ast.VariableDeclaration): Ast.Node | undefined {
     const k = this.kind;
     const name = (variable.name as Ast.Identifier).text;
+    const walk: ChangeWalk = { returns: this.rendering(variable), seen: new Set() };
+    let changeable: boolean | undefined;
     let found: Ast.Node | undefined;
-    let container: boolean | undefined;
     const visit = (node: Ast.Node): void => {
       if (found) return;
       if (node.kind === k.PropertyAccessExpression && (node as Ast.PropertyAccessExpression).name.text === 'current') {
@@ -1743,13 +1817,11 @@ export abstract class BindingWrites extends Resolution {
         if (receiver.kind === k.Identifier && (receiver as Ast.Identifier).text === name && same(this.declarationOf(receiver), variable)) {
           let outer: Ast.Node = node;
           while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
-          const parent = outer.parent;
-          const read = !!parent && (((parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) && same((parent as Ast.PropertyAccessExpression).expression, outer)) ||
-            (this.isAssignment(parent) && same(parent.left, outer)) || parent.kind === k.ForOfStatement ||
-            (parent.kind === k.SpreadElement && parent.parent?.kind === k.ArrayLiteralExpression));
-          if (!read) {
-            container ??= this.isContainerType(this.withoutNullish(this.typeAt(node)));
-            if (container) found = parent ?? outer;
+          const assigned = !!outer.parent && this.isAssignment(outer.parent) && same(outer.parent.left, outer) &&
+            outer.parent.operatorToken.kind === k.EqualsToken;
+          if (!assigned) {
+            changeable ??= this.changeable(this.typeAt(node));
+            if (changeable) found = this.changeFrom(node, walk);
           }
         }
       }
@@ -1760,40 +1832,366 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /**
-   * Where what a ref holds is changed in place rather than replaced: `ref.current.push(todo)`,
-   * `ref.current[0] = todo`, `ref.current.todo = todo`. Undefined when every use of `ref.current`
-   * reads it or assigns it whole.
+   * Where a value the compiler follows as it was given (a state, a reducer's state, what a ref holds) may be changed in
+   * place out of its sight; undefined when each use of it, and of each name or pattern it is bound to, is known to only
+   * read it. Known to read: a member or element read (then the uses of that, at any depth), a test or a comparison, a
+   * spread into a new object or array and a member of one (then what is read of that), a method that does not change
+   * what it is called on (with what its callback is given and what it gives back), iteration, a name or pattern bound
+   * to it (then its uses), a function of this module handed it (then the uses of its parameter), a state's setter or a
+   * reducer's dispatch (whose state is checked as its own), JSX, a dependency list, and a `return` that hands it back
+   * to the hook (`walk.returns`). A write of a string, a number or a boolean into it adds no data, nor does removing
+   * or reordering what it holds. A part whose type holds nothing that can change (schema data is read-only) is not
+   * followed further. Anything else is where it may be changed: a call that puts an object into it, an assignment of
+   * one, a function that is not this module's.
    */
-  private refChangedInPlace(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+  private changeFrom(start: Ast.Node, walk: ChangeWalk, deep = true, depth = 0): Ast.Node | undefined {
     const k = this.kind;
-    let found: Ast.Node | undefined;
-    const name = (variable.name as Ast.Identifier).text;
-    const visit = (node: Ast.Node): void => {
-      if (found) return;
-      if (node.kind === k.PropertyAccessExpression && (node as Ast.PropertyAccessExpression).name.text === 'current') {
-        const receiver = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
-        if (receiver.kind === k.Identifier && (receiver as Ast.Identifier).text === name && same(this.declarationOf(receiver), variable)) {
-          let outer: Ast.Node = node;
-          while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
-          const member = outer.parent;
-          if (member && (member.kind === k.PropertyAccessExpression || member.kind === k.ElementAccessExpression) &&
-              same((member as Ast.PropertyAccessExpression).expression, outer)) {
-            let around: Ast.Node = member;
-            while (around.parent && this.isWrapper(around.parent)) around = around.parent;
-            const parent = around.parent;
-            const assigned = parent && this.isAssignment(parent) && same(parent.left, around);
-            const updated = parent && (parent.kind === k.DeleteExpression || parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression);
-            const method = member.kind === k.PropertyAccessExpression ? (member as Ast.PropertyAccessExpression).name.text : undefined;
-            const called = method !== undefined && parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).expression, around) &&
-              (ARRAY_MUTATORS.has(method) || FILLERS.has(method) || method === 'delete' || method === 'clear');
-            if (assigned || updated || called) found = parent;
+    if (depth > 8) return start;
+    let outer = start;
+    // Handed where the compiler does not follow it: fine when nothing of it can change.
+    const out = (at: Ast.Node): Ast.Node | undefined => (this.changeable(this.typeAt(outer)) ? at : undefined);
+    for (;;) {
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      const parent = outer.parent;
+      if (!parent) return undefined;
+      switch (parent.kind) {
+        case k.PropertyAccessExpression:
+        case k.ElementAccessExpression: {
+          // As a key (`rows[state.index]`), not read from.
+          if (!same((parent as Ast.PropertyAccessExpression).expression, outer)) return undefined;
+          let around: Ast.Node = parent;
+          while (around.parent && this.isWrapper(around.parent)) around = around.parent;
+          const user = around.parent;
+          if (parent.kind === k.PropertyAccessExpression && user?.kind === k.CallExpression && same((user as Ast.CallExpression).expression, around)) {
+            return this.methodChanged((parent as Ast.PropertyAccessExpression).name.text, user as Ast.CallExpression, outer, walk, deep, depth);
+          }
+          if (user && this.isAssignment(user) && same(user.left, around)) {
+            // A slot of a new object or array made of it (`next.picked = todo` of `const next = { ...state }`) is not its own.
+            if (!deep) return undefined;
+            return this.addsNoData(this.typeAt(user.right)) ? undefined : user;
+          }
+          // `delete state.picked`, `state.count++`: nothing added.
+          if (user && (user.kind === k.DeleteExpression || user.kind === k.PrefixUnaryExpression || user.kind === k.PostfixUnaryExpression)) return undefined;
+          outer = parent;
+          deep = true;
+          continue;
+        }
+        case k.BinaryExpression: {
+          const binary = parent as Ast.BinaryExpression;
+          const operator = binary.operatorToken.kind;
+          if (operator === k.QuestionQuestionToken || operator === k.BarBarToken) {
+            outer = parent;
+            continue;
+          }
+          if (operator === k.AmpersandAmpersandToken || operator === k.CommaToken) {
+            if (!same(binary.right, outer)) return undefined;
+            outer = parent;
+            continue;
+          }
+          // Stored under another name or in another object, or given a new value (see `namesChanged`).
+          if (this.isAssignment(binary)) return same(binary.right, outer) && operator !== k.PlusEqualsToken ? out(parent) : undefined;
+          // A comparison, arithmetic, `in`, `instanceof`.
+          return undefined;
+        }
+        case k.ConditionalExpression:
+          if (same((parent as Ast.ConditionalExpression).condition, outer)) return undefined;
+          outer = parent;
+          continue;
+        case k.AwaitExpression:
+          outer = parent;
+          continue;
+        case k.PrefixUnaryExpression:
+        case k.PostfixUnaryExpression:
+        case k.TypeOfExpression:
+        case k.VoidExpression:
+        case k.DeleteExpression:
+        case k.TemplateSpan:
+        case k.ExpressionStatement:
+        case k.IfStatement:
+        case k.WhileStatement:
+        case k.DoStatement:
+        case k.ForStatement:
+        case k.SwitchStatement:
+        case k.CaseClause:
+        case k.ForInStatement:
+        // Rendered, or a prop: a component of this project is analysed as its own.
+        case k.JsxExpression:
+        case k.JsxSpreadAttribute:
+          return undefined;
+        case k.SpreadElement:
+          if (parent.parent?.kind === k.ArrayLiteralExpression) {
+            outer = parent.parent;
+            deep = false;
+            continue;
+          }
+          return parent.parent && (parent.parent.kind === k.CallExpression || parent.parent.kind === k.NewExpression)
+            ? this.argumentChanged(parent.parent as Ast.CallExpression, parent, outer, walk, depth)
+            : out(parent);
+        case k.SpreadAssignment:
+        case k.ShorthandPropertyAssignment:
+          outer = parent.parent!;
+          deep = false;
+          continue;
+        case k.PropertyAssignment:
+          if (!same((parent as Ast.PropertyAssignment).initializer, outer)) return undefined;
+          outer = parent.parent!;
+          deep = false;
+          continue;
+        case k.ArrayLiteralExpression:
+          if (this.isDependencyList(parent)) return undefined;
+          outer = parent;
+          deep = false;
+          continue;
+        case k.VariableDeclaration:
+          if (!same((parent as Ast.VariableDeclaration).initializer, outer)) return undefined;
+          return this.namesChanged((parent as Ast.VariableDeclaration).name, walk, deep, depth + 1);
+        case k.BindingElement:
+        case k.Parameter:
+          return this.namesChanged((parent as Ast.BindingElement).name, walk, deep, depth + 1);
+        case k.ForOfStatement: {
+          const statement = parent as Ast.ForOfStatement;
+          if (!same(statement.expression, outer)) return undefined;
+          if (statement.initializer.kind !== k.VariableDeclarationList) return out(parent);
+          for (const declaration of (statement.initializer as Ast.VariableDeclarationList).declarations) {
+            const found = this.namesChanged(declaration.name, walk, true, depth + 1);
+            if (found) return found;
+          }
+          return undefined;
+        }
+        case k.ReturnStatement:
+        case k.ArrowFunction: {
+          if (parent.kind === k.ArrowFunction && !same((parent as Ast.ArrowFunction).body, outer)) return undefined;
+          let fn: Ast.Node | undefined = parent;
+          while (fn && !this.isFnNode(fn)) fn = fn.parent;
+          if (!fn || walk.returns.has(fn)) return undefined;
+          // What `useMemo(() => state.list.filter(...), [state])` gives back.
+          let callback: Ast.Node = fn;
+          while (callback.parent && this.isWrapper(callback.parent)) callback = callback.parent;
+          const memo = callback.parent;
+          if (memo?.kind === k.CallExpression && same((memo as Ast.CallExpression).arguments[0], callback) &&
+              this.hookName((memo as Ast.CallExpression).expression) === 'useMemo') {
+            outer = memo;
+            continue;
+          }
+          return out(parent);
+        }
+        case k.CallExpression:
+        case k.NewExpression:
+          // Called: a function it holds, not data.
+          if (same((parent as Ast.CallExpression).expression, outer)) return undefined;
+          return this.argumentChanged(parent as Ast.CallExpression, outer, outer, walk, depth);
+        default:
+          return out(parent);
+      }
+    }
+  }
+
+  /** `changeFrom` for a method called on the value (`receiver`), or on a new array or object of it (not `deep`). */
+  private methodChanged(name: string, call: Ast.CallExpression, receiver: Ast.Node, walk: ChangeWalk, deep: boolean, depth: number): Ast.Node | undefined {
+    // What its callbacks are given: items of the value, the value itself. What they return is in what the call gives back.
+    const callbacks = (): Ast.Node | undefined => {
+      for (const [index, argument] of call.arguments.entries()) {
+        const fn = this.skipOuter(argument);
+        if (this.isFunctionLiteral(fn)) {
+          const inside: ChangeWalk = { returns: new Set([...walk.returns, fn]), seen: walk.seen };
+          for (const parameter of fn.parameters) {
+            const found = this.namesChanged(parameter.name, inside, true, depth + 1);
+            if (found) return found;
+          }
+        } else if (index === 0 && ARRAY_CALLBACKS.has(name)) {
+          // A function handed items (`list.map(renderRow)`): this module's is followed, any other gets what cannot change.
+          const own = this.reducerFunction(argument);
+          if (own) {
+            const inside: ChangeWalk = { returns: new Set([...walk.returns, own]), seen: walk.seen };
+            for (const parameter of own.parameters) {
+              const found = this.namesChanged(parameter.name, inside, true, depth + 1);
+              if (found) return found;
+            }
+          } else if (this.changeable(this.typeAt(receiver))) {
+            const items = this.facts.typeArguments(this.withoutNullishType(this.typeAt(receiver)));
+            if (!items.length || items.some((item) => this.changeable(item))) return call;
           }
         }
       }
+      return undefined;
+    };
+    if (ARRAY_MUTATORS.has(name) || COLLECTION_MUTATORS.has(name)) {
+      // In place, only what adds no data: a string, a number, a boolean (`ids.push(todo.id)`), or nothing.
+      if (deep && (FILLERS.has(name) || name === 'fill') &&
+          call.arguments.some((argument) => !this.addsNoData(this.typeAt(argument)))) return call;
+      const found = callbacks();
+      if (found) return found;
+      // `sort` and the like give back what they are called on, `pop` and the like an item of it.
+      if (RETURNS_RECEIVER.has(name)) return this.changeFrom(call, walk, deep, depth + 1);
+      return name === 'pop' || name === 'shift' || name === 'splice' ? this.changeFrom(call, walk, true, depth + 1) : undefined;
+    }
+    if (ARRAY_READS.has(name) || MAP_READS.has(name) || COERCION_METHODS.has(name) || name === 'hasOwnProperty') {
+      const found = callbacks();
+      if (found) return found;
+      // An item (`find`, `at`, `get`) or a new list of items or of what the callback returns (`filter`, `map`).
+      if (name === 'find' || name === 'findLast' || name === 'at' || name === 'get' || name === 'reduce' || name === 'reduceRight') {
+        return this.changeFrom(call, walk, true, depth + 1);
+      }
+      if (ITEM_RESULTS.has(name) || name === 'map' || name === 'flatMap' || name === 'keys') return this.changeFrom(call, walk, false, depth + 1);
+      return undefined;
+    }
+    // Any other method: what it does is out of sight, unless nothing of the value can change (a field of schema data).
+    return this.changeable(this.typeAt(receiver)) ? call : undefined;
+  }
+
+  /** `changeFrom` for the value handed to a call (`argument`, or the spread of it) as `value`. */
+  private argumentChanged(call: Ast.CallExpression | Ast.NewExpression, argument: Ast.Node, value: Ast.Node, walk: ChangeWalk, depth: number): Ast.Node | undefined {
+    const k = this.kind;
+    const callee = this.skipOuter(call.expression);
+    const name = this.text(callee);
+    const out = (): Ast.Node | undefined => (this.changeable(this.typeAt(value)) ? call : undefined);
+    if (call.kind === k.NewExpression) {
+      // A new list or collection of its items.
+      return /^(Weak)?(Map|Set)$|^Array$/.test(name) ? this.changeFrom(call, walk, false, depth + 1) : out();
+    }
+    if (READ_CALLS.has(name) || name.startsWith('Math.') || name.startsWith('console.')) return undefined;
+    // A new list or object of its items or members.
+    if (name === 'Object.values' || name === 'Object.entries' || name === 'Array.from' || name === 'Object.fromEntries' || name === 'Array.of') {
+      return this.changeFrom(call, walk, false, depth + 1);
+    }
+    if (name === 'Object.assign') {
+      const target = call.arguments?.[0] && this.skipOuter(call.arguments[0]);
+      return target && !same(call.arguments![0], argument) && target.kind === k.ObjectLiteralExpression ? this.changeFrom(call, walk, false, depth + 1) : call;
+    }
+    // A state's setter or a reducer's dispatch: the state it sets is checked as its own.
+    if (callee.kind === k.Identifier && this.setterNames().has((callee as Ast.Identifier).text) && this.isStateSetter(callee)) return undefined;
+    // A function of this module: what it does with its parameter, and with what it gives back.
+    const fn = this.reducerFunction(call.expression);
+    const index = (call.arguments ?? []).findIndex((each) => same(each, argument));
+    const parameter = fn && index >= 0 && argument.kind !== k.SpreadElement ? fn.parameters[index] : undefined;
+    if (!fn || !parameter || parameter.dotDotDotToken) return out();
+    const inside: ChangeWalk = { returns: new Set([...walk.returns, fn]), seen: walk.seen };
+    return this.namesChanged(parameter.name, inside, true, depth + 1) ?? this.changeFrom(call, walk, true, depth + 1);
+  }
+
+  /**
+   * `changeFrom` for each use of the names a declaration binds to the value (`const s = state`, `const { list } = state`,
+   * a parameter): the rest of a pattern is a new object of it. `fixed`: a name that stands for the value itself, which a
+   * new value would hide (the reducer's `state = ...`, which `return state` would not show). Another name given a new
+   * value no longer names it.
+   */
+  private namesChanged(name: Ast.Node | undefined, walk: ChangeWalk, deep: boolean, depth: number, fixed = false): Ast.Node | undefined {
+    const k = this.kind;
+    if (!name) return undefined;
+    if (name.kind === k.ObjectBindingPattern || name.kind === k.ArrayBindingPattern) {
+      for (const element of (name as Ast.ObjectBindingPattern).elements) {
+        if (element.kind !== k.BindingElement) continue;
+        const found = this.namesChanged((element as Ast.BindingElement).name, walk, !(element as Ast.BindingElement).dotDotDotToken, depth, fixed);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (name.kind !== k.Identifier || walk.seen.has(name)) return undefined;
+    walk.seen.add(name);
+    for (const reference of this.usesOfName(name as Ast.Identifier)) {
+      let at: Ast.Node = reference;
+      while (at.parent && this.isWrapper(at.parent)) at = at.parent;
+      if (at.parent && this.isAssignment(at.parent) && same(at.parent.left, at)) {
+        if (fixed) return at.parent;
+        continue;
+      }
+      const found = this.changeFrom(reference, walk, deep, depth);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  /** The uses of a name a declaration binds, in the function it is declared in (or the module). */
+  private usesOfName(name: Ast.Identifier): Ast.Identifier[] {
+    const k = this.kind;
+    const declaration = name.parent;
+    let scope: Ast.Node = declaration;
+    while (scope.parent && !this.isFnNode(scope) && scope.kind !== k.SourceFile) scope = scope.parent;
+    const found: Ast.Identifier[] = [];
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        if ((node as Ast.Identifier).text === name.text && !same(node, name) &&
+            !(parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) &&
+            !(parent?.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).name, node)) &&
+            !(parent?.kind === k.BindingElement && same((parent as Ast.BindingElement).propertyName, node)) &&
+            same(this.declarationOf(node), declaration)) found.push(node as Ast.Identifier);
+        return;
+      }
       node.forEachChild(visit);
     };
-    visit(this.sourceFile);
+    visit(scope);
     return found;
+  }
+
+  /**
+   * The component a state or a ref is declared in, whose `return` hands what it renders to React (see `changeFrom`); none
+   * for a hook (`useTodos`), whose caller gets what it returns.
+   */
+  private rendering(declaration: Ast.Node): ReadonlySet<Ast.Node> {
+    const k = this.kind;
+    let fn: Ast.Node | undefined = declaration.parent;
+    while (fn && !this.isFnNode(fn)) fn = fn.parent;
+    if (!fn) return new Set();
+    const name = (fn as Ast.FunctionDeclaration).name ?? (fn.parent?.kind === k.VariableDeclaration ? (fn.parent as Ast.VariableDeclaration).name : undefined);
+    return name?.kind === k.Identifier && /^use[A-Z0-9]/.test((name as Ast.Identifier).text) ? new Set() : new Set([fn]);
+  }
+
+  /** Whether a callee is the setter of a `useState` or the dispatch of a `useReducer` of this module. */
+  private isStateSetter(callee: Ast.Node): boolean {
+    const k = this.kind;
+    const setter = this.declarationOf(callee);
+    if (setter?.kind !== k.BindingElement || setter.getSourceFile() !== this.sourceFile || setter.parent.kind !== k.ArrayBindingPattern) return false;
+    const variable = setter.parent.parent;
+    const made = variable.kind === k.VariableDeclaration && (variable as Ast.VariableDeclaration).initializer
+      ? this.skipOuter((variable as Ast.VariableDeclaration).initializer!) : undefined;
+    const hook = made?.kind === k.CallExpression ? this.hookName((made as Ast.CallExpression).expression) : undefined;
+    return same((setter.parent as Ast.ArrayBindingPattern).elements[1], setter) && (hook === 'useState' || hook === 'useReducer');
+  }
+
+  /**
+   * Whether a value of a type may be changed in place: a list, tuple or collection that is not read-only, an object with
+   * a member or an index that is not, or anything (`any`, a type parameter) at any depth. Schema data, primitives and
+   * functions cannot.
+   */
+  private changeable(type: Sync.Type, depth = 0): boolean {
+    const { TypeFlags, SignatureKind, SymbolFlags, CheckFlags } = this.host.backend.sync;
+    if (type.flags & (TypeFlags.Any | TypeFlags.Unknown)) return true;
+    if (type.flags & TypeFlags.TypeParameter) {
+      const constraint = this.facts.constraintOf(type);
+      return constraint.id === type.id || this.changeable(constraint, depth);
+    }
+    if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+      return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.changeable(member, depth));
+    }
+    if (!(type.flags & TypeFlags.Object)) return false;
+    let known = this.changeables.get(type.id);
+    if (known !== undefined) return known;
+    this.changeables.set(type.id, false);
+    const name = type.getSymbol()?.name ?? '';
+    const parts = (types: readonly Sync.Type[]) => types.some((part) => this.changeable(part, depth + 1));
+    if (depth > 4) known = true;
+    else if (this.facts.objectName(type)) known = false;
+    else if (this.facts.isArray(type)) known = name !== 'ReadonlyArray' || parts(this.facts.typeArguments(type));
+    else if (this.checker.isTupleType(type) || /^(Weak)?(Map|Set)$/.test(name)) known = true;
+    else if (/^Readonly(Map|Set)$/.test(name)) known = parts(this.facts.typeArguments(type));
+    else if (this.checker.getSignaturesOfType(type, SignatureKind.Call).length) known = false;
+    else {
+      known = this.checker.getIndexInfosOfType(type).some((index) => !index.isReadonly || this.changeable(index.valueType, depth + 1)) ||
+        this.checker.getPropertiesOfType(type).some((property) => !(property.flags & SymbolFlags.Method) &&
+          ((!(property.checkFlags & CheckFlags.Readonly) && !this.checker.isReadonlySymbol(property)) ||
+            this.changeable(this.checker.getTypeOfSymbol(property), depth + 1)));
+    }
+    this.changeables.set(type.id, known);
+    return known;
+  }
+
+  /** Whether a value of a type is a string, a number, a boolean, null or undefined: no data. */
+  private addsNoData(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().every((member) => this.addsNoData(member));
+    return !!(type.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.BooleanLike | TypeFlags.EnumLike |
+      TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void | TypeFlags.Never));
   }
 
   /**
@@ -1950,9 +2348,18 @@ export abstract class BindingWrites extends Resolution {
       }
     }
     if (this.reducerSite(reducer) !== made) return `its reducer is handed to more than one useReducer`;
-    const changed = this.reducerChangesState(reducer);
+    // The state as the reducer is given it, and what dispatch is given (which may hold a part of it, `{ list: state.list }`),
+    // and the state as the component reads it: each use only reads them.
+    let changed: Ast.Node | undefined;
+    let what = 'the state';
+    for (const [index, parameter] of reducer.parameters.slice(0, 2).entries()) {
+      if (changed) break;
+      changed = parameter.name.kind !== k.Identifier || this.changeable(this.typeAt(parameter.name))
+        ? this.namesChanged(parameter.name, { returns: new Set([reducer]), seen: new Set() }, true, 0, index === 0) : undefined;
+      if (changed && index) what = 'what dispatch is given';
+    }
     if (changed) {
-      return `its reducer changes the state in place at ${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow ` +
+      return `its reducer may change ${what} in place at ${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow ` +
         '(return a new state instead: { ...state, list: [...state.list, action.todo] })';
     }
     const returned = this.returnedExpressions(reducer);
@@ -1962,6 +2369,14 @@ export abstract class BindingWrites extends Resolution {
     const pattern = made.parent?.kind === k.VariableDeclaration ? (made.parent as Ast.VariableDeclaration).name : undefined;
     const second = pattern?.kind === k.ArrayBindingPattern ? (pattern as Ast.ArrayBindingPattern).elements[1] : undefined;
     const dispatch = second?.kind === k.BindingElement ? (second as Ast.BindingElement).name : undefined;
+    const state = pattern?.kind === k.ArrayBindingPattern ? (pattern as Ast.ArrayBindingPattern).elements[0] : undefined;
+    const stateName = state?.kind === k.BindingElement ? (state as Ast.BindingElement).name : undefined;
+    const changedHere = stateName?.kind === k.Identifier && this.changeable(this.typeAt(stateName))
+      ? this.namesChanged(stateName, { returns: this.rendering(made), seen: new Set() }, true, 0) : undefined;
+    if (changedHere) {
+      return `"${this.text(stateName!)}" may be changed in place at ${this.host.position(changedHere)} (\`${this.shortText(changedHere)}\`), which the compiler ` +
+        'does not follow (change it only in its reducer, which returns a new state)';
+    }
     if (dispatch && dispatch.kind !== k.Identifier) return `its dispatch is destructured, and the compiler does not follow what it is given`;
     const symbol = dispatch && this.symbolAt(dispatch);
     if (dispatch && !symbol) return `its dispatch is not a name the compiler can follow`;
@@ -1978,53 +2393,6 @@ export abstract class BindingWrites extends Resolution {
       if (action) dispatched.push(action);
     }
     return { reducer, initial, returned: this.returnedLeaves(returned), dispatched };
-  }
-
-  /**
-   * Where a reducer changes the state it is given rather than returning a new one: an assignment into it (`state.picked =
-   * todo`), a call that changes what it holds (`state.list.push(todo)`), or a name for a list or collection of it
-   * (`const list = state.list`), which may be changed under that name. Also the parameter given a new value (`state =
-   * ...`), which `return state` would not show. Undefined when it only reads it.
-   */
-  private reducerChangesState(reducer: FnNode): Ast.Node | undefined {
-    const k = this.kind;
-    const parameter = reducer.parameters[0];
-    if (!parameter || parameter.name.kind !== k.Identifier || !reducer.body) return undefined;
-    const name = (parameter.name as Ast.Identifier).text;
-    let found: Ast.Node | undefined;
-    const visit = (node: Ast.Node): void => {
-      if (found) return;
-      if (node.kind === k.Identifier && (node as Ast.Identifier).text === name && !same(node, parameter.name) && same(this.declarationOf(node), parameter)) {
-        // Up the chain of members read from it: `state`, `state.list`, `state.list[0]`.
-        let outer: Ast.Node = node;
-        for (;;) {
-          while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
-          const parent = outer.parent;
-          if (parent && (parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) && same((parent as Ast.PropertyAccessExpression).expression, outer)) {
-            const method = parent.kind === k.PropertyAccessExpression ? (parent as Ast.PropertyAccessExpression).name.text : undefined;
-            const call = parent.parent;
-            if (method !== undefined && call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, parent)) {
-              if (ARRAY_MUTATORS.has(method) || FILLERS.has(method) || method === 'delete' || method === 'clear') found = call;
-              return;
-            }
-            outer = parent;
-            continue;
-          }
-          if (parent && ((this.isAssignment(parent) && same(parent.left, outer)) || parent.kind === k.DeleteExpression ||
-              parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression)) {
-            found = parent;
-            return;
-          }
-          // A name for a list or collection of it, which may be changed under that name.
-          if (parent?.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, outer) && !same(outer, node) &&
-              this.isContainerType(this.withoutNullish(this.typeAt(outer)))) found = parent;
-          return;
-        }
-      }
-      node.forEachChild(visit);
-    };
-    visit(reducer.body);
-    return found;
   }
 
   /** The function a `useReducer` is handed as its reducer: one written in place, or a function or a `const` of one declared in this module. */

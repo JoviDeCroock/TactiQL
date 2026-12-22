@@ -856,7 +856,7 @@ analysis.
 | `foreignDataIn` | 1 | identity |  |
 | `readsFromRoot` | 1 | identity |  |
 | `resolveCall` | 3 | nodes | the body of the function a call runs, and a declaration's kind |
-| `resolveMember` | 2 | mixed | whether a member named `current` or `value` is declared in a package or a declaration file (React's `RefObject`): a property of that name of the project's own type is no ref (path); the declaration of the name a `current` is read of, a ref followed only where it is this module's own (`heldRef`) |
+| `resolveMember` | 2 | mixed | whether a member named `current` or `value` is declared in a package or a declaration file (React's `RefObject`): a property of that name of the project's own type is no ref (path); the declaration of the name a `current` is read of, a ref followed only where it is this module's own (`heldRef`), or checked for a change in place (`refChangedInPlace`) |
 | `listOfObjects` | 1 | path |  |
 | `indexHolds` | 1 | path |  |
 | `madeFunction` | 1 | own |  |
@@ -966,10 +966,10 @@ analysis.
 | `storeHookName` | 1 | nodes | (names only, `functionName`) whether the hook a selector is handed to is an imported store: a module-level `const use… = call(...)`; the fragment's name, not what it selects |
 | `storeInProperty` | 2 | own |  |
 | `mentions` | 1 | identity |  |
-| `refChangedInPlace` | 1 | identity |  |
-| `refContainerHanded` | 1 | identity |  |
+| `refChanged` | 1 | identity |  |
+| `usesOfName` | 1 | identity |  |
+| `isStateSetter` | 1 | own |  |
 | `heldReducer` | 1 | identity |  |
-| `reducerChangesState` | 1 | identity |  |
 | `reducerFunction` | 1 | own |  |
 | `followedDispatch` | 1 | own |  |
 | `followedSetter` | 1 | own |  |

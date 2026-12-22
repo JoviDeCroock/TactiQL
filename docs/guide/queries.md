@@ -929,6 +929,14 @@ export function Chosen() {
 }
 ```
 
+**Read, never changed in place.** A state, a reducer's state or what a ref holds is followed
+while each use of it, under any name, only reads it: a member, a test, a spread into a new
+object or list, a method that does not change it (`map`, `filter`, `find`), a loop, a prop, a
+function of the module that only reads what it is given. A use that may change it is TACTIQL1001
+at that place: `const list = state.list; list.push(todo)`, `Object.assign(state, { todo })`, a
+library's function handed the list. Make a new value instead. Writing a string, a number or a
+boolean into it (`ids.push(todo.id)`) adds no data and is fine, and schema objects are read-only.
+
 **A selection that a child sets** (the setter passed as a prop): keep the id, as in
 [pattern 3](#patterns).
 

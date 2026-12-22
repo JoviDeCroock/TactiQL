@@ -1528,10 +1528,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.recipe}`)).toEqual([
       '22:85 keep-the-order', '31:38 keep-the-id', '38:26 keep-the-order', '12:13 keep-the-id',
     ]);
-    expect(diagnostics[0]!.message).toContain('"pushed.current" is changed in place at keptRefRefused.tsx:22:65 (`pushed.current.push(todo)`)');
+    expect(diagnostics[0]!.message).toContain('"pushed.current" may be changed in place at keptRefRefused.tsx:22:65 (`pushed.current.push(todo)`)');
     expect(diagnostics[0]!.message).toContain('Assign it whole only here (pushed.current = [...pushed.current, todo]), or keep the order as ids: useRef(todos.map((todo) => todo.id))');
     expect(diagnostics[1]!.message).toContain('"parsed.current" is given at keptRefRefused.tsx:32:47 (`JSON.parse(text) as Todo`), which is not data of a query the compiler follows here');
-    expect(diagnostics[2]!.message).toContain('"aliased.current" holds a list or collection and is handed on at keptRefRefused.tsx:40:11 (`rows = aliased.current`), where what is put into it is out of sight');
+    expect(diagnostics[2]!.message).toContain('"aliased.current" may be changed in place at keptRefRefused.tsx:41:5 (`rows.push(todo)`), which the compiler does not follow');
     expect(diagnostics[3]!.message).toContain('"kept" is handed on at keptRefRefused.tsx:12:3 (`keepFirst(kept, todos)`), where what is assigned to "kept.current" is out of sight');
     expect(diagnostics[3]!.message).toContain('A ref is followed when this component uses it only as "kept.current"');
   });
@@ -1546,6 +1546,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(document('ReducerPicked')).toMatch(/\bdone\b/);
     // A reducer written in place, whose state is the data.
     expect(document('ReducerInline')).toContain('comments(first: 2)');
+    // Set back to a module's constant or returned as it was, and a copy of a list changed before it is returned: each read is fetched.
+    expect(document('ReducerReset')).toMatch(/\btags\b/);
+    expect(document('ReducerReset')).toContain('note(locale: "nl")');
   });
 
   it("refuses a reducer's state it cannot follow, naming why and the shape that is followed", () => {
@@ -1556,11 +1559,39 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ]);
     // Before, a first state holding data made the state that data alone, whatever the reducer returned: nothing was said.
     expect(diagnostics[0]!.message).toContain('its reducer returns `JSON.parse(action.text) as Todo` at keptReducerRefused.tsx:37:20, which is not data of a query the compiler follows here');
-    expect(diagnostics[1]!.message).toContain('its reducer changes the state in place at keptReducerRefused.tsx:49:9 (`list = state.list`), which the compiler does not follow (return a new state instead');
+    expect(diagnostics[1]!.message).toContain('its reducer may change the state in place at keptReducerRefused.tsx:50:3 (`list.push(action.todo)`), which the compiler does not follow (return a new state instead');
     expect(diagnostics[2]!.message).toContain('"useReducer" is given an init function at keptReducerRefused.tsx:66:52 (`pickFirst`), whose result the compiler does not follow');
     expect(diagnostics[3]!.message).toContain('"dispatch" is handed on at keptReducerRefused.tsx:18:44 (`dispatch`), where what it is given is out of sight (hand on a function that calls it instead');
     expect(diagnostics[4]!.message).toContain('its reducer "exportedReducer" is exported, and another module may call it with actions of its own');
     expect(diagnostics[4]!.message).toContain("A reducer's state is followed when its reducer is a function of this module handed to this useReducer alone");
+  });
+
+  it('refuses a state, a reducer\'s state or a ref that any use may change in place, under any name, at the use', () => {
+    // Before, each was silent: what the change puts in was not fetched (only a list from the first state or what dispatch is given).
+    const { operations, diagnostics } = compile('keptReducerWrites.tsx');
+    expect(failures(diagnostics).map((diagnostic) => {
+      const [, at, text] = /in place at (\S+) \(`(.*?)`\)/.exec(diagnostic.message) ?? [];
+      return `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${at ?? ''} ${text ?? ''}`.trim();
+    })).toEqual([
+      '61:44 TACTIQL1001 keptReducerWrites.tsx:62:30 s.list.push(other[0]!)',
+      '68:30 TACTIQL1001 keptReducerWrites.tsx:69:30 (ref.current ?? []).push(other[0]!)',
+      '75:32 TACTIQL1001 keptReducerWrites.tsx:76:30 ref.current.list.push(other[0]!)',
+      // The reducer's parameter destructured, renamed, destructured in its body, handed to a function of this module, assigned into, behind `??`.
+      '12:47 TACTIQL1001 keptReducerWrites.tsx:8:68 list.push(action.todo)',
+      '20:47 TACTIQL1001 keptReducerWrites.tsx:16:82 s.list.push(action.todo)',
+      '28:44 TACTIQL1001 keptReducerWrites.tsx:24:86 list.push(action.todo)',
+      '37:46 TACTIQL1001 keptReducerWrites.tsx:32:44 list.push(todo)',
+      '45:46 TACTIQL1001 keptReducerWrites.tsx:41:64 Object.assign(state, { picked: action.todo })',
+      '53:48 TACTIQL1001 keptReducerWrites.tsx:49:66 (state.list ?? []).push(action.todo)',
+      '82:44 TACTIQL1001 keptReducerWrites.tsx:84:30 list.push(other[0]!)',
+      // useReducer's pair kept whole: dispatch is not followed, so what it is given is said where it is handed.
+      '101:58 TACTIQL1007',
+      // What dispatch is given changed in place by the reducer: it holds a list of the state.
+      '109:46 TACTIQL1001 keptReducerWrites.tsx:105:64 action.list.push(action.todo)',
+    ]);
+    // A list of the module the reducer puts into and returns is followed as any list the code fills.
+    const closed = operations.find((operation) => operation.name === 'keptReducerWrites_RwClosedOverQuery2')!.document;
+    expect(closed).toMatch(/\btext\b/);
   });
 
   it('one diagnostic for each store of slices, middleware, setState, subscribe and getState', () => {

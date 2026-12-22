@@ -32,3 +32,30 @@ export function ReducerInline() {
     </>
   );
 }
+
+// Set back to a constant, or returned as it was; a copy of a list changed before it is returned.
+const resetState: State = { picked: null, seen: [] };
+function resettable(state: State, action: Action | { type: 'reset' }): State {
+  switch (action.type) {
+    case 'pick': {
+      const seen = [...state.seen];
+      seen.push(action.todo);
+      return { ...state, picked: action.todo, seen };
+    }
+    case 'reset': return resetState;
+    default: return state;
+  }
+}
+
+export function ReducerReset() {
+  const todos = startQuery().todos({ limit: 4 });
+  const [state, dispatch] = useReducer(resettable, resetState);
+  return (
+    <>
+      {todos.map((todo) => <button key={todo.id} onClick={() => dispatch({ type: 'pick', todo })}>{todo.text}</button>)}
+      <button onClick={() => dispatch({ type: 'reset' })}>reset</button>
+      <p>{state.picked?.tags.join(", ")}</p>
+      <p>{state.seen.map((todo) => todo.note({ locale: "nl" }))}</p>
+    </>
+  );
+}
