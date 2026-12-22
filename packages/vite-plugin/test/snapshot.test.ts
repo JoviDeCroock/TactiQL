@@ -104,6 +104,29 @@ describe('the operations snapshot in development', { timeout: compileLimit(1) },
     }
   });
 
+  it('the dev server writes it while a stream of events stays open', async () => {
+    const root = project('stream');
+    const server = await serve(root);
+    // As a proxy answers a subscription over server-sent events: headers and a first event, and no end.
+    server.middlewares.use('/events', (_request, response) => {
+      response.setHeader('content-type', 'text/event-stream');
+      response.write('data: {}\n\n');
+    });
+    const http = createHttpServer(server.middlewares);
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
+    const page = new AbortController();
+    try {
+      const events = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/events`, { signal: page.signal });
+      expect(events.status).toBe(200);
+      await server.transformRequest('/src/queries.ts');
+      expect(await until(root, '# queries_viewerQuery')).toContain('# queries_viewerQuery');
+    } finally {
+      page.abort();
+      await new Promise((resolve) => http.close(resolve));
+      await server.close();
+    }
+  });
+
   it('writes nothing when nothing changes: its own write is no change, and a module saved as it was is none', async () => {
     const root = project('session');
     const session = new BuildSession();

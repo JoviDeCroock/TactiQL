@@ -94,10 +94,15 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
     configureServer(devServer) {
       server = devServer;
       // The snapshot is written in steps between requests (`scheduleSnapshot`): none runs from when a request comes until
-      // it is answered, so a page waits for one step at most.
+      // its answer starts, so a page waits for one step at most. Not until it ends: a stream of events (a proxied
+      // subscription) stays open for as long as the page does.
       devServer.middlewares.use((_request, response, next) => {
         const release = session.hold();
-        response.once('finish', release);
+        const writeHead = response.writeHead;
+        response.writeHead = function (this: typeof response, ...args: unknown[]) {
+          release();
+          return (writeHead as (...args: unknown[]) => typeof response).apply(this, args);
+        } as typeof writeHead;
         response.once('close', release);
         next();
       });

@@ -150,7 +150,7 @@ line, `+ title (deprecated)`, `+ viewer { login name } (deprecated: login)`), `r
   modules the save compiled again: the operations made of a changed module are made again, the
   others kept; only the first write, and the one after a schema change or a module with
   errors, checks the whole project. It makes the file a module or an operation at a time between
-  its other work, and the Vite plugin makes no more of it while a request is being answered: a page
+  its other work, and the Vite plugin makes no more of it from when a request comes until its answer starts: a page
   asked for meanwhile waits at most for the one under way. A save before it is done starts it
   again, and the file is written whole, at the end. esbuild does not say whether a context watches, so
   `--watch` and `serve` write it from the first rebuild on: after the first save, not at
