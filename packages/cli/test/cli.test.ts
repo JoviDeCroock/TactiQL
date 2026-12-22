@@ -1938,7 +1938,8 @@ describe('a guard the query cannot keep (fixtures/guards)', () => {
   it('check: prints the notes and counts them', async () => {
     const { status, stderr, stdout } = await run('check');
     expect(status).toBe(0);
-    expect(stdout + stderr).toContain('0 error(s), 6 warning(s), 8 note(s)');
+    // (A read by a wide key serialized, `String(comment[k])`, is TACTIQL1343's alone: its fix ends the serialization too.)
+    expect(stdout + stderr).toContain('0 error(s), 4 warning(s), 8 note(s)');
     expect(stdout + stderr).toMatch(/rows\.tsx:26:24 - note TACTIQL1342: "open" is declared at line 24, after startQuery\(\)/);
   });
 
