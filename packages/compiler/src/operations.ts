@@ -1615,6 +1615,7 @@ export abstract class Operations extends Hoisting {
       const host = this.optimisticHost();
       const read = options ? readOptions(host, options, `${field.name}()`) : {};
       if (read.insert || read.remove) {
+        operation.changesLists = true;
         const refetch = refetchOption(host, options);
         if (refetch.kind !== 'none') operation.eventRefetch = refetch;
         const entities: NonNullable<OperationIR['entities']> = {};
@@ -1665,6 +1666,7 @@ export abstract class Operations extends Hoisting {
       const refetch = refetchOption(host, options);
       if (refetch.kind !== 'none') operation.refetch = refetch;
       if (read.insert) operation.insertCall = true;
+      if (read.insert || read.remove) operation.changesLists = true;
       const entities: NonNullable<OperationIR['entities']> = {};
       const { removed, fromFeed, feeds } = listOptions(this.listOptionsHost(host, operation), field, read, entities);
       if (removed.length) operation.removeCall = removed;

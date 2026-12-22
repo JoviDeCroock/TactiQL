@@ -51,6 +51,23 @@ export function Mutator() {
   return null;
 }
 `,
+  'List.tsx': `import { startQuery } from './graphql';
+/** Every todo's text: a list an insert adds to. */
+export function List() {
+  const todos = startQuery().todos;
+  return <p>list: {todos.map((todo) => todo.text).join(', ')};</p>;
+}
+`,
+  'Adder.tsx': `import { startMutation, startQuery, temporaryId } from './graphql';
+export const adds: { add?: (text: string) => Promise<unknown> } = {};
+/** Adds a todo at the end of the list, which shows it while the mutation runs. */
+export function Adder() {
+  const query = startQuery();
+  const mutation = startMutation();
+  adds.add = (text) => mutation.addTodo({ text }, { insert: { into: query.todos, value: { id: temporaryId(), text, done: false }, at: 'end' } });
+  return <p>adder: {query.todos.length};</p>;
+}
+`,
   'Watch.tsx': `import { startSubscription } from './graphql';
 export function Watch({ id }: { id: string }) {
   const changed = startSubscription().todoChanged({ id });
@@ -99,7 +116,7 @@ async function world(late: boolean, cache: 'document' | 'Graphcache' = 'document
   const fetch = async (url: unknown, init?: { body?: unknown }) => {
     const answer = server.fetch(url, init);
     const body = JSON.parse(String(init?.body)) as { query: string };
-    const name = /^\s*query (\w+)/.exec(body.query)?.[1] ?? '';
+    const name = /^\s*(?:query|mutation) (\w+)/.exec(body.query)?.[1] ?? '';
     if (!held.has(name)) return answer;
     held.delete(name);
     await new Promise<void>((resolve) => holding.set(name, resolve));
@@ -121,7 +138,7 @@ async function world(late: boolean, cache: 'document' | 'Graphcache' = 'document
     if (!loaded.has(file)) loaded.set(file, await runtime.load(file));
     return loaded.get(file)!;
   };
-  if (!late) for (const file of ['Mutator.tsx', 'Watch.tsx']) await load(file);
+  if (!late) for (const file of ['Mutator.tsx', 'Watch.tsx', 'Adder.tsx']) await load(file);
   const roots: { container: HTMLElement; root: ReturnType<typeof reactDOM.createRoot> }[] = [];
   const mount = () => {
     const container = document.createElement('div') as unknown as HTMLElement;
@@ -216,6 +233,34 @@ describe('the store of mutations loaded after queries mounted', () => {
     });
     // The rule left t1 alone (the result carries what it shows): its next mount shows what the view that left kept, patched, and asks nothing.
     expect(early!.shown).toEqual({ text: 't1 one done;t2 two open;', remount: [] });
+    expect(late).toEqual(early);
+  }, compileLimit(2));
+
+  // The lists of `insert` and `remove` load with the module that calls one (`installLists()`), here with the store.
+  it('shows a row an insert adds while it runs as when its lists were there from the start, with the same requests', async () => {
+    const [early, late] = await both(async (w) => {
+      const client = w.connect();
+      const view = w.mount();
+      const { List } = await w.load('List.tsx');
+      view.render(client, h(List, { key: 'l' }));
+      await w.settled();
+      const { Adder, adds } = await w.load('Adder.tsx');
+      view.render(client, h(List, { key: 'l' }), h(Adder, { key: 'a' }));
+      await w.settled();
+      const before = w.sent().length;
+      // The answer is held: the row shows while the mutation runs.
+      const release = w.hold('Adder_add_addTodoMutation');
+      const added = adds.add('four');
+      await until(() => expect(view.text()).toContain('list: one, two, three, four;'));
+      const running = view.text();
+      await release();
+      await added;
+      await w.settled();
+      return { running, text: view.text(), after: w.sent().slice(before), lists: !!w.features.features.lists };
+    });
+    // The row shows while the mutation runs; once it settled, each list it went into is asked again.
+    const text = 'list: one, two, three, four;adder: 4;';
+    expect(early!.shown).toEqual({ running: text, text, after: ['Adder_add_addTodoMutation four', 'ListQuery', 'AdderQuery'], lists: true });
     expect(late).toEqual(early);
   }, compileLimit(2));
 

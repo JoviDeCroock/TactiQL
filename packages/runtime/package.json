@@ -63,6 +63,10 @@
       "types": "./dist/mutations.d.ts",
       "default": "./dist/mutations.js"
     },
+    "./lists": {
+      "types": "./dist/lists.d.ts",
+      "default": "./dist/lists.js"
+    },
     "./graphcache": {
       "types": "./dist/graphcache.d.ts",
       "default": "./dist/graphcache.js"

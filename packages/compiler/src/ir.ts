@@ -477,6 +477,8 @@ export interface OperationIR {
   /** A subscription's `refetch` (the types whose queries refetch on each event): whether its events ask a list whose count a page reads (TACTIQL1364). */
   eventRefetch?: RefetchOption | undefined;
   insertCall?: boolean | undefined;
+  /** A mutation or subscription call with `insert` or `remove`: its module installs the runtime's lists (`installLists()`). */
+  changesLists?: true | undefined;
   /** A mutation call's `remove`: the types of the objects it removes (a query that holds one is asked again). */
   removeCall?: readonly string[] | undefined;
   /** The types a mutation call's `remove: { from: feed }` takes out of that feed only. */

@@ -11,6 +11,7 @@
  * update, two entries) keeps the first.
  */
 import type { createPages } from './pages.ts';
+import type { Lists } from './list-overlays.ts';
 import type { MutationStore } from './views.ts';
 
 export interface Features {
@@ -21,6 +22,11 @@ export interface Features {
    * decides what to ask again. Filled by `installMutations()` of `@tactiql/runtime/mutations`.
    */
   store?: MutationStore;
+  /**
+   * The lists of `insert` and `remove`: what puts an object in a list and takes it out while a
+   * mutation runs, or with a subscription's events. Filled by `installLists()` of `@tactiql/runtime/lists`.
+   */
+  lists?: Lists;
   /**
    * What only a normalized cache needs (Graphcache's quirks, the config's directive values kept
    * apart): filled by `normalizedCache()` of `@tactiql/runtime/graphcache`.

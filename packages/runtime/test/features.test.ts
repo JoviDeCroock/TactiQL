@@ -156,4 +156,26 @@ describe('features', () => {
       container.remove();
     }
   }, compileLimit(1));
+
+  it('says which import is missing when a mutation or an event inserts or removes with lists not installed', async () => {
+    vi.resetModules();
+    const { installMutations } = await import('../src/mutations.ts');
+    const views = await import('../src/views.ts');
+    installMutations();
+    const client = serve([]);
+    const add: OperationArtifact = { kind: 'mutation', name: 'AddComment', id: 'add-comment', document: 'mutation AddComment { addComment { __typename id text } }', typenames: ['Comment'], entities: { Comment: { keys: ['id'], fields: ['text'] } } };
+    const into = { parent: null, key: 'comments', type: 'Comment' };
+    const value = { __typename: 'Comment', id: 'c9', text: 'new' };
+    const missing = "needs @tactiql/runtime/lists, which is not loaded";
+    const line = "import { installLists } from '@tactiql/runtime/lists'; installLists();";
+    for (const request of [{ insert: { into, value } }, { remove: value }]) {
+      expect(() => views.start(client, add, request)).toThrow(missing);
+      expect(() => views.start(client, add, request)).toThrow(line);
+    }
+    const data = { addComment: value };
+    expect(() => views.event(client, { ...add, kind: 'subscription' }, data, undefined, { insert: { into }, overlays: new Map() })).toThrow(line);
+    expect(() => views.event(client, { ...add, kind: 'subscription' }, data, undefined, { remove: true, overlays: new Map() })).toThrow(line);
+    // A mutation without them needs no lists.
+    expect(() => views.start(client, add, {}).fail()).not.toThrow();
+  });
 });
