@@ -19,7 +19,7 @@ import { until } from './scenarios.ts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 
-type App = Record<'ById' | 'List' | 'Mutator', unknown> & {
+type App = Record<'ById' | 'List' | 'Comments' | 'Mutator', unknown> & {
   connect(options: object): { client: Client };
   handles: Handles;
 };
