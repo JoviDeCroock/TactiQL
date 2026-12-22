@@ -15,6 +15,7 @@ import { constant, isOptionalArgument, lazyValue, outermost, printDefault, respo
 import { EMPTY, IS_TEMPORARY_BINDING, PROMISE_OWN_MEMBERS, REPORTED } from './analyze-tables.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Ast, Sync } from './backend.ts';
+import { isExternalPath } from './builtins.ts';
 import { DEFINE_PAGES, DEFINE_QUERY, LIVE, START_PAGES, START_QUERY } from './codegen.ts';
 import { codes, type ExtraArgs } from './diagnostics.ts';
 import { Hoisting } from './hoisting.ts';
@@ -184,21 +185,31 @@ export abstract class Operations extends Hoisting {
   /**
    * Whether the module reads `accept` off what `connect(client)` returns (`api.accept(result)`,
    * `const { accept } = api`): the runtime's store of mutations applies the result, and is
-   * installed in the module that reads it (see `compileModule`). Only reads named `accept` ask
-   * the checker. One it cannot see (`api['accept']`) throws at run time, naming the import.
+   * installed in the module that reads it (see `compileModule`). Also off a type made of the
+   * api's (`Pick<typeof api, 'accept'>`), or one the project writes for what it is handed
+   * (`{ accept(result: unknown): void }`), which an api may be: a store too many costs its bytes,
+   * one too few throws. Only reads named `accept` ask the checker. One it cannot see
+   * (`api['accept']`) throws at run time, naming the import.
    */
   readsAccept(): boolean {
     if (!this.sourceFile.text.includes('accept')) return false;
     const k = this.kind;
     let found = false;
+    const isAccept = (holder: Sync.Type) =>
+      this.facts.isApi(holder) || !!this.checker.getPropertyOfType(this.withoutNullish(holder), 'accept')?.declarations.some((handle) => {
+        if (handle.path === this.host.generatedPath) return true;
+        if (isExternalPath(handle.path)) return false;
+        const kind = handle.resolve()?.kind;
+        return kind === k.MethodSignature || kind === k.PropertySignature;
+      });
     const visit = (node: Ast.Node): void => {
       if (found) return;
       if (node.kind === k.PropertyAccessExpression) {
         const access = node as Ast.PropertyAccessExpression;
-        if (access.name.text === 'accept' && this.facts.isApi(this.typeAt(access.expression))) found = true;
+        if (access.name.text === 'accept' && isAccept(this.typeAt(access.expression))) found = true;
       } else if (node.kind === k.BindingElement && node.parent?.kind === k.ObjectBindingPattern) {
         const element = node as Ast.BindingElement;
-        if (this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName) === 'accept' && this.facts.isApi(this.typeAt(node.parent))) found = true;
+        if (this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName) === 'accept' && isAccept(this.typeAt(node.parent))) found = true;
       }
       if (!found) node.forEachChild(visit);
     };
