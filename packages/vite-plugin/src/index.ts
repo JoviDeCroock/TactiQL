@@ -106,6 +106,15 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
         response.once('close', release);
         next();
       });
+      // A save is answered without the modules whose operations select what every query reads on a type (a shared
+      // subscription's or mutation's result): finding what that is now analyses every module the save can reach. They
+      // are compiled after it, in steps as the snapshot is, and those that changed come as an update of their own. Not
+      // without hot updates, nor under Vitest (see `configureVitest`), which hear of a module only when a change does.
+      if (devServer.config.server.hmr !== false && !inVitest) session.followUp = (ids) => {
+        for (const environment of Object.values(devServer.environments)) {
+          for (const id of ids) for (const module of environment.moduleGraph.getModulesByFile(id) ?? []) void environment.reloadModule(module);
+        }
+      };
     },
 
     configResolved(resolved) {
@@ -175,9 +184,11 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
       // A module, the schema, or a file modules depend on (a tsconfig, a package that appears): the
       // snapshot may change (a write of the snapshot itself is none of these).
       if (keepsSnapshot(false) && (SOURCE.test(file) || session.schemaFiles.includes(file) || affected.length)) session.scheduleSnapshot();
+      const graph = this.environment.moduleGraph;
+      // Those the save left behind (see `followUp`): until they come, a request for one compiles it anew.
+      for (const id of session.behindModules()) for (const module of graph.getModulesByFile(id) ?? []) graph.invalidateModule(module);
       if (!affected.length) return;
       // A fragment change alters the query text embedded in the modules that spread it.
-      const graph = this.environment.moduleGraph;
       const modules = new Set<EnvironmentModuleNode>(graph.getModulesByFile(file));
       for (const dependent of affected) {
         for (const module of graph.getModulesByFile(dependent) ?? []) {
@@ -201,8 +212,10 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
      */
     configureVitest({ vitest, project, defineCacheKeyGenerator }) {
       inVitest = true;
-      // Vite can start the build (`buildStart`, which schedules the write) before Vitest calls this.
+      // Vite can start the build (`buildStart`, which schedules the write) before Vitest calls this, and set up its
+      // server (`configureServer`): each module whose output a change changes is handed to Vitest with the change.
       session.cancelSnapshot();
+      session.followUp = undefined;
       defineCacheKeyGenerator?.(({ id, sourceCode }) => session.cacheKey(id, sourceCode));
       const follow = (event: ChangeEvent) => (file: string) => {
         for (const module of changed(file, event)) vitest.watcher.onFileChange(module);
