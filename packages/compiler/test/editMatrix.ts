@@ -684,6 +684,12 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
 /** Options of a fixture's config besides its root, schema, backend and snapshot. */
 export type MatrixConfig = Readonly<Record<string, unknown>>;
 
+/** Only complete groups can be resumed. Each has a fresh project and session. */
+export interface MatrixProgress {
+  readonly done: number;
+  readonly counts: MatrixCounts;
+}
+
 export interface MatrixOptions {
   readonly backend: BackendName;
   /** A fixture project's directory (with `schema.graphql`, `tsconfig.json` and `src/`). */
@@ -696,8 +702,10 @@ export interface MatrixOptions {
   readonly kindsOf?: (module: string) => readonly string[] | undefined;
   /** Called with each finding as it is found. */
   readonly onFinding?: (finding: MatrixFinding) => void;
-  /** Called after each group, for progress. */
-  readonly onGroup?: (done: number, total: number) => void;
+  /** Progress of a local run over these same inputs, before the whole-project edits. */
+  readonly resume?: MatrixProgress;
+  /** Called after each group, with the totals so far. */
+  readonly onGroup?: (done: number, total: number, counts: MatrixCounts, differences: number) => void;
   /** The groups to edit, by index (all by default; for exploring, never in a test). */
   readonly groups?: (index: number) => boolean;
   /** Only place the groups (no edits): for exploring, never in a test. */
@@ -830,7 +838,7 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
   const config = options.config ?? {};
   const fixture = realpathSync(options.fixture);
   const schema = buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
-  const counts: MatrixCounts = { steps: 0, edits: {}, outputs: 0, snapshots: 0, groups: 0, anchored: false, sizes: [], grown: [], entangled: [] };
+  const counts: MatrixCounts = options.resume?.counts ?? { steps: 0, edits: {}, outputs: 0, snapshots: 0, groups: 0, anchored: false, sizes: [], grown: [], entangled: [] };
   const findings: MatrixFinding[] = [];
   const report = (finding: MatrixFinding) => {
     findings.push(finding);
@@ -862,8 +870,6 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
     counts.sizes = groups.map((group) => group.length).sort((a, b) => b - a);
     const groupOf = new Map<string, readonly string[]>();
     for (const group of groups) for (const file of group) groupOf.set(file, group);
-    // The edits of modules no project of their own compiles as the whole project does: made there, in one session.
-    const inWhole: { name: string; steps: (readonly Write[])[] }[] = [];
     const editsIn = (group: readonly string[], at: (file: string) => string, files: ReadonlySet<string>) => {
       const edits: { name: string; steps: (readonly Write[])[] }[] = [];
       for (const module of group) {
@@ -874,8 +880,10 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
       }
       return edits;
     };
-    let done = 0;
+    const completed = options.resume?.done ?? 0;
+    let done = completed;
     for (const [index, group] of groups.entries()) {
+      if (index < completed) continue;
       if (options.groups && !options.groups(index)) continue;
       const began = performance.now();
       // Try the modules a diagnostic points to or an operation uses before all
@@ -927,17 +935,16 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
           rmSync(root, { recursive: true, force: true });
         }
       }
-      if (!placed) {
-        counts.entangled.push(...group.map(rel));
-        if (!options.placeOnly) inWhole.push(...editsIn(group, (file) => file, new Set(listSources(whole))));
-      }
+      if (!placed) counts.entangled.push(...group.map(rel));
       done++;
       if (process.env.TACTIQL_MATRIX_TRACE) console.log(`  ${backend} ${done}/${groups.length} ${group.map(rel).join(' ')}: ${placed ? 'own' : 'whole'} ${(performance.now() - began).toFixed(0)} ms, ${placed} modules, context ${context.size}`);
-      options.onGroup?.(done, groups.length);
+      options.onGroup?.(done, groups.length, counts, findings.length);
     }
-    // What reaches a module other than through imports: each kind of edit in every module at once.
+    // Always replay this session from the start, including modules deferred by a previous run.
     const files = new Set(listSources(whole));
-    const wholeEdits = inWhole;
+    const deferred = new Set(counts.entangled);
+    const wholeEdits = options.placeOnly ? [] : editsIn(groups.flat().filter((file) => deferred.has(rel(file))), (file) => file, files);
+    // What reaches a module other than through imports: each kind of edit in every module at once.
     for (const kind of options.wholeProject === false ? [] : kinds) {
       if (kind === 'the module deleted, then created again') continue;
       const byStep: Write[][] = [];

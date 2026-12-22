@@ -3,14 +3,57 @@
  * matrix of every module of the fixture. The files run one after another (`vitest.matrix.config.ts`);
  * each takes an hour or more. It must find nothing, and must have edited every module.
  */
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, expect, it } from 'vitest';
 import type { BackendName } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { closeMatrixParser, groupsOf, runMatrix, type MatrixFinding } from './editMatrix.ts';
+import { closeMatrixParser, groupsOf, runMatrix, type MatrixFinding, type MatrixOptions, type MatrixProgress } from './editMatrix.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+/** A local run can take longer than the machine stays awake. Never reuse a group in CI,
+ * on a dirty checkout or after the compiler, checker or fixture (including generated files) changes. */
+function checkpoints(fixture: string, backend: BackendName, sources: string[]): Pick<MatrixOptions, 'resume' | 'onGroup'> {
+  if (process.env.CI || process.env.TACTIQL_MATRIX_RESUME !== '1') return {};
+  const git = (...args: string[]) => spawnSync('git', args, { cwd: here, encoding: 'utf8' });
+  const status = git('status', '--porcelain');
+  const head = git('rev-parse', 'HEAD');
+  if (status.status !== 0 || status.stdout || head.status !== 0) {
+    console.log('The edit matrix needs a clean Git checkout to resume. Running every group.');
+    return {};
+  }
+  const modules = join(here, '../../../node_modules');
+  const root = join(here, 'fixtures', fixture);
+  const inputs = createHash('sha256').update([head.stdout, process.version, process.platform, process.arch, backend].join('\0'));
+  for (const file of [join(modules, backend, 'package.json'), join(root, 'schema.graphql'), join(root, 'tsconfig.json'), ...sources]) {
+    inputs.update(file).update('\0').update(readFileSync(file)).update('\0');
+  }
+  const stamp = (progress: MatrixProgress) => inputs.copy().update(JSON.stringify(progress)).digest('hex');
+  const file = join(modules, '.cache', 'tactiql', `${fixture}-${backend}.json`);
+  mkdirSync(dirname(file), { recursive: true });
+  let resume: MatrixProgress | undefined;
+  try {
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    if (saved.stamp === stamp(saved.progress)) resume = saved.progress;
+  } catch {
+    // Missing or incomplete progress means a fresh run.
+  }
+  if (resume) console.log(`${fixture} (${backend}): resuming after ${resume.done} groups`);
+  return {
+    ...(resume && { resume }),
+    onGroup(done, _total, counts, differences) {
+      if (differences) return;
+      const progress = { done, counts };
+      const temporary = `${file}.${process.pid}.tmp`;
+      writeFileSync(temporary, JSON.stringify({ stamp: stamp(progress), progress }));
+      renameSync(temporary, file);
+    },
+  };
+}
 
 /**
  * The quiet time of a file not measured yet: each file's limit is `compileLimit` of its seconds
@@ -23,6 +66,7 @@ export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName, q
   afterAll(() => closeMatrixParser());
   it(`compiles the ${fixture} fixture after every edit of every module as a cold build does, on ${backend}`, async () => {
     const root = join(here, 'fixtures', fixture);
+    const { groups, shared } = groupsOf(root);
     const at = (file: string) => file.replace(/^.*?\/src\//, 'src/');
     const describe = (finding: MatrixFinding) => `${finding.where}: ${finding.edit}, step ${finding.step}: ${at(finding.module)} (${finding.what})`;
     const trace = process.env.TACTIQL_MATRIX_TRACE;
@@ -30,6 +74,7 @@ export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName, q
     const { counts, findings } = await runMatrix({
       backend,
       fixture: root,
+      ...checkpoints(fixture, backend, [...shared, ...groups.flat()]),
       onFinding(finding) {
         // A run can take hours. Show the first differences while it continues through every edit.
         if (!trace || printed++ >= 10) return;
@@ -43,7 +88,7 @@ export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName, q
     if (trace) console.log(`${fixture} (${backend}): ${counts.groups} groups, ${counts.steps} steps, ${counts.outputs} outputs, ${counts.snapshots} snapshots, ${findings.length} differences`, counts.edits);
     expect(findings.map(describe)).toEqual([]);
     // Every module was edited: each can have a line added above everything, and be deleted.
-    const modules = groupsOf(root).groups.flat().length;
+    const modules = groups.flat().length;
     expect(counts.edits['a line added above everything']).toBe(modules);
     expect(counts.edits['the module deleted, then created again']).toBe(modules);
     expect(counts.steps).toBeGreaterThan(modules * 4);
