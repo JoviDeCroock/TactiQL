@@ -145,6 +145,7 @@ export abstract class TypedPositions extends FragmentOwners {
    */
   protected sinkFlows(candidates: readonly Ast.Node[]): void {
     const k = this.kind;
+    const values: Ast.Node[] = [];
     for (const node of candidates) {
       // The helper's actual reads already selected these fields, even when its declared input is an unbounded record.
       if (this.indexedInputs.has(keyOf(node)) || this.anyHandedAt.has(keyOf(node))) continue;
@@ -157,7 +158,11 @@ export abstract class TypedPositions extends FragmentOwners {
         const attributes = (node.parent.parent as Ast.JsxAttributes).properties;
         if (attributes.slice(attributes.indexOf(node.parent as Ast.JsxSpreadAttribute) + 1).some((other) => other.kind === k.JsxAttribute)) continue;
       }
-      const expected = this.checker.getContextualType(node as Ast.Expression);
+      values.push(node);
+    }
+    const types = this.contextualTypes(values);
+    for (const [index, node] of values.entries()) {
+      const expected = types[index];
       // `any` by another name where the data is put (`const v: Loose = todo`, `todo as Loose`), or a return type with
       // `any` (`function get(): any`): TACTIQL1160. (`any` written on a const or a cast is `checkAnyTyped`'s.)
       if (expected && expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyByName(node)) {
@@ -167,6 +172,12 @@ export abstract class TypedPositions extends FragmentOwners {
       if (!expected || this.isLoose(expected) || this.facts.carried(expected).length) continue;
       this.sink(node, expected, undefined);
     }
+  }
+
+  /** Ask about the values that can carry data together, in source order. */
+  private contextualTypes(values: readonly Ast.Node[]): (Sync.Type | undefined)[] {
+    if (values.length === 1) return [this.checker.getContextualType(values[0]! as Ast.Expression)];
+    return this.host.batch(values.map((value) => this.checker.getContextualType.gen(value as Ast.Expression)));
   }
 
   /**
@@ -651,7 +662,7 @@ export abstract class TypedPositions extends FragmentOwners {
   protected checkAnnotatedValues(values: readonly Ast.Node[]): void {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
-    const factories = new Map<number, 'once' | 'plain' | 'check'>();
+    const annotated: { value: Ast.Node; given: Sync.Type }[] = [];
     for (const value of values) {
       const parent = value.parent;
       if (!parent) continue;
@@ -668,7 +679,12 @@ export abstract class TypedPositions extends FragmentOwners {
         const [item] = this.facts.typeArguments(given);
         if (item && this.primitiveType(item)) continue;
       }
-      const target = this.checker.getContextualType(value as Ast.Expression);
+      annotated.push({ value, given });
+    }
+    const targets = this.contextualTypes(annotated.map(({ value }) => value));
+    const factories = new Map<number, 'once' | 'plain' | 'check'>();
+    for (const [index, { value, given }] of annotated.entries()) {
+      const target = targets[index];
       if (target?.isTypeParameter() && given.flags & TypeFlags.Intersection &&
         (given as Sync.UnionOrIntersectionType).getTypes().some((part) => part.id === target.id)) continue;
       if (!target || target.id === given.id) continue;

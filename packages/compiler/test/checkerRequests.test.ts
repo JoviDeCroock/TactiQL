@@ -76,6 +76,22 @@ declare module 'views' {
     expect(requests('getTypeOfPropertyOfType', 'batchRequests')).toBeLessThan(24);
   }, compileLimit(1));
 
+  it('asks for the contextual types of arguments and annotations together', async () => {
+    const uses = Array.from({ length: 32 }, (_, i) => `const row${i}: { id: string } = todo; show(todo);`);
+    const { result, requests } = await check(`import { startQuery } from './graphql';
+declare function show(item: { done: boolean }): void;
+export function page() {
+  const todo = startQuery().todo({ id: 'x' })!;
+  ${uses.join('\n  ')}
+  const last: { text: string } = todo;
+  return last.text;
+}`);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toMatch(/\bdone\b/);
+    expect(result.operations[0]!.document).toMatch(/\btext\b/);
+    expect(requests('getContextualType', 'batchRequests')).toBeLessThan(20);
+  }, compileLimit(1));
+
   it('checks the parameters of a constructor together and follows the getter in the last slot', async () => {
     const options = Array.from({ length: 48 }, (_, i) => `readonly field${i}: Option`);
     const { result, requests } = await check(`import { startQuery } from './graphql';
