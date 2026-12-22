@@ -61,3 +61,10 @@ export function ImpureDefinition() {
   impureOutside = '4';
   return startQuery(impureDefined, '1');
 }
+
+// A `void` result may be any value at run time (a `() => void` type takes a function returning an object): converting it
+// may run the object's `toString`.
+export function ImpureVoid(done: () => void) {
+  const result = done();
+  return startQuery().search({ text: String(result) }).length;
+}

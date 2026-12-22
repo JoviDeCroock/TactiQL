@@ -1602,8 +1602,9 @@ export abstract class Hoisting extends WriteRuleAnalysis {
     const { TypeFlags } = this.host.backend.sync;
     const types = this.declaredTypes(node);
     if (!types) return false;
+    // Not `void`: a `() => void` result may be any value at run time, an object whose `toString` is code of its own.
     const plain = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.EnumLike | TypeFlags.Null |
-      TypeFlags.Undefined | TypeFlags.Void;
+      TypeFlags.Undefined;
     const bigint = TypeFlags.BigIntLike;
     let out: boolean | 'bigint' = true;
     const members = types

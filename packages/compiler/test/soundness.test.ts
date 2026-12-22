@@ -702,7 +702,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it("refuses a call in an argument that is not one of the language's conversions of primitives, and says why", () => {
     expect(errors('pureConversionsErrors.ts')).toEqual([
       '7:38 TACTIQL1004', '12:38 TACTIQL1004', '18:38 TACTIQL1004', '23:38 TACTIQL1004', '29:38 TACTIQL1004', '36:27 TACTIQL1004', '43:27 TACTIQL1015',
-      '48:37 TACTIQL1005', '58:89 TACTIQL1092',
+      '48:37 TACTIQL1005', '58:89 TACTIQL1092', '69:38 TACTIQL1004',
     ]);
     const messages = failures(compile('pureConversionsErrors.ts').diagnostics).map((diagnostic) => diagnostic.message);
     expect(messages[0]).toContain('but it calls Number(): "box" is not a string, number or boolean by its declared type, and converting anything else may run code of its own');
@@ -712,6 +712,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(messages[4]).toContain('but it calls params.get(). Of calls, only the language\'s conversions of strings, numbers and booleans are computed where the query starts');
     // Not the conversion: what it converts is declared after the query starts.
     expect(messages[5]).toContain('but "late" is declared after the query starts (line 35)');
+    expect(messages[9]).toContain('but it calls String(): "result" is not a string, number or boolean by its declared type');
     expect(messages[7]).toContain('from the prop "size" of impureAvatarOf with the call size.toFixed() (it may throw on what it is given), which the query cannot compute');
     // What the conversion converts is named, not the conversion.
     expect(messages[8]).toContain('and "impureOutside" is neither.');
