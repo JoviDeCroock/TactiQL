@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { singular } from '../src/init.ts';
+import { importsGraphcache, singular } from '../src/init.ts';
 import { runCli } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -182,6 +182,21 @@ describe('tactiql init in an app that uses urql', () => {
     'the item of a list named %s is %s',
     (name, item) => expect(singular(name)).toBe(item),
   );
+
+  it.each([
+    ["import { cacheExchange } from '@urql/exchange-graphcache';", true],
+    ["import {\n  cacheExchange,\n} from \"@urql/exchange-graphcache\";", true],
+    ["import * as graphcache from '@urql/exchange-graphcache';", true],
+    ["export * from '@urql/exchange-graphcache/extras';", true],
+    ["const { cacheExchange } = await import('@urql/exchange-graphcache');", true],
+    ["const { cacheExchange } = require('@urql/exchange-graphcache');", true],
+    ["import { a } from 'a'; // the document cache\nimport { cacheExchange } from '@urql/exchange-graphcache';", true],
+    ["// Consider @urql/exchange-graphcache if we need offline support.", false],
+    ["// import { cacheExchange } from '@urql/exchange-graphcache';", false],
+    ["/*\nimport { cacheExchange } from '@urql/exchange-graphcache';\n*/", false],
+    ["import type { Cache } from '@urql/exchange-graphcache';", false],
+    ["const hint = 'see @urql/exchange-graphcache';", false],
+  ])('finds Graphcache in an app by its imports: %s is %s', (text, found) => expect(importsGraphcache(text)).toBe(found));
 
   it('a Next.js app: the next steps show one api per request naming the visitor\'s session', async () => {
     const dir = urqlApp('next-app');

@@ -270,6 +270,13 @@ interface UrqlSetup {
   spreads: string[];
 }
 
+/** Whether a module's code imports Graphcache: not a comment that names it, nor its types alone. */
+export function importsGraphcache(text: string): boolean {
+  if (!text.includes('@urql/exchange-graphcache')) return false;
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+  return /(?:\b(?:import|export)\s+(?!type\s+[\w{*])[^;'"]*?\bfrom|\bimport|\b(?:import|require)\s*\()\s*['"]@urql\/exchange-graphcache(?:\/[^'"]*)?['"]/.test(code);
+}
+
 /** Where the app already has urql: its Provider, its client and Graphcache. */
 function findUrql(root: string, generated: readonly string[]): UrqlSetup {
   const found: UrqlSetup = { provider: [], client: [], graphcache: [], observed: [], spreads: [] };
@@ -277,12 +284,13 @@ function findUrql(root: string, generated: readonly string[]): UrqlSetup {
     if (generated.includes(file) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(file)) continue;
     const text = readFileSync(file, 'utf8');
     const urql = /from\s+['"](urql|@urql\/core|@urql\/preact|@tactiql\/runtime\/(react|preact))['"]/.test(text);
-    if (!urql && !text.includes('@urql/exchange-graphcache')) continue;
+    const graphcache = importsGraphcache(text);
+    if (!urql && !graphcache) continue;
     if (/<Provider\b[^>]*\bvalue=/.test(text) && /\bProvider\b[^;]*from\s+['"](urql|@urql\/preact|@tactiql\/runtime\/(react|preact))['"]/.test(text)) found.provider.push(file);
     // `new Client(...)`, or urql's own `createClient` (not an app function of that name).
     const own = /import\s*\{[^}]*\b(Client|createClient)\b[^}]*\}\s*from\s+['"](urql|@urql\/core|@urql\/preact)['"]/.exec(text);
     if (own && (own[1] === 'Client' ? /\bnew Client\s*\(/ : /\bcreateClient\s*\(/).test(text)) found.client.push(file);
-    if (text.includes('@urql/exchange-graphcache')) {
+    if (graphcache) {
       found.graphcache.push(file);
       if (text.includes('afterCacheExchange')) found.observed.push(file);
       if (/from\s+['"][^'"]*graphql\.cache(\.[cm]?[jt]s)?['"]/.test(text)) found.spreads.push(file);
