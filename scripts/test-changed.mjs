@@ -319,7 +319,7 @@ const DEPENDENCY_CODE = /\b(dependsOf|dependencyOf|changes|affected|hostFor|anal
 function matrixReason(file) {
   if (file === 'packages/compiler/src/build.ts' || file === 'vitest.matrix.config.ts') return file;
   if (/^packages\/(unplugin|vite-plugin|next)\/src\//.test(file)) return `${file} (a plugin)`;
-  if (/^packages\/compiler\/test\/(editMatrix\.ts|[^/]+\.matrix\.ts)$/.test(file)) return `${file} (the matrix)`;
+  if (/^packages\/compiler\/test\/(editMatrix(?:Test)?\.ts|[^/]+\.matrix\.ts)$/.test(file)) return `${file} (the matrix)`;
   if (file === 'packages/compiler/src/compiler.ts' && DEPENDENCY_CODE.test(git('diff', '-U0', base, '--', file).join('\n'))) return `${file} (its dependency code)`;
   return undefined;
 }

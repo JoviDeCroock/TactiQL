@@ -107,6 +107,10 @@ describe('test-changed', () => {
     expect(compiler).toContainEqual(['packages/compiler/test/fixtures.test.ts', 'runs with packages/compiler/vitest.config.ts']);
     expect(compiler.filter(([test, why]) => why !== 'contract' && !test!.startsWith('packages/compiler/test/'))).toEqual([]);
     for (const file of ['vitest.config.ts', 'vitest.shared.ts', 'vitest.matrix.config.ts']) expect(run('--list', `--changed=${file}`)).toContain(`${file} ${everyTest}`);
+    // The edit matrix has a separate config. Its shared test runs only there.
+    const matrix = run('--list', '--changed=packages/compiler/test/editMatrixTest.ts');
+    expect(matrix).toContain('pnpm test:matrix');
+    expect(matrix).not.toContain(everyTest);
   });
 
   it('names its own test for a change to the script', () => {
