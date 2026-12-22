@@ -5145,7 +5145,7 @@ export abstract class PackageForms extends ReturnSummaries {
     if (!member || !method || !['push', 'unshift', 'splice', 'fill', 'set', 'add'].includes(method) || !call.arguments.length) return;
     // (Only data that the query has: asked first, before the checker is asked anything.)
     const puts = method === 'set' ? call.arguments.slice(1, 2) : method === 'splice' ? call.arguments.slice(2) : method === 'fill' ? call.arguments.slice(0, 1) : call.arguments;
-    if (!puts.some((put) => this.carriedAt(put).length)) return;
+    if (!puts.some((put) => this.carriedAt(this.spreadOperand(put)).length)) return;
     if (this.putIntoParameter(call as Ast.CallExpression, member, method)) return;
     const receiver = this.withoutNull(this.typeAt(member.receiver));
     const name = receiver.getSymbol()?.name ?? '';
@@ -5155,12 +5155,12 @@ export abstract class PackageForms extends ReturnSummaries {
       : /^(Weak)?Map$/.test(name) && method === 'set' ? held[1]
       : name === 'Set' && method === 'add' ? held[0] : undefined;
     if (!slot || !this.saysNothing(slot)) return;
-    // Made and filled here: what reads it is followed to what is put in.
-    let root = this.skipOuter(member.receiver);
-    while (root.kind === this.kind.PropertyAccessExpression) root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
-    if (this.madeAndFilledHere(root)) return;
+    // Only filled and asked here (`seen.has(todo) || seen.add(todo)`): no value of it is read anywhere.
+    if (this.onlyFilledHere(member.receiver)) return;
     const what = `"${this.text(member.receiver)}" holds values typed ${this.checker.typeToString(slot)}`;
-    for (const put of puts) {
+    for (const each of puts) {
+      // (`kept.push(...todos)`: each of the list.)
+      const put = this.spreadOperand(each);
       this.putLoosely.add(keyOf(put));
       this.sink(put, slot, what);
     }
@@ -5290,16 +5290,55 @@ export abstract class PackageForms extends ReturnSummaries {
     return /^(?:[A-Z]|use[A-Z])/.test(this.functionName(fn) ?? '') ? fn : undefined;
   }
 
-  /** Whether a name is a `const` or `let` of this module, not exported, made a container here (`new Map()`, `[]`, `{ list: [] }`). */
-  private madeAndFilledHere(name: Ast.Node): boolean {
+  private spreadOperand(node: Ast.Node): Ast.Node {
+    return node.kind === this.kind.SpreadElement ? (node as Ast.SpreadElement).expression : node;
+  }
+
+  /**
+   * Whether a container typed loosely (a Map, Set or list of any, unknown or object) is one no value is read out of: a
+   * `const` or `let` of this module, not exported, made there (`new Set()`, `[]`, `{ cache: new Map() }`), each use of
+   * which, through the same members as `receiver`, puts into it or asks it without taking a value out (`has`, `delete`,
+   * `clear`, `size`, `length`). A value read out of it (`get`, iteration, an index, it handed on or exported) is typed
+   * so that nothing says what is read of it, so the compiler cannot follow that read to what is put in.
+   */
+  private onlyFilledHere(receiver: Ast.Node): boolean {
     const k = this.kind;
-    if (name.kind !== k.Identifier) return false;
-    const declaration = this.declarationOf(name);
+    const path: string[] = [];
+    let root = this.skipOuter(receiver);
+    while (root.kind === k.PropertyAccessExpression) {
+      path.unshift((root as Ast.PropertyAccessExpression).name.text);
+      root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+    }
+    if (root.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(root);
     if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile() !== this.sourceFile) return false;
-    const initializer = (declaration as Ast.VariableDeclaration).initializer;
-    const statement = declaration.parent?.parent;
-    const exported = statement?.kind === k.VariableStatement && !!(statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword);
-    return !!initializer && !exported && (this.isContainer(initializer) || this.skipOuter(initializer).kind === k.ObjectLiteralExpression);
+    const variable = declaration as Ast.VariableDeclaration;
+    const statement = variable.parent?.parent;
+    if (variable.name.kind !== k.Identifier || !variable.initializer ||
+        (statement?.kind === k.VariableStatement && (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) ||
+        !(this.isContainer(variable.initializer) || this.skipOuter(variable.initializer).kind === k.ObjectLiteralExpression)) return false;
+    const symbol = this.checker.getSymbolAtLocation(variable.name);
+    if (!symbol) return false;
+    const asks = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add', 'has', 'delete', 'clear']);
+    for (const handle of this.referencesTo(symbol)) {
+      const reference = handle.resolve();
+      if (!reference || same(reference, variable.name)) continue;
+      let at: Ast.Node = reference;
+      for (const step of path) {
+        const access = this.skipOuterUp(at.parent);
+        if (access.kind !== k.PropertyAccessExpression || (access as Ast.PropertyAccessExpression).name.text !== step) return false;
+        at = access;
+      }
+      let outer = at;
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      const access = outer.parent;
+      if (access?.kind !== k.PropertyAccessExpression || !same((access as Ast.PropertyAccessExpression).expression, outer)) return false;
+      const name = (access as Ast.PropertyAccessExpression).name.text;
+      if (name === 'size' || name === 'length') continue;
+      const call = access.parent;
+      if (!asks.has(name) || call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).expression, access)) return false;
+    }
+    return true;
   }
 
   protected isLoose(expected: Sync.Type): boolean {

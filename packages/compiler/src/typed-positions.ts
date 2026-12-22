@@ -305,6 +305,16 @@ export abstract class TypedPositions extends FragmentOwners {
     return declaration && isExternalPath(declaration.path) ? call as Ast.CallExpression : undefined;
   }
 
+  /** The element whose prop a cast is the value of (`<X value={todo as never}>`). */
+  private attributeOf(cast: Ast.Node): Ast.JsxOpeningElement | Ast.JsxSelfClosingElement | undefined {
+    const k = this.kind;
+    let value = cast;
+    while (value.parent?.kind === k.ParenthesizedExpression) value = value.parent;
+    const attribute = value.parent?.kind === k.JsxExpression ? value.parent.parent : undefined;
+    const element = attribute?.kind === k.JsxAttribute ? attribute.parent?.parent : undefined;
+    return element?.kind === k.JsxOpeningElement || element?.kind === k.JsxSelfClosingElement ? element as Ast.JsxOpeningElement : undefined;
+  }
+
   protected checkAnyTyped(casts: readonly Ast.Node[]): void {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
@@ -313,7 +323,8 @@ export abstract class TypedPositions extends FragmentOwners {
     for (const cast of casts) {
       const type = (cast as Ast.AsExpression).type;
       // `Object.groupBy(todos as never, ...)`: a library's types then say nothing of the data its result holds.
-      const into = type?.kind === k.NeverKeyword ? this.libraryArgument(cast) : undefined;
+      // So a prop (`<Ctx.Provider value={todo as never}>`): never fits the prop's type, whatever it says.
+      const into = type?.kind === k.NeverKeyword ? this.libraryArgument(cast) ?? this.attributeOf(cast) : undefined;
       if (!isAny(type) && !into) continue;
       let parent = cast.parent;
       while (parent && parent.kind === k.ParenthesizedExpression) parent = parent.parent;
@@ -323,7 +334,7 @@ export abstract class TypedPositions extends FragmentOwners {
       // (`<any>todos` is written before what it casts.)
       const removed = cast.kind === k.TypeAssertionExpression ? { start: cast.getStart(this.sourceFile), end: operand.getStart(this.sourceFile) } : { start: operand.end, end: cast.end };
       this.report('error', codes.typedAny, cast,
-        `"${this.shortText(operand)}" is schema data (${shown(this.typeAt(operand))}) cast to ${into ? `never on its way into ${this.shortText(into.expression)}()` : 'any'} here, ` +
+        `"${this.shortText(operand)}" is schema data (${shown(this.typeAt(operand))}) cast to ${into ? `never on its way into ${into.kind === k.JsxOpeningElement || into.kind === k.JsxSelfClosingElement ? `<${this.shortText((into as Ast.JsxOpeningElement).tagName)}>` : `${this.shortText((into as Ast.CallExpression).expression)}()`}` : 'any'} here, ` +
           `so the fields read from it ${into ? 'where the call\'s result is used ' : ''}cannot be followed back to the query and are not fetched. ` +
           `Remove the cast; to name its type, use ${shown(this.typeAt(operand))}${this.importNote(shown(this.typeAt(operand)), this.file)}.`,
         { recipe: into ? 'remove-never-cast' : 'remove-any', fix: { description: 'Remove the cast', edits: [{ file: this.file, ...removed, text: '' }] } });

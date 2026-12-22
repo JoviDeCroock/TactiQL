@@ -965,7 +965,7 @@ analysis.
 | `checkUntypedTags` | 1 | nodes | whether a tag typed any is a function of the project the compiler finds (`calleeFunction`), in whichever file it is; nothing of its body |
 | `storeHookName` | 1 | nodes | (names only, `functionName`) whether the hook a selector is handed to is an imported store: a module-level `const use… = call(...)`; the fragment's name, not what it selects |
 | `storeInProperty` | 2 | own |  |
-| `madeAndFilledHere` | 1 | own |  |
+| `onlyFilledHere` | 1 | own |  |
 | `assignOnto` | 1 | nodes | whether the object `Object.assign` writes onto is a parameter, in whichever file its name is declared |
 | `handedPropList` | 1 | identity |  |
 | `ownFunction` | 1 | own |  |

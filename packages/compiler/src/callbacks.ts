@@ -4861,7 +4861,8 @@ export abstract class Callbacks extends PackageForms {
     }
     // A parameter typed so that it says nothing (`value: object`) of a function of the project that only compares it
     // (`value === last`, `Object.is(value, last)`): nothing is read of it.
-    if (carried.length && input.name === undefined && context.fn?.body && this.isLoose(expected) && this.comparedOnly(context.fn, input.index)) return;
+    if (carried.length && input.name === undefined && context.fn?.body && this.isLoose(expected) && this.isCallLike(context.node) &&
+        this.unreplaced(context.node.expression, context.fn) && this.comparedOnly(context.fn, input.index)) return;
     // A parameter typed unknown that the function casts to what it reads (`(todo as { text: string }).text`): that is selected.
     const casts = carried.length && input.name === undefined && context.fn && this.isLoose(expected) ? this.castTypesOfParameter(context.fn, input.index) : [];
     for (const cast of casts) this.sink(input.expression, cast, undefined);
@@ -4871,6 +4872,18 @@ export abstract class Callbacks extends PackageForms {
     // (`<Inner {...props} />` of a higher-order component), where nothing says it.
     if (input.name !== undefined && context.fn && !this.isCallLike(context.node) && this.spreadsParameter(context.fn, input.index)) return;
     this.sink(input.expression, expected, this.unseen(context, { index: input.index, name: input.name }));
+  }
+
+  /**
+   * Whether a call runs the body the checker names and no other: a function declaration or a `const` function, called by
+   * its own name. A method or a member may be given another body at run time (`Fmt.prototype.format = ...`, `fmt.format = ...`).
+   */
+  private unreplaced(callee: Ast.Node, fn: FnNode): boolean {
+    const k = this.kind;
+    if (this.skipOuter(callee).kind !== k.Identifier) return false;
+    if (fn.kind === k.FunctionDeclaration) return true;
+    const declared = this.skipOuterUp(fn.parent);
+    return declared.kind === k.VariableDeclaration && this.isConstName((declared as Ast.VariableDeclaration).name);
   }
 
   /** Whether a function only compares a parameter (`value === last`, `Object.is(value, last)`), named and never changed. */
