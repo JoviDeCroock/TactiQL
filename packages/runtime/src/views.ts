@@ -345,7 +345,18 @@ export function storeFor(call: string): MutationStore {
 export function watch(client: Client, view: View): () => void {
   const screen = screenOf(client) as Screen;
   screen.views.add(view);
-  screen.decided.set(view, new Set());
+  // A key a view that left kept, decided, is decided for this one at once (see `refreshStale`):
+  // under StrictMode a view shown again mounts, leaves and mounts at once, and the record each
+  // leaves must not be swept (a key on screen) before the next one took it over.
+  const decided = new Set<number>();
+  if (screen.retired.size) {
+    for (const [key] of view.shown()) {
+      if (view.loading(key) || !retiredOf(screen, key)?.decided.has(key)) continue;
+      dropRetired(screen, key);
+      decided.add(key);
+    }
+  }
+  screen.decided.set(view, decided);
   mountsUnder(client);
   if (features.store) features.store.mounted(client);
   else if (screen.retired.size) checkSoon(screen);

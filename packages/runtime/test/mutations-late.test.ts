@@ -262,17 +262,11 @@ describe('the store of mutations loaded after queries mounted', () => {
       return view.text();
     }, cache);
     expect(early!.shown).toBe('t1 one done;comments: t1 done first;');
-    // The held comments are asked again (their answer is older than the toggle). On the document cache the todo's view,
-    // hidden while the boundary waited on the comments, is asked again as stale (`stale: patch`) in some runs and not in
-    // others, early and late alike, and shows the toggle's patch either way: a wasted request when it goes (a finding of
-    // its own, not of when the store loads). Compared without it; it goes at most once.
-    const known = (sent: readonly string[]) => {
-      const at = sent.lastIndexOf('Screen_ByIdQuery t1');
-      return at > 0 ? sent.filter((_, index) => index !== at) : [...sent];
-    };
-    for (const run of [early!, late!]) expect(run.sent.filter((line) => line === 'Screen_ByIdQuery t1').length).toBeLessThanOrEqual(2);
-    expect(known(early!.sent)).toEqual(['Screen_ByIdQuery t1', 'Screen_CommentsQuery t1', 'Mutator_toggle_toggleMutation t1', 'Screen_CommentsQuery t1']);
-    expect({ ...late!, sent: known(late!.sent) }).toEqual({ ...early!, sent: known(early!.sent) });
+    // The held comments are asked again (their answer is older than the toggle, which does not carry them). The todo,
+    // hidden while the boundary waited on them, shows the toggle's patch again and is not asked (retired-views.test.ts
+    // holds that in the order of StrictMode's effects that once asked it).
+    expect(early!.sent).toEqual(['Screen_ByIdQuery t1', 'Screen_CommentsQuery t1', 'Mutator_toggle_toggleMutation t1', 'Screen_CommentsQuery t1']);
+    expect(late).toEqual(early);
   }, compileLimit(2));
 
   it('keeps two clients apart: a mutation on one changes nothing the other shows or asks', async () => {

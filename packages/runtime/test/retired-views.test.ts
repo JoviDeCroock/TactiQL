@@ -245,6 +245,66 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
   }, compileLimit(2));
 });
 
+// React only: StrictMode runs a revealed view's effects twice, a view that leaves at once; Preact has none.
+describe('a view a boundary hid, shown again under StrictMode: react', () => {
+  it('asks nothing for a todo a mutation patched while it was hidden, whichever comes first: the timer that checks it or its read of the cache', async () => {
+    const app = apps.get('react')!;
+    const server = createServer();
+    /** The comments' answer waits for `release` (data as it was when they came: from before the toggle). */
+    let release: (() => void) | undefined;
+    let holdComments = false;
+    const fetch = async (url: unknown, init?: { body?: unknown }) => {
+      const answer = server.fetch(url as never, init as never);
+      if (holdComments && /query App_CommentsQuery/.test(String(init?.body))) {
+        holdComments = false;
+        await new Promise<void>((resolve) => (release = resolve));
+      }
+      return answer;
+    };
+    const client = app.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: { inContext: { country: 'CA' } }, exchanges: [cacheExchange, fetchExchange] }).client;
+    const view = mount('react');
+    const other = mount('react');
+    const show = (...children: unknown[]) => view.commit(view.h(view.StrictMode, null, view.app(client, ...children)));
+    try {
+      show(view.h(app.ById, { key: 'a', id: 't1' }));
+      await until(() => expect(view.text()).toBe('t1 one open by Ada;'));
+      other.render(client, other.h(app.Mutator));
+      await until(() => expect(app.handles.toggle).toBeTypeOf('function'));
+      // The comments' request holds the boundary: the todo is hidden.
+      holdComments = true;
+      show(view.h(app.ById, { key: 'a', id: 't1' }), view.h(app.Comments, { key: 'b', id: 't1' }));
+      await until(() => expect(release).toBeTypeOf('function'));
+      // Hidden (React keeps it in the page, out of sight), its effects cleaned up: the view left.
+      expect(view.text()).toBe('t1 one open by Ada;Loading');
+      expect(await app.handles.toggle('t1')).toBe(true);
+      const from = server.requests.length;
+      // The losing order, forced: a timer of 0 ms runs right after the commit that shows the todo
+      // again, before React's passive effects (scheduled on setImmediate), where urql's hook reads
+      // the cache. On its own either comes first, by how long the commit took.
+      const timer = globalThis.setTimeout;
+      globalThis.setTimeout = ((callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
+        ms ? timer(callback, ms, ...args) : (queueMicrotask(() => callback(...args)), timer(() => {}, 0))) as typeof setTimeout;
+      try {
+        release!();
+        await until(() => expect(view.text()).toBe('t1 one done by Ada;comments: t1 done first;'));
+      } finally {
+        globalThis.setTimeout = timer;
+      }
+      // Nothing more follows: neither the screen nor the requests change for 80 ms.
+      for (let last = ''; ; await sleep(80)) {
+        const now = `${view.text()}|${server.requests.length}`;
+        if (now === last) break;
+        last = now;
+      }
+      // The comments asked again (their answer is older than the toggle, which does not carry them); the todo is patched.
+      expect(server.requests.slice(from).map(line)).toEqual(['CommentsQuery t1']);
+    } finally {
+      view.unmount();
+      other.unmount();
+    }
+  }, compileLimit(2));
+});
+
 describe('on a server', () => {
   it('keeps nothing of a view that leaves: there is no window, and a request\'s client sees no mutation after it', () => {
     const client = apps.get('react')!.connect({ url: 'http://127.0.0.1:9/graphql', fetch: () => Promise.reject(new Error('no request')), exchanges: [cacheExchange, fetchExchange] }).client;
