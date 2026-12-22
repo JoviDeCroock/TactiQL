@@ -651,6 +651,8 @@ export function matrixScenarios(view: View, bindings: any) {
         ...['pending', 'settled'].flatMap((when) => [false, true].map((polling) => [shape, when, polling] as const)),
       ]);
       it.each(cases)('%s definition, preload %s when the render starts, polling %s', async (shape, when, polling) => {
+        // A failure is held for a second, and a machine that stops for longer than that before the boundary shows it asks again.
+        holdFailures(60_000);
         const { client, responses, requests } = server();
         const read = returns[shape as keyof typeof returns];
         const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read };
