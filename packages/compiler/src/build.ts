@@ -185,6 +185,12 @@ export class BuildSession {
    */
   private accounted = new Map<string, string>();
   /**
+   * The modules a tool compiled from a text the checker did not hold, not reported as changed since, each with what it
+   * reached through imports before. A tool can read a save before its watcher reports it (a request comes first): the
+   * report then changes nothing in the checker, but the modules handed out are from before the save.
+   */
+  private ahead = new Map<string, Set<string>>();
+  /**
    * Results compiled ahead of the `transform` of the same text that follows (by `cacheKey`
    * when the cache misses, by `affected` for a module whose output changed): a module is
    * compiled once per change. Dropped on any change.
@@ -463,7 +469,7 @@ export class BuildSession {
     // write from before the compiler started, after it did (macOS's events arrive up to seconds late under
     // load), or a save of the same bytes. A file it never took counts when it is there and was written since
     // the compiler started (a file moved in keeps its time: it is in the project's files when it is a module).
-    const changes = reported.filter((change) => retry.has(change.file) || (this.interrupted && this.config.schema.includes(change.file)) || this.differs(change.file));
+    const changes = reported.filter((change) => retry.has(change.file) || (this.interrupted && this.config.schema.includes(change.file)) || this.ahead.has(change.file) || this.differs(change.file));
     const known = new Set(reported.map((change) => change.file));
     const membership = compiler.membership();
     for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
@@ -505,6 +511,9 @@ export class BuildSession {
     // importers of one of them can find another caller, reader or writer, or lose one.
     const modules = [...updated, ...deleted].filter((file) => SOURCE.test(file));
     const reached = compiler.reachedFrom(modules);
+    // Those the checker took from a transform already: what they imported before that.
+    const ahead = changes.filter((change) => this.ahead.has(change.file)).map((change) => change.file);
+    for (const file of ahead) for (const before of this.ahead.get(file)!) reached.add(before);
     if (schema) {
       try {
         compiler.reloadSchema();
@@ -537,9 +546,10 @@ export class BuildSession {
     if (this.watchingSharedReads) this.watchProjectFiles();
     // Each change only after the last token of its file (comments or blank lines at its end): no module reads anything
     // that changed, so none but the changed ones compiles to something else (`Compiler.changedOnlyAtEnd`).
-    const quiet = !schema && !everything && !packages.length &&
+    const quiet = !schema && !everything && !packages.length && !ahead.length &&
       changes.every((change) => change.event === 'update' && updated.includes(change.file) && compiler.changedOnlyAtEnd(change.file));
     const affected = quiet ? [] : this.affected(changes.map((change) => change.file), { reached, everything });
+    for (const file of ahead) this.ahead.delete(file);
     // The snapshot follows the modules: another schema or tsconfig is a new one, and so is a file
     // that appears or goes away (any import may resolve elsewhere: every module may change).
     if (schema || everything) this.snapshotTracker = undefined;
@@ -1053,11 +1063,19 @@ export class BuildSession {
       this.prepared.delete(id);
       if (prepared.code === code) return prepared.result;
     }
+    const held = this.compiler!.sourceTextOf(id);
+    const before = held !== undefined && held !== sourceText(code) ? this.compiler!.reachedFrom([id]) : undefined;
     const result = this.compiler!.transform(id, code, {
       verify: this.options.verify ?? this.mode.serve,
       stripDocuments: stripsDocuments(this.config, this.mode),
       hot: this.mode.hot,
     });
+    // Another text than the checker held: the change that reports it finds it there (see `ahead`).
+    if (before && !this.compiler!.changedOnlyAtEnd(id)) {
+      const known = this.ahead.get(id);
+      if (known) for (const file of before) known.add(file);
+      else this.ahead.set(id, before);
+    }
     if (!result) return undefined;
     this.remember(id);
     // The files whose change can change it, for `rebuild` to look at: those it lists, the
@@ -1130,6 +1148,7 @@ export class BuildSession {
 
   private accountAll(compiler: Compiler): void {
     this.accounted.clear();
+    this.ahead.clear();
     for (const file of compiler.projectFiles()) {
       const text = compiler.sourceTextOf(file);
       if (text !== undefined) this.accounted.set(file, digestText(text));

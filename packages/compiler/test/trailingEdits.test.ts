@@ -127,3 +127,67 @@ describe('a change at the end of a file', () => {
     }
   }, compileLimit(Math.max(30, STEPS * 1.25))); // 24 steps: 12 s each alone; a step takes about half a second
 });
+
+/**
+ * A tool can compile a module from its new text before its watcher reports the save (a browser asks for it, Vite
+ * transforms what a page imports ahead of the request): the checker holds the new text by then, and the report changes
+ * nothing in it. The modules that depend on it are still what they were before the save.
+ */
+describe('a save the tool compiles before its watcher reports it', () => {
+  it.each(['typescript', 'tsrs'] as const)('on %s: the report names every module whose output the save changes', async (backend) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-ahead-')));
+    roots.push(root);
+    generate(root, FEATURES);
+    const at = (path: string) => join(root, 'src', path);
+    const read = (file: string) => readFileSync(file, 'utf8');
+    const session = await started(root, backend);
+    try {
+      const handed = new Map<string, string>();
+      const hand = (file: string) => handed.set(file, shown(root, session.transform(file, read(file))));
+      for (const file of session.compiler!.sourceFiles()) hand(file);
+      const label = at('shared/Label.tsx');
+      const author = at('f0/Author0.tsx');
+      const page = at('f0/Page0.tsx');
+      const [labelText, authorText] = [read(label), read(author)];
+      const save = (file: string, text: string) => {
+        expect(text).not.toBe(read(file));
+        writeFileSync(file, text);
+        hand(file);
+      };
+      const report = async (where: string, changes: Parameters<BuildSession['changed']>[0], changesPage: boolean) => {
+        const affected = session.changed(changes);
+        if (changesPage) expect(affected, where).toContain(page);
+        for (const file of affected) hand(file);
+        const cold = await started(root, backend);
+        try {
+          for (const [file, last] of handed) expect(last, `${where}: ${relative(root, file)}`).toBe(shown(root, cold.transform(file, read(file))));
+        } finally {
+          cold.close();
+        }
+      };
+
+      save(label, labelText.replace('{user.name}', '{user.name}{user.avatar({ size: 16 })}'));
+      await report('a field more', [{ file: label, event: 'update' }], true);
+
+      save(author, authorText.replace(/^import \{ Label \}.*\n/m, '').replace('<Label user={user} />', ''));
+      await report('an import less', [{ file: author, event: 'update' }], true);
+
+      // Comments at the end, after an edit of the same file that is not reported yet either.
+      save(author, authorText);
+      save(author, `${authorText}\n// a note\n`);
+      await report('two saves, one report', [{ file: author, event: 'update' }], true);
+
+      // Compiled with the text of a save that is undone before it is reported, and a page compiled in between.
+      const labelNow = read(label);
+      save(label, labelText);
+      hand(page);
+      save(label, labelNow);
+      await report('a save and its undo', [{ file: label, event: 'update' }], true);
+
+      save(label, `${labelNow}\n// a note\n`);
+      expect(session.changed([{ file: label, event: 'update' }]), 'comments at the end').toEqual([]);
+    } finally {
+      session.close();
+    }
+  }, compileLimit(6));
+});
