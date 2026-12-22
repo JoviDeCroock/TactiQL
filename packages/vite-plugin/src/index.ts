@@ -42,6 +42,8 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
   /** The dev server, and the files it does not watch whose change is a change of every module (see `watchOutside`). */
   let server: ViteDevServer | undefined;
   const outside = new Set<string>();
+  /** The environments of `server` that closed. */
+  const ended = new Set<string>();
 
   /**
    * The tsconfig a project extends from a package, a config file outside the root, a
@@ -93,6 +95,7 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
 
     configureServer(devServer) {
       server = devServer;
+      ended.clear();
       // The snapshot is written in steps between requests (`scheduleSnapshot`): none runs from when a request comes until
       // its answer starts, so a page waits for one step at most. Not until it ends: a stream of events (a proxied
       // subscription) stays open for as long as the page does.
@@ -110,9 +113,13 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
       // subscription's or mutation's result): finding what that is now analyses every module the save can reach. They
       // are compiled after it, in steps as the snapshot is, and those that changed come as an update of their own. Not
       // without hot updates, nor under Vitest (see `configureVitest`), which hear of a module only when a change does.
-      if (devServer.config.server.hmr !== false && !inVitest) session.followUp = (ids) => {
+      if (devServer.config.server.hmr !== false && !inVitest) session.followUp = (modules) => {
         for (const environment of Object.values(devServer.environments)) {
-          for (const id of ids) for (const module of environment.moduleGraph.getModulesByFile(id) ?? []) void environment.reloadModule(module);
+          for (const [id, holders] of modules) {
+            // One that asked for it since the save has it: another's request (a render on the server) is not the browser's.
+            if (holders.has(environment.name)) continue;
+            for (const module of environment.moduleGraph.getModulesByFile(id) ?? []) void environment.reloadModule(module);
+          }
         }
       };
     },
@@ -156,7 +163,7 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
     },
 
     transform(code, id) {
-      const result = session.transform(id, code);
+      const result = session.transform(id, code, this.environment.name);
       if (!result) return;
       // Vite shows the frame (code frame, related locations, help) under the message.
       const message = (diagnostic: Diagnostic) => {
@@ -250,8 +257,16 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
     },
 
     closeBundle() {
-      if (vite.command === 'serve') unwatchOutside();
       if (vite.command === 'build' && !this.meta.watchMode) session.close();
+      // A dev server that closes: what it had left to do is dropped, so it writes no snapshot over the next one's, and
+      // its checker ends with its last environment, whose transforms are done by then. Not one this plugin has a newer
+      // server for: a restart of a server made with this instance starts the new one first, on the same session.
+      if (server?.environments[this.environment.name] !== this.environment) return;
+      unwatchOutside();
+      session.cancelSnapshot();
+      session.followUp = undefined;
+      ended.add(this.environment.name);
+      if (Object.keys(server.environments).every((name) => ended.has(name))) session.close({ manifest: false });
     },
 
     closeWatcher() {
