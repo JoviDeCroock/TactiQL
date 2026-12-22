@@ -23,6 +23,7 @@ import {
   writeSnapshot as writeSnapshotFile,
 } from './snapshot.ts';
 import { renamedNote } from './snapshot-diff.ts';
+import { runSteps, type Steps } from './steps.ts';
 import { ownFrame, within } from './text-reads.ts';
 
 /**
@@ -111,6 +112,15 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
  */
 type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[]; watchesEveryFile?: true };
 type Change = { file: string; event: 'create' | 'update' | 'delete' };
+/**
+ * A write of the snapshot `scheduleSnapshot` asked for: its delay and `written`, and once the delay passed its steps,
+ * with what they began on (the compiler, what it derived, the changes the session had heard of).
+ */
+interface PendingSnapshot {
+  delay: number;
+  written: ((wrote: boolean) => void) | undefined;
+  run?: { steps: Steps<boolean>; compiler: Compiler; generation: number; changes: number };
+}
 
 
 /** What a module was last compiled to, as the build tool got it. */
@@ -186,8 +196,16 @@ export class BuildSession {
   private missing: string[] = [];
   /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
   private snapshotTimer: ReturnType<typeof setTimeout> | undefined;
-  /** What that timer runs: the write and its `written`, for `flushSnapshot`. */
-  private snapshotWrite: (() => void) | undefined;
+  /** A write `scheduleSnapshot` asked for that is not done: waiting for its delay, or under way in steps (`run`). */
+  private snapshotWrite: PendingSnapshot | undefined;
+  /** The next step of a write under way (see `scheduleSnapshot`). */
+  private snapshotSlice: ReturnType<typeof setImmediate> | undefined;
+  /** How many times `changed` ran: a write under way in steps is dropped when it did since the write began. */
+  private changes = 0;
+  /** Holds on writes in steps (`hold`): none runs a step while one is held. */
+  private holds = 0;
+  /** How many steps writes of the snapshot in steps have run (a test counts them). */
+  snapshotSlices = 0;
   /** The operations snapshot as last written, kept up to date from what changes (see `writeSnapshot`). */
   private snapshotTracker: SnapshotTracker | undefined;
   /** The files changed, and the modules compiled again because of them, since the snapshot was last made. */
@@ -397,6 +415,7 @@ export class BuildSession {
    * build read).
    */
   changed(reported: readonly Change[]): string[] {
+    this.changes++;
     this.lastChanged = [];
     const compiler = this.compiler;
     if (!compiler) return [];
@@ -736,19 +755,23 @@ export class BuildSession {
    * `SnapshotTracker`). Returns whether it wrote.
    */
   writeSnapshot(): boolean {
-    clearTimeout(this.snapshotTimer);
-    this.snapshotTimer = undefined;
-    this.snapshotWrite = undefined;
+    this.dropSnapshotWrite();
+    return runSteps(this.snapshotSteps());
+  }
+
+  /** `writeSnapshot` in steps (see `scheduleSnapshot`). */
+  private *snapshotSteps(): Steps<boolean> {
     if (this.interrupted) return false;
     const compiler = this.compiler;
     const file = this.options.snapshot === false ? undefined : snapshotFile(this.config);
     if (!compiler || !file) return false;
     let snapshot;
     if (this.snapshotTracker?.ready) {
-      snapshot = this.snapshotTracker.update(this.snapshotChanges, this.snapshotReached);
+      snapshot = yield* this.snapshotTracker.updateSteps(this.snapshotChanges, this.snapshotReached);
     } else {
-      this.snapshotTracker = new SnapshotTracker(compiler);
-      snapshot = this.snapshotTracker.reset(compiler.check());
+      const tracker = new SnapshotTracker(compiler);
+      snapshot = yield* tracker.resetSteps(yield* compiler.checkSteps());
+      this.snapshotTracker = tracker;
     }
     this.snapshotChanges.clear();
     this.snapshotReached.clear();
@@ -760,38 +783,112 @@ export class BuildSession {
    * `writeSnapshot` after changes settle: one write for a burst of saves. `written` is told, once
    * the write ran, whether it changed the file (a test's way to wait for it). False when no write
    * was scheduled (no compiler, or no snapshot to keep), and `written` is never told.
+   *
+   * The write runs in steps, one at a time between the server's other work (`Steps`): a step analyses or links one
+   * module, finds one module's reads, or makes one operation's part or section. None runs while a request is held
+   * (`hold`), so a request waits for one step at most. A change (`changed`), or anything that drops what the compiler
+   * derived, between two steps drops the write, and it starts again `delay` after: the file is written once, whole,
+   * by the last step, and is the text `writeSnapshot` writes at once.
    */
   scheduleSnapshot(delay = 300, written?: (wrote: boolean) => void): boolean {
     if (!this.compiler || this.options.snapshot === false || !snapshotFile(this.config)) return false;
-    clearTimeout(this.snapshotTimer);
-    const write = () => {
-      let wrote = false;
-      try {
-        wrote = this.writeSnapshot();
-      } catch (error) {
-        console.error(`tactiql: the operations snapshot was not written: ${(error as Error).message}`);
-      }
-      written?.(wrote);
-    };
-    this.snapshotWrite = write;
-    this.snapshotTimer = setTimeout(write, delay);
+    this.dropSnapshotWrite();
+    const pending: PendingSnapshot = { delay, written };
+    this.snapshotWrite = pending;
+    this.snapshotTimer = setTimeout(() => {
+      this.snapshotTimer = undefined;
+      const compiler = this.compiler;
+      if (!compiler) return;
+      pending.run = { steps: this.snapshotSteps(), compiler, generation: compiler.generation, changes: this.changes };
+      this.nextSlice();
+    }, delay);
     this.snapshotTimer.unref?.();
     return true;
   }
 
+  /** The next step of the write under way, once nothing holds it. */
+  private nextSlice(): void {
+    if (this.holds || this.snapshotSlice || !this.snapshotWrite?.run) return;
+    this.snapshotSlice = setImmediate(() => {
+      this.snapshotSlice = undefined;
+      this.slice();
+    });
+    // Not unref'd: an unref'd immediate does not wake the event loop, and would run only when something else does.
+  }
+
+  private slice(): void {
+    const pending = this.snapshotWrite;
+    const run = pending?.run;
+    if (!pending || !run || this.holds) return;
+    // What it began on changed: begun again once changes settle.
+    if (run.compiler !== this.compiler || run.generation !== run.compiler.generation || run.changes !== this.changes) {
+      this.scheduleSnapshot(pending.delay, pending.written);
+      return;
+    }
+    this.snapshotSlices++;
+    let step: IteratorResult<void, boolean>;
+    try {
+      step = run.steps.next();
+    } catch (error) {
+      this.snapshotWrite = undefined;
+      console.error(`tactiql: the operations snapshot was not written: ${(error as Error).message}`);
+      pending.written?.(false);
+      return;
+    }
+    // What a step drops itself, the write at once would have dropped too: only what others do between steps counts.
+    run.generation = run.compiler.generation;
+    if (!step.done) return this.nextSlice();
+    this.snapshotWrite = undefined;
+    pending.written?.(step.value);
+  }
+
   /**
-   * Runs a pending `scheduleSnapshot` write now, before its delay: a process that ends (a dev
-   * server stopped right after a compile) writes what that compile changed instead of dropping it.
+   * Holds writes of the snapshot in steps back until the returned function is called (a dev server's request, from
+   * when it comes until it is answered): the step under way ends, and none runs after it while any hold is.
+   */
+  hold(): () => void {
+    this.holds++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.holds--;
+      this.nextSlice();
+    };
+  }
+
+  /** Whether a write of the snapshot is scheduled or under way. */
+  get snapshotPending(): boolean {
+    return !!this.snapshotWrite;
+  }
+
+  private dropSnapshotWrite(): void {
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = undefined;
+    clearImmediate(this.snapshotSlice);
+    this.snapshotSlice = undefined;
+    this.snapshotWrite = undefined;
+  }
+
+  /**
+   * Runs a pending `scheduleSnapshot` write now, whole, before its delay (or the steps left of it): a process that
+   * ends (a dev server stopped right after a compile) writes what that compile changed instead of dropping it.
    */
   flushSnapshot(): void {
-    this.snapshotWrite?.();
+    const pending = this.snapshotWrite;
+    if (!pending) return;
+    let wrote = false;
+    try {
+      wrote = this.writeSnapshot();
+    } catch (error) {
+      console.error(`tactiql: the operations snapshot was not written: ${(error as Error).message}`);
+    }
+    pending.written?.(wrote);
   }
 
   /** Drops a pending `scheduleSnapshot` write: a run that turns out not to keep the snapshot (Vitest's). */
   cancelSnapshot(): void {
-    clearTimeout(this.snapshotTimer);
-    this.snapshotTimer = undefined;
-    this.snapshotWrite = undefined;
+    this.dropSnapshotWrite();
   }
 
   /**
@@ -809,9 +906,7 @@ export class BuildSession {
       }
       this.retryDirectory = undefined;
     }
-    clearTimeout(this.snapshotTimer);
-    this.snapshotTimer = undefined;
-    this.snapshotWrite = undefined;
+    this.dropSnapshotWrite();
     this.prepared.clear();
     // The operations of modules the build did not bundle are the checker's to tell: a
     // manifest asked for after the build ended (Rollup's generateBundle) has them still.

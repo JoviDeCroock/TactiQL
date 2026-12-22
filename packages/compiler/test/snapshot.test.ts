@@ -601,7 +601,7 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     expect(inner).toContain('    #@ read at src/Page.tsx › Page, src/Page.tsx › Page › onShow\n    text\n');
   });
 
-  it('a dev server follows the modules it compiles again: after each edit, the same file as a check of the whole project', async () => {
+  it('a dev server follows the modules it compiles again: after each edit, the same file as a check of the whole project, written a step at a time', async () => {
     // Its own copy of the project: a build session as the dev plugins run it, every module handed out.
     const dev = realpathSync(mkdtempSync(join(scratch, 'snapshot-dev-')));
     cpSync(root, dev, { recursive: true });
@@ -619,11 +619,15 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
         for (const each of files) if (existsSync(each)) session.transform(each, readFileSync(each, 'utf8'));
       };
       handOut(session.compiler!.sourceFiles());
-      expect(session.writeSnapshot()).toBe(true);
+      /** A turn of the event loop: a write in steps runs one step a turn. */
+      const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+      /** The write a dev server schedules, run to its end a step at a time (no delay). Whether it wrote. */
+      const scheduled = () => new Promise<boolean>((resolve) => expect(session.scheduleSnapshot(0, resolve)).toBe(true));
+      expect(await scheduled()).toBe(true);
       expect(readFileSync(file, 'utf8')).toBe(whole());
       let files: Record<string, string> = { ...APP };
-      /** Saves these files (null: deleted) as a dev server is told, compiles what it says changed, and writes the snapshot. */
-      const save = (edit: Record<string, string | null>) => {
+      /** Saves these files (null: deleted) as a dev server is told and compiles what it says changed. */
+      const edit = (edit: Record<string, string | null>) => {
         const reported: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
         for (const [name, text] of Object.entries(edit)) {
           const path = join(dev, 'src', name);
@@ -639,7 +643,11 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
           }
         }
         handOut([...reported.map((each) => each.file), ...session.changed(reported)]);
-        session.writeSnapshot();
+      };
+      /** Saves these files, and writes the snapshot as a dev server does: the file then. */
+      const save = async (changes: Record<string, string | null>) => {
+        edit(changes);
+        await scheduled();
         return readFileSync(file, 'utf8');
       };
       const back = (edit: Record<string, string | null>) => Object.fromEntries(Object.keys(edit).map((name) => [name, APP[name] ?? null]));
@@ -653,8 +661,8 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
       // A module whose component has another's name: its operations are named after the module.
       const twice = { 'Sidebar2.tsx': APP['Sidebar.tsx']! };
       for (const edit of [...[...CASES, ...REVERSED].map((each) => each.edit), moved, inner, renamed, spread, shifted, twice]) {
-        expect(save(edit)).toBe(whole());
-        expect(save(back(edit))).toBe(whole());
+        expect(await save(edit)).toBe(whole());
+        expect(await save(back(edit))).toBe(whole());
       }
       // The write after an edit of one module analyses no module the dev server did not compile for it: not every module
       // with a query (it did, to learn that none asks a query again by its key: `# asked once per ...`).
@@ -669,22 +677,84 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
       expect(held.has('Sidebar.tsx')).toBe(true);
       expect([...analysed()].filter((path) => !held.has(path))).toEqual([]);
       expect(readFileSync(file, 'utf8')).toBe(whole());
-      expect(save(back(sidebar))).toBe(whole());
+      expect(await save(back(sidebar))).toBe(whole());
       // A row that asks its todo again by its key: the rows that render it say how often, also after an edit of
       // another module, which keeps the row's operations as they were.
       const keyed = replace('List.tsx', 'return <li>{todo.text}</li>;', "const more = startQuery(todo);\n  return <li>{todo.text}{more.done ? ' (done)' : ''}</li>;");
-      expect(save(keyed)).toBe(whole());
+      expect(await save(keyed)).toBe(whole());
       expect(readFileSync(file, 'utf8')).toContain('# asked once per item of todos that renders Row');
-      expect(save(sidebar)).toBe(whole());
-      expect(save(back(sidebar))).toBe(whole());
-      expect(save(back(keyed))).toBe(whole());
+      expect(await save(sidebar)).toBe(whole());
+      expect(await save(back(sidebar))).toBe(whole());
+      expect(await save(back(keyed))).toBe(whole());
       expect(readFileSync(file, 'utf8')).not.toContain('# asked once per');
       // A module with an error: nothing written, and the next write checks the whole project.
       const before = readFileSync(file, 'utf8');
       const broken = replace('Sidebar.tsx', 'viewer?.name', '(viewer as any).name');
-      expect(save(broken)).toBe(before);
+      expect(await save(broken)).toBe(before);
       expect(session.compiler!.check().diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);
-      expect(save(back(broken))).toBe(whole());
+      expect(await save(back(broken))).toBe(whole());
+
+      // While a write is under way: what holds it, what drops it, what ends it. The session's bookkeeping: one checker.
+      if (backend === 'typescript') {
+        const told: boolean[] = [];
+        /** Schedules the write, and lets it run this many steps. */
+        const begin = async (steps: number) => {
+          expect(session.scheduleSnapshot(0, (wrote) => told.push(wrote))).toBe(true);
+          const from = session.snapshotSlices;
+          while (session.snapshotSlices < from + steps) {
+            expect(session.snapshotPending).toBe(true);
+            await turn();
+          }
+        };
+        const text = () => readFileSync(file, 'utf8');
+        const field = CASES.find((each) => each.name === 'field')!.edit;
+        // A request in flight (`hold`, which the Vite plugin takes from a request's arrival to its answer): no step runs.
+        const last = text();
+        edit(field);
+        await begin(3);
+        const release = session.hold();
+        const at = session.snapshotSlices;
+        for (let index = 0; index < 50; index++) await turn();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(session.snapshotSlices).toBe(at);
+        expect(text()).toBe(last);
+        release();
+        while (session.snapshotPending) await turn();
+        expect(told).toEqual([true]);
+        expect(text()).toBe(whole());
+        // An edit between two steps: the write begun before it writes nothing, and the one after it is written whole.
+        const before = text();
+        edit(back(field));
+        await begin(3);
+        const meant = whole();
+        edit(keyed);
+        const seen = new Set<string>();
+        while (session.snapshotPending) {
+          seen.add(text());
+          await turn();
+        }
+        const after = text();
+        expect(after).toBe(whole());
+        expect(new Set([before, meant, after]).size).toBe(3);
+        expect([...seen].filter((each) => each !== before)).toEqual([]);
+        expect(told).toEqual([true, true]);
+        // A process that ends (`flushSnapshot`): the steps left are run at once.
+        edit(back(keyed));
+        await begin(3);
+        session.flushSnapshot();
+        expect(session.snapshotPending).toBe(false);
+        expect(told).toEqual([true, true, true]);
+        expect(text()).toBe(whole());
+        // A session closed mid-write: the file as it was, nothing told.
+        const kept = text();
+        edit(field);
+        await begin(3);
+        session.close();
+        for (let index = 0; index < 20; index++) await turn();
+        expect(session.snapshotPending).toBe(false);
+        expect(text()).toBe(kept);
+        expect(told).toEqual([true, true, true]);
+      }
     } finally {
       session.close();
       rmSync(dev, { recursive: true, force: true });
