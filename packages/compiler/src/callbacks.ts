@@ -9,7 +9,7 @@
 import { getNamedType, isCompositeType, type GraphQLField } from 'graphql';
 import { basename } from 'node:path';
 import type { Entry, FixtureSite, Member, Passed, Slot } from './analysis-results.ts';
-import type { CallLike, FnNode, GetterReader, Input, ParamPath, PropertyValues, SinkContext, Target, Value } from './analysis-types.ts';
+import type { CalleeTarget, CallLike, FnNode, GetterReader, Input, ParamPath, PropertyValues, SinkContext, Target, Value } from './analysis-types.ts';
 import { mergeFeedOrigins, readableWithout } from './analyze-functions.ts';
 import { ANY_MEMBER, ASSERTION_PACKAGES, BUILTIN_WRITES, CALLS_DEEP, CYCLE, DEFAULT_KEY_NAMES, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING, MAX_CALLBACK_HOPS, PROTOTYPE, REPORTED } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
@@ -37,6 +37,7 @@ export abstract class Callbacks extends PackageForms {
   readonly callbackFeeds = new Set<string>();
   /** Members this module writes, by name (see `membersNamed`). */
   private members: Map<string, Member[]> | undefined;
+  private readonly computedWrites: Member[] = [];
   /** What `memberImplementations` found for a callee. */
   private implementations = new Map<string, Passed | undefined>();
 
@@ -332,35 +333,60 @@ export abstract class Callbacks extends PackageForms {
     return out;
   }
 
-  /** A callback stored on a local name before it is called, including an assignment
-   * to a function's own property (`holder.load = load`, `Object.assign(holder, { load })`). */
-  protected getterAliases(value: Ast.Node): ParamPath[] {
+  /** A callback stored on a local name before it is called. Follow writes to
+   * the same holder, including through copies. Assignments may form cycles. */
+  protected getterAliases(value: Ast.Node, target: CalleeTarget | undefined): ParamPath[] {
     const k = this.kind;
-    const member = this.calleeMember(value);
-    if (!member?.name || member.receiver.kind !== k.Identifier) return this.functionsCalled(value, 'parameters').params;
-    // Follow const aliases of the holder. Stop at a property since a field
-    // on two different instances can have the same declaration.
-    const binding = (node: Ast.Node) => {
-      const target = this.calleeTarget(node);
-      return target && !target.receiver ? target.name : node;
-    };
-    const receiver = binding(member.receiver);
-    const symbol = this.symbolAt(receiver);
-    if (!symbol) return [];
+    const pending = new Set([value]);
     const params: ParamPath[] = [];
-    for (const entry of this.membersNamed(member.name)) {
-      if (!entry.value || entry.holder.kind !== k.Identifier) continue;
-      if (this.symbolAt(binding(entry.holder))?.id !== symbol.id || entry.builtin && !entry.builtin()) continue;
-      params.push(...this.functionsCalled(entry.value, 'parameters').params);
+    for (const candidate of pending) {
+      const member = candidate === value ? target : this.calleeTarget(candidate);
+      if (member?.receiver) {
+        this.addGetterWrites(member.receiver, member.text, pending);
+        // A function literal or declaration has no initial properties. For a member
+        // absent from its type, the assignments above are all it can have received here.
+        if (!member.symbol && member.receiver.kind === k.Identifier) {
+          const holder = this.declarationOf(this.calleeTarget(member.receiver)?.name ?? member.receiver);
+          const initial = holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).initializer;
+          if (holder?.kind === k.FunctionDeclaration || initial && this.isFunctionLiteral(this.skipOuter(initial))) continue;
+        }
+      }
+      params.push(...this.functionsCalled(candidate, pending).params);
     }
-    // A function literal or declaration has no initial properties. For a member
-    // absent from its type, the assignments above are all it can have received here.
-    if (member.nameNode.kind === k.Identifier && !this.symbolAt(member.nameNode)) {
-      const holder = this.declarationOf(receiver);
-      const initial = holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).initializer;
-      if (holder?.kind === k.FunctionDeclaration || initial && this.isFunctionLiteral(this.skipOuter(initial))) return params;
+    return params;
+  }
+
+  /** Assignments such as holder.load = load or Object.assign(holder, { load }).
+   * A computed key can write the same property as a dot access. */
+  private addGetterWrites(holder: Ast.Node, name: string | undefined, pending: Set<Ast.Node>): void {
+    // A broad key can select any of the writes to this holder.
+    const entries = this.membersNamed(name ?? '');
+    const named = name === undefined ? [...this.members!.values()].flat() : entries;
+    for (const entry of this.computedWrites.length ? [...named, ...this.computedWrites] : named) {
+      if (!entry.value || !entry.local || !this.sameGetterHolder(holder, entry.holder)) continue;
+      if (entry.builtin && !entry.builtin()) continue;
+      if (name !== undefined && entry.member.kind === this.kind.ElementAccessExpression) {
+        const key = (entry.member as Ast.ElementAccessExpression).argumentExpression;
+        if (this.literalKey(key) === undefined && this.computedNames(key)?.includes(name) === false) continue;
+      }
+      pending.add(entry.value);
     }
-    return [...params, ...this.functionsCalled(value, 'parameters').params];
+  }
+
+  /** Match the whole path back to a binding. A property declaration can be shared by two instances. */
+  private sameGetterHolder(read: Ast.Node, written: Ast.Node): boolean {
+    let seen: Set<Ast.Node> | undefined;
+    for (;;) {
+      if (read.kind === this.kind.ThisKeyword && written.kind === this.kind.ThisKeyword) return this.thisOwner(read) === this.thisOwner(written);
+      const left = this.calleeTarget(read);
+      const right = this.calleeTarget(written);
+      if (!left || !right) return false;
+      if (!left.receiver || !right.receiver) return !left.receiver && !right.receiver && !!left.symbol && left.symbol.id === right.symbol?.id;
+      if (left.text !== right.text || seen?.has(read)) return false;
+      (seen ??= new Set()).add(read);
+      read = left.receiver;
+      written = right.receiver;
+    }
   }
 
   /** The getters this module passes, including a callback forwarded by another reader. */
@@ -470,7 +496,7 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /** The functions a callee may be: as `callbacksIn` finds them, and through `bindingSource` for a name bound by a pattern or a loop. */
-  protected functionsCalled(callee: Ast.Node, only?: 'parameters'): Passed {
+  protected functionsCalled(callee: Ast.Node, writes?: Set<Ast.Node>): Passed {
     const node = this.skipOuter(callee);
     // The `run` of one of several actions (`const run = useEither(flag)`, a hook returning `flag ? remove : archive`).
     const actions = node.kind === this.kind.Identifier || node.kind === this.kind.PropertyAccessExpression ? this.actionsOf(node) : undefined;
@@ -481,9 +507,15 @@ export abstract class Callbacks extends PackageForms {
     if (node.kind === this.kind.Identifier && !this.paramPathOf(node) && !this.boundValues(this.declarationOf(node), 0)) {
       const source = this.bindingSource(this.declarationOf(node));
       if (source && 'param' in source) return { fns: [], params: [source.param] };
+      if (source && writes) {
+        const held = this.valuesAlong(source.expression, source.path);
+        for (const item of held.values) writes.add(item);
+        if (held.unknown) this.addGetterWrites(held.unknown, source.path.at(-1), writes);
+        return { fns: [], params: held.params };
+      }
       if (source) return this.functionsAlong(source.expression, source.path);
     }
-    return this.callbacksIn(node, undefined, 0, only);
+    return this.callbacksIn(node, writes ? { fns: [], params: [], writes } : undefined);
   }
 
   /**
@@ -1718,7 +1750,11 @@ export abstract class Callbacks extends PackageForms {
         } else if (this.isAssignment(node)) {
           const left = this.skipOuter(node.left);
           const access = this.calleeMember(left);
-          if (access) add(access.name, { member: left, holder: access.receiver, value: node.right, local: this.stays(access.receiver) });
+          if (access) {
+            const entry = { member: left, holder: access.receiver, value: node.right, local: this.stays(access.receiver) };
+            if (access.name === undefined) this.computedWrites.push(entry);
+            else add(access.name, entry);
+          }
         } else if (node.kind === k.CallExpression) {
           for (const write of this.builtinMemberWrites(node as Ast.CallExpression, false)) {
             const global = this.globalWrite(node as Ast.CallExpression);
@@ -2648,7 +2684,7 @@ export abstract class Callbacks extends PackageForms {
    * function around it that it passes on, the first part the compiler cannot tell (`unknown`), and each such part
    * (`unknowns`: `flag ? made() : madeOther()` has two).
    */
-  protected callbacksIn(expression: Ast.Node, out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] }, depth = 0, only?: 'parameters'): Passed & { unknown?: Ast.Node } {
+  protected callbacksIn(expression: Ast.Node, out: Passed & { unknown?: Ast.Node; writes?: Set<Ast.Node> } = { fns: [], params: [] }, depth = 0): Passed & { unknown?: Ast.Node } {
     const k = this.kind;
     const node = this.skipOuter(expression);
     if (this.isFunctionLiteral(node) || (this.isFnNode(node) && node.body)) {
@@ -2679,6 +2715,15 @@ export abstract class Callbacks extends PackageForms {
     // `fns[0]`: an item of a list, any of them.
     const index = member?.name !== undefined && /^\d+$/.test(member.name) && member.receiver && this.facts.isList(this.withoutNullish(this.typeAt(member.receiver)));
     const found = member?.name !== undefined ? this.propertyValues(member.receiver, index ? ELEMENT : member.name, depth + 1) : depth < 8 ? this.pickedValues(node, depth + 1) : undefined;
+    if (out.writes && member) {
+      // A member copied into another object or through a spread can
+      // still hold a parameter assigned on the original object.
+      const names = member.name === undefined ? this.computedNames(member.nameNode) : [member.name];
+      for (const name of names ?? [undefined]) {
+        if (depth || member.name === undefined) this.addGetterWrites(member.receiver, name, out.writes);
+        if (found?.unknown && !same(found.unknown, member.receiver)) this.addGetterWrites(found.unknown, name, out.writes);
+      }
+    }
     if (found) {
       // (What a Map or a ref keeps that is lost says why: see `lostKept`.)
       if (found.values.length || found.params.length || (found.unknown && this.keptLost.has(keyOf(found.unknown)))) {
@@ -2762,7 +2807,7 @@ export abstract class Callbacks extends PackageForms {
     }
     // Only a concrete function or a value out of sight can remain here. When
     // looking for a stored parameter neither needs a type from the checker.
-    if (only === 'parameters') return out;
+    if (out.writes) return out;
     const fn = this.functionFromExpression(node);
     if (fn) {
       out.fns.push(fn);

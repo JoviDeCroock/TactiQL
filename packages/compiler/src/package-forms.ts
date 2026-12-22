@@ -7,7 +7,7 @@
  */
 import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullType, type GraphQLField } from 'graphql';
 import type { Entry, Slot } from './analysis-results.ts';
-import type { CallLike, FnNode, FormKey, FormUses, GetterReader, Input, ParamPath, SinkContext, Target, Value, Write } from './analysis-types.ts';
+import type { CalleeTarget, CallLike, FnNode, FormKey, FormUses, GetterReader, Input, ParamPath, SinkContext, Target, Value, Write } from './analysis-types.ts';
 import { lazyValue, readableWithout } from './analyze-functions.ts';
 import { ELEMENT, EMPTY, HOOKS_THAT_DO_NOT_THROW, MAP_KEYED, QUIET_ANY_CALLEES, REPORTED, WHOLE_READERS, WIDE_KEY } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
@@ -59,7 +59,7 @@ export abstract class PackageForms extends ReturnSummaries {
   /** A function of the project handed where a library call calls it with schema data (`todos.map(byText)`, `todos.toSorted(compare)`, `Array.from(todos, label)`) is followed as if called there with that data, `todos.map((todo) => byText(todo))`: a parameter of a schema type gets a fragment (its slot, spread by the caller), one typed by what it reads (`{ text: string }`, `Pick<Todo, 'text'>`, `<T extends { text: string }>`) selects that, one typed unknown what it is cast to inside (else it is data handed whole: TACTIQL1096 when nothing reads it), and one typed any, or with any below it (`readonly any[]` handed a list), is TACTIQL1160. `only` keeps the parameters a callee of the project calls with the data alongside (in `FragmentSpreads`). */
   protected abstract followHanded(node: CallLike, input: Input, fn: FnNode, entry: Entry | undefined, targets: readonly Target[], expression: Ast.Node, only?: (index: number) => boolean): void;
   /** The parameters stored in a callee, also through a property assignment (in `Callbacks`). */
-  protected abstract getterAliases(value: Ast.Node): ParamPath[];
+  protected abstract getterAliases(value: Ast.Node, target: CalleeTarget | undefined): ParamPath[];
   /** The functions the caller supplied at the path of a getter (in `Callbacks`). */
   abstract getterSources(reader: GetterReader, use: Pick<ParamPath, 'index' | 'path'>): FnNode[];
   /** The module an identifier of this module is imported from, as the import names it (in `Callbacks`). */
@@ -3855,14 +3855,14 @@ export abstract class PackageForms extends ReturnSummaries {
     const direct = this.paramPathOf(value) ?? this.restGetter(value);
     if (direct) return this.checkGetterResult(call, type, direct);
     // A parameter may have been stored first, as in const holder = { load }.
-    for (const param of this.getterAliases(value)) this.checkGetterResult(call, type, param);
-    for (const param of this.storedGetters(value)) this.checkGetterResult(call, type, param);
+    const target = this.calleeTarget(value);
+    for (const param of this.getterAliases(value, target)) this.checkGetterResult(call, type, param);
+    for (const param of this.storedGetters(target)) this.checkGetterResult(call, type, param);
   }
 
   /** A callback stored on an instance or the object a factory returns. */
-  private storedGetters(value: Ast.Node): GetterParameter[] {
+  private storedGetters(target: CalleeTarget | undefined): GetterParameter[] {
     const k = this.kind;
-    const target = this.calleeTarget(value);
     const symbol = target?.symbol;
     const handle = symbol?.valueDeclaration ?? symbol?.declarations[0];
     if (!target || !handle || isExternalPath(handle.path)) return [];

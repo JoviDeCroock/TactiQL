@@ -61,8 +61,34 @@ export function readAssigned(load: () => unknown) {
   const second = () => undefined;
   const alias = second;
   Object.assign(alias, { row: load });
+  const { row } = first;
+  const copied = { ...first };
+  const { row: picked } = { ...first };
+  const renamed = { load: first.row };
+  const holder = { actions: {} as any };
+  const key = 'row';
+  holder.actions[key] = load;
+  holder.actions.backup = holder.actions.row;
+  holder.actions.row = holder.actions.backup;
+  holder.actions.preview = () => ({ text: 'ready' });
+  const lookup: string = 'row';
+  const reader = {
+    actions: {} as any,
+    read() {
+      this.actions.row = load;
+      return this.actions.row().text;
+    },
+  };
   return [
     (first.row() as any).text,
     (second as any).row().text,
+    (row() as any).text,
+    (copied.row() as any).text,
+    (picked() as any).text,
+    (renamed.load() as any).text,
+    holder.actions.backup().text,
+    holder.actions[lookup]().text,
+    holder.actions.preview().text,
+    reader.read(),
   ];
 }
