@@ -430,10 +430,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
   it('gives Node a turn to collect exited checkers between consecutive builds', async () => {
     const config = resolveConfig({ root: app, schema: 'schema.graphql', tsconfig: 'tsconfig.failure.json', backend });
     const exited: Promise<void>[] = [];
+    const closing: Watchdog[] = [];
     let turns = 0;
     for (let i = 0; i < 4; i++) {
       const compiler = await Compiler.create(config, undefined, { writes: false });
       exited.push(compiler.checkerProcess()!.exited);
+      closing.push(watchdogOf(compiler).watchdog!);
       compiler.close();
       // The OS may take longer to deliver an exit. Count opportunities to deliver
       // the events, independently of how quickly each checker and worker stops.
@@ -441,6 +443,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
     }
     const between = turns;
     await Promise.all(exited);
+    // (The tests after this one count the threads: none of these is left closing.)
+    await Promise.all(closing.map((watchdog) => watchdog.close()));
     expect(between).toBe(3);
   });
 
