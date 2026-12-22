@@ -29,7 +29,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, printSchema } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { Compiler, mutationAsks, resolveConfig, type AfterMutation, type LinkedOperation, type MutationAsk, type MutationCache } from '../../compiler/src/index.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
@@ -179,6 +179,25 @@ const report = (text: string) => {
 
 const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
+/**
+ * After a mutation: until its asks are all out and answered. A feed asked again asks its second
+ * page once the first answered, so a feed with one page asked is not done; then nothing more may
+ * come for 150 ms, the time an ask the rule does not make has to show (a stall only gives it more).
+ */
+async function settled(log: ReturnType<typeof requestLog>): Promise<void> {
+  const asks = () => log.filter((each) => (each.kind === 'query' || each.kind === 'page') && each.outcome === 'network' && each.reason !== 'mount');
+  const feedsWhole = () => {
+    const pages = new Map<string, number>();
+    for (const each of asks()) if (each.kind === 'page') pages.set(each.operation, (pages.get(each.operation) ?? 0) + 1);
+    return [...pages.values()].every((count) => count >= 2);
+  };
+  await lookUntil(async () => {
+    const before = asks().length;
+    await wait(150);
+    return feedsWhole() && asks().length === before;
+  }, (done) => done, { timeout: 20_000, every: 1 });
+}
+
 describe('tactiql print <mutation> against the request log: optimistic values, inserts, removes, feeds, api.live', () => {
   it('compiles the fixture against the schema of the server it runs on, the same by either backend', () => {
     expect(tsrs.diagnostics).toEqual([]);
@@ -230,7 +249,7 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
           if (scenario.fails) server.fail = (request) => request.operation === operation.name;
           const call = calls[scenario.call] as () => Promise<unknown>;
           await act(async () => void (await call().catch(() => undefined)));
-          await wait(150);
+          await settled(log);
           const entry = log.find((each) => each.kind === 'mutation')!;
           const sent = log.filter((each) => (each.kind === 'query' || each.kind === 'page') && each.outcome === 'network' && each.reason !== 'mount');
           for (const each of sent) {
