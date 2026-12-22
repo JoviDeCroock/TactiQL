@@ -3268,8 +3268,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was: nothing, and what "show" reads (text) never selected.
     const { diagnostics, operations } = compile('nestedCallbacks.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['20:20 TACTIQL1018[make-callee-generic]', '26:27 TACTIQL1018[make-callee-generic]']);
-    expect(diagnostics[0]!.message).toContain('"schedule" may call "show" with Todo data from anywhere');
+      .toEqual(['20:20 TACTIQL1018[call-where-data]', '26:27 TACTIQL1018[call-where-data]']);
+    // Nothing handed with it carries the data: a generic "schedule" would still call it with data from anywhere.
+    expect(diagnostics[0]!.message).toContain('Nothing passed to "schedule" alongside "show" carries the Todo data');
     // A callee generic in the data calls it with the items passed alongside: what it reads is selected on them.
     expect(operations.find((operation) => operation.name === 'nestedCallbacks_GenericQuery')!.document).toContain('note(locale: "en")');
   });

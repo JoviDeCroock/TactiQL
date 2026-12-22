@@ -1894,9 +1894,19 @@ export abstract class Hoisting extends WriteRuleAnalysis {
     const blocked = guards.blocked ?? guards.hoisted.find(({ expression: guard }) => this.guardText(guard) === undefined)?.expression;
     if (blocked) {
       if (report) {
+        // Its reads made safe (`route.params!.id` as `route.params?.id`), kept in a const before that point, then guard the read
+        // as well: the guard that is not known there stays as it is, around the read and not around the value.
+        const inner = this.skipOuter(expression);
+        const name = inner.kind === this.kind.PropertyAccessExpression ? this.text((inner as Ast.PropertyAccessExpression).name) : 'value';
+        // (Without the assertions the made-safe text keeps: `route.params!?.id`.)
+        const unthrowing = safe.replace(/!(?=\?\.)/g, '');
+        const instead = unthrowing !== text
+          ? `Read it so that it cannot throw, in a const declared before that point (const ${name} = ${unthrowing};), and guard the read with ` +
+            `that const as well (${name} !== undefined && ...), or pass the value in from a parent.`
+          : 'Guard it with values declared before that point, or pass the value in from a parent.';
         this.report('error', codes.guardNotHoistable, expression,
           `"${text}" is only safe to evaluate when "${this.text(blocked)}" holds, but that is not known when the ` +
-          `${where}, where the value is needed. Guard it with values declared before that point, or pass the value in from a parent.`, { recipe: 'guard-known-values' });
+          `${where}, where the value is needed. ${instead}`, { recipe: 'guard-known-values' });
       }
       return undefined;
     }

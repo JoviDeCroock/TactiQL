@@ -1410,17 +1410,35 @@ export abstract class ContextData extends TypedPositions {
     // The arguments it has (a class instance's, `this`'s too), else the required ones; a spread's
     // without those written after it, which win.
     const after = new Set<string>();
+    // What the literal gives each name before the spread (`{ ...defaults, ...options }`): kept where the spread's member is
+    // optional, as the spread keeps it when the member is not there (`limit: options.limit ?? defaults.limit`).
+    const before = new Map<string, string>();
     const spread = failed.node.parent?.kind === k.SpreadAssignment ? failed.node.parent : undefined;
     if (spread?.parent.kind === k.ObjectLiteralExpression) {
       const properties = (spread.parent as Ast.ObjectLiteralExpression).properties;
-      for (const property of properties.slice(properties.indexOf(spread as Ast.ObjectLiteralElementLike) + 1)) {
+      const index = properties.indexOf(spread as Ast.ObjectLiteralElementLike);
+      for (const property of properties.slice(index + 1)) {
         const name = property.kind === k.SpreadAssignment ? undefined : property.name && this.nameOfProperty(property.name);
         if (name !== undefined) after.add(name);
+      }
+      for (const property of properties.slice(0, index)) {
+        if (property.kind === k.SpreadAssignment) {
+          const held = (property as Ast.SpreadAssignment).expression;
+          const heldText = this.text(held);
+          const operand = /^[\w$.]+$/.test(heldText) ? heldText : `(${heldText})`;
+          for (const each of this.checker.getPropertiesOfType(this.checker.getApparentType(this.typeAt(held)))) before.set(each.name, `${operand}.${each.name}`);
+        } else if (property.kind === k.PropertyAssignment) {
+          const name = this.nameOfProperty(property.name);
+          if (name !== undefined) before.set(name, this.text((property as Ast.PropertyAssignment).initializer));
+        } else if (property.kind === k.ShorthandPropertyAssignment) {
+          before.set(this.text(property.name), this.text(property.name));
+        }
       }
     }
     const own = this.checker.getPropertiesOfType(this.checker.getApparentType(failed.type)).map((property) => property.name).filter((name) => names.has(name));
     const shownNames = (own.length ? own : required.length ? required.map((arg) => arg.name) : field.args.slice(0, 2).map((arg) => arg.name)).filter((name) => !after.has(name));
-    const listed = shownNames.map((name) => `${name}: ${member}.${name}`).join(', ');
+    const optional = (name: string) => ((this.checker.getPropertyOfType(this.checker.getApparentType(failed.type), name)?.flags ?? 0) & SymbolFlags.Optional) !== 0;
+    const listed = shownNames.map((name) => `${name}: ${member}.${name}${before.has(name) && optional(name) ? ` ?? ${before.get(name)}` : ''}`).join(', ');
     // (A spread with nothing left to write goes.)
     const written = (!failed.held && rewritten(failed.node, (spread) => (spread ? listed : `{ ${listed} }`))?.replace(/\{ , /, '{ ').replace(/, , /, ', ').replace(/, \}/, ' }')) ||
       `${this.text(call.expression)}({ ${listed} })`;

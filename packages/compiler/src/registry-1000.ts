@@ -994,11 +994,11 @@ export const registry1000 = {
       {
         id: 'guard-known-values',
         when: 'The argument may throw before its guards run, or is guarded by something the query cannot evaluate when it starts',
-        title: 'Guard the argument with values known when the query starts',
-        before: 'if (!check()) return null;\nreturn <p>{q.todos({ limit: props.filter!.limit }).length}</p>;',
-        after: 'return <p>{props.filter && q.todos({ limit: props.filter.limit }).length}</p>;',
+        title: 'Read the value so that it cannot throw, before the query starts, and guard the read with it',
+        before: 'const q = startQuery();\nif (!check()) return null;\nreturn <p>{q.todos({ limit: props.filter!.limit }).length}</p>;',
+        after: 'const limit = props.filter?.limit;\nconst q = startQuery();\nif (!check()) return null;\nreturn <p>{limit !== undefined && q.todos({ limit }).length}</p>;',
         setup: 'declare function check(): boolean;\n' +
-          'export function Page(props: { filter?: { limit: number } }) {\n  const q = startQuery();\n  {{recipe}}\n}',
+          'export function Page(props: { filter?: { limit: number } }) {\n  {{recipe}}\n}',
         reads: ['Query.todos'],
       },
       {

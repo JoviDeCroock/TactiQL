@@ -1,0 +1,1139 @@
+/**
+ * Advice that fits. Programs an app developer writes, each refused with a code of the published "What is refused" table or
+ * one met most, and each again with the advice of its message applied as it is written. The before is reported with that
+ * code and recipe (and, where the message spells the change, that text); the after has no error or warning of its own,
+ * type-checks, and selects what the program reads. Both type-check as they are. The recipe test compiles each recipe's own
+ * example; these are programs it does not hold: shapes of real libraries (zustand, lodash, TanStack Table, recharts, by their
+ * declarations in the soundness fixtures) and messages whose advice, taken literally, did not compile, changed what the
+ * program does, or was refused again.
+ */
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
+import { Compiler, generatedFiles, resolveConfig, type BackendName, type CheckResult, type Diagnostic } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
+
+const SDL = `
+type Query { todos(limit: Int, offset: Int, status: Status): [Todo!]! todo(id: ID!): Todo viewer: User! openCount: Int! }
+type Todo { id: ID! text: String! status: Status! author: User! comments(first: Int): [Comment!]! }
+type User { id: ID! name: String! avatar(size: Int!): String! status: String }
+type Comment { id: ID! body: String! author: User! }
+enum Status { OPEN DONE }
+`;
+
+/** A program's files by the suffix of their name (`.tsx`, `Lib.ts`); `$` is the program's own prefix. */
+type Files = string | Record<string, string>;
+interface Case {
+  /** What the before is reported with, as CODE[recipe]: errors and warnings. */
+  reported: string[];
+  /** Text the before's message holds: the change the after makes. */
+  says?: string;
+  /** Warnings the after keeps (another matter than the advice). */
+  kept?: string[];
+  /** Type.field the after selects. */
+  reads: string[];
+  before: Files;
+  after: Files;
+}
+
+const CASES: Record<string, Case> = {
+  // A zustand store keeps the picked todo; another component reads it.
+  K1001a: {
+    reported: ["TACTIQL1001[store-ids-or-rows]"],
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import { create } from 'zustand';
+import { startQuery, type Todo } from './graphql';
+
+const use$Selection = create<{ todo: Todo | null; select: (todo: Todo) => void }>((set) => ({ todo: null, select: (todo) => set({ todo }) }));
+
+export function $List() {
+  const todos = startQuery().todos({ limit: 20 });
+  const select = use$Selection((state) => state.select);
+  return <ul>{todos.map((todo) => <li key={todo.id} onClick={() => select(todo)}>{todo.text}</li>)}</ul>;
+}
+
+export function $Details() {
+  const todo = use$Selection((state) => state.todo);
+  return todo && <aside>{todo.text} by {todo.author.name}</aside>;
+}
+`,
+    after: `import { create } from 'zustand';
+import { startQuery } from './graphql';
+
+type Picked = { text: string; authorName: string };
+const use$Selection = create<{ todo: Picked | null; select: (todo: Picked) => void }>((set) => ({ todo: null, select: (todo) => set({ todo }) }));
+
+export function $List() {
+  const todos = startQuery().todos({ limit: 20 });
+  const select = use$Selection((state) => state.select);
+  return <ul>{todos.map((todo) => <li key={todo.id} onClick={() => select({ text: todo.text, authorName: todo.author.name })}>{todo.text}</li>)}</ul>;
+}
+
+export function $Details() {
+  const todo = use$Selection((state) => state.todo);
+  return todo && <aside>{todo.text} by {todo.authorName}</aside>;
+}
+`,
+  },
+  // A child picker is handed the state's setter.
+  K1001c: {
+    reported: ["TACTIQL1001[keep-the-id]"],
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import { useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function $Picker({ todos, onPick }: { todos: readonly Todo[]; onPick: (todo: Todo) => void }) {
+  return <ul>{todos.map((todo) => <li key={todo.id} onClick={() => onPick(todo)}>{todo.text}</li>)}</ul>;
+}
+
+export function $Screen() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [open, setOpen] = useState<Todo | null>(null);
+  return (
+    <main>
+      <$Picker todos={todos} onPick={setOpen} />
+      {open && <p>{open.author.name}: {open.text}</p>}
+    </main>
+  );
+}
+`,
+    after: `import { useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function $Picker({ todos, onPick }: { todos: readonly Todo[]; onPick: (todo: Todo) => void }) {
+  return <ul>{todos.map((todo) => <li key={todo.id} onClick={() => onPick(todo)}>{todo.text}</li>)}</ul>;
+}
+
+export function $Screen() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [openId, setOpen] = useState<string | null>(null);
+  const open = todos.find((todo) => todo.id === openId);
+  return (
+    <main>
+      <$Picker todos={todos} onPick={(todo) => setOpen(todo.id)} />
+      {open && <p>{open.author.name}: {open.text}</p>}
+    </main>
+  );
+}
+`,
+  },
+  // A filter prop with more members than the arguments.
+  K1003a: {
+    reported: ["TACTIQL1003[write-out]"],
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Status } from './graphql';
+
+export function $List({ filter }: { filter: { status: Status; limit: number; search: string } }) {
+  const todos = startQuery().todos(filter);
+  return <ul>{todos.filter((todo) => todo.text.includes(filter.search)).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery, type Status } from './graphql';
+
+export function $List({ filter }: { filter: { status: Status; limit: number; search: string } }) {
+  const todos = startQuery().todos({ status: filter.status, limit: filter.limit });
+  return <ul>{todos.filter((todo) => todo.text.includes(filter.search)).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+  },
+  // Defaults spread under optional options: the fix keeps each default.
+  K1003c: {
+    reported: ["TACTIQL1003[write-out]"],
+    says: "limit: options.limit ?? defaults.limit, status: options.status ?? defaults.status",
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Status } from './graphql';
+
+const defaults = { limit: 20, status: 'OPEN' as Status };
+
+export function $List({ options }: { options: Partial<typeof defaults> & { title: string } }) {
+  const todos = startQuery().todos({ ...defaults, ...options });
+  return <section><h2>{options.title}</h2>{todos.map((todo) => <p key={todo.id}>{todo.text}</p>)}</section>;
+}
+`,
+    after: `import { startQuery, type Status } from './graphql';
+
+const defaults = { limit: 20, status: 'OPEN' as Status };
+
+export function $List({ options }: { options: Partial<typeof defaults> & { title: string } }) {
+  const todos = startQuery().todos({ ...defaults, limit: options.limit ?? defaults.limit, status: options.status ?? defaults.status });
+  return <section><h2>{options.title}</h2>{todos.map((todo) => <p key={todo.id}>{todo.text}</p>)}</section>;
+}
+`,
+  },
+  // A library's function in the argument (lodash's clamp).
+  K1004a: {
+    reported: ["TACTIQL1004[compute-before-call]"],
+    reads: ["Todo.text"],
+    before: `import { clamp } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $List({ size }: { size: number }) {
+  const todos = startQuery().todos({ limit: clamp(size, 1, 50) });
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+    after: `import { clamp } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $List({ size }: { size: number }) {
+  const limit = clamp(size, 1, 50);
+  const todos = startQuery().todos({ limit });
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+  },
+  // A count of the same query as the limit.
+  K1004b: {
+    reported: ["TACTIQL1004[second-query]"],
+    reads: ["Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+export function $Open() {
+  const query = startQuery();
+  const count = query.openCount;
+  return <ul>{query.todos({ limit: count, status: 'OPEN' }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+function $Child({ limit }: { limit: number }) {
+  return <ul>{startQuery().todos({ limit, status: 'OPEN' }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+
+export function $Open() {
+  const query = startQuery();
+  const count = query.openCount;
+  return <$Child limit={count} />;
+}
+`,
+  },
+  // The viewer's id as the id of a todo of the same query.
+  K1004e: {
+    reported: ["TACTIQL1004[second-query]"],
+    reads: ["Todo.text", "User.name"],
+    before: `import { startQuery } from './graphql';
+
+export function $Mine() {
+  const query = startQuery();
+  const me = query.viewer;
+  const todo = query.todo({ id: me.id });
+  return <p>{me.name}: {todo?.text}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+function $Child({ id }: { id: string }) {
+  return <>{startQuery().todo({ id })?.text}</>;
+}
+
+export function $Mine() {
+  const query = startQuery();
+  const me = query.viewer;
+  return <p>{me.name}: <$Child id={me.id} /></p>;
+}
+`,
+  },
+  // A component wrapped by a higher-order component of a package.
+  K1007c: {
+    reported: ["TACTIQL1018[render-wrapped]"],
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import type { ComponentType } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+declare function withTooltip<P extends object>(component: ComponentType<P>): ComponentType<P>;
+
+function $Row({ todo }: { todo: Todo }) {
+  return <li>{todo.text} ({todo.author.name})</li>;
+}
+
+const $Tipped = withTooltip($Row);
+
+export function $List() {
+  return <ul>{startQuery().todos({ limit: 10 }).map((todo) => <$Tipped key={todo.id} todo={todo} />)}</ul>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $Row({ todo }: { todo: Todo }) {
+  return <li>{todo.text} ({todo.author.name})</li>;
+}
+
+export function $List() {
+  return <ul>{startQuery().todos({ limit: 10 }).map((todo) => <$Row key={todo.id} todo={todo} />)}</ul>;
+}
+`,
+  },
+  // Props spread from a function out of sight.
+  K1007d: {
+    reported: ["TACTIQL1001[write-the-function-inline]", "TACTIQL1007[pass-explicitly]"],
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+declare function rowProps(index: number): { className: string; todo: Todo };
+
+function $Row({ todo, className }: { todo: Todo; className: string }) {
+  return <li className={className}>{todo.text}</li>;
+}
+
+export function $List() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <ul>{todos.map((todo, index) => <$Row key={todo.id} {...rowProps(index)} />)}</ul>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+declare function rowProps(index: number): { className: string; todo: Todo };
+
+function $Row({ todo, className }: { todo: Todo; className: string }) {
+  return <li className={className}>{todo.text}</li>;
+}
+
+export function $List() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <ul>{todos.map((todo, index) => <$Row key={todo.id} {...rowProps(index)} todo={todo} />)}</ul>;
+}
+`,
+  },
+  // A child puts the data into a list its parent made.
+  K1007e: {
+    reported: ["TACTIQL1001[fill-where-read]", "TACTIQL1007[add-where-made]"],
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $Collector({ items, todo }: { items: Todo[]; todo: Todo }) {
+  return <button onClick={() => items.push(todo)}>Keep {todo.text}</button>;
+}
+
+export function $Board() {
+  const todos = startQuery().todos({ limit: 10 });
+  const kept: Todo[] = [];
+  return <div>{todos.map((todo) => <$Collector key={todo.id} items={kept} todo={todo} />)}<p>{kept.map((todo) => todo.author.name).join(', ')}</p></div>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $Collector({ todo, onAdd }: { todo: Todo; onAdd: (todo: Todo) => void }) {
+  return <button onClick={() => onAdd(todo)}>Keep {todo.text}</button>;
+}
+
+export function $Board() {
+  const todos = startQuery().todos({ limit: 10 });
+  const kept: Todo[] = [];
+  return <div>{todos.map((todo) => <$Collector key={todo.id} todo={todo} onAdd={(added) => kept.push(added)} />)}<p>{kept.map((todo) => todo.author.name).join(', ')}</p></div>;
+}
+`,
+  },
+  // A column key cast to the keys of Todo: said once, by TACTIQL1343, whose fix also ends the serialization of an object.
+  K1013a: {
+    reported: ["TACTIQL1343[narrow-key]"],
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+const columns = [{ key: 'text', label: 'Text' }, { key: 'status', label: 'Status' }];
+
+export function $Table() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <table><tbody>{todos.map((todo) => <tr key={todo.id}>{columns.map((column) => <td key={column.key}>{String(todo[column.key as keyof typeof todo])}</td>)}</tr>)}</tbody></table>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+const columns: { key: 'text' | 'status'; label: string }[] = [{ key: 'text', label: 'Text' }, { key: 'status', label: 'Status' }];
+
+export function $Table() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <table><tbody>{todos.map((todo) => <tr key={todo.id}>{columns.map((column) => <td key={column.key}>{String(todo[column.key])}</td>)}</tr>)}</tbody></table>;
+}
+`,
+  },
+  // A sort key in state cast to the keys of Todo.
+  K1013c: {
+    reported: ["TACTIQL1343[narrow-key]", "TACTIQL1343[narrow-key]"],
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export function $Sortable() {
+  const [sortKey, setSortKey] = useState<string>('text');
+  const todos = startQuery().todos({ limit: 20 });
+  const sorted = todos.toSorted((a, b) => String(a[sortKey as keyof Todo]).localeCompare(String(b[sortKey as keyof Todo])));
+  return <div><button onClick={() => setSortKey('status')}>By status</button>{sorted.map((todo) => <p key={todo.id}>{todo.text}</p>)}</div>;
+}
+`,
+    after: `import { useState } from 'react';
+import { startQuery } from './graphql';
+
+export function $Sortable() {
+  const [sortKey, setSortKey] = useState<'text' | 'status'>('text');
+  const todos = startQuery().todos({ limit: 20 });
+  const sorted = todos.toSorted((a, b) => String(a[sortKey]).localeCompare(String(b[sortKey])));
+  return <div><button onClick={() => setSortKey('status')}>By status</button>{sorted.map((todo) => <p key={todo.id}>{todo.text}</p>)}</div>;
+}
+`,
+  },
+  // lodash's sortBy by a string prop.
+  K1013d: {
+    reported: ["TACTIQL1013[type-key]"],
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { sortBy } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Sorted({ by }: { by: string }) {
+  const todos = startQuery().todos({ limit: 20 });
+  return <ul>{sortBy(todos, by).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+    after: `import { sortBy } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Sorted({ by }: { by: 'text' | 'status' }) {
+  const todos = startQuery().todos({ limit: 20 });
+  return <ul>{sortBy(todos, by).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+  },
+  // lodash's groupBy by a string prop.
+  K1013e: {
+    reported: ["TACTIQL1013[type-key]"],
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { groupBy } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Grouped({ groupKey }: { groupKey: string }) {
+  const todos = startQuery().todos({ limit: 50 });
+  const groups = groupBy(todos, groupKey);
+  return <div>{Object.entries(groups).map(([key, list]) => <p key={key}>{key}: {list.length}</p>)}</div>;
+}
+`,
+    after: `import { groupBy } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Grouped({ groupKey }: { groupKey: 'status' | 'text' }) {
+  const todos = startQuery().todos({ limit: 50 });
+  const groups = groupBy(todos, groupKey);
+  return <div>{Object.entries(groups).map(([key, list]) => <p key={key}>{key}: {list.length}</p>)}</div>;
+}
+`,
+  },
+  // lodash's get by a path prop.
+  K1013f: {
+    reported: ["TACTIQL1013[type-key]"],
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import { get } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Field({ path }: { path: string }) {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{String(get(todo, path))}</p>;
+}
+`,
+    after: `import { get } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Field({ path }: { path: 'text' | 'author.name' }) {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{String(get(todo, path))}</p>;
+}
+`,
+  },
+  // lodash's orderBy by a string in state.
+  K1013g: {
+    reported: ["TACTIQL1013[type-key]"],
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { orderBy } from 'lodash';
+import { useState } from 'react';
+import { startQuery } from './graphql';
+
+export function $Ordered() {
+  const [column, setColumn] = useState('text');
+  const todos = startQuery().todos({ limit: 20 });
+  return <div><button onClick={() => setColumn('status')}>Status</button>{orderBy(todos, [column], ['asc']).map((todo) => <p key={todo.id}>{todo.text}</p>)}</div>;
+}
+`,
+    after: `import { orderBy } from 'lodash';
+import { useState } from 'react';
+import { startQuery } from './graphql';
+
+export function $Ordered() {
+  const [column, setColumn] = useState<'text' | 'status'>('text');
+  const todos = startQuery().todos({ limit: 20 });
+  return <div><button onClick={() => setColumn('status')}>Status</button>{orderBy(todos, [column], ['asc']).map((todo) => <p key={todo.id}>{todo.text}</p>)}</div>;
+}
+`,
+  },
+  // An id asserted under a guard that reads the query.
+  K1015b: {
+    reported: ["TACTIQL1015[guard-known-values]"],
+    says: "const id = route.params?.id;",
+    reads: ["Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+export function $Detail({ route }: { route: { params?: { id: string } } }) {
+  const query = startQuery();
+  const ready = query.openCount > 0;
+  return <p>{ready && query.todo({ id: route.params!.id })?.text}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Detail({ route }: { route: { params?: { id: string } } }) {
+  const id = route.params?.id;
+  const query = startQuery();
+  const ready = query.openCount > 0;
+  return <p>{ready && id !== undefined && query.todo({ id })?.text}</p>;
+}
+`,
+  },
+  // An id asserted under a guard on the length of a list of the query.
+  K1015d: {
+    reported: ["TACTIQL1015[guard-known-values]"],
+    says: "const id = pinned?.id;",
+    reads: ["Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+export function $Pinned({ pinned }: { pinned?: { id: string } }) {
+  const query = startQuery();
+  const todos = query.todos({ limit: 5 });
+  return <div>{todos.length > 0 && <p>{query.todo({ id: pinned!.id })?.text}</p>}</div>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Pinned({ pinned }: { pinned?: { id: string } }) {
+  const id = pinned?.id;
+  const query = startQuery();
+  const todos = query.todos({ limit: 5 });
+  return <div>{todos.length > 0 && id !== undefined && <p>{query.todo({ id })?.text}</p>}</div>;
+}
+`,
+  },
+  // An id asserted after an early return on a count of the query.
+  K1015e: {
+    reported: ["TACTIQL1015[guard-known-values]"],
+    says: "const id = selection?.id;",
+    reads: ["Todo.author", "User.name"],
+    before: `import { startQuery } from './graphql';
+
+export function $Selected({ selection }: { selection: { id: string } | null }) {
+  const query = startQuery();
+  if (query.openCount === 0) return <p>Nothing open</p>;
+  return <p>{query.todo({ id: selection!.id })?.author.name}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Selected({ selection }: { selection: { id: string } | null }) {
+  const id = selection?.id;
+  const query = startQuery();
+  if (query.openCount === 0) return <p>Nothing open</p>;
+  return <p>{id !== undefined && query.todo({ id })?.author.name}</p>;
+}
+`,
+  },
+  // The shape of the recipe's own example, a check() before the read kept.
+  K1015f: {
+    kept: ['TACTIQL1101[compute-before]'],
+    reported: ["TACTIQL1015[guard-known-values]", "TACTIQL1101[compute-before]"],
+    says: "const limit = props.filter?.limit;",
+    reads: [],
+    before: `import { startQuery } from './graphql';
+
+declare function canShow(): boolean;
+
+export function $Count(props: { filter?: { limit: number } }) {
+  const q = startQuery();
+  if (!canShow()) return null;
+  return <p>{q.todos({ limit: props.filter!.limit }).length}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+declare function canShow(): boolean;
+
+export function $Count(props: { filter?: { limit: number } }) {
+  const limit = props.filter?.limit;
+  const q = startQuery();
+  if (!canShow()) return null;
+  return <p>{limit !== undefined && q.todos({ limit }).length}</p>;
+}
+`,
+  },
+  // A function by name to a declared function that hands it Todo data.
+  K1018a: {
+    reported: ["TACTIQL1007[type-with-fields]", "TACTIQL1018[make-callee-generic]"],
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: { 'Lib.ts': `import type { Todo } from './graphql';
+export declare function eachTodo(todos: readonly Todo[], visit: (todo: Todo) => void): void;
+`, '.tsx': `import { startQuery, type Todo } from './graphql';
+import { eachTodo } from './$Lib';
+
+function logLine(todo: Todo) {
+  console.info(todo.text, todo.author.name);
+}
+
+export function $Log() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <button onClick={() => eachTodo(todos, logLine)}>Log</button>;
+}
+` },
+    after: { 'Lib.ts': `export declare function eachTodo<T>(todos: readonly T[], visit: (todo: T) => void): void;
+`, '.tsx': `import { startQuery, type Todo } from './graphql';
+import { eachTodo } from './$Lib';
+
+function logLine(todo: Todo) {
+  console.info(todo.text, todo.author.name);
+}
+
+export function $Log() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <button onClick={() => eachTodo(todos, logLine)}>Log</button>;
+}
+` },
+  },
+  // A function handed to an event bus with nothing that carries its data.
+  K1018c: {
+    reported: ["TACTIQL1018[call-where-data]"],
+    reads: ["Todo.text"],
+    before: `import { useEffect } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+declare const bus: { on(event: string, handler: (payload: never) => void): () => void };
+
+function show(todo: Todo) {
+  alert(todo.text);
+}
+
+export function $Listener() {
+  const todos = startQuery().todos({ limit: 5 });
+  useEffect(() => bus.on('open', show), []);
+  return <p>{todos.length}</p>;
+}
+`,
+    after: `import { useEffect } from 'react';
+import { startQuery, type Todo } from './graphql';
+declare const bus: { on(event: string, handler: (payload: never) => void): () => void };
+function show(todo: Todo) {
+  alert(todo.text);
+}
+export function $Listener() {
+  const todos = startQuery().todos({ limit: 5 });
+  useEffect(() => bus.on('open', (id: string) => {
+    const todo = todos.find((each) => each.id === id);
+    if (todo) show(todo);
+  }), [todos]);
+  return <p>{todos.length}</p>;
+}
+`,
+  },
+  // A handler picked from an object typed Record<string, ...>.
+  K1055a: {
+    reported: ["TACTIQL1055[pass-function-written]"],
+    says: "onOpen={handlers[kind as keyof typeof handlers]}",
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $Row({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
+  return <li onClick={() => onOpen(todo)}>{todo.text}</li>;
+}
+
+const handlers: Record<string, (todo: Todo) => void> = {
+  log: (todo) => console.info(todo.author.name),
+  alert: (todo) => alert(todo.text),
+};
+
+export function $List({ kind }: { kind: string }) {
+  return <ul>{startQuery().todos({ limit: 10 }).map((todo) => <$Row key={todo.id} todo={todo} onOpen={handlers[kind]!} />)}</ul>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $Row({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
+  return <li onClick={() => onOpen(todo)}>{todo.text}</li>;
+}
+
+const handlers = {
+  log: (todo: Todo) => console.info(todo.author.name),
+  alert: (todo: Todo) => alert(todo.text),
+};
+
+export function $List({ kind }: { kind: string }) {
+  return <ul>{startQuery().todos({ limit: 10 }).map((todo) => <$Row key={todo.id} todo={todo} onOpen={handlers[kind as keyof typeof handlers]} />)}</ul>;
+}
+`,
+  },
+  // A handler in props spread from a function out of sight.
+  K1055c: {
+    reported: ["TACTIQL1055[pass-callback-explicitly]"],
+    says: "Pick<Todo, 'text' | 'status'>",
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $Row({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
+  return <li onClick={() => onOpen(todo)}>{todo.text}</li>;
+}
+
+declare function handlersFor(kind: string): { onOpen: (todo: Todo) => void };
+
+export function $List({ kind }: { kind: string }) {
+  return <ul>{startQuery().todos({ limit: 10 }).map((todo) => <$Row key={todo.id} todo={todo} {...handlersFor(kind)} />)}</ul>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $Row({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
+  return <li onClick={() => onOpen(todo)}>{todo.text}</li>;
+}
+
+declare function handlersFor(kind: string): { onOpen: (todo: Pick<Todo, 'text' | 'status'>) => void };
+
+export function $List({ kind }: { kind: string }) {
+  return <ul>{startQuery().todos({ limit: 10 }).map((todo) => <$Row key={todo.id} todo={todo} {...handlersFor(kind)} onOpen={(picked) => handlersFor(kind).onOpen(picked)} />)}</ul>;
+}
+`,
+  },
+  // A row component picked from an object by density.
+  K1055d: {
+    reported: ["TACTIQL1055[render-each-by-name]"],
+    says: "? <$Compact ... /> : <$Wide ... />",
+    reads: ["Todo.author", "Todo.status", "Todo.text", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $Compact({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
+  return <li onClick={() => onOpen(todo)}>{todo.text}</li>;
+}
+function $Wide({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
+  return <li onClick={() => onOpen(todo)}>{todo.text} by {todo.author.name}</li>;
+}
+const rows = { compact: $Compact, wide: $Wide };
+
+export function $List({ density }: { density: string }) {
+  const Row = rows[density as keyof typeof rows] ?? $Compact;
+  return <ul>{startQuery().todos({ limit: 10 }).map((todo) => <Row key={todo.id} todo={todo} onOpen={(open) => alert(open.status)} />)}</ul>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $Compact({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
+  return <li onClick={() => onOpen(todo)}>{todo.text}</li>;
+}
+function $Wide({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
+  return <li onClick={() => onOpen(todo)}>{todo.text} by {todo.author.name}</li>;
+}
+
+export function $List({ density }: { density: string }) {
+  return <ul>{startQuery().todos({ limit: 10 }).map((todo) => density === 'wide'
+    ? <$Wide key={todo.id} todo={todo} onOpen={(open) => alert(open.status)} />
+    : <$Compact key={todo.id} todo={todo} onOpen={(open) => alert(open.status)} />)}</ul>;
+}
+`,
+  },
+  // Columns pushed after the list is declared.
+  K1055b: {
+    reported: ["TACTIQL1055[write-holder-out]"],
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import type { ReactNode } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+const columns: { title: string; cell: (todo: Todo) => ReactNode }[] = [{ title: 'Text', cell: (todo) => todo.text }];
+columns.push({ title: 'Author', cell: (todo) => todo.author.name });
+
+export function $Table() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <table><tbody>{todos.map((todo) => <tr key={todo.id}>{columns.map((column) => <td key={column.title}>{column.cell(todo)}</td>)}</tr>)}</tbody></table>;
+}
+`,
+    after: `import type { ReactNode } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+const base: { title: string; cell: (todo: Todo) => ReactNode }[] = [{ title: 'Text', cell: (todo) => todo.text }];
+const columns = [...base, { title: 'Author', cell: (todo: Todo) => todo.author.name }];
+
+export function $Table() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <table><tbody>{todos.map((todo) => <tr key={todo.id}>{columns.map((column) => <td key={column.title}>{column.cell(todo)}</td>)}</tr>)}</tbody></table>;
+}
+`,
+  },
+  // Columns made by a function out of sight.
+  K1055e: {
+    reported: ["TACTIQL1055[const-written-list]"],
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import type { ReactNode } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+type Column = { title: string; cell: (todo: Todo) => ReactNode };
+function $Table({ todos, columns }: { todos: readonly Todo[]; columns: Column[] }) {
+  return <table><tbody>{todos.map((todo) => <tr key={todo.id}>{columns.map((column) => <td key={column.title}>{column.cell(todo)}</td>)}</tr>)}</tbody></table>;
+}
+declare function makeColumns(withAuthor: boolean): Column[];
+
+export function $Page({ withAuthor }: { withAuthor: boolean }) {
+  return <$Table todos={startQuery().todos({ limit: 10 })} columns={makeColumns(withAuthor)} />;
+}
+`,
+    after: `import type { ReactNode } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+type Column = { title: string; cell: (todo: Todo) => ReactNode };
+function $Table({ todos, columns }: { todos: readonly Todo[]; columns: Column[] }) {
+  return <table><tbody>{todos.map((todo) => <tr key={todo.id}>{columns.map((column) => <td key={column.title}>{column.cell(todo)}</td>)}</tr>)}</tbody></table>;
+}
+
+export function $Page({ withAuthor }: { withAuthor: boolean }) {
+  return <$Table todos={startQuery().todos({ limit: 10 })} columns={[{ title: 'Text', cell: (t) => t.text }, ...(withAuthor ? [{ title: 'Author', cell: (t: Todo) => t.author.name }] : [])]} />;
+}
+`,
+  },
+  // The list logged in an effect.
+  K1096a: {
+    reported: ["TACTIQL1096[send-fields]"],
+    reads: ["Todo.text"],
+    before: `import { useEffect } from 'react';
+import { startQuery } from './graphql';
+
+export function $Debug() {
+  const todos = startQuery().todos({ limit: 5 });
+  useEffect(() => console.log('todos', todos), [todos]);
+  return <p>{todos.length} todos</p>;
+}
+`,
+    after: `import { useEffect } from 'react';
+import { startQuery } from './graphql';
+
+export function $Debug() {
+  const todos = startQuery().todos({ limit: 5 });
+  useEffect(() => console.log('todos', todos.map((item) => ({ text: item.text }))), [todos]);
+  return <p>{todos.length} todos</p>;
+}
+`,
+  },
+  // One todo that may be null shown in console.table.
+  K1096b: {
+    reported: ["TACTIQL1096[send-fields]"],
+    says: "todo && { text: todo.text }",
+    reads: ["Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+export function $Inspect() {
+  const todo = startQuery().todo({ id: '1' });
+  return <button onClick={() => console.table(todo)}>Inspect</button>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Inspect() {
+  const todo = startQuery().todo({ id: '1' });
+  return <button onClick={() => console.table(todo && { text: todo.text })}>Inspect</button>;
+}
+`,
+  },
+  // Todos kept in a Map<string, unknown> and read back cast.
+  K1096c: {
+    reported: ["TACTIQL1096[send-fields]"],
+    reads: ["Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+export function $Lookup({ id }: { id: string }) {
+  const todos = startQuery().todos({ limit: 20 });
+  const byId = new Map<string, unknown>();
+  for (const todo of todos) byId.set(todo.id, todo);
+  const found = byId.get(id) as { text: string } | undefined;
+  return <p>{found?.text}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Lookup({ id }: { id: string }) {
+  const todos = startQuery().todos({ limit: 20 });
+  const byId = new Map<string, unknown>();
+  for (const todo of todos) byId.set(todo.id, { text: todo.text });
+  const found = byId.get(id) as { text: string } | undefined;
+  return <p>{found?.text}</p>;
+}
+`,
+  },
+  // The list posted to a worker.
+  K1096d: {
+    reported: ["TACTIQL1352[map-to-fields]"],
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+declare const worker: Worker;
+
+export function $Export() {
+  const todos = startQuery().todos({ limit: 50 });
+  return <button onClick={() => worker.postMessage(todos)}>Export</button>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+declare const worker: Worker;
+
+export function $Export() {
+  const todos = startQuery().todos({ limit: 50 });
+  return <button onClick={() => worker.postMessage(todos.map((todo) => ({ text: todo.text, status: todo.status })))}>Export</button>;
+}
+`,
+  },
+  // A context typed any.
+  K1160c: {
+    reported: ["TACTIQL1160[type-context-value]"],
+    reads: ["User.avatar", "User.name"],
+    before: `import { createContext, useContext } from 'react';
+import { startQuery } from './graphql';
+
+const $Viewer = createContext<any>(null);
+
+function $Avatar() {
+  const viewer = useContext($Viewer);
+  return <img alt={viewer.name} src={viewer.avatar({ size: 32 })} />;
+}
+
+export function $App() {
+  const viewer = startQuery().viewer;
+  return <$Viewer.Provider value={viewer}><$Avatar /></$Viewer.Provider>;
+}
+`,
+    after: `import { createContext, useContext } from 'react';
+import { startQuery, type User } from './graphql';
+
+const $Viewer = createContext<User | null>(null);
+
+function $Avatar() {
+  const viewer = useContext($Viewer);
+  return viewer && <img alt={viewer.name} src={viewer.avatar({ size: 32 })} />;
+}
+
+export function $App() {
+  const viewer = startQuery().viewer;
+  return <$Viewer.Provider value={viewer}><$Avatar /></$Viewer.Provider>;
+}
+`,
+  },
+  // A todo's fields listed with Object.entries.
+  K1351b: {
+    reported: ["TACTIQL1351[read-fields-by-name]"],
+    reads: ["Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+export function $Fields() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <dl>{Object.entries(todo).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{String(value)}</dd></div>)}</dl>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Fields() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <dl>{Object.entries({ id: todo.id, text: todo.text }).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{String(value)}</dd></div>)}</dl>;
+}
+`,
+  },
+  // The list stored as JSON.
+  K1351c: {
+    reported: ["TACTIQL1351[name-the-fields]"],
+    says: "JSON.stringify(todos.map((todo) => ({ id: todo.id, text: todo.text })))",
+    reads: ["Todo.text"],
+    before: `import { useEffect } from 'react';
+import { startQuery } from './graphql';
+
+export function $Offline() {
+  const todos = startQuery().todos({ limit: 50 });
+  useEffect(() => localStorage.setItem('todos', JSON.stringify(todos)), [todos]);
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+    after: `import { useEffect } from 'react';
+import { startQuery } from './graphql';
+
+export function $Offline() {
+  const todos = startQuery().todos({ limit: 50 });
+  useEffect(() => localStorage.setItem('todos', JSON.stringify(todos.map((todo) => ({ id: todo.id, text: todo.text })))), [todos]);
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+  },
+  // The viewer's keys counted.
+  K1351d: {
+    reported: ["TACTIQL1351[read-fields-by-name]"],
+    reads: ["User.name"],
+    before: `import { startQuery } from './graphql';
+
+export function $Count() {
+  const viewer = startQuery().viewer;
+  return <p>{viewer.name} has {Object.keys(viewer).length} fields</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Count() {
+  const viewer = startQuery().viewer;
+  return <p>{viewer.name} has {Object.keys({ id: viewer.id, name: viewer.name }).length} fields</p>;
+}
+`,
+  },
+  // recharts given the rows, a Bar's dataKey function untyped.
+  K1352a: {
+    reported: ["TACTIQL1352[type-the-row]"],
+    reads: ["Todo.comments", "Todo.text"],
+    before: `import { Bar, BarChart, XAxis } from 'recharts';
+import { startQuery } from './graphql';
+
+export function $Chart() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <BarChart width={400} height={200} data={todos}><XAxis dataKey="text" /><Bar dataKey={(todo) => todo.comments({ first: 5 }).length} /></BarChart>;
+}
+`,
+    after: `import { Bar, BarChart, XAxis } from 'recharts';
+import { startQuery, type Todo } from './graphql';
+
+export function $Chart() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <BarChart width={400} height={200} data={todos}><XAxis dataKey="text" /><Bar dataKey={(todo: Todo) => todo.comments({ first: 5 }).length} /></BarChart>;
+}
+`,
+  },
+  // Analytics given a whole todo.
+  K1352b: {
+    reported: ["TACTIQL1352[hand-the-fields]"],
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+declare function track(event: string, properties: Record<string, unknown>): void;
+
+export function $Open() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <button onClick={() => track('open', todo)}>{todo.text}</button>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+declare function track(event: string, properties: Record<string, unknown>): void;
+
+export function $Open() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <button onClick={() => track('open', { text: todo.text, status: todo.status })}>{todo.text}</button>;
+}
+`,
+  },
+  // TanStack Table's columns made by a function out of sight.
+  K1352e: {
+    reported: ["TACTIQL1001[write-the-function-inline]", "TACTIQL1352[functions-in-sight]"],
+    says: "(todos as Todo[]).map((todo) => ({ text: todo.text, status: todo.status }))",
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { useReactTable, getCoreRowModel, type ColumnDef } from '@tanstack/react-table';
+import { startQuery, type Todo } from './graphql';
+
+declare function columnsFor(view: string): ColumnDef<Todo>[];
+
+export function $Grid({ view }: { view: string }) {
+  const todos = startQuery().todos({ limit: 20 });
+  const table = useReactTable({ data: todos as Todo[], columns: columnsFor(view), getCoreRowModel: getCoreRowModel() });
+  return <ul>{table.getRowModel().rows.map((row) => <li key={row.id}>{String(row.getValue('text'))}</li>)}</ul>;
+}
+`,
+    after: `import { useReactTable, getCoreRowModel, type ColumnDef } from '@tanstack/react-table';
+import { startQuery } from './graphql';
+
+type Row = { text: string; status: string };
+declare function columnsFor(view: string): ColumnDef<Row>[];
+
+export function $Grid({ view }: { view: string }) {
+  const todos = startQuery().todos({ limit: 20 });
+  const table = useReactTable({ data: todos.map((todo) => ({ text: todo.text, status: todo.status })), columns: columnsFor(view), getCoreRowModel: getCoreRowModel() });
+  return <ul>{table.getRowModel().rows.map((row) => <li key={row.id}>{String(row.getValue('text'))}</li>)}</ul>;
+}
+`,
+  },
+};
+
+const filesOf = (key: string, side: 'B' | 'A') => {
+  const files = CASES[key]![side === 'B' ? 'before' : 'after'];
+  return Object.entries(typeof files === 'string' ? { '.tsx': files } : files)
+    .map(([suffix, text]) => ({ name: `${key}${side}${suffix}`, text: text.replaceAll('$', `${key}${side}`) }));
+};
+
+let root: string;
+const project = () => {
+  if (root) return root;
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-advice-')));
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'schema.graphql'), SDL);
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { strict: true, target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', skipLibCheck: true, noEmit: true, lib: ['es2023', 'esnext', 'dom'], types: [] },
+    include: ['src'],
+  }));
+  copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
+  // The declarations of zustand, TanStack Table and recharts the soundness fixtures hold; React's and lodash's types.
+  copyFileSync(join(import.meta.dirname, 'fixtures', 'soundness', 'src', 'modules.d.ts'), join(root, 'src', 'modules.d.ts'));
+  for (const name of ['react', 'lodash']) {
+    mkdirSync(join(root, 'node_modules', '@types'), { recursive: true });
+    symlinkSync(join(import.meta.dirname, '..', 'node_modules', '@types', name), join(root, 'node_modules', '@types', name));
+  }
+  for (const key of Object.keys(CASES)) for (const side of ['B', 'A'] as const) for (const { name, text } of filesOf(key, side)) writeFileSync(join(root, 'src', name), text);
+  // A type error tsc must find: the check below can fail.
+  writeFileSync(join(root, 'src', 'TypeProbe.ts'), "export const probe: number = 'not a number';\n");
+  for (const { path, code } of generatedFiles(resolveConfig({ root, schema: 'schema.graphql', output: 'src/graphql.ts' }))) writeFileSync(path, code);
+  return root;
+};
+afterAll(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+const schema = buildSchema(SDL);
+const selected = (documents: readonly string[]) => {
+  const found = new Set<string>();
+  for (const document of documents) {
+    const info = new TypeInfo(schema);
+    visit(parse(document), visitWithTypeInfo(info, { Field(node) { const parent = info.getParentType(); if (parent) found.add(`${parent.name}.${node.name.value}`); } }));
+  }
+  return [...found];
+};
+const shown = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.severity !== 'note').map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`).sort();
+
+describe.each<BackendName>(['typescript', 'tsrs'])('advice applied as written, on %s', (backend) => {
+  let result: CheckResult;
+  beforeAll(async () => {
+    const compiler = await Compiler.create(resolveConfig({ root: project(), schema: 'schema.graphql', output: 'src/graphql.ts', backend }));
+    try {
+      result = compiler.check();
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(3));
+  const of = (key: string, side: 'B' | 'A') => {
+    const names = filesOf(key, side).map(({ name }) => `/src/${name}`);
+    const mine = (file: string) => names.some((name) => file.endsWith(name));
+    return { diagnostics: result.diagnostics.filter((diagnostic) => mine(diagnostic.file)), operations: result.operations.filter((operation) => mine(operation.file)) };
+  };
+
+  it.each(Object.keys(CASES))('%s', (key) => {
+    const { reported, says, kept, reads } = CASES[key]!;
+    const before = of(key, 'B');
+    expect(shown(before.diagnostics)).toEqual([...reported].sort());
+    if (says) expect(before.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toContain(says.replaceAll('$', `${key}B`));
+    const after = of(key, 'A');
+    expect(shown(after.diagnostics), after.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toEqual(kept ?? []);
+    expect(selected(after.operations.map((operation) => operation.document))).toEqual(expect.arrayContaining(reads));
+  });
+});
+
+describe('the programs', () => {
+  it('type-check, before and after', () => {
+    const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
+    let output = '';
+    try {
+      execFileSync(process.execPath, [tsc, '-p', project()], { encoding: 'utf8' });
+    } catch (error) {
+      output = (error as { stdout: string }).stdout;
+    }
+    // (The generated module against the runtime's stub is not what is checked: the programs are.)
+    const names = Object.keys(CASES).flatMap((key) => [...filesOf(key, 'B'), ...filesOf(key, 'A')].map(({ name }) => `/src/${name}(`));
+    expect(output.split('\n').filter((line) => names.some((name) => line.includes(name)))).toEqual([]);
+    expect(output).toContain('/src/TypeProbe.ts(1,14): error TS2322');
+  }, compileLimit(3));
+});

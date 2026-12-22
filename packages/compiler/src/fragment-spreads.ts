@@ -3041,6 +3041,17 @@ export abstract class FragmentSpreads extends Callbacks {
             `which query to add the fields "${label}" reads to. Call "${label}" where the data is, or hand the data to the same call.`, { recipe: 'call-where-data' });
           return;
         }
+        const sources = [receiver, ...others].filter((other): other is Ast.Node => !!other && this.carriedAt(other).length > 0);
+        // A function, not a component, handed on with nothing that carries its data (`bus.on('open', show)`): neither a generic
+        // callee (nothing to pass on) nor rendering it fits; it is called where the data is.
+        if (!sources.length && !/^[A-Z]/.test(label.split('.').pop()!)) {
+          this.report('error', codes.callbackData, expression,
+            `Nothing passed to "${callee}" alongside "${label}" carries the ${slot.on} data "${label}" is called with, and the code that ` +
+            `calls it is out of sight, so the compiler cannot tell which query to add the fields "${label}" reads to. Call "${label}" ` +
+            `where the data is: hand "${callee}" a function written here that finds the data in a query's (by an id it is given, say) ` +
+            `and calls "${label}" with it.`, { recipe: 'call-where-data' });
+          return;
+        }
         if (fixed) {
           this.report('error', codes.callbackData, expression,
             `"${callee}" may call "${label}" with ${slot.on} data from anywhere, and its code is out of sight, so the compiler cannot tell ` +
@@ -3049,7 +3060,6 @@ export abstract class FragmentSpreads extends Callbacks {
             `or render "${label}" where the data is.`, { recipe: 'make-callee-generic' });
           return;
         }
-        const sources = [receiver, ...others].filter((other): other is Ast.Node => !!other && this.carriedAt(other).length > 0);
         if (!sources.length) {
           this.report('error', codes.callbackData, expression,
             `Nothing passed to "${callee}" alongside "${label}" carries the ${slot.on} data it reads, so the compiler cannot tell ` +

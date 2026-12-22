@@ -4697,6 +4697,9 @@ export abstract class PackageForms extends ReturnSummaries {
       const own = expression.getStart(this.sourceFile);
       if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
         ((diagnostic.start >= own && diagnostic.end <= expression.end) || (diagnostic.code === codes.wholeRead && diagnostic.start <= own && diagnostic.end >= expression.end)))) continue;
+      // A read by a key that can name several fields (`String(todo[column.key as keyof Todo])`) is TACTIQL1343's, there: its fix,
+      // the key typed as the fields it reads, is this one's too (none of them then an object to serialize).
+      if (this.diagnostics.some((diagnostic) => diagnostic.code === codes.wideKey && diagnostic.start === own && diagnostic.end === expression.end)) continue;
       const name = this.text(expression);
       // A field of the type to show in the fix: the first scalar without arguments that is not a key.
       const type = this.schema.schema.getType(targets[0]!.set.type);
@@ -4707,9 +4710,16 @@ export abstract class PackageForms extends ReturnSummaries {
       const operand = this.isPlainOperand(expression) ? name : `(${name})`;
       // A Map or Set of them (`holder.map = new Map([[todo.id, todo]])`): made again of what is meant.
       const made = this.checker.getNonNullableType(this.typeAt(expression)).getSymbol()?.name;
-      const fix = made === 'Map' ? `new Map([...${operand}].map(([key, item]) => [key, { ${field}: item.${field} }]))`
-        : made === 'Set' ? `new Set([...${operand}].map((item) => ({ ${field}: item.${field} })))`
-        : list ? `${operand}.map((item) => ({ ${field}: item.${field} }))` : `{ ${field}: ${operand}.${field} }`;
+      // Data that may be null (`startQuery().todo(...)`): the fields of it when it is there, as it is when not.
+      const valueType = this.typeAt(expression);
+      const sync = this.host.backend.sync;
+      const nullable = this.isPlainOperand(expression) && (valueType.flags & sync.TypeFlags.Union) !== 0 &&
+        (valueType as Sync.UnionOrIntersectionType).getTypes().some((member) => !!(member.flags & (sync.TypeFlags.Null | sync.TypeFlags.Undefined)));
+      const container = made === 'Map' ? `new Map([...${operand}].map(([key, item]) => [key, { ${field}: item.${field} }]))`
+        : made === 'Set' ? `new Set([...${operand}].map((item) => ({ ${field}: item.${field} })))` : undefined;
+      const fix = container ? (nullable ? `${operand} && ${container}` : container)
+        : list ? `${operand}${nullable ? '?' : ''}.map((item) => ({ ${field}: item.${field} }))`
+        : nullable ? `${operand} && { ${field}: ${operand}.${field} }` : `{ ${field}: ${operand}.${field} }`;
       // A definition's data has readers elsewhere, whose fields its one operation fetches too.
       const shared = targets.map((target) => this.definitionConsumers.has(target.root as FragmentIR) ? this.consumers.get(target.root as FragmentIR) : undefined).find(Boolean);
       const callee = this.calleeTextOf(expression);
