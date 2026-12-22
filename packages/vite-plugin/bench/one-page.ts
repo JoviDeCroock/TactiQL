@@ -12,10 +12,12 @@
  * a subscription too, whose event selects what every query reads on its type
  * (`subscriptionResults: 'shared'`): the save is answered without it, and its module is compiled after
  * in steps and sent as an update of its own (`BuildSession.followUp`); its line says when that came.
- * `--now` compiles it before the save is answered, as before.
+ * `--now` compiles it before the save is answered, as before. `--shared-mutations` makes each page's
+ * mutation carry what every query reads (`mutationResults: 'shared'`): its module is left behind the same
+ * way, and compiling it links every query of the project.
  *
  *   pnpm build && node packages/vite-plugin/bench/one-page.ts [--features 100] [--pages 1] [--edits widelyMarkup,widely,component]
- *     [--subscription [--now]] [--snapshot [--whole]] [--backend typescript|tsrs]
+ *     [--subscription] [--shared-mutations] [--now] [--snapshot [--whole]] [--backend typescript|tsrs]
  *
  * Times are wall clock on this machine: compare runs made under the same load. Requests and modules
  * analysed are the same on every run.
@@ -37,6 +39,7 @@ const { values } = parseArgs({
     pages: { type: 'string', default: '1' },
     edits: { type: 'string', default: 'widelyMarkup,widely,component' },
     subscription: { type: 'boolean', default: false },
+    'shared-mutations': { type: 'boolean', default: false },
     snapshot: { type: 'boolean', default: false },
     whole: { type: 'boolean', default: false },
     now: { type: 'boolean', default: false },
@@ -102,14 +105,18 @@ prototype.slice = function (this: BuildSession) {
   if ((this as unknown as { behindRun?: unknown }).behindRun) return slice.call(this);
   step(this, () => slice.call(this), false);
 };
-/** The compile of the modules the save under way left behind: its steps, the longest, and when it sent them. */
-let behind: { steps: number; longest: number; sentAt?: number; requests?: number; analysed?: number; ids?: number } = { steps: 0, longest: 0 };
+/** The compile of the modules the save under way left behind: its steps, the longest (and its requests), and when it sent them. */
+let behind: { steps: number; longest: number; most: number; sentAt?: number; requests?: number; analysed?: number; ids?: number } = { steps: 0, longest: 0, most: 0 };
+/** The requests of the save under way. */
+let saveCounts: Map<string, number> | undefined;
 const behindSlice = prototype.behindSlice;
 prototype.behindSlice = function (this: BuildSession) {
+  const asked = saveCounts ? total(saveCounts) : 0;
   const begin = performance.now();
   behindSlice.call(this);
+  const ms = performance.now() - begin;
   behind.steps++;
-  behind.longest = Math.max(behind.longest, performance.now() - begin);
+  if (ms > behind.longest) Object.assign(behind, { longest: ms, most: (saveCounts ? total(saveCounts) : 0) - asked });
 };
 if (values.whole) {
   // The write as it was made before steps: the whole of it once the delay passes.
@@ -141,17 +148,24 @@ export function Live0(props: { authorId: string }) {
 }
 `);
   }
-  const plugin = tactiql({ config: { schema: 'schema.graphql', backend: values.backend as BackendName, ...(values.snapshot ? { snapshot: true } : {}) } }) as Plugin;
+  const plugin = tactiql({
+    config: {
+      schema: 'schema.graphql', backend: values.backend as BackendName, ...(values.snapshot ? { snapshot: true } : {}),
+      ...(values['shared-mutations'] ? { mutationResults: 'shared' as const } : {}),
+    },
+  }) as Plugin;
   let hot: { start: number; end: number; reported: number; requests: number; analysed: number } | undefined;
   /** The requests the save under way has sent. */
   let counts: Map<string, number> | undefined;
   /** When the edit being measured was saved (`Date.now()`, as Vite stamps a change). */
   let savedAt = 0;
+  /** The file the edit being measured saves: a late event of another (the snapshot's own write) is not the save. */
+  let editing = '';
   const hotUpdate = plugin.hotUpdate as (this: unknown, options: HotUpdateOptions) => EnvironmentModuleNode[] | void;
   // Once per environment: the first call does the work, the others are told what it found. A call for an earlier
   // save (an environment's, late behind a snapshot write) is not this save's.
   plugin.hotUpdate = function (this: unknown, options: HotUpdateOptions) {
-    if (options.timestamp < savedAt) return hotUpdate.call(this, options);
+    if (options.timestamp < savedAt || options.file !== editing) return hotUpdate.call(this, options);
     const begin = performance.now();
     const result = hotUpdate.call(this, options);
     const reported = Array.isArray(result) ? result.length : 0;
@@ -217,7 +231,7 @@ export function Live0(props: { authorId: string }) {
       Object.assign(behind, { sentAt: performance.now(), requests: counts ? total(counts) : 0, analysed: analysed(), ids: ids.length });
       followUp?.(ids);
     };
-    console.log(`${features * 5} modules, ${values.backend}; ${pages} page(s)${values.subscription ? ' and a subscription' : ''} open: ${served.size} modules served, ${analysed()} analysed; start and open ${Math.round(performance.now() - opened)} ms`);
+    console.log(`${features * 5} modules, ${values.backend}; ${pages} page(s)${values.subscription ? ' and a subscription' : ''}${values['shared-mutations'] ? ', mutations shared' : ''} open: ${served.size} modules served, ${analysed()} analysed; start and open ${Math.round(performance.now() - opened)} ms`);
     if (values.snapshot) {
       for (const waited = performance.now(); !writes.length && performance.now() - waited < 60_000; ) await sleep(20);
       for (const write of writes.splice(0)) console.log(`  the first snapshot write: ${describeWrite(write)}`);
@@ -230,10 +244,11 @@ export function Live0(props: { authorId: string }) {
       for (const [label, next] of [[name, edit.from ? text.replace(edit.from, edit.to) : text + edit.to], [`${name} undone`, text]] as const) {
         hot = undefined;
         writes.length = 0;
-        counts = countRequests(session!.compiler as Compiler);
-        behind = { steps: 0, longest: 0 };
+        counts = saveCounts = countRequests(session!.compiler as Compiler);
+        behind = { steps: 0, longest: 0, most: 0 };
         const saved = performance.now();
         savedAt = Date.now();
+        editing = path;
         const during = values.snapshot ? duringWrite() : undefined;
         writeFileSync(path, next);
         while (!hot) await sleep(5);
@@ -241,17 +256,21 @@ export function Live0(props: { authorId: string }) {
         await sleep(50);
         const heard = hot as { start: number; end: number; reported: number };
         const asked = performance.now();
-        // As the HMR client asks for them again: over HTTP, stamped with the save.
-        for (const url of ['/src/shared/Label.tsx', '/src/f0/Page0.tsx']) await (await fetch(`http://127.0.0.1:${port}${url}?t=${savedAt}`)).text();
+        // As the HMR client asks for them again: over HTTP, stamped with the save. Not Page0 when the save left it
+        // behind (a page whose mutation carries what every query reads): its update comes after.
+        const later = session!.behindModules().includes(join(root, 'src', 'f0', 'Page0.tsx'));
+        const urls = ['/src/shared/Label.tsx', ...(later ? [] : ['/src/f0/Page0.tsx'])];
+        for (const url of urls) await (await fetch(`http://127.0.0.1:${port}${url}?t=${savedAt}`)).text();
         const answered = performance.now();
         console.log(`${label.padEnd(20)} watcher ${Math.round(heard.start - saved)} ms, hotUpdate ${Math.round(heard.end - heard.start)} ms (${heard.reported} modules, ` +
-          `${heard.requests} requests, ${heard.analysed} analysed), Label and Page0 ${Math.round(answered - asked)} ms; save to page ${Math.round(answered - saved)} ms; ` +
+          `${heard.requests} requests, ${heard.analysed} analysed), ${later ? 'Label (Page0 behind)' : 'Label and Page0'} ${Math.round(answered - asked)} ms; save to page ${Math.round(answered - saved)} ms; ` +
           `${total(counts)} requests, ${analysed()} modules analysed`);
-        if (values.subscription) {
+        if (values.subscription || values['shared-mutations']) {
           for (const waited = performance.now(); session!.behindPending && performance.now() - waited < 60_000; ) await sleep(5);
           console.log(behind.sentAt === undefined
-            ? `  then the modules left behind: ${behind.steps} step(s), the longest ${Math.round(behind.longest)} ms; none changed`
-            : `  then the modules left behind: ${behind.ids} sent ${Math.round(behind.sentAt - saved)} ms after the save, ${behind.steps} step(s), the longest ${Math.round(behind.longest)} ms; ` +
+            ? `  then the modules left behind: ${behind.steps} step(s), the longest ${Math.round(behind.longest)} ms (${behind.most} requests); none changed`
+            : `  then the modules left behind: ${behind.ids} sent ${Math.round(behind.sentAt - saved)} ms after the save, ${behind.steps} step(s), ` +
+              `the longest ${Math.round(behind.longest)} ms (${behind.most} requests); ` +
               `${behind.requests} requests, ${behind.analysed} modules analysed by then`);
         }
         if (values.snapshot) {
