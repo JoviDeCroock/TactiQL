@@ -13,11 +13,12 @@
  * result) is `cache`, or `mutation` when exactly one mutation that settled just before
  * returned a type the query can contain.
  */
-import { cacheExchange, fetchExchange, makeOperation, makeResult, type Client, type Exchange, type ExchangeIO, type Operation, type OperationContext, type OperationResult } from '@urql/core';
+import { cacheExchange, fetchExchange, makeErrorResult, makeOperation, makeResult, type Client, type Exchange, type ExchangeIO, type Operation, type OperationContext, type OperationResult } from '@urql/core';
 import { answerSince, answersNetwork, keepLedger, onItsWaySince, optimisticForwarded, superseded, type LedgerOf } from './ledger.ts';
 import { inParts, type Payload } from './payloads.ts';
 import { filter, lazy, map, merge, onEnd, onPush, onStart, pipe, share, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { noteRoutes } from './routes.ts';
+import { away as awayFrom } from './directives.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -505,7 +506,7 @@ export function afterCacheOf(normalized: boolean): Exchange {
     const redundant = () => !normalized && normalizedOn.has(client);
     let above = false;
     const unmarked = new Set<number>();
-    const below = afterCache(client, forward, () => !above && !redundant(), undefined, normalized);
+    const below = afterCache(client, forward, () => !above && !redundant(), normalized);
     return (operations$) =>
       pipe(
         operations$,
@@ -546,13 +547,21 @@ export function withAfterCache(exchanges: readonly Exchange[]): Exchange[] {
     watch(client);
     const unmarked = new Set<number>();
     const acts = () => (caches.get(client) ?? fallback) === index;
+    // A cache tactiql does not know, found here: what goes into it in other directive values is refused (see `unkept`).
+    const refuses = (operation: Operation) => operation.kind !== 'teardown' && exchange !== cacheExchange && caches.get(client) === index && awayFrom(client, operation);
     // It took the query in unmarked and forwards it marked: this exchange is the cache.
     const seen = (operation: Operation) => {
       if (!caches.has(client) && cacheable(operation) && unmarked.has(operation.key) && outcomeOf(operation)) caches.set(client, index);
     };
-    const io = exchange({ ...input, forward: afterCache(client, input.forward, acts, seen) });
-    return (operations$) =>
-      io(pipe(operations$, onPush((operation: Operation) => void (cacheable(operation) && (outcomeOf(operation) ? unmarked.delete(operation.key) : unmarked.add(operation.key))))));
+    // Each refused operation is answered with the error, the others pass.
+    const refusing = (io: ExchangeIO): ExchangeIO => (operations$) => {
+      const shared$ = share(operations$);
+      return merge([io(pipe(shared$, filter((operation) => !refuses(operation)))), pipe(shared$, filter(refuses), map(unkept))]);
+    };
+    // What it forwards is seen first, so that the operation it is found by is refused too.
+    const forward = refusing(afterCache(client, input.forward, acts));
+    const io = refusing(exchange({ ...input, forward: (operations$) => forward(pipe(operations$, onPush(seen))) }));
+    return (operations$) => io(pipe(operations$, onPush((operation: Operation) => void (cacheable(operation) && (outcomeOf(operation) ? unmarked.delete(operation.key) : unmarked.add(operation.key))))));
   });
 }
 
@@ -595,6 +604,22 @@ export function ownGraphcache(): never {
   );
 }
 
+/**
+ * `connect(options)` with a cache tactiql does not know (neither urql's `cacheExchange` nor
+ * `normalizedCache()`), and an operation in other directive values than the client's goes into
+ * it: what a cache of its own holds of other values tactiql cannot keep apart, so a reader could
+ * show data of other values. The operation is answered with this error instead, in production
+ * too, and nothing of it is sent: as it goes into the cache, or as the cache forwards it when that
+ * is how the cache is found. An app whose operations all use the client's values never gets here.
+ */
+function unkept(operation: Operation): OperationResult {
+  return makeErrorResult(operation, new Error(
+    `tactiql: ${nameOf(operation)} is in other directive values than the client's, and this client's cache is not one tactiql knows: ` +
+      "it cannot keep their results apart there. Use exchanges: [cacheExchange, fetchExchange], or on Graphcache import { normalizedCache } " +
+      "from '@tactiql/runtime/graphcache'; exchanges: [normalizedCache({ ...graphcache }), fetchExchange].",
+  ));
+}
+
 /** A query a cache answers or forwards marked (urql's cache and Graphcache mark what they forward). */
 function cacheable(operation: Operation): boolean {
   return operation.kind === 'query' && operation.context.requestPolicy !== 'network-only';
@@ -617,9 +642,8 @@ function watch(client: Client): void {
  * cache forwards (by tag, and the keys of queries on their way), and drops an answer older than
  * one it passed already before the cache stores it (see `superseded` in ledger.ts).
  */
-function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, seen?: (operation: Operation) => void, normalized = false): ExchangeIO {
+function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, normalized = false): ExchangeIO {
   const forwarding = (operation: Operation) => {
-    seen?.(operation);
     if (!normalized && acts() && forwardedByGraphcache(operation)) ownGraphcache();
     const state = tagging.get(client);
     if (!state || !acts()) return;

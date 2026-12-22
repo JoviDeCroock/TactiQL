@@ -629,3 +629,48 @@ describe.each(['react', 'preact'] as const)('%s, a client without a cache, with 
     }
   }, compileLimit(1));
 });
+
+// React only: what throws is the client's exchanges, the same under either binding.
+describe('react, a cache of the app\'s own: one tactiql does not know (urql\'s cacheExchange, wrapped)', () => {
+  const own: Exchange = (input) => cacheExchange(input);
+  const connectOwn = (fetch: typeof globalThis.fetch): Api =>
+    projects.get('react')!.writes.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA, exchanges: [own, fetchExchange] });
+
+  it('readers in the api\'s values only: shown, as on any cache', async () => {
+    const { fetch, sent } = server();
+    const { prices } = projects.get('react')!;
+    const view = await screen('react', connectOwn(fetch).client);
+    try {
+      view.show(prices.Price, prices.Missing);
+      await view.until((parts) => expect(parts.slice(0, 2)).toEqual(['Kettle CA 10', 'none']));
+      await settled(sent);
+      expect(queriesIn(sent).sort()).toEqual(['p1 CA', 'p9 CA']);
+    } finally {
+      view.unmount();
+    }
+  }, compileLimit(1));
+
+  it.each([
+    ['after one in the api\'s values', ['Price', 'PriceInUS']],
+    ['first', ['PriceInUS']],
+  ] as const)('a reader in other values (the US) %s fails, saying what to write instead, and sends nothing', async (_order, readers) => {
+    const { fetch, sent } = server();
+    const { prices } = projects.get('react')!;
+    const view = await screen('react', connectOwn(fetch).client);
+    try {
+      if (readers.length > 1) {
+        view.show(prices.Price);
+        await view.until(([ca]) => expect(ca).toBe('Kettle CA 10'));
+      }
+      view.show(...readers.map((name) => prices[name]));
+      await view.until((parts) => expect(parts[readers.length - 1]).toMatch(/^failed: /));
+      const failed = view.text();
+      expect(failed).toContain('import { normalizedCache } from \'@tactiql/runtime/graphcache\'');
+      expect(failed).toContain('exchanges: [cacheExchange, fetchExchange]');
+      await settled(sent);
+      expect(queriesIn(sent).filter((line) => line.endsWith('US'))).toEqual([]);
+    } finally {
+      view.unmount();
+    }
+  }, compileLimit(1));
+});

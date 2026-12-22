@@ -4,7 +4,7 @@
  * are variables like the operation's own, so they are in the request's key: a result asked with
  * other values is another result.
  */
-import { createRequest, type Client, type DocumentInput } from '@urql/core';
+import { createRequest, type Client, type DocumentInput, type Operation } from '@urql/core';
 import type { DirectiveVariables } from './index.ts';
 
 /** Per directive, the values of its arguments: `{ inContext: { country: 'CA', language: 'FR' } }`. */
@@ -34,6 +34,19 @@ const homes = new WeakMap<Client, string>();
 /** The values a client was given at `connect` (`api.setDirectives()` does not change them), as `contextOf` writes them. */
 export function homeContextOf(client: Client): string {
   return homes.get(client) ?? '';
+}
+
+/** The operation's values of the config's directives (see `contextOf`); undefined for one without such a directive. */
+function directedIn(operation: Pick<Operation, 'query' | 'variables'>): string | undefined {
+  const definition = operation.query.definitions.find((each) => each.kind === 'OperationDefinition');
+  const directed = definition?.kind === 'OperationDefinition' && definition.directives?.some((directive) => directive.arguments?.some((argument) => argument.value.kind === 'Variable'));
+  return directed ? contextOf(operation.query, operation.variables) : undefined;
+}
+
+/** Whether an operation (a teardown too: it carries the variables of what it ends) is in other values than the client's home. */
+export function away(client: Client, operation: Pick<Operation, 'query' | 'variables'>): boolean {
+  const context = directedIn(operation);
+  return context !== undefined && context !== homeContextOf(client);
 }
 
 /** The clients TactiQL made (`connect(options)`, `mockClient()`): those whose results in other values it keeps apart (see isolation.ts). */

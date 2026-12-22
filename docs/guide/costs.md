@@ -242,9 +242,9 @@ against the same app with the query alone.
 | Optimistic updates | `optimistic`, `patch`, `insert` or `remove` in a call | 0.0 | Mutations and events |
 | Feeds | `startPages()`, `definePages()` | 10.5 | Queries |
 | Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 31.6 | Queries |
-| Server rendering | `<Hydrate>` | 10.5 | Queries |
+| Server rendering | `<Hydrate>` | 10.7 | Queries |
 | Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 20.4 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 25.9 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 26.1 | urql alone |
 
 A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
 that does: the compiler adds `installFeeds()` from `@tactiql/runtime/feeds` above the operations
@@ -287,6 +287,10 @@ export const api = connect({ url: '/graphql', exchanges: [normalizedCache({ ...g
   development says the line once, at the first query the cache asks again from its own data.
   `afterCacheExchange()` stays for the document cache and caches
   of your own; on a client with `normalizedCache()` it does nothing.
+- A cache of your own in `connect({ exchanges })` (neither urql's `cacheExchange` nor
+  `normalizedCache()`) holds results of the client's directive values only: a query sent in
+  other values (a call's own `directives`) fails with an error that names the line to use
+  instead, and is not sent. An app whose operations all use the client's values never sees it.
 - In tests, `mockClient(fixture, { exchanges: [normalizedCache({ ...graphcache })] })`; the
   fixture client keeps the document cache by default.
 

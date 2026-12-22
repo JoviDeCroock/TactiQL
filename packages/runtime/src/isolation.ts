@@ -28,7 +28,7 @@
  */
 import { cacheExchange, makeOperation, type Client, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
 import { filter, makeSubject, merge, onPush, pipe, share, subscribe, type Source } from 'wonka';
-import { contextOf, homeContextOf } from './directives.ts';
+import { away } from './directives.ts';
 import { teardownWent } from './ledger.ts';
 
 /** By client, the keys whose ask again is on its way: a teardown of one waits for its answer. */
@@ -42,19 +42,6 @@ const askingBy = new WeakMap<Client, Set<number>>();
 export function withholds(client: Client, key: number): boolean {
   // Asked as the teardown goes out, before this exchange takes it in (the ledger hears it first).
   return !!askingBy.get(client)?.has(key);
-}
-
-/** The operation's values of the config's directives (see `contextOf`); undefined for one without such a directive. */
-function directedIn(operation: Pick<Operation, 'query' | 'variables'>): string | undefined {
-  const definition = operation.query.definitions.find((each) => each.kind === 'OperationDefinition');
-  const directed = definition?.kind === 'OperationDefinition' && definition.directives?.some((directive) => directive.arguments?.some((argument) => argument.value.kind === 'Variable'));
-  return directed ? contextOf(operation.query, operation.variables) : undefined;
-}
-
-/** Whether an operation (a teardown too: it carries the variables of what it ends) is in other values than the client's home. */
-function away(client: Client, operation: Pick<Operation, 'query' | 'variables'>): boolean {
-  const context = directedIn(operation);
-  return context !== undefined && context !== homeContextOf(client);
 }
 
 /** The typenames of a result's data, with the ones its operation names (`additionalTypenames`): what urql's document cache invalidates by. */

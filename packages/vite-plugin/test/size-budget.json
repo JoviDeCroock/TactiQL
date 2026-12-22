@@ -5,7 +5,7 @@
   "optimistic": 54700,
   "feed": 42900,
   "normalized": 64100,
-  "hydrate": 43000,
+  "hydrate": 43300,
   "preact": 31600,
-  "live": 37000
+  "live": 37300
 }
