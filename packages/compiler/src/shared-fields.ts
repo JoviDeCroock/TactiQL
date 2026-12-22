@@ -67,6 +67,11 @@ export class SharedFields {
     }
   }
 
+  /** Whether the next question analyses any module (see `pending`). */
+  get stale(): boolean {
+    return this.dirty === undefined || this.dirty.size > 0;
+  }
+
   /** The modules the next question analyses (every module schema data can be in, before the first; those changed since, after). */
   pending(sources: () => readonly string[]): readonly string[] {
     return this.dirty ? [...this.dirty] : sources();

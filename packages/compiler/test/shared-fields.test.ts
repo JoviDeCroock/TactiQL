@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BuildSession, Compiler, resolveConfig } from '../src/index.ts';
+import { lookUntil } from '../../../vitest.shared.ts';
 
 const fixture = fileURLToPath(new URL('./fixtures/app/', import.meta.url));
 
@@ -93,6 +94,78 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     write('list.ts', "import { startQuery } from './graphql'; export function List() { return startQuery().todos({ limit: 3 }).map((todo) => todo.tags); }");
     changed('list.ts', 'create');
     expect(transform('write.ts').operations[0]!.document).not.toMatch(/\btags\b/);
+  });
+
+  it('with a follow-up (a dev server\'s), answers a save without the index of reads and sends the modules whose selection changed after, as a cold start compiles them', async () => {
+    const feed = "import { startSubscription } from './graphql'; export function Feed() { const s = startSubscription(); return s.todoAdded({})?.id; }";
+    await start({ 'a.ts': reader('text'), 'b.ts': reader('text'), 'feed.ts': feed, 'app.ts': "export { read as left } from './a'; export { read as right } from './b';" });
+    const sent: string[][] = [];
+    session.followUp = (ids) => sent.push(ids);
+    transform('write.ts');
+    expect(transform('feed.ts').operations[0]!.document).toMatch(/^\s*text\s*$/m);
+    const analyze = vi.spyOn(session.compiler!, 'analyze');
+    /** Saves `a.ts` reading `field`: what the save answers, what it analysed, and what came after, once it came. */
+    const save = async (field: string) => {
+      sent.length = 0;
+      analyze.mockClear();
+      write('a.ts', reader(field));
+      const answered = changed('a.ts');
+      const analysed = analyze.mock.calls.flat();
+      await lookUntil(() => session.behindPending, (pending) => !pending, { timeout: 30_000, every: 5 });
+      return { answered, analysed, sent: sent.flat().sort() };
+    };
+    const cold = async () => {
+      const fresh = new BuildSession({ config: { root, schema: 'schema.graphql', backend, mutationResults: 'shared' } });
+      await fresh.start(root, { serve: true, production: false });
+      try {
+        return ['feed.ts', 'write.ts'].map((name) => fresh.transform(path(name), readFileSync(path(name), 'utf8'))!.code);
+      } finally {
+        fresh.close();
+      }
+    };
+
+    // The save asks nothing of the modules that re-export the one saved: the index does, after.
+    const first = await save('done');
+    expect(first.answered).toEqual([]);
+    expect(first.analysed).not.toContain(path('app.ts'));
+    // The mutation carries for no query holding a todo by its id (the document cache): compiled again, the same.
+    expect(first.sent).toEqual([path('feed.ts')]);
+    expect(analyze.mock.calls.flat()).toContain(path('app.ts'));
+    expect(transform('feed.ts').operations[0]!.document).toMatch(/\bdone\b/);
+    expect(['feed.ts', 'write.ts'].map((name) => transform(name).code)).toEqual(await cold());
+
+    // Undone: done is read nowhere now.
+    const second = await save('text');
+    expect(second.sent).toEqual([path('feed.ts')]);
+    expect(transform('feed.ts').operations[0]!.document).not.toMatch(/\bdone\b/);
+    // A save that changes nothing any query reads: nothing is sent.
+    const third = await save('text ');
+    expect(third.sent).toEqual([]);
+
+    // A module the tool compiles before the run gets to it is current: not sent again.
+    write('a.ts', reader('tags'));
+    sent.length = 0;
+    changed('a.ts');
+    expect(transform('feed.ts').operations[0]!.document).toMatch(/\btags\b/);
+    await lookUntil(() => session.behindPending, (pending) => !pending, { timeout: 30_000, every: 5 });
+    expect(sent.flat()).toEqual([]);
+
+    // A save while the run is under way, held by a request: the run begins again from it, and sends what it ends with.
+    write('a.ts', reader('done'));
+    sent.length = 0;
+    changed('a.ts');
+    const steps = session.behindSlices;
+    // One step: the run's next comes after this turn.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(session.behindSlices).toBe(steps + 1);
+    const release = session.hold();
+    write('b.ts', reader('tags'));
+    changed('b.ts');
+    release();
+    await lookUntil(() => session.behindPending, (pending) => !pending, { timeout: 30_000, every: 5 });
+    expect(transform('feed.ts').operations[0]!.document).toMatch(/\bdone\b/);
+    expect(['feed.ts', 'write.ts'].map((name) => transform(name).code)).toEqual(await cold());
+    expect(sent.flat()).toEqual([path('feed.ts')]);
   });
 
   it('rechecks callers when a module starts implementing a member looked up by type', async () => {

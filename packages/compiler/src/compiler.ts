@@ -1535,6 +1535,15 @@ export class Compiler implements AnalysisHost {
     return this.sharedReads.has(operation) || this.carried.has(operation);
   }
 
+  /**
+   * Whether what this operation selects is answered by the index of reads by type, which a change leaves modules to
+   * analyse in (`sharedFieldsStale`): a shared subscription's event, or a mutation's result that carries what every
+   * query reads (`mutationResults: 'shared'`). Without it a mutation's result asks only the queries with a `stableUnder`.
+   */
+  readsFieldIndex(operation: LinkedOperation): boolean {
+    return this.sharedReads.has(operation) || (this.carried.has(operation) && this.config.mutationResults === 'shared');
+  }
+
   /** Whether another module changed the fields this operation selects for the cache. */
   sharedReadsChanged(operation: LinkedOperation): boolean {
     const carried = this.carried.get(operation);
@@ -6147,6 +6156,11 @@ export class Compiler implements AnalysisHost {
       const fragment = this.analyze(each.file)?.fragments.get(each.name);
       if (fragment) yield* this.spreadModulesSteps(fragment, seen);
     }
+  }
+
+  /** Whether the index of reads by type has modules to analyse before its next answer (see `sharedFieldsSteps`). */
+  get sharedFieldsStale(): boolean {
+    return this.queryFields.stale;
   }
 
   /** The modules the index of reads by type analyses when it is next asked (`sharedFields`), analysed one a step. */

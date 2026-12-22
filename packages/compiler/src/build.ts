@@ -212,6 +212,22 @@ export class BuildSession {
   private snapshotChanges = new Set<string>();
   /** The modules those changes reached through imports, before and after (see `Compiler.changes`). */
   private snapshotReached = new Set<string>();
+  /**
+   * Where a dev server takes the modules a change left behind (see `behind`) once they are compiled again, those whose
+   * output changed: it sends them as an update of their own. Unset, `changed` compiles them before it returns.
+   */
+  followUp: ((ids: string[]) => void) | undefined;
+  /**
+   * The modules handed out whose operations select what every query reads on a type (a shared subscription's or
+   * mutation's result) that a change answered without, while that index had modules to analyse (`followUp`): by
+   * whether the change made them candidates for another reason too (then they compile, else only if what they selected
+   * from the index changed). Compiled again in steps after the change (`behindSteps`); a transform of one takes it off.
+   */
+  private behind = new Map<string, boolean>();
+  /** The compile of the modules left behind under way, with what it began on (see `PendingSnapshot`). */
+  private behindRun: { steps: Steps<string[]>; compiler: Compiler; generation: number; changes: number } | undefined;
+  /** How many steps compiles of the modules left behind have run (a test counts them). */
+  behindSlices = 0;
 
   /** A watch build (webpack's and Rollup's watch mode, an esbuild context's rebuilds): see `watching`. */
   private watchBuild = false;
@@ -245,6 +261,8 @@ export class BuildSession {
     this.handed.clear();
     this.dependents.clear();
     this.operations.clear();
+    this.behind.clear();
+    this.behindRun = undefined;
     this.watchingSharedReads = false;
     this.seen.clear();
     this.accounted.clear();
@@ -525,8 +543,9 @@ export class BuildSession {
     // The snapshot follows the modules: another schema or tsconfig is a new one, and so is a file
     // that appears or goes away (any import may resolve elsewhere: every module may change).
     if (schema || everything) this.snapshotTracker = undefined;
-    for (const file of [...changes.map((change) => change.file), ...affected, ...(quiet ? [] : compiler.serverChanges())]) this.snapshotChanges.add(file);
+    for (const file of [...changes.map((change) => change.file), ...affected, ...(quiet ? [] : compiler.serverChanges()), ...this.behind.keys()]) this.snapshotChanges.add(file);
     for (const file of reached) this.snapshotReached.add(file);
+    this.followBehind();
     return affected;
   }
 
@@ -570,6 +589,8 @@ export class BuildSession {
     this.handed.clear();
     this.dependents.clear();
     this.operations.clear();
+    this.behind.clear();
+    this.behindRun = undefined;
     this.watchingSharedReads = false;
     this.seen.clear();
     // Another config is a new snapshot (key fields, mutation results).
@@ -594,6 +615,10 @@ export class BuildSession {
    * longer or now, one whose part of what the server runs changed; all of them for
    * `everything`), the ones that compile to something else now.
    * A module that changes is compiled once: the result waits for its `transform`.
+   *
+   * With a `followUp`, a module whose operations select what every query reads on a type is not compiled while that
+   * index has modules to analyse: it is left `behind`, compiled after the change in steps, and sent then if it changed.
+   * The index is what makes such a save cost every module an edit can reach, and nothing else the save changes needs it.
    */
   affected(files: readonly string[], options: { reached?: ReadonlySet<string>; everything?: boolean } = {}): string[] {
     const compiler = this.compiler;
@@ -619,9 +644,17 @@ export class BuildSession {
     }
     // A query in an unrelated module can change the fields returned by a mutation
     // or subscription even when there is no import between them.
+    const later = !!this.followUp && compiler.sharedFieldsStale;
+    const readsShared = (id: string) => (this.operations.get(id) ?? []).some((operation) => compiler.readsFieldIndex(operation));
     for (const [id, operations] of this.operations) {
-      if (!candidates.has(id) && operations.some((operation) => compiler.sharedReadsChanged(operation))) candidates.add(id);
+      if (candidates.has(id)) continue;
+      // Asking whether they changed is what analyses every module the change can reach: the run after asks.
+      if (later && readsShared(id)) {
+        if (!this.behind.has(id)) this.behind.set(id, false);
+      } else if (operations.some((operation) => compiler.sharedReadsChanged(operation))) candidates.add(id);
     }
+    // Left behind by an earlier change and not compiled since: now, unless they stay behind.
+    for (const [id, compile] of this.behind) if (compile) candidates.add(id);
     // What the server runs can reach a module through values, which no import records.
     for (const id of compiler.serverChanges()) if (this.handed.has(id)) candidates.add(id);
     const affected: string[] = [];
@@ -631,9 +664,15 @@ export class BuildSession {
       // Never handed out: nothing to compare with, the tool compiles it when it needs it.
       // Changed on disk without word of it yet: the tool reads it again.
       if (!last || readText(id) !== last.code) {
+        this.behind.delete(id);
         affected.push(id);
         continue;
       }
+      if (later && readsShared(id)) {
+        this.behind.set(id, true);
+        continue;
+      }
+      this.behind.delete(id);
       const result = this.compile(id, last.code);
       this.prepared.set(id, { code: last.code, result });
       if (digestOf(result) !== last.output) affected.push(id);
@@ -806,9 +845,45 @@ export class BuildSession {
     return true;
   }
 
-  /** The next step of the write under way, once nothing holds it. */
+  /** Starts compiling the modules a change left behind (see `behind`) again, from the first step. */
+  private followBehind(): void {
+    this.behindRun = undefined;
+    const compiler = this.compiler;
+    if (!compiler || !this.followUp || !this.behind.size) return;
+    this.behindRun = { steps: this.behindSteps(compiler), compiler, generation: compiler.generation, changes: this.changes };
+    this.nextSlice();
+  }
+
+  /**
+   * The modules left behind, compiled again: first the modules the index of reads by type analyses, one a step, then
+   * each module, one a step. Returns those whose output changed, for the build tool to transform again.
+   */
+  private *behindSteps(compiler: Compiler): Steps<string[]> {
+    yield* compiler.sharedFieldsSteps();
+    const changed: string[] = [];
+    for (const [id, compile] of [...this.behind]) {
+      yield;
+      // Compiled since (a transform): what the tool holds is current.
+      if (!this.behind.has(id)) continue;
+      this.behind.delete(id);
+      const last = this.handed.get(id);
+      if (!last) continue;
+      if (readText(id) !== last.code) {
+        changed.push(id);
+        continue;
+      }
+      if (!compile && !(this.operations.get(id) ?? []).some((operation) => compiler.sharedReadsChanged(operation))) continue;
+      const result = this.compile(id, last.code);
+      this.prepared.set(id, { code: last.code, result });
+      if (digestOf(result) !== last.output) changed.push(id);
+      else if (result) this.hand(id, last.code, result);
+    }
+    return changed;
+  }
+
+  /** The next step of the compile of the modules left behind, then of the snapshot write, once nothing holds them. */
   private nextSlice(): void {
-    if (this.holds || this.snapshotSlice || !this.snapshotWrite?.run) return;
+    if (this.holds || this.snapshotSlice || !(this.behindRun || this.snapshotWrite?.run)) return;
     this.snapshotSlice = setImmediate(() => {
       this.snapshotSlice = undefined;
       this.slice();
@@ -817,6 +892,7 @@ export class BuildSession {
   }
 
   private slice(): void {
+    if (this.behindRun) return this.behindSlice();
     const pending = this.snapshotWrite;
     const run = pending?.run;
     if (!pending || !run || this.holds) return;
@@ -840,6 +916,39 @@ export class BuildSession {
     if (!step.done) return this.nextSlice();
     this.snapshotWrite = undefined;
     pending.written?.(step.value);
+  }
+
+  private behindSlice(): void {
+    const run = this.behindRun;
+    if (!run || this.holds) return;
+    // What it began on changed: the change that did began it again (`changed`); something else, here.
+    if (run.compiler !== this.compiler || run.generation !== run.compiler.generation || run.changes !== this.changes) return this.followBehind();
+    this.behindSlices++;
+    let step: IteratorResult<void, string[]>;
+    try {
+      step = run.steps.next();
+    } catch (error) {
+      // The tool compiles each again itself, and shows what failed: none stays as it was.
+      console.error(`tactiql: could not compile again after a change: ${(error as Error).message}`);
+      step = { done: true, value: [...this.behind.keys()] };
+      this.behind.clear();
+    }
+    run.generation = run.compiler.generation;
+    if (step.done) {
+      this.behindRun = undefined;
+      if (step.value.length) this.followUp?.(step.value);
+    }
+    this.nextSlice();
+  }
+
+  /** Whether modules a change left behind (see `behind`) wait to be compiled again. */
+  get behindPending(): boolean {
+    return this.behind.size > 0;
+  }
+
+  /** The modules a change left behind (see `behind`): what a build tool holds of them may be stale until they are sent. */
+  behindModules(): string[] {
+    return [...this.behind.keys()];
   }
 
   /**
@@ -868,6 +977,8 @@ export class BuildSession {
     clearImmediate(this.snapshotSlice);
     this.snapshotSlice = undefined;
     this.snapshotWrite = undefined;
+    // The step it cleared may have been the compile's of the modules left behind.
+    this.nextSlice();
   }
 
   /**
@@ -906,6 +1017,8 @@ export class BuildSession {
       }
       this.retryDirectory = undefined;
     }
+    this.behindRun = undefined;
+    this.behind.clear();
     this.dropSnapshotWrite();
     this.prepared.clear();
     // The operations of modules the build did not bundle are the checker's to tell: a
@@ -991,6 +1104,7 @@ export class BuildSession {
 
   private forget(id: string): void {
     const last = this.handed.get(id);
+    this.behind.delete(id);
     if (!last) return;
     for (const dependency of last.depends.files) this.dependents.get(dependency)?.delete(id);
     this.handed.delete(id);
