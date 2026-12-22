@@ -840,6 +840,7 @@ analysis.
 | `memberOf` | 1 | path |  |
 | `namedClass` | 1 | own |  |
 | `resolveUncached` | 3 | mixed | the declaration of a name (a live query's, in any file); whether a collection is a library's (path); this module's own copies |
+| `castFromData` | 1 | own |  |
 | `keysOfType` | 1 | own |  |
 | `keysPassed` | 1 | own |  |
 | `impossibleCause` | 4 | nodes | a declaration's name and a callee's body (a message only) |

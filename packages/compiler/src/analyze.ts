@@ -413,7 +413,10 @@ export class ModuleAnalysis extends FragmentSpreads {
       // Schema data may also be read through a structural type, a copy or an object
       // literal: reads of names that are fields somewhere are followed too.
       return this.facts.direct(type).length > 0 ||
-        (type.flags & objectLike && this.accessNames(access).some((name) => this.schema.isFieldName(name)));
+        (type.flags & objectLike && this.accessNames(access).some((name) => this.schema.isFieldName(name))) ||
+        // (Data cast to a record and read by a key the compiler cannot tell: TACTIQL1013, see `castFromData`.)
+        (access.kind === this.kind.ElementAccessExpression && type.flags & objectLike &&
+          this.literalKey((access as Ast.ElementAccessExpression).argumentExpression) === undefined && this.castFromData((access as Ast.ElementAccessExpression).expression));
     });
     this.prefetchSymbols(followed.map((access) => this.rootOf(access)));
     for (const access of followed) if (!this.notReads.has(keyOf(access))) this.resolve(access);

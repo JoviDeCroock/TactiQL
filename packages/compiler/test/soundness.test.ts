@@ -2576,6 +2576,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     if (advice) expect(own[0]!.message).toContain(advice);
   });
 
+  // Each was silent: the field read by the key was not fetched.
+  it.each([
+    ['CastKeyHelper', 'castKeyCell', 'type-key'], ['CastKeyInline', 'CastKeyInline', 'read-by-name'], ['CastKeyConst', 'CastKeyConst', 'read-by-name'],
+    ['CastKeyTyped', 'CastKeyTyped', undefined], ['CastKeyItems', 'CastKeyItems', undefined],
+  ])('reports a field of schema data cast through another type and read by a key it cannot tell: %s', (name, at, recipe) => {
+    const lines = readFileSync(file('castKeyErrors.tsx'), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes(`function ${at}(`)) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    const own = compile('castKeyErrors.tsx').diagnostics.filter((d) => d.line >= start && d.line <= end).map((d) => `${d.code}[${d.recipe}]`);
+    expect(own).toEqual(recipe ? [`TACTIQL1013[${recipe}]`] : []);
+    if (name === 'CastKeyTyped') expect(reportedDocuments('castKeyErrors.tsx').castKeyErrors_CastKeyTypedQuery).toMatch(/\btext\b[\s\S]*\bdone\b|\bdone\b[\s\S]*\btext\b/);
+    if (name === 'CastKeyItems') expect(reportedDocuments('castKeyErrors.tsx').castKeyErrors_CastKeyItemsQuery).toMatch(/\bname\b/);
+  });
+
   it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
     const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
     const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;

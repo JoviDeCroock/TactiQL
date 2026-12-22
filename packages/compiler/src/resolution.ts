@@ -717,6 +717,12 @@ export abstract class Resolution extends ContextData {
             if (held.length && !this.compatible(base.targets, held).length) {
               return { targets: EMPTY.targets, why: `"${this.text(access)}" reads a property of schema data by "${this.text(access.argumentExpression)}": the key does not name the property the compiler should follow` };
             }
+            // The data cast to a type that holds none of it (`(todo as unknown as Record<string, unknown>)[key]`): a field of
+            // it, by a key the compiler cannot tell (TACTIQL1013), not the data itself.
+            if (!held.length && !this.typeHolds(this.withoutNullish(this.typeAt(access))) && this.castFromData(access.expression)) {
+              this.keysOf(access.argumentExpression, access);
+              return { targets: EMPTY.targets, why: REPORTED };
+            }
           }
         }
         // Indexing into a list keeps reading from the same selection.
@@ -829,6 +835,31 @@ export abstract class Resolution extends ContextData {
     const type = this.withoutNullish(this.typeAt(node));
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     return members.length > 0 && members.every((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive)));
+  }
+
+  /**
+   * Whether an expression is schema data cast through another type (`todo as unknown as Record<string, unknown>`), or a
+   * `const` of this module that holds one: what a key reads of it is a field of the data.
+   */
+  protected castFromData(expression: Ast.Node, depth = 0): boolean {
+    const k = this.kind;
+    let node = expression;
+    let casts = 0;
+    for (;;) {
+      if (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression) node = (node as Ast.ParenthesizedExpression).expression;
+      else if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) {
+        casts++;
+        node = (node as Ast.AsExpression).expression;
+      } else break;
+    }
+    // (Cast once, `todo as Record<string, unknown>`, the data is handed to that type where it is cast: see `sink`.)
+    if (casts) return casts > 1 && this.carriedAt(node).length > 0;
+    if (node.kind !== k.Identifier || depth > 2) return false;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile() !== this.sourceFile || !this.isConstName((declaration as Ast.VariableDeclaration).name) ||
+        (declaration as Ast.VariableDeclaration).type) return false;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    return !!initializer && this.castFromData(initializer, depth + 1);
   }
 
   /**
