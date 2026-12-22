@@ -174,5 +174,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
     expect(await left({ ...uses, ...dependency('cards', { inner: '1' }, "export { card } from 'inner';\n"), ...dependency('inner', { '@tactiql/runtime': '1' }, 'export declare function card(): { name: string };\n') })).toEqual(['plain.ts']);
     expect(await left({ ...uses, ...dependency('cards', {}, 'export declare function card(): string;\n') })).toEqual(['plain.ts', 'uses.ts']);
     expect(await left({ ...uses, 'package.json': '{ "name": "app" }', ...dependency('cards', { app: '1' }, 'export declare function card(): string;\n') })).toEqual([]);
-  }, compileLimit(8));
+    // A path out of node_modules says it when no package.json does, however many packages are between.
+    const names = (path: string) => ({ ...uses, ...dependency('cards', {}, "export { card } from 'inner';\n"), ...dependency('inner', {}, `export { startQuery as card } from '${path}';\n`) });
+    expect(await left(names('../../src/graphql'))).toEqual([]);
+    expect(await left(names('../../src/graphql.js'))).toEqual([]);
+    expect(await left(names('../../elsewhere/graphql'))).toEqual(['plain.ts', 'uses.ts']);
+  }, compileLimit(10));
+
+  it('says a mapped import of the schema that does not resolve, as with every module analysed', async () => {
+    const root = project({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { ...COMPILER_OPTIONS, paths: { '~/*': ['./src/*'] } }, include: ['src'] }),
+      'src/misspelt.ts': "import { startQuery } from '~/grahpql';\nexport const misspelt = () => startQuery().viewer?.name;\n",
+      'src/plain.ts': "import missing from '~/missing';\nexport const plain = missing;\n",
+    });
+    const compiler = await create(root, backend);
+    try {
+      const some = said(compiler);
+      expect(some.diagnostics.map(({ code }) => code)).toEqual(['TACTIQL1353']);
+      expect(some).toEqual(await everyModule(async () => {
+        const whole = await create(root, backend);
+        try {
+          return said(whole);
+        } finally {
+          whole.close();
+        }
+      }));
+      expect(analysed(compiler)).not.toContain('plain.ts');
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(2));
 });

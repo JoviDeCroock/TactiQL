@@ -36,6 +36,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { Ast, Sync } from './backend.ts';
+import { OPERATION_ENTRIES } from './analyze-tables.ts';
 import { TACTIQL_PACKAGES } from './config.ts';
 import { PackageManifests, tactiqlPackageOf } from './own-packages.ts';
 import { frameMethods, readText, type ReadFrame } from './text-reads.ts';
@@ -109,6 +110,23 @@ const packageOfPath = (file: string) => {
   const at = file.lastIndexOf('/node_modules/');
   return at < 0 ? undefined : packageNameOf(file.slice(at + '/node_modules/'.length));
 };
+/** A module's path without its extension. */
+const moduleStem = (file: string) => file.replace(/(?:\.d)?\.[cm]?[jt]sx?$/, '');
+/** The paths a package's file names, relative or absolute, that are not under `node_modules`. */
+function pathsOutsidePackages(file: string): readonly string[] {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const paths: string[] = [];
+  for (const [, specifier] of text.matchAll(/['"]((?:\.\/)*(?:\.\.)?\/[^'"\n]*)['"]/g)) {
+    const path = resolve(dirname(file), specifier!);
+    if (!isPackageFile(path)) paths.push(path);
+  }
+  return paths;
+}
 /** The packages a package's package.json says it uses (none, when it cannot be read). */
 function dependenciesIn(directory: string): readonly string[] {
   try {
@@ -144,6 +162,8 @@ export class CallerIndex {
   private packagesReachProject: boolean | undefined;
   /** By package directory, kept while the program has the same files. */
   private packageDependencies = new Map<string, readonly string[]>();
+  /** What each package file names by a path out of `node_modules` (see `pathsOutsidePackages`). */
+  private pathsOutside = new Map<string, readonly string[]>();
   private nonlocalReferences = new WeakMap<Ast.SourceFile, boolean>();
   /**
    * Package files (under `node_modules`) that project files import and that import
@@ -305,6 +325,7 @@ export class CallerIndex {
     this.canonical.clear();
     this.packagesReachProject = undefined;
     this.packageDependencies.clear();
+    this.pathsOutside.clear();
     this.nonlocalReferences = new WeakMap();
     this.importers = undefined;
   }
@@ -415,14 +436,18 @@ export class CallerIndex {
     if (this.globalFiles().some((file) => file !== output && reached.has(file))) return undefined;
     for (const file of reached) for (const target of this.importsOf(file)!) reached.add(target);
     // An import that resolves to nothing may be a misspelt one of the schema: its module has that to say.
-    for (const file of this.files.keys()) if (this.unresolvedImportsOf(file).length) reached.add(file);
+    for (const [file, { tokens }] of this.files) {
+      if (this.unresolvedImportsOf(file).length) reached.add(file);
+      // Through a path mapping or a package's name: one that names what the generated module exports (TACTIQL1353).
+      else if (this.resolutions.get(file)!.targets.includes(undefined) && [...OPERATION_ENTRIES].some((name) => tokens.has(name))) reached.add(file);
+    }
     return reached;
   }
 
   /**
    * The names of the packages of the program whose package.json depends on one of TactiQL's, directly or
    * through another: their types can hold schema data. Undefined when one depends on a package whose
-   * files are the project's own.
+   * files are the project's own, or has a file that names one of the project's by its path.
    */
   private packagesReachingTactiql(): ReadonlySet<string> | undefined {
     const directories = new Map<string, string>();
@@ -449,9 +474,28 @@ export class CallerIndex {
         names.add(name);
       }
     }
+    if (this.packageNamesProject()) return undefined;
     const reaching = new Set<string>(TACTIQL_PACKAGES);
     for (const name of reaching) for (const dependent of dependents.get(name) ?? NONE) reaching.add(dependent);
     return reaching;
+  }
+
+  /**
+   * Whether a package's file of the program names a project file by a path out of `node_modules` (`../../src/graphql`):
+   * a package made for the project, which no package.json says. By their texts: `resolveImporters` asks the checker only
+   * about the package files a project file imports itself, and one can re-export another's.
+   */
+  private packageNamesProject(): boolean {
+    let stems: Set<string> | undefined;
+    for (const file of this.program!.getSourceFileNames()) {
+      if (!isPackageFile(file)) continue;
+      let outside = this.pathsOutside.get(file);
+      if (!outside) this.pathsOutside.set(file, (outside = pathsOutsidePackages(file)));
+      if (!outside.length) continue;
+      stems ??= new Set([...this.files.keys()].flatMap((own) => [own, moduleStem(own), moduleStem(own).replace(/\/index$/, '')]));
+      if (outside.some((path) => stems!.has(path) || stems!.has(moduleStem(path)))) return true;
+    }
+    return false;
   }
 
   /** Every project file of the program. */
