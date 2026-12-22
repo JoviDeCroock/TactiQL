@@ -13,6 +13,6 @@ export function lateVariable() {
   return query.todos({ limit }).length;
 }
 
-export function dynamicFragment(todo: Todo, first: number) {
-  return todo.comments({ first: Math.round(first * 2) }).length;
+export function dynamicFragment(todo: Todo, first: number, scale: (n: number) => number) {
+  return todo.comments({ first: scale(first) }).length;
 }

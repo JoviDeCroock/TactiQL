@@ -58,6 +58,8 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract ambientWritten(expression: Ast.Node, root: FragmentIR): boolean;
   /** What the built-in classifiers (builtins.ts) ask of this analysis, made once (in `WriteRuleAnalysis`). */
   protected abstract get builtins(): CopyHooks & LeafHooks;
+  /** One of the language's conversions on primitives (`Number(n)`, `text.trim()`): `quiet` when it cannot throw (in `Hoisting`). */
+  protected abstract pureCall(node: Ast.Node): 'quiet' | 'throws' | undefined;
   /** Whether an expression can be evaluated where the query starts: free of side effects, using only bindings that exist by then, and unchanged before the read (see `writtenAfter`) (in `Hoisting`). */
   protected abstract canHoist(expression: Ast.Node, operation: OperationIR, rule?: WriteRule): boolean;
   /** The value of an expression made of literals, constants, `+ - / %` and templates (in `ArgumentSites`). */
@@ -2233,6 +2235,17 @@ export abstract class Places extends QueriesAsSignals {
           template.push('undefined');
           return true;
         }
+        // The length of what a conversion gives (`label.trim().length`), a string or a list it made.
+        if (node.kind === k.PropertyAccessExpression && (node as Ast.PropertyAccessExpression).name.text === 'length') {
+          const access = node as Ast.PropertyAccessExpression;
+          const made = this.skipOuter(access.expression);
+          if (made.kind === k.CallExpression && this.pureCall(made) === 'quiet' && !this.mayBeNullish(made)) {
+            template.push('(');
+            if (!visit(made, depth + 1)) return false;
+            template.push(`)${access.questionDotToken ? '?.' : '.'}length`);
+            return true;
+          }
+        }
         if (literal !== undefined) {
           template.push(atomicText(JSON.stringify(literal)));
           return true;
@@ -2281,6 +2294,33 @@ export abstract class Places extends QueriesAsSignals {
           template.push(' : ');
           return operand(conditional.whenFalse, depth + 1);
         }
+        case k.CallExpression: {
+          // One of the language's conversions that cannot throw on the primitives props are (`Number(size)`, `label.trim()`):
+          // the parent computes it as it is. A global by `globalThis`, which a binding of the parent's module cannot shadow.
+          const call = node as Ast.CallExpression;
+          if (this.pureCall(call) !== 'quiet') return fail(node);
+          const callee = this.skipOuter(call.expression);
+          if (callee.kind === k.Identifier) template.push(`globalThis.${(callee as Ast.Identifier).text}(`);
+          else {
+            const access = callee as Ast.PropertyAccessExpression;
+            const receiver = this.skipOuter(access.expression);
+            const owner = receiver.kind === k.Identifier ? (receiver as Ast.Identifier).text : undefined;
+            if ((owner === 'Math' || owner === 'Number') && this.isGlobalObject(receiver, owner)) template.push(`globalThis.${owner}.${access.name.text}(`);
+            else {
+              // A receiver that may be missing throws in the child's code too, where something narrowed it first.
+              if (!access.questionDotToken && this.mayBeNullish(access.expression)) return fail(node);
+              template.push('(');
+              if (!visit(access.expression, depth + 1)) return false;
+              template.push(`)${access.questionDotToken ? '?.' : '.'}${access.name.text}(`);
+            }
+          }
+          for (const [index, argument] of call.arguments.entries()) {
+            if (index) template.push(', ');
+            if (!visit(argument, depth + 1)) return false;
+          }
+          template.push(')');
+          return true;
+        }
         case k.TemplateExpression: {
           // `${n}px` converts as "" + n does for the primitives leaves are.
           const written = node as Ast.TemplateExpression;
@@ -2303,7 +2343,10 @@ export abstract class Places extends QueriesAsSignals {
     const complete = visit(expression, 0);
     // A prop after the part that failed: named all the same.
     if (!complete && !leaves.length) {
-      const prop = this.referencesIn(expression).find((reference) => this.slotOf(reference, fn));
+      // (A method called on a prop, `size.toFixed(2)`: the prop is its receiver.)
+      const callee = (reference: Ast.Node) => reference.parent?.kind === this.kind.CallExpression && same((reference.parent as Ast.CallExpression).expression, reference) &&
+        reference.kind === this.kind.PropertyAccessExpression ? (reference as Ast.PropertyAccessExpression).expression : reference;
+      const prop = this.referencesIn(expression).map(callee).find((reference) => this.slotOf(reference, fn));
       return prop && failed ? { ...failed, prop: this.referenceText(prop) } : undefined;
     }
     if (!leaves.length) return undefined;

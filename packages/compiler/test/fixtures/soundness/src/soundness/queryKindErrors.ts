@@ -18,7 +18,7 @@ export async function guard() {
 export async function throws() {
   return api.query((query) => {
     if (!p.opts) return [];
-    return query.todos({ limit: p.opts.list[0]!.valueOf() }).map((todo) => todo.text);
+    return query.todos({ limit: p.opts.list.at(0) }).map((todo) => todo.text);
   });
 }
 export async function argsCall(n: number) {

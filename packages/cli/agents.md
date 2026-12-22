@@ -28,14 +28,17 @@ This project fetches GraphQL data with tactiql: a compiler writes the queries fr
 
 Allowed: literals, props and parameters (of a component or a hook), state (Preact signals' `.value`, set in handlers or effects), module
 constants, and expressions over them: `onlyOpen ? 'OPEN' : null`, `page * size`, `filter.status`. `null`/`undefined` if optional.
+The language's conversions of strings, numbers and booleans too: `Number(limit)`, `parseInt(p, 10)`, `Math.max(n, 1)`,
+`text.trim().toLowerCase()`, `n.toFixed(2)` (one that may throw, only where nothing before the read may throw first: TACTIQL1015).
 
-Not allowed: function calls (`Number(x)`: `const n = Number(x)` before `startQuery()`; a hook's parameter may be
+Not allowed: other calls (`slugOf(x)`, `params.get('q')`, `Math.random()`, `Number(obj)` of an object: `const s = slugOf(x)`
+before `startQuery()`; a hook's parameter may be
 any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from the same query: start a second query in a
 child that takes the id), and bindings reassigned later. Arguments and the conditions of a read are computed again
 where the query starts: keep them stable and free of effects, and do not change what they read before the read
 (change a copy); in development and tests tactiql checks every argument at the read and throws if it changed (Vitest
 with the Vite plugin, else `verify: true`). In a component that receives data (a fragment), field arguments are
-literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8).
+literals, its own props (literal defaults) and operators or conversions that cannot throw over them (`n * 2`, `Number(n)`), or values every query computes (pattern 8).
 Two JSX sites passing different values onto one object (`<Chip size={24} />`, `<Card size={96} />`) compile: the later one
 reads under keys of its own, passed in a hidden prop `$tactiql`, so destructure props or read them by property and pass them
 by name (`<Inner {...props} />` is TACTIQL1012); other cases stay TACTIQL2005, whose help gives the cause's recipe. When an argument changes,

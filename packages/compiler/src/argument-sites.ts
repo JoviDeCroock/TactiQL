@@ -33,6 +33,8 @@ export abstract class ArgumentSites extends ModuleSyntax {
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** TACTIQL1004 for an argument that calls a function: compute it first, then pass the result (in `BindingWrites`). */
   protected abstract callNotHoisted(expression: Ast.Node, call: Ast.Node, hint: string, kind: 'pages' | 'adhoc' | undefined): void;
+  /** The first call in an expression that is not computed where the query starts (in `BindingWrites`). */
+  protected abstract firstImpureCall(expression: Ast.Node): Ast.Node | undefined;
   /** Whether `this` in an arrow function given to api.query() in `owner` is copied at the call (see `copiedThis`). */
   protected abstract copiesThis(owner: Ast.Node): boolean;
   /** A const of this module an argument reads that is declared after the query starts, in the same function (in `BindingWrites`). */
@@ -244,13 +246,14 @@ export abstract class ArgumentSites extends ModuleSyntax {
         const isProp = !!fn && !!this.slotOf(computed.fail, fn);
         const failed = this.skipOuter(computed.fail);
         const call = failed.kind === this.kind.CallExpression || failed.kind === this.kind.NewExpression
-          ? `the call ${this.text((failed as Ast.CallExpression).expression)}()` : undefined;
+          ? `the call ${this.text((failed as Ast.CallExpression).expression)}()${this.pureCall(failed) === 'throws' ? ' (it may throw on what it is given)' : ''}` : undefined;
         const why = computed.ambient
           ? `"${part}", a value every query computes for itself: ` + mixedArgumentAdvice(part, computed.prop)
           : `${isProp ? `"${part}", a prop holding an object or with a default that is not a literal` : call ?? `"${part}"`}, which the query cannot ` +
             'compute where the fragment is spread: a value computed from props may use primitive props (with literal defaults, if any), ' +
             'literals, constants, and the operators that run no code of the program (arithmetic, comparison, logical, ?:, ??, template ' +
-            `literals), not calls, locals or other values. Compute the value in the parent and pass the result as a prop of ${owner}.`;
+            "literals) and the language's conversions that cannot throw (Number(n), label.trim()), not other calls, locals or other values. " +
+            `Compute the value in the parent and pass the result as a prop of ${owner}.`;
         this.report('error', codes.dynamicInFragment, computed.fail,
           `"${this.text(expression)}" computes a value from the prop "${computed.prop}" of ${owner} with ${why}`, { recipe: 'compute-in-parent' });
         return undefined;
@@ -296,7 +299,7 @@ export abstract class ArgumentSites extends ModuleSyntax {
       // A call is never moved to where the query starts, whatever it calls: that is the
       // reason to give, not what its callee is bound to.
       // (Not a call that reads the query's own data, `q.todos(...).length`: that is known only once the query has run.)
-      const call = root.operation === 'query' && !(!change && this.queryDataIn(expression)) ? this.firstCall(expression) : undefined;
+      const call = root.operation === 'query' && !(!change && this.queryDataIn(expression)) ? this.firstImpureCall(expression) : undefined;
       if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change, at, extra);
       else if (pages?.kind === 'definition') this.definitionReads(expression, pages);
       else if (call) this.callNotHoisted(expression, call, hint, pages?.kind);
@@ -328,13 +331,14 @@ export abstract class ArgumentSites extends ModuleSyntax {
       } else if (pages?.kind === 'adhoc') {
         this.report('error', codes.notHoistable, expression,
           `"${this.text(expression)}" must be known when api.query() is called: use values from around the call, and property reads ` +
-          'of them, without calling functions or declaring variables in the function it is given.', { recipe: 'read-into-const' });
+          "of them, without declaring variables in the function it is given or calling functions other than the language's conversions of " +
+          'primitives (Number(x), text.trim()).', { recipe: 'read-into-const' });
       } else if (pages) {
         const param = pages.param ? `the page parameter ("${this.text(pages.param.name)}"), ` : '';
         this.report('error', codes.notHoistable, at,
           `"${this.text(expression)}" must be known when a page is requested, before the page function runs: use ${param}values ` +
-          `declared before ${START_PAGES}(), and property reads of them, without calling functions or declaring variables in the ` +
-          `page function.${change ?? ''}`, { ...extra, recipe: written ? 'compute-final-value' : 'declare-before-pages' });
+          `declared before ${START_PAGES}(), and property reads and the language's conversions of them (Number(x), text.trim()), without ` +
+          `calling other functions or declaring variables in the page function.${change ?? ''}`, { ...extra, recipe: written ? 'compute-final-value' : 'declare-before-pages' });
       } else {
         const reassigned = this.reassignedBinding(expression);
         const data = !reassigned && !change ? this.queryDataIn(expression) : undefined;
@@ -350,7 +354,8 @@ export abstract class ArgumentSites extends ModuleSyntax {
             `(line ${this.lineOf(late)}). Declare it before ${START_QUERY}(): move "${this.codeLine(late)}" above it.`, { recipe: 'declare-before' });
         } else {
           this.report('error', codes.notHoistable, reassigned ? expression : at,
-            `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions` +
+            `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, and the language's ` +
+            'conversions of them (Number(x), text.trim()), without calling other functions' +
             (reassigned
               ? `, and bindings that are never assigned again ("${reassigned.text}" is; declare it with const, or compute the final value before ${START_QUERY}()).`
               : change ? `.${change}` : '.'), reassigned ? { recipe: 'compute-final-value' } : { ...extra, recipe: written || imported ? 'compute-final-value' : 'declare-before' });
@@ -515,7 +520,7 @@ export abstract class ArgumentSites extends ModuleSyntax {
       `"${this.text(expression)}" must be known when the definition "${pages.name ?? DEFINE_QUERY}" runs, from ${arg} and module constants alone` +
       (named ? `, and "${named}" is neither` : '') + '. A definition runs outside components, so state, signals and stores are not ' +
       `there to read: pass the value as the argument, (query, ${after}{ ${key} }) => ..., and give it where the ` +
-      `definition is run: ${runs}. Without function calls.`);
+      `definition is run: ${runs}. Of calls, only the language's conversions of primitives (Number(x), text.trim()).`);
   }
 
   /**

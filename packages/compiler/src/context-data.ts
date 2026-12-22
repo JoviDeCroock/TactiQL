@@ -1092,7 +1092,7 @@ export abstract class ContextData extends TypedPositions {
       (result
         ? `It comes from that result (${this.text(result)}), so it is known only once the request is answered: read the field in a ` +
           'follow-up query, in a component that receives the id of the object.'
-        : `Use values declared before the ${field}() call, without calling functions.` + (change ?? '')),
+        : `Use values declared before the ${field}() call, and the language's conversions of them (Number(x), text.trim()).` + (change ?? '')),
       { ...extra, recipe: result ? 'follow-up-query' : 'values-before-call' });
   }
 

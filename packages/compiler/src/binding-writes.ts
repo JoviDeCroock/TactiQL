@@ -73,7 +73,7 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /** Every name this module may assign to: a cheap filter before asking the checker. */
-  private assignedNames(): Set<string> {
+  protected assignedNames(): Set<string> {
     if (this.writtenNames) return this.writtenNames;
     const k = this.kind;
     const names = new Set<string>();
@@ -140,8 +140,9 @@ export abstract class BindingWrites extends Resolution {
         const parent = node.parent;
         if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
         const declaration = this.declarationOf(node);
+        // (A global the language declares with `var`, `Number` of `Number(x)`, is not a module's.)
         if (declaration && declaration.getSourceFile().fileName !== this.file && declaration.kind === k.VariableDeclaration &&
-            !this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+            !this.isConstName((declaration as Ast.VariableDeclaration).name) && !this.isGlobalObject(node, (node as Ast.Identifier).text)) {
           found = this.text(node);
         }
         return;
@@ -237,6 +238,29 @@ export abstract class BindingWrites extends Resolution {
     return found;
   }
 
+  /**
+   * The first call in an expression that is not computed where the query starts: not a signal's read and not one of the
+   * language's conversions (`pureCall`), whose operands are looked in. Outside the functions written in it.
+   */
+  protected firstImpureCall(expression: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node) => {
+      if (found || this.isFnNode(node)) return;
+      if ((node.kind === k.CallExpression || node.kind === k.NewExpression || node.kind === k.TaggedTemplateExpression) && !this.signalRead(node)) {
+        if (!this.pureCall(node)) {
+          found = node;
+          return;
+        }
+        for (const operand of this.pureOperands(node as Ast.CallExpression)) visit(operand);
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
   /** The call a message says to compute a value before, by the kind of query: a feed's `startPages()`, `api.query()`, `startQuery()`. */
   protected startName(pages: PagesMeta | undefined): string {
     return pages?.kind === 'pages' ? `${START_PAGES}()` : pages?.kind === 'adhoc' ? 'api.query()' : `${START_QUERY}()`;
@@ -258,8 +282,11 @@ export abstract class BindingWrites extends Resolution {
     const when = kind === 'pages' ? 'a page is requested' : kind === 'adhoc' ? 'api.query() is called' : `${START_QUERY}() runs`;
     const before = this.startName(kind ? ({ kind } as PagesMeta) : undefined);
     const start = kind === 'adhoc' ? 'api.query((query) => ...)' : `const query = ${before}`;
+    // One of the language's conversions on what it cannot take: why, then the rule.
+    const why = this.whyNotPure(call);
     this.report('error', codes.notHoistable, expression,
-      `"${text}" must be known when ${when}, but it calls ${callee}(), and calls are not moved to where the query starts. ` +
+      `"${text}" must be known when ${when}, but it calls ${callee}()${why ? `: ${why}` : ''}. Of calls, only the language's conversions ` +
+      'of strings, numbers and booleans are computed where the query starts (Number(x), parseInt(x), Math.max(a, b), text.trim(), n.toFixed(2)). ' +
       `Compute the value before ${before} (const ${name} = ${text};) and pass ${name} instead.`,
       {
         example: {

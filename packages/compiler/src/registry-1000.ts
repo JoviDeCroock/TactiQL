@@ -303,11 +303,12 @@ export const registry1000 = {
   },
   TACTIQL1004: {
     title: 'Argument is not known when the query starts',
-    rule: 'Compute arguments before the query starts, without calls or query data',
+    rule: 'Compute arguments from values known when the query starts, without calls of the program or query data',
     explanation:
       'Arguments that are not literals become variables of the query, and their expressions move into the startQuery() ' +
-      'call. They have to be computable at that point: from values declared before startQuery() runs, without calling ' +
-      'functions or reading query data (which does not exist yet). Nothing may change what they read before the read: ' +
+      'call. They have to be computable at that point: from values declared before startQuery() runs and the language\'s ' +
+      'conversions of strings, numbers and booleans (Number(x), parseInt(x), Math.max(a, b), text.trim(), n.toFixed(2)), ' +
+      'without calling functions of the program or reading query data (which does not exist yet). Nothing may change what they read before the read: ' +
       'a write the compiler sees land on that value is reported at the write. So is a write, while a function on the way ' +
       'from the query\'s start to the read renders (the starter after the start, a component between or around the reader, ' +
       'a hook\'s caller, a context\'s reader), to a module-level const or signal a fragment reads in an argument or ' +
@@ -315,11 +316,11 @@ export const registry1000 = {
     recipes: [
       {
         id: 'compute-before-call',
-        when: 'An argument calls a function',
+        when: 'An argument calls a function of the program, or one of the language on what is not a string, number or boolean',
         title: 'Compute the value before the query starts, and pass the result',
-        before: 'return startQuery().todos({ limit: Math.max(size, 1) });',
-        after: 'const limit = Math.max(size, 1);\nreturn startQuery().todos({ limit });',
-        setup: 'function Todos({ size }: { size: number }) {\n  {{recipe}}\n}\n' +
+        before: 'return startQuery().todos({ limit: pageSize(size) });',
+        after: 'const limit = pageSize(size);\nreturn startQuery().todos({ limit });',
+        setup: 'const pageSize = (size: number) => (size < 1 ? 1 : size);\nfunction Todos({ size }: { size: number }) {\n  {{recipe}}\n}\n' +
           'export function List({ size }: { size: number }) {\n  return Todos({ size }).map((todo) => <li>{todo.text}</li>);\n}',
         reads: ['Query.todos', 'Todo.text'],
       },
@@ -403,14 +404,14 @@ export const registry1000 = {
       },
       {
         id: 'compute-in-parent',
-        when: 'The argument is computed from props with a call, or from a prop holding an object',
+        when: 'The argument is computed from props with a call of the program, or from a prop holding an object',
         title: 'Compute the value in the parent, and pass the result as a prop',
-        before: 'function Comments({ todo, sizes }: { todo: Todo; sizes: { first: number } }) {\n' +
-          '  return todo.comments({ first: Math.max(sizes.first, 1) }).map((comment) => <p>{comment.body}</p>);\n}\n' +
+        before: 'const atLeastOne = (n: number) => (n < 1 ? 1 : n);\nfunction Comments({ todo, sizes }: { todo: Todo; sizes: { first: number } }) {\n' +
+          '  return todo.comments({ first: atLeastOne(sizes.first) }).map((comment) => <p>{comment.body}</p>);\n}\n' +
           "export function Page({ sizes }: { sizes: { first: number } }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} sizes={sizes} />;\n}",
-        after: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n' +
+        after: 'const atLeastOne = (n: number) => (n < 1 ? 1 : n);\nfunction Comments({ todo, first }: { todo: Todo; first: number }) {\n' +
           '  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n' +
-          "export function Page({ sizes }: { sizes: { first: number } }) {\n  const first = Math.max(sizes.first, 1);\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} first={first} />;\n}",
+          "export function Page({ sizes }: { sizes: { first: number } }) {\n  const first = atLeastOne(sizes.first);\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} first={first} />;\n}",
         reads: ['Todo.comments', 'Comment.body'],
       },
       {
@@ -677,10 +678,10 @@ export const registry1000 = {
     recipes: [
       {
         id: 'values-before-call',
-        when: 'The argument is a value computed after the call, or by calling a function',
-        title: 'Use values declared before the call, without calling functions',
+        when: 'The argument is a value computed after the call, or by calling a function of the program',
+        title: 'Use values declared before the call',
         before: 'const todo = await mutation.addTodo({ text });\nconst first = Math.max(size, 1);\nreturn todo.comments({ first });',
-        after: 'const first = size < 1 ? 1 : size;\nconst todo = await mutation.addTodo({ text });\nreturn todo.comments({ first });',
+        after: 'const first = Math.max(size, 1);\nconst todo = await mutation.addTodo({ text });\nreturn todo.comments({ first });',
         setup: 'export async function add(text: string, size: number) {\n  const mutation = startMutation();\n  {{recipe}}\n}',
         reads: ['Todo.comments'],
       },

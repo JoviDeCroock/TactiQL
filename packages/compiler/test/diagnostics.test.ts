@@ -133,16 +133,17 @@ describe('one mistake, one diagnostic', () => {
     compiler = await appCompiler('typescript');
   });
 
-  it('says a call in an argument is not moved to the query start, without an invalid document after it', () => {
+  it("says a call of the program's in an argument is not moved to the query start, without an invalid document after it", () => {
     const diagnostics = compiler.transform(file('cascade/numberArgument.tsx'))!.diagnostics;
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1004']);
     const [diagnostic] = diagnostics;
     expect(diagnostic!.message).toBe(
-      '"String(Number(id))" must be known when startQuery() runs, but it calls String(), and calls are not moved to where the query ' +
-        'starts. Compute the value before startQuery() (const idValue = String(Number(id));) and pass idValue instead.',
+      '"idOfSlug(id)" must be known when startQuery() runs, but it calls idOfSlug(). Of calls, only the language\'s conversions of strings, ' +
+        'numbers and booleans are computed where the query starts (Number(x), parseInt(x), Math.max(a, b), text.trim(), n.toFixed(2)). ' +
+        'Compute the value before startQuery() (const idValue = idOfSlug(id);) and pass idValue instead.',
     );
     expect(diagnostic!.message).not.toContain('`let`');
-    expect(diagnostic!.help).toContain('+ const idValue = String(Number(id));\n  + const query = startQuery();');
+    expect(diagnostic!.help).toContain('+ const idValue = idOfSlug(id);\n  + const query = startQuery();');
     expect(compiler.check([file('cascade/numberArgument.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1004']);
   });
 
@@ -298,6 +299,8 @@ describe('help written for the site', () => {
       writeFileSync(join(project, 'src', 'screens', 'list.ts'), [
         "import { startMutation, startQuery } from '../graphql';",
         '',
+        'const pageSize = (count: string) => Number(count) * 10;',
+        '',
         'function textOf(todo: any) {',
         '  return todo.text;',
         '}',
@@ -305,7 +308,7 @@ describe('help written for the site', () => {
         'export function useList(count: string) {',
         '  const mutation = startMutation();',
         '  const add = mutation.addTodo;',
-        '  return [add, startQuery().todos({ limit: Number(count) }).map((todo) => textOf(todo))];',
+        '  return [add, startQuery().todos({ limit: pageSize(count) }).map((todo) => textOf(todo))];',
         '}',
         '',
       ].join('\n'));
@@ -324,14 +327,14 @@ describe('help written for the site', () => {
         );
         // TACTIQL1004: the value named after the argument, passed by shorthand; the same example in help and recipe.
         expect(of('TACTIQL1004').example).toEqual({
-          before: 'const query = startQuery();\n... { limit: Number(count) } ...',
-          after: 'const limit = Number(count);\nconst query = startQuery();\n... { limit } ...',
+          before: 'const query = startQuery();\n... { limit: pageSize(count) } ...',
+          after: 'const limit = pageSize(count);\nconst query = startQuery();\n... { limit } ...',
           note: 'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
         });
         expect(of('TACTIQL1004').help).toBe(
           'Compute the value before the query starts, and pass the result:\n' +
-            '  - const query = startQuery();\n  - ... { limit: Number(count) } ...\n' +
-            '  + const limit = Number(count);\n  + const query = startQuery();\n  + ... { limit } ...\n' +
+            '  - const query = startQuery();\n  - ... { limit: pageSize(count) } ...\n' +
+            '  + const limit = pageSize(count);\n  + const query = startQuery();\n  + ... { limit } ...\n' +
             'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
         );
       } finally {

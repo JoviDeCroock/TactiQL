@@ -530,6 +530,7 @@ by themselves; any other kind may (QA12 #2; it listed the kinds that may, and mi
 | `'k' in x` | an object by its type, or proved one by `typeof x === 'object'` (and `x &&`) to its left |
 | A property read or assignment: `o.p`, `o['p']`, `o[key]`, `{ ...o }`, `const { p, ...rest } = o`, `({ p } = o)` | anything, but a getter or setter of the project runs: the one of each property named (by a constant's key too), any of the type's where the key is not known, an object's own for a spread or a rest element, not a class's, which are its prototype's (`accessorMayThrow`, `propertiesMayThrow`; QA13 #1, #2) |
 | A call, `new`, a tag | as `callMayThrow`: the function's code, and a parameter's default where the call leaves the argument out or may pass `undefined` by its type (`defaultsMayThrow`, QA13 #5) |
+| A call in a hoisted value: a signal's read, or one of the language's conversions that cannot throw (`pureCall`: `Number(x)`, `parseInt(x)`, `Math.max(a, b)`, `text.trim()`, by `PURE_GLOBALS`, `QUIET_PRIMITIVE_METHODS`) | strings, numbers, booleans, null or undefined by their declared types; a bigint may throw, and so may the other conversions on anything (`n.toFixed(digits)`, `BigInt(text)`, `encodeURIComponent(text)`) |
 | A hook of React's or Preact's that does not suspend (`useState`, `useMemo`, `useRef`, `useEffect`, ... not `use()`), imported from the library | what it runs during the call: `useMemo`'s function, `useState`'s initializer, `useReducer`'s `init`, `useSyncExternalStore`'s snapshot (`libraryHook`, QA13 #6) |
 
 What may throw: `instanceof`, `delete`, `await`, `yield`, a class, a decorator, `using`, `for await`, a pattern in a
@@ -551,6 +552,12 @@ by its constraint. In the code before the value, a `throw` and an `if` that exit
 - **An accessor added at runtime** (`Object.defineProperty(list, '0', { get })`, on an index or any property) is outside
   the model, like a patched prototype: a property read runs what the value's type declares. QA13's `SpreadListGetter`
   compiles by this.
+- **The language's globals are the language's** (`Number`, `Math`, `parseInt`, `String.prototype.trim`, ...): a conversion in an
+  argument is computed where the query starts (`pureCall`) when no binding of the module has its name and the module assigns
+  nothing to it or through it (`Math.max = f`, `globalThis.Number = f`, `String.prototype.trim = f`). Another module's
+  assignment is outside the model, like a patched prototype. A fragment argument the caller computes names a global by
+  `globalThis` (`globalThis.Number(size)`), so a binding of the caller's module cannot stand in for it.
+  `pureConversionsErrors.ts` (ImpureShadowed) is refused by this.
 - **A hook throws only outside a render**, where the program is broken either way: React's and Preact's own hooks that
   do not suspend are quiet when their arguments are, and what they run during the call is walked. A hook of the
   project's is followed as any function; one declared without code, or `use()`, may throw.
@@ -575,6 +582,9 @@ second time (QA13 #16). Each place, with its test:
   where it is written. A getter in it that may throw runs there only where its guards hold (usePassedUnderLaterGuard);
   one that answers otherwise is caught by the development check (`verifyArguments`), which compares the value at the
   read with the one sent.
+- **A conversion of the language's** in a guard or an argument (`Boolean(show)`, `Number(limit)`, `pureCall`) reads
+  nothing but the primitives it is given: evaluated in the call and again where the code reads it, it answers the same
+  (`pureConversions.ts`, PureGuard).
 - **`$tactiqlVerify(...)`**, in development builds only, writes a field's arguments again at the read to compare them
   with what was sent (`verifyNames.ts`, `verifyExact.ts`).
 - **`startQuery(object)`** reads the object's key twice (`id:` and `keyed:`) off one value: an identifier, or any other
@@ -712,6 +722,7 @@ analysis.
 | `accessorSymbolMayThrow` | 2 | nodes | the bodies of getters and setters declared in other files |
 | `valueCandidates` | 1 | nodes | the kind of a callee's declaration |
 | `callMayThrow` | 2 | nodes | the body of the function a call runs |
+| `pureCall` | 1 | path | whether every declaration of a method a call names (`text.trim`, `Math.max`) is in a file of the language's library (`lib.*.d.ts`) |
 | `valueBodies` | 2 | nodes | a declaration's kind and initializer, and the body of the function a call runs |
 | `hooksCalled` | 2 | nodes | the body of the function a call runs |
 | `calleeBodiesOnce` | 7 | nodes | a const's initializer and the bodies of the functions a call runs |

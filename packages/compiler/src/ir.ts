@@ -235,9 +235,9 @@ export const atomicText = (text: string): string => (/^(?:[\w$.]+|"(?:[^"\\]|\\.
 export const computedKey = (computed: ComputedArgument): string =>
   JSON.stringify([computed.template, computed.leaves.map((leaf) => [slotKey(leaf.slot), defaultsKey(leaf.defaults)])]);
 
-/** A computed argument as the source would write it, with each leaf by its label. */
+/** A computed argument as the source would write it, with each leaf by its label (and a global without the `globalThis.` the template reads it by). */
 export const computedText = (computed: ComputedArgument): string =>
-  computed.template.map((part) => (typeof part === 'number' ? computed.leaves[part]!.label : part)).join('');
+  computed.template.map((part) => (typeof part === 'number' ? computed.leaves[part]!.label : part.replace(/\bglobalThis\./g, ''))).join('');
 
 /**
  * The advice for a field argument computed from a prop and a value every query can

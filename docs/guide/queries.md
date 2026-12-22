@@ -207,7 +207,10 @@ Reading into the todo in the comparison can give TACTIQL1001.
 
 Allowed: literals, props and parameters (of a component or a hook), state, module
 constants, and expressions over them: `onlyOpen ? 'OPEN' : null`, `page * size`,
-`filter.status`. `null` or `undefined` for an optional argument is fine.
+`filter.status`. `null` or `undefined` for an optional argument is fine. So are the
+language's conversions of strings, numbers and booleans: `Number(limit)`, `parseInt(page, 10)`,
+`Math.max(size, 1)`, `search.trim().toLowerCase()`, `price.toFixed(2)`. They run no code of
+your program, so the query computes them where it starts, as it would one line earlier.
 
 ```tsx
 // src/TodoPage.tsx
@@ -227,13 +230,15 @@ query TodoPageQuery($status: Status, $limit: Int) {
 }
 ```
 
-Not allowed: function calls (`Number(x)`: compute the value before `startQuery()`, as
-`const limit = Number(x)`, and pass `limit`; a hook's parameter may be any value,
+Not allowed: other calls (`formatSlug(x)`, `params.get('q')`, `Math.random()`, `Number(box)` of an
+object, whose `valueOf()` would run: compute the value before `startQuery()`, as
+`const slug = formatSlug(x)`, and pass `slug`; a hook's parameter may be any value,
 `useInbox(useDeferredValue(x))`), query data (`todo.id` from
 the same query: start a second query in a child that takes the id), and bindings
 reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals, the
-component's own props (with literal defaults), or [values every query can compute for
+component's own props (with literal defaults) and operators or conversions that cannot throw
+over them (`size * 2`, `Number(size)`, `label.trim().length`), or [values every query can compute for
 itself](#values-every-query-can-compute): a module-level const, a module-level signal's
 `.value`, `useContext()` of a module-level context.
 
@@ -274,12 +279,23 @@ export function Sized({ limit }: { limit: number }) {
 }
 ```
 
-```tsx error TACTIQL1004
+```tsx
 // src/Limited.tsx
 import { startQuery } from './graphql';
 
 export function Limited({ limit }: { limit: string }) {
-  return startQuery().todos({ limit: Number(limit) }).length; // TACTIQL1004: compute it first
+  return startQuery().todos({ limit: Number(limit) }).length; // a conversion: computed where the query starts
+}
+```
+
+```tsx error TACTIQL1004
+// src/Paged.tsx
+import { startQuery } from './graphql';
+
+const pageSize = (limit: string) => Math.max(Number(limit), 10);
+
+export function Paged({ limit }: { limit: string }) {
+  return startQuery().todos({ limit: pageSize(limit) }).length; // TACTIQL1004: compute it first
 }
 ```
 
@@ -287,11 +303,19 @@ export function Limited({ limit }: { limit: string }) {
 // src/Counted.tsx
 import { startQuery } from './graphql';
 
+const pageSize = (limit: string) => Math.max(Number(limit), 10);
+
 export function Counted({ limit }: { limit: string }) {
-  const count = Number(limit);
+  const count = pageSize(limit);
   return startQuery().todos({ limit: count }).length;
 }
 ```
+
+A conversion that may throw (`price.toFixed(digits)` with `digits` out of range,
+`encodeURIComponent(text)` of a broken string, `BigInt(text)`) is computed there only when
+no code between `startQuery()` and the read may throw first; otherwise it is TACTIQL1015 and
+the value is computed before `startQuery()` as above. A conversion of what may be an object,
+by its declared type, is not one: its `valueOf()`, `toString()` or method is code of its own.
 
 Arguments and the conditions around a read are computed again where the query starts:
 they are assumed stable and free of effects until the read (see [Assumptions](costs.md#assumptions)).

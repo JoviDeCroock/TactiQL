@@ -5,7 +5,7 @@ function Doubled({ user, n }: { user: User; n: number }) {
 }
 // Not computed from props alone: a call, a prop whose default is not a literal.
 function Called({ user, n }: { user: User; n: number }) {
-  return <i>{user.avatar({ size: Math.max(n, 2) })}</i>;
+  return <i>{user.avatar({ size: atLeastTwo(n) })}</i>;
 }
 function Defaulted({ user, n = Date.now() }: { user: User; n?: number }) {
   return <i>{user.avatar({ size: n * 2 })}</i>;
@@ -29,4 +29,8 @@ export function Stale() {
 export function Shapes({ k }: { k: number }) {
   const viewer = startQuery().viewer;
   return viewer && <div><Called user={viewer} n={k} /><Defaulted user={viewer} /></div>;
+}
+
+function atLeastTwo(n: number) {
+  return n < 2 ? 2 : n;
 }

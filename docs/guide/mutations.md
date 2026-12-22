@@ -58,7 +58,8 @@ result, and asked again where it lacks a field they show, see [the cache](#the-c
   variables as it is.
 - Fields with arguments read from the result (`todo.comments({ first })`) are part of
   the same request, so their values must be known when the call is made: values
-  declared before it, without function calls. A value that comes from the result
+  declared before it, and the language's conversions of them (`Math.max(size, 1)`),
+  without other calls. A value that comes from the result
   itself needs a follow-up query.
 - Passing the result, an event or a reducer's value into a component spreads its
   fragment, like query data. `@include` is not used: these operations start when they

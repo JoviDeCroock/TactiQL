@@ -64,7 +64,10 @@ export const PASSED: readonly Passed[] = [
   { name: 'computed', kind: 'number', root: 'fragment', expr: 'n + 1', value: 6 },
   { name: 'ambient', kind: 'number', root: 'both', expr: 'SIZES.avatar', value: 8 },
   { name: 'signal', kind: 'number', root: 'both', expr: 'level.value', value: 8 },
-  { name: 'call', kind: 'number', root: 'fragment', expr: 'Math.round(n)' },
+  // A conversion of the language's is computed as the operators are; a call of the program's is not.
+  { name: 'conversion', kind: 'number', root: 'fragment', expr: 'Math.round(n)', value: 5 },
+  { name: 'hoistConversion', kind: 'number', root: 'operation', expr: 'Math.round(size)', value: 5 },
+  { name: 'call', kind: 'number', root: 'fragment', expr: '(() => n)()' },
   { name: 'written', kind: 'number', root: 'both', setup: 'let k = 8;\n  k = 9;', expr: 'k' },
   { name: 'late', kind: 'number', root: 'operation', expr: 'todo.text.length' },
   // Booleans.
@@ -86,7 +89,8 @@ export const PASSED: readonly Passed[] = [
   { name: 'computedMember', kind: 'object', root: 'fragment', expr: '{ size: n + 1 }', value: { size: 6 } },
   { name: 'ambient', kind: 'object', root: 'both', expr: 'SIZES.object', value: { size: 8 } },
   { name: 'ambientMember', kind: 'object', root: 'both', expr: '{ size: SIZES.avatar }', value: { size: 8 } },
-  { name: 'call', kind: 'object', root: 'fragment', expr: '{ size: Math.round(n) }' },
+  { name: 'conversionMember', kind: 'object', root: 'fragment', expr: '{ size: Math.round(n) }', value: { size: 5 } },
+  { name: 'call', kind: 'object', root: 'fragment', expr: '{ size: (() => n)() }' },
 ];
 
 export interface Cell {

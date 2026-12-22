@@ -1407,7 +1407,7 @@ export class OperationLink {
         const at = { file: root.file, start: passed.start, end: passed.end };
         const what = `"${prop}" of ${child.name} is a field argument, so its value must be known when the query starts`;
         const messages = {
-          late: `${what}, but "${passed.text}" is not: use values declared before ${START_QUERY}() runs, without calling functions or reading query data.`,
+          late: `${what}, but "${passed.text}" is not: use values declared before ${START_QUERY}() runs and the language's conversions of them (Number(x), text.trim()), without other calls or query data.`,
           throws: `${what}, but "${passed.text}" may throw where the query starts, and the guards around this call cannot keep it from running there. Compute the value with property reads only, guard the call with values known when the query starts (if, ?:, &&, ||, ??), or compute the value in the component that starts the query.`,
           written: `${what}, but "${passed.text}" is assigned to after it is declared, so the value the query starts with may not be the one passed here. Pass a value that is never reassigned or changed.`,
           local: `${what}, but ` + (passed.part ? `"${passed.part}" in "${passed.text}" is not` : `"${passed.text}" is not`) + '. Read the value in the child ' +

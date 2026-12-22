@@ -667,6 +667,52 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(feed.sent[0]!.variables).toEqual({ first: 2, after: null, size: 32, size_2: 99 });
   });
 
+  it("computes the language's conversions of primitives where the query starts: in an argument, a guard, a definition, a page function and a fragment argument", async () => {
+    expect(errors('pureConversions.ts')).toEqual([]);
+    const sent = async (fn: string, ...args: unknown[]) => (await run('pureConversions.ts', fn, ...args)).sent.map((each) => each.variables);
+    expect(await sent('PureNumber', '2')).toEqual([{ limit: 2 }]);
+    expect(await sent('PureParsed', '2px', '1e0')).toEqual([{ limit: 2, offset: 1 }]);
+    expect(await sent('PureMath', 2.7, 0)).toEqual([{ limit: 1 }]);
+    expect(await sent('PureTrimmed', '  ABCDE ')).toEqual([{ text: 'abcd' }]);
+    expect(await sent('PureStringOf', 3, true)).toEqual([{ text: '33true' }]);
+    expect(await sent('PureOptional', undefined)).toEqual([{ length: undefined }]);
+    expect(await sent('PureOptional', ' ab ')).toEqual([{ length: 2 }]);
+    expect(await sent('PureThrowing', 1.25, 1, 'a b')).toEqual([{ text: '1.3a%20b' }]);
+    // The guard is the `@include` variable: the field is fetched where the code reads it, and only there.
+    const shown = await run('pureConversions.ts', 'PureGuard', 'yes');
+    expect([shown.value, shown.sent[0]!.variables]).toEqual(['todo 1', { include: true }]);
+    const hidden = await run('pureConversions.ts', 'PureGuard', '');
+    expect([hidden.value, hidden.sent[0]!.variables]).toEqual([null, { include: false }]);
+    const defined = await run('pureConversions.ts', 'PureDefinition', '2');
+    expect([defined.value, defined.sent[0]!.variables]).toEqual([['todo 1', 'todo 2'], { limit: 2 }]);
+    const feed = await run('pureConversions.ts', 'PureFeed', '2');
+    expect([feed.value, feed.sent[0]!.variables]).toEqual([['todo 1', 'todo 2'], { first: 2, after: null }]);
+    // A fragment argument: folded into the document for literals, computed by the caller (by `globalThis`) for values.
+    const literal = await run('pureConversions.ts', 'PureFragmentLiteral');
+    expect([literal.value, literal.sent[0]!.variables]).toEqual([[['avatar-16', 2]], {}]);
+    const passed = await run('pureConversions.ts', 'PureFragmentPassed', '4', ' abc ');
+    expect([passed.value, passed.sent[0]!.variables]).toEqual([[['avatar-8', 3]], { first: 3, size: 8 }]);
+    expect(compile('pureConversions.ts').code).toContain('{ first: ((label).trim()).length, size: globalThis.Math.max(globalThis.Number(size), 8) }');
+  });
+
+  it("refuses a call in an argument that is not one of the language's conversions of primitives, and says why", () => {
+    expect(errors('pureConversionsErrors.ts')).toEqual([
+      '7:38 TACTIQL1004', '12:38 TACTIQL1004', '18:38 TACTIQL1004', '23:38 TACTIQL1004', '29:38 TACTIQL1004', '36:27 TACTIQL1004', '43:27 TACTIQL1015',
+      '48:37 TACTIQL1005', '58:89 TACTIQL1092',
+    ]);
+    const messages = failures(compile('pureConversionsErrors.ts').diagnostics).map((diagnostic) => diagnostic.message);
+    expect(messages[0]).toContain('but it calls Number(): "box" is not a string, number or boolean by its declared type, and converting anything else may run code of its own');
+    expect(messages[1]).toContain('but it calls Math.random(): Math.random() gives another value each time it is called.');
+    expect(messages[2]).toContain('but it calls parseFloat(): "parseFloat" is a name this module declares, not the language\'s parseFloat().');
+    expect(messages[3]).toContain('"text" may be an object by its declared type (string | { trim(): string; }), whose trim() is code of its own.');
+    expect(messages[4]).toContain('but it calls params.get(). Of calls, only the language\'s conversions of strings, numbers and booleans are computed where the query starts');
+    // Not the conversion: what it converts is declared after the query starts.
+    expect(messages[5]).toContain('but "late" is declared after the query starts (line 35)');
+    expect(messages[7]).toContain('from the prop "size" of impureAvatarOf with the call size.toFixed() (it may throw on what it is given), which the query cannot compute');
+    // What the conversion converts is named, not the conversion.
+    expect(messages[8]).toContain('and "impureOutside" is neither.');
+  });
+
   it('says to export the class whose static a fragment reads where a query of another module cannot import it, and the exported class runs', async () => {
     const hidden = failures(compile('moduleClassHiddenQuery.ts').diagnostics);
     expect(hidden.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['moduleClassHidden.ts:9:30 TACTIQL1135']);

@@ -9,9 +9,12 @@
 import type { Edit } from './analysis-results.ts';
 import type { FnNode, HoistedGuard, OperationMeta, PagesMeta, Throwing, WriteRule } from './analysis-types.ts';
 import { within } from './analyze-functions.ts';
-import { HOOK_MODULES, HOOKS_THAT_DO_NOT_THROW, PAGE_PARAM, QUIET, QUIET_ITERABLES, THROWS } from './analyze-tables.ts';
+import {
+  HOOK_MODULES, HOOKS_THAT_DO_NOT_THROW, PAGE_PARAM, PURE_GLOBALS, PURE_NUMBER_FUNCTIONS, QUIET, QUIET_ITERABLES, QUIET_PRIMITIVE_METHODS,
+  QUIET_WITHOUT_ARGUMENTS, THROWS,
+} from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
-import { isExternalPath } from './builtins.ts';
+import { isExternalPath, isLanguageLibPath } from './builtins.ts';
 import { DEFINE_QUERY, START_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import type { Condition, FragmentIR, OperationIR, RootIR, VariableDef } from './ir.ts';
@@ -44,6 +47,8 @@ export abstract class Hoisting extends WriteRuleAnalysis {
   protected guardSites = new Map<string, { start: number; end: number }[]>();
   /** The guards each `@include` variable of an operation or argument of a fragment tests, where they are written (see `guardSourcesOf`). */
   private guardVariables = new Map<RootIR, Map<string, { start: number; end: number }[]>>();
+  /** The names this module declares bindings of (see `declaresName`). */
+  private declaredNames: Set<string> | undefined;
 
 
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
@@ -67,6 +72,8 @@ export abstract class Hoisting extends WriteRuleAnalysis {
   protected abstract startName(pages: PagesMeta | undefined): string;
   /** The function or class member whose `this` a node sees: the nearest one around it that is not an arrow function (arrows see the `this` around them), or the module. */
   protected abstract thisOwner(node: Ast.Node): Ast.Node;
+  /** Every name this module may assign to, in any part of an assignment's target (in `BindingWrites`). */
+  protected abstract assignedNames(): ReadonlySet<string>;
 
   // ---------------------------------------------------------------------------
   // Hoisting: expressions that become operation variables
@@ -198,13 +205,16 @@ export abstract class Hoisting extends WriteRuleAnalysis {
         if (meta.pages?.kind === 'definition' && !this.readsArgument(node, meta.pages) && !this.moduleConstMember(node)) return false;
         return this.checkHoist((node as Ast.PropertyAccessExpression).expression, meta);
       case k.CallExpression: {
-        // `count.peek()` reads the signal like `count.value`; any other call stays where it is.
+        // `count.peek()` reads the signal like `count.value`.
         // A definition is computed from its argument: a signal elsewhere is state it does not see.
         const signal = this.signalRead(node);
         if (signal && meta.pages?.kind === 'definition' && !this.readsArgument(signal, meta.pages)) return false;
+        if (signal) return this.checkHoist(signal, meta);
+        // A conversion of the language's on primitives (`Number(limit)`, `text.trim()`) is what its values are: computed
+        // where the query starts when they are. Any other call stays where it is.
+        if (this.pureCall(node)) return this.pureOperands(node as Ast.CallExpression).every((operand) => this.checkHoist(operand, meta));
         // `useContext(Ctx)` of a module-level context reads the same where the query starts, in the same render.
-        if (!signal) return !meta.pages && this.isModuleContextRead(node as Ast.CallExpression);
-        return this.checkHoist(signal, meta);
+        return !meta.pages && this.isModuleContextRead(node as Ast.CallExpression);
       }
       case k.ElementAccessExpression: {
         const access = node as Ast.ElementAccessExpression;
@@ -292,6 +302,11 @@ export abstract class Hoisting extends WriteRuleAnalysis {
     let found: Ast.Node | undefined;
     const visit = (node: Ast.Node) => {
       if (found) return;
+      // A conversion of the language's (`Number(limit)`): what it converts, not the function.
+      if (this.pureCall(node)) {
+        for (const operand of this.pureOperands(node as Ast.CallExpression)) visit(operand);
+        return;
+      }
       const signal = this.signalRead(node);
       if (signal && !this.readsArgument(signal, meta)) {
         found = node;
@@ -1027,6 +1042,8 @@ export abstract class Hoisting extends WriteRuleAnalysis {
         case k.NewExpression:
         case k.TaggedTemplateExpression:
           if (calls) follow(this.callMayThrow(node as Ast.CallExpression));
+          // A hoisted value's calls are signal reads, which do not throw, and the language's conversions (`pureCall`).
+          else if (this.pureCall(node) === 'throws') throws = true;
           if (calls && this.readOfMissing(node)) throws = true;
           break;
         case k.PropertyAccessExpression:
@@ -1477,6 +1494,185 @@ export abstract class Hoisting extends WriteRuleAnalysis {
     if (interfaceName === 'ArrayConstructor') return name === 'isArray';
     if (interfaceName === 'ObjectConstructor') return name === 'is';
     return false;
+  }
+
+  /**
+   * A call of the language's own whose value is that of the primitives it is given, so that in an argument it is computed
+   * where the query starts, as it would be one line earlier (`const n = Number(limit)`): a global function of
+   * `PURE_GLOBALS` (`Number`, `String`, `parseInt`, `encodeURIComponent`, ...), `Number.parseInt` and the other functions
+   * of `PURE_NUMBER_FUNCTIONS`, `Math`'s but `random`, or a method the language declares for a value whose declared type
+   * is a primitive (`text.trim()`, `n.toFixed(2)`). By the declared types, before narrowing, as where the query starts:
+   * each argument a string, number, boolean or null or undefined (a bigint converts to a number with a TypeError; an
+   * object runs its `valueOf` or `toString`, which is the program's code: `Number(box)` is not one), the receiver
+   * a primitive too. The name is the global's: no binding of this module has it (`isGlobalObject`, and none declared in
+   * the module, where the value may be computed), and the module assigns nothing to it or through it (`Math.max = f`,
+   * `globalThis.Number = f`, `String.prototype.trim = f`; another module's is outside the model, as a patched prototype
+   * is: SOUNDNESS.md). A method only the language declares (not one a `declare global` adds). `quiet` when it cannot
+   * throw on those values, `throws` when it may (`n.toFixed(digits)`, `BigInt(text)`), which the throw rule decides as for
+   * any value that may (`throwsOtherwise`). Undefined for any other call.
+   */
+  protected pureCall(node: Ast.Node): 'quiet' | 'throws' | undefined {
+    const k = this.kind;
+    if (node.kind !== k.CallExpression) return undefined;
+    const call = node as Ast.CallExpression;
+    if (call.arguments.some((argument) => argument.kind === k.SpreadElement)) return undefined;
+    const callee = this.skipOuter(call.expression);
+    const assigned = this.assignedNames();
+    let quiet: boolean;
+    if (callee.kind === k.Identifier) {
+      const name = (callee as Ast.Identifier).text;
+      const kind = PURE_GLOBALS.get(name);
+      if (!kind || !this.isGlobalObject(callee, name) || this.declaresName(name) || assigned.has(name)) return undefined;
+      quiet = kind === 'quiet';
+    } else if (callee.kind === k.PropertyAccessExpression) {
+      const access = callee as Ast.PropertyAccessExpression;
+      if (access.name.kind !== k.Identifier) return undefined;
+      const name = access.name.text;
+      const receiver = this.skipOuter(access.expression);
+      const owner = receiver.kind === k.Identifier ? (receiver as Ast.Identifier).text : undefined;
+      if ((owner === 'Math' || owner === 'Number') && this.isGlobalObject(receiver, owner)) {
+        if (owner === 'Math' ? name === 'random' : !PURE_NUMBER_FUNCTIONS.has(name)) return undefined;
+        if (this.declaresName(owner) || assigned.has(owner)) return undefined;
+        quiet = true;
+      } else {
+        if (!this.primitiveOperand(receiver, false) || (assigned.has(name) && assigned.has('prototype'))) return undefined;
+        quiet = QUIET_PRIMITIVE_METHODS.has(name) || (QUIET_WITHOUT_ARGUMENTS.has(name) && !call.arguments.length);
+      }
+      // What the language declares, all of it: a member a `declare global` adds (or overloads) has code out of sight.
+      const symbol = this.symbolAt(access.name);
+      if (!symbol || !symbol.declarations.length || !symbol.declarations.every((handle) => isLanguageLibPath(handle.path))) return undefined;
+    } else return undefined;
+    for (const argument of call.arguments) {
+      const operand = this.primitiveOperand(argument, true);
+      if (!operand) return undefined;
+      if (operand === 'bigint') quiet = false;
+    }
+    return quiet ? 'quiet' : 'throws';
+  }
+
+  /**
+   * Why a call that looks like one `pureCall` accepts is not, for TACTIQL1004: an object handed to a conversion, `Math.random`,
+   * a name of the module's own, a module that assigns to it, a receiver that may be an object. Undefined for other calls.
+   */
+  protected whyNotPure(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (node.kind !== k.CallExpression || this.pureCall(node)) return undefined;
+    const call = node as Ast.CallExpression;
+    const callee = this.skipOuter(call.expression);
+    const assigned = this.assignedNames();
+    const objectArgument = () => {
+      const argument = call.arguments.find((each) => each.kind === k.SpreadElement || !this.primitiveOperand(each, true));
+      if (!argument) return undefined;
+      return argument.kind === k.SpreadElement ? `its arguments are spread from "${this.text((argument as Ast.SpreadElement).expression)}"`
+        : `"${this.text(argument)}" is not a string, number or boolean by its declared type, and converting anything else may run code of its own (an object's valueOf() or toString())`;
+    };
+    if (callee.kind === k.Identifier) {
+      const name = (callee as Ast.Identifier).text;
+      if (!PURE_GLOBALS.has(name)) return undefined;
+      if (!this.isGlobalObject(callee, name) || this.declaresName(name)) return `"${name}" is a name this module declares, not the language's ${name}()`;
+      if (assigned.has(name)) return `this module assigns to "${name}", so it may not be the language's ${name}()`;
+      return objectArgument();
+    }
+    if (callee.kind !== k.PropertyAccessExpression) return undefined;
+    const access = callee as Ast.PropertyAccessExpression;
+    const name = this.text(access.name);
+    const receiver = this.skipOuter(access.expression);
+    const owner = receiver.kind === k.Identifier ? (receiver as Ast.Identifier).text : undefined;
+    if ((owner === 'Math' || owner === 'Number') && this.isGlobalObject(receiver, owner)) {
+      if (owner === 'Math' && name === 'random') return 'Math.random() gives another value each time it is called';
+      if (owner === 'Number' && !PURE_NUMBER_FUNCTIONS.has(name)) return undefined;
+      if (this.declaresName(owner) || assigned.has(owner)) return `this module declares or assigns to "${owner}"`;
+      return objectArgument();
+    }
+    if (!QUIET_PRIMITIVE_METHODS.has(name) && !QUIET_WITHOUT_ARGUMENTS.has(name)) return undefined;
+    if (!this.primitiveOperand(receiver, false)) {
+      const type = this.declaredType(receiver);
+      return `"${this.text(receiver)}" may be an object by its declared type${type ? ` (${this.checker.typeToString(type)})` : ''}, whose ${name}() is code of its own`;
+    }
+    return objectArgument();
+  }
+
+  /**
+   * For `pureCall`: whether a value is a primitive by every type it may be declared with (see `declaredTypes`): a string,
+   * number, boolean or enum (a branded one, `string & { brand }`, too), null or undefined; `bigint` for an argument that
+   * may be a bigint (allowed, but it may throw), and for a receiver a bigint is as the others. Not a symbol, an object, or
+   * what says nothing (`any`, `unknown`, a type parameter without a primitive constraint).
+   */
+  private primitiveOperand(node: Ast.Node, argument: boolean): boolean | 'bigint' {
+    const { TypeFlags } = this.host.backend.sync;
+    const types = this.declaredTypes(node);
+    if (!types) return false;
+    const plain = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.EnumLike | TypeFlags.Null |
+      TypeFlags.Undefined | TypeFlags.Void;
+    const bigint = TypeFlags.BigIntLike;
+    let out: boolean | 'bigint' = true;
+    const members = types
+      .flatMap((type) => (type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]))
+      .map((type) => (type.flags & TypeFlags.TypeParameter ? this.checker.getBaseConstraintOfType(type) : type));
+    for (const member of members) {
+      if (!member) return false;
+      // A union under a constraint: each of its members.
+      const parts = member.flags & TypeFlags.Union ? (member as Sync.UnionOrIntersectionType).getTypes() : [member];
+      for (const part of parts) {
+        const flags = part.flags & TypeFlags.Intersection
+          ? (part as Sync.UnionOrIntersectionType).getTypes().reduce((all, each) => all | (each.flags & (plain | bigint)), 0)
+          : part.flags;
+        if (flags & plain && !(flags & bigint)) continue;
+        if (flags & bigint && !(flags & plain)) {
+          if (argument) out = 'bigint';
+          continue;
+        }
+        return false;
+      }
+    }
+    return out;
+  }
+
+  /** The values a call `pureCall` accepts is computed from: its arguments, and a method's receiver. */
+  protected pureOperands(call: Ast.CallExpression): Ast.Node[] {
+    const k = this.kind;
+    const callee = this.skipOuter(call.expression);
+    const operands: Ast.Node[] = [...call.arguments];
+    if (callee.kind === k.PropertyAccessExpression) {
+      const receiver = (callee as Ast.PropertyAccessExpression).expression;
+      const owner = this.skipOuter(receiver);
+      const global = owner.kind === k.Identifier && ((owner as Ast.Identifier).text === 'Math' || (owner as Ast.Identifier).text === 'Number') &&
+        this.isGlobalObject(owner, (owner as Ast.Identifier).text);
+      if (!global) operands.unshift(receiver);
+    }
+    return operands;
+  }
+
+  /** Whether this module declares a binding of a name, anywhere: a value computed where the query starts is not read where it is written. */
+  private declaresName(name: string): boolean {
+    if (!this.declaredNames) {
+      const k = this.kind;
+      const names = new Set<string>();
+      const visit = (node: Ast.Node) => {
+        switch (node.kind) {
+          case k.VariableDeclaration:
+          case k.Parameter:
+          case k.BindingElement:
+          case k.FunctionDeclaration:
+          case k.FunctionExpression:
+          case k.ClassDeclaration:
+          case k.ClassExpression:
+          case k.EnumDeclaration:
+          case k.ModuleDeclaration:
+          case k.ImportEqualsDeclaration:
+          case k.ImportSpecifier:
+          case k.ImportClause:
+          case k.NamespaceImport: {
+            const declared = (node as Ast.VariableDeclaration).name;
+            if (declared?.kind === k.Identifier) names.add((declared as Ast.Identifier).text);
+          }
+        }
+        node.forEachChild(visit);
+      };
+      this.sourceFile.forEachChild(visit);
+      this.declaredNames = names;
+    }
+    return this.declaredNames.has(name);
   }
 
   /**

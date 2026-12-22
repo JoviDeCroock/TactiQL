@@ -3107,7 +3107,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       '8:34 TACTIQL1005', '11:34 TACTIQL1005', '18:73 TACTIQL2005', '26:46 TACTIQL1012',
     ]);
     const [call, defaulted, twice, stale] = diagnostics.map((diagnostic) => diagnostic.message);
-    expect(call).toContain('"Math.max(n, 2)" computes a value from the prop "n" of Called with the call Math.max()');
+    expect(call).toContain('"atLeastTwo(n)" computes a value from the prop "n" of Called with the call atLeastTwo()');
     expect(defaulted).toContain('with "n", a prop holding an object or with a default that is not a literal');
     expect(twice).toContain('with n * 2: $size, and here with n * 2: $size_2');
     expect(twice).toContain('this site cannot read under keys of its own: Doubled is not rendered by name in JSX here');
@@ -3630,7 +3630,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       ]
     `);
     const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
-    expect(message('TACTIQL1004')).toMatchInlineSnapshot(`""limit" must be known when a page is requested, before the page function runs: use the page parameter ("offset"), values declared before startPages(), and property reads of them, without calling functions or declaring variables in the page function."`);
+    expect(message('TACTIQL1004')).toMatchInlineSnapshot(`""limit" must be known when a page is requested, before the page function runs: use the page parameter ("offset"), values declared before startPages(), and property reads and the language's conversions of them (Number(x), text.trim()), without calling other functions or declaring variables in the page function."`);
     expect(message('TACTIQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
     // Pages kept in state point to startPages().
     expect(message('TACTIQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
@@ -4540,7 +4540,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         ]
       `);
       const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
-      expect(message('TACTIQL1092')).toMatchInlineSnapshot(`""status" must be known when the definition "fromLet" runs, from an argument and module constants alone, and "status" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, { status }) => ..., and give it where the definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Without function calls."`);
+      expect(message('TACTIQL1092')).toMatchInlineSnapshot(`""status" must be known when the definition "fromLet" runs, from an argument and module constants alone, and "status" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, { status }) => ..., and give it where the definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Of calls, only the language's conversions of primitives (Number(x), text.trim())."`);
       expect(message('TACTIQL1095')).toMatchInlineSnapshot(`"api.fetch() runs a definition, and the compiler cannot tell which one "def" is, so what is read from its result would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = defineQuery(...), then api.fetch(todo, id)."`);
       // A method taken off connect(client): reported where it is taken; reads of what it returns stay quiet.
       expect(message('TACTIQL1120')).toMatchInlineSnapshot(`"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`);

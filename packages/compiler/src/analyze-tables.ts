@@ -189,6 +189,31 @@ export const QUIET_ANY_CALLEES = new Set([
   'Object.isExtensible', 'Object.getPrototypeOf', 'String', 'Number', 'Boolean', 'isNaN', 'isFinite', 'alert', 'confirm',
   'queueMicrotask', 'register', 'unregister',
 ]);
+/**
+ * The language's global functions that run no code of the program on primitives, so that a call in an argument is
+ * computed where the query starts (see `pureCall`): `quiet` cannot throw on a primitive that is not a bigint or a
+ * symbol, `throws` may (`BigInt('x')`, `encodeURIComponent('\ud800')`, `decodeURI('%')`).
+ */
+export const PURE_GLOBALS: ReadonlyMap<string, 'quiet' | 'throws'> = new Map([
+  ['Number', 'quiet'], ['String', 'quiet'], ['Boolean', 'quiet'], ['parseInt', 'quiet'], ['parseFloat', 'quiet'], ['isNaN', 'quiet'],
+  ['isFinite', 'quiet'], ['BigInt', 'throws'], ['encodeURI', 'throws'], ['encodeURIComponent', 'throws'], ['decodeURI', 'throws'],
+  ['decodeURIComponent', 'throws'],
+]);
+/** `Number`'s functions of `PURE_GLOBALS`' kind (`Math`'s are all but `random`), none of which throws. */
+export const PURE_NUMBER_FUNCTIONS: ReadonlySet<string> = new Set(['isNaN', 'isInteger', 'isFinite', 'isSafeInteger', 'parseInt', 'parseFloat']);
+/**
+ * Methods of a string, number, boolean or bigint that cannot throw on primitive arguments (not a bigint or a symbol);
+ * any other method the language declares for them may (`repeat(-1)`, `padStart(2 ** 40)`, `match('(')`, `localeCompare`'s
+ * options), and these with arguments too (`toFixed(200)`, `toString(1)`, `toLocaleString('?')`, `normalize('x')`).
+ */
+export const QUIET_PRIMITIVE_METHODS: ReadonlySet<string> = new Set([
+  'at', 'charAt', 'charCodeAt', 'codePointAt', 'concat', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'slice', 'substring', 'substr',
+  'startsWith', 'toLowerCase', 'toUpperCase', 'trim', 'trimStart', 'trimEnd', 'trimLeft', 'trimRight', 'split', 'replace', 'replaceAll',
+  'isWellFormed', 'toWellFormed', 'valueOf',
+]);
+export const QUIET_WITHOUT_ARGUMENTS: ReadonlySet<string> = new Set([
+  'toString', 'toFixed', 'toPrecision', 'toExponential', 'toLocaleString', 'toLocaleLowerCase', 'toLocaleUpperCase', 'normalize',
+]);
 /** What TACTIQL1351 says of instead (see `checkWholeReads`). */
 export const WHOLE_READERS = new Set([
   'JSON.stringify', 'Response.json', 'Reflect.ownKeys', 'Object.keys', 'Object.values', 'Object.entries', 'Object.getOwnPropertyNames',
