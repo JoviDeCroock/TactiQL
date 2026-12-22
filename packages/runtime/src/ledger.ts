@@ -114,6 +114,12 @@ interface Ledger {
   readonly waiting: Map<number, Set<Waiting>>;
   /** With `afterCacheExchange()`: per key, the tick of the newest network answer it passed to the cache. */
   readonly passed: Map<number, number>;
+  /**
+   * The same, of an answer with data: what the cache holds for the key to show. An answer with no
+   * data (a request that failed) is passed, and older answers are dropped after it, but the data
+   * on screen is as old as before it.
+   */
+  readonly stored: Map<number, number>;
   /** urql's own `reexecuteOperation`, before tactiql's wrappers. */
   readonly reexecute: (operation: Operation) => void;
   /** A superseded answer was dropped: the request log marks its entry. */
@@ -295,7 +301,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const ledger: Ledger = {
-    tick: 0, sent: new WeakMap(), wrote: 0, writing: 0, latest: new Map(), onItsWay: new Map(), ways: new Map(), watchers: new Map(), changed: new Set(), streaming: new Map(), reread: new Map(), layered: new Map(), deferred: new Map(), leaning: new Map(), inFirst: new WeakSet(), readFirst: new Map(), owes, asked: new Map(), waiting: new Map(), passed: new Map(),
+    tick: 0, sent: new WeakMap(), wrote: 0, writing: 0, latest: new Map(), onItsWay: new Map(), ways: new Map(), watchers: new Map(), changed: new Set(), streaming: new Map(), reread: new Map(), layered: new Map(), deferred: new Map(), leaning: new Map(), inFirst: new WeakSet(), readFirst: new Map(), owes, asked: new Map(), waiting: new Map(), passed: new Map(), stored: new Map(),
     reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded, restComing, holds: (operation) => held(client, operation.key) && refetches(operation),
     forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false, away: new Map(), ask: () => {},
   };
@@ -773,25 +779,27 @@ export function answerSince(client: Client, key: number, since = lastWrite(clien
 }
 
 /**
- * With `afterCacheExchange()`: whether the newest network answer it passed for the key (the
- * one the cache now holds) answers a request sent after `since`. `undefined` when it passed
+ * With `afterCacheExchange()`: whether the newest network answer with data it passed for the key
+ * (the one the cache now holds) answers a request sent after `since`. `undefined` when it passed
  * none: no such exchange (an app's own client), or no answer of the key yet. A normalized cache
  * hands an answer out with the latest operation it saw for the key, so only this exchange,
  * which sees each answer with the operation that was sent, knows which request it answers.
  */
 export function passedSince(client: Client, key: number, since: number): boolean | undefined {
-  const tick = ledgers.get(client)?.passed.get(key);
-  return tick === undefined ? undefined : tick > since;
+  const ledger = ledgers.get(client);
+  if (ledger?.passed.get(key) === undefined) return undefined;
+  const tick = ledger.stored.get(key);
+  return tick !== undefined && tick > since;
 }
 
 /**
  * With `afterCacheExchange()` where it sees what the cache stores: the tick of the request whose
- * answer the cache holds for the key (the newest it passed), which a network answer the cache
- * hands out now is. `undefined` without the exchange, or before an answer of the key.
+ * answer the cache holds for the key (the newest with data it passed), which a network answer
+ * the cache hands out now is. `undefined` without the exchange, or before an answer of the key.
  */
 export function passedTick(client: Client, key: number): number | undefined {
   const ledger = ledgers.get(client);
-  return ledger?.observes() ? ledger.passed.get(key) : undefined;
+  return ledger?.observes() ? ledger.stored.get(key) : undefined;
 }
 
 /** Whether a `network-only` request of the key sent after this client's last write is on its way. */
@@ -842,6 +850,7 @@ export function superseded(client: Client, result: OperationResult): boolean {
   }
   // A payload of a response in parts passes as its first did (its tick is not older than its own).
   ledger.passed.set(key, tick);
+  if (result.data != null) ledger.stored.set(key, tick);
   return false;
 }
 

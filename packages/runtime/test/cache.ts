@@ -13,6 +13,7 @@ import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { insertItemsCopied, insertKeysComputed, insertsLookedAt, overlayCount } from '../src/optimistic.ts';
 import { connect } from '../src/client.ts';
+import { afterCacheExchange } from '../src/reasons.ts';
 import { mock, requestLog } from '../src/testing.ts';
 import { createServer, gate, query, show, sleep, watchdog } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
@@ -1574,30 +1575,33 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       });
     }
 
-    it(`asks again on the next mount when the request for a stale query failed (${label})`, async () => {
-      const server = createServer();
-      const client = server.client(exchange());
-      start(client, h(First, { key: 'first' }), h(Mutator, { key: 'mutator' }));
-      await until(() => expect(text()).toBe('first t1:o t2:o'));
-      const unmount = () => view.render(app(client, [h(Mutator, { key: 'mutator' })]));
-      unmount();
-      await until(() => expect(text()).toBe(''));
-      await seen.mutate(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
-      server.fail = ({ operation }) => operation === 'FirstQuery';
-      view.render(app(client, [h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
-      await until(() => expect(after(server, 'FirstQuery', 1)).toHaveLength(1));
-      await until(() => expect(text()).toBe('first t1:o t2:o'));
-      await sleep(60);
-      expect(text()).toBe('first t1:o t2:o');
-      unmount();
-      await until(() => expect(text()).toBe(''));
-      server.fail = () => false;
-      view.render(app(client, [h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
-      await until(() => expect(text()).toBe('first t1:x t2:o'));
-      await until(() => expect(after(server, 'FirstQuery', 1)).toHaveLength(2));
-      await sleep(70);
-      expect(after(server, 'FirstQuery', 1)).toHaveLength(2);
-    });
+    // With afterCacheExchange() (connect() adds it): the failed request's answer has no data, and is not what the cache holds to show.
+    for (const behind of [false, true]) {
+      it(`asks again on the next mount when the request for a stale query failed (${label}${behind ? ', afterCacheExchange()' : ''})`, async () => {
+        const server = createServer();
+        const client = server.client(exchange(), ...(behind ? [afterCacheExchange()] : []));
+        start(client, h(First, { key: 'first' }), h(Mutator, { key: 'mutator' }));
+        await until(() => expect(text()).toBe('first t1:o t2:o'));
+        const unmount = () => view.render(app(client, [h(Mutator, { key: 'mutator' })]));
+        unmount();
+        await until(() => expect(text()).toBe(''));
+        await seen.mutate(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
+        server.fail = ({ operation }) => operation === 'FirstQuery';
+        view.render(app(client, [h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
+        await until(() => expect(after(server, 'FirstQuery', 1)).toHaveLength(1));
+        await until(() => expect(text()).toBe('first t1:o t2:o'));
+        await sleep(60);
+        expect(text()).toBe('first t1:o t2:o');
+        unmount();
+        await until(() => expect(text()).toBe(''));
+        server.fail = () => false;
+        view.render(app(client, [h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
+        await until(() => expect(text()).toBe('first t1:x t2:o'));
+        await until(() => expect(after(server, 'FirstQuery', 1)).toHaveLength(2));
+        await sleep(70);
+        expect(after(server, 'FirstQuery', 1)).toHaveLength(2);
+      });
+    }
 
     it(`asks the network exactly once for a query that mounts again after a patch (${label})`, async () => {
       const server = createServer();
