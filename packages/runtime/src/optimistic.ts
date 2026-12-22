@@ -61,6 +61,7 @@ import type { OperationArtifact } from './index.ts';
 import { contextOf } from './directives.ts';
 import { features, notInstalled } from './features.ts';
 import type { Lists } from './list-overlays.ts';
+import type { Values } from './written-values.ts';
 
 import { because, currentReason, listen, sentAfterMutation, skippedBy, tagOf, type RequestTag } from './reasons.ts';
 import { dropRetired, feedOf, originals, placeOf, retiredOf, screenOf, type Asked, type Holder, type MutationStore, type Place, type View } from './views.ts';
@@ -123,7 +124,7 @@ export interface NullableShape {
 export type Shapes = Readonly<Record<string, NullableShape>>;
 
 /** A field whose value is another object of the overlay, by its entity key. */
-class Ref {
+export class Ref {
   readonly entity: string;
   constructor(entity: string) {
     this.entity = entity;
@@ -131,66 +132,39 @@ class Ref {
 }
 
 /**
+ * A field an optimistic value or `patch` wrote that is neither a value nor a `Ref`: a list of
+ * references (`Refs`), or a field written whole or an object without key fields
+ * (written-values.ts). `args`: read under an alias of its name, with arguments (see `writtenAt`).
+ */
+export abstract class Written {
+  abstract readonly args: boolean;
+}
+
+/**
  * A list field written from the list itself: the entity keys of its objects, in order. Each
  * query shows it from its own objects of the list, where it has every one of them.
  */
-class Refs {
+export class Refs extends Written {
+  readonly args = false;
   /** Each item's entity key, `null` for an item that is `null` (a list of nullable items): it keeps its place. */
   readonly entities: readonly (string | null)[];
   /** The key fields of the items' typenames. */
   readonly typenames: Readonly<Record<string, readonly string[]>>;
   constructor(entities: readonly (string | null)[], typenames: Readonly<Record<string, readonly string[]>>) {
+    super();
     this.entities = entities;
     this.typenames = typenames;
   }
 }
 
-/**
- * A field written whole: a list of objects without key fields, or a field with arguments. Each
- * query shows it built to what it selects there, from `carried` (once the result is in: the
- * result's value by response key) where the result has that key, else from the written value
- * (whose functions of arguments are called with each read's arguments).
- */
-class Whole {
-  readonly written: unknown;
-  readonly args: boolean;
-  readonly carried: ReadonlyMap<string, unknown> | undefined;
-  constructor(written: unknown, args: boolean, carried?: ReadonlyMap<string, unknown>) {
-    this.written = written;
-    this.args = args;
-    this.carried = carried;
-  }
-}
 
-/** An object without key fields written in an object with them: its fields, patched where a query shows the object. */
-class Part {
-  readonly fields: ReadonlyMap<string, unknown>;
-  constructor(fields: ReadonlyMap<string, unknown>) {
-    this.fields = fields;
-  }
-}
 
-/**
- * An object without key fields read with arguments, patched under each response key a query reads
- * it with (`labels_1a2b3c4d`): `written` (an object, or a function of the arguments), and once the
- * result is in, what it carries by response key.
- */
-class Parts {
-  readonly written: unknown;
-  readonly value: OptimisticValue;
-  readonly carried: ReadonlyMap<string, Part> | undefined;
-  constructor(written: unknown, value: OptimisticValue, carried?: ReadonlyMap<string, Part>) {
-    this.written = written;
-    this.value = value;
-    this.carried = carried;
-  }
-}
 
 /** Whether a written field is one with arguments, which queries read under an alias of its name. */
-const byArguments = (field: unknown): boolean => (field instanceof Whole && field.args) || field instanceof Parts;
+const byArguments = (field: unknown): boolean => field instanceof Written && field.args;
 
 /** The field of an object's written fields a response key shows: the field itself, or one with arguments under an alias (`reactors_1a2b3c4d`). */
-function writtenAt(fields: ReadonlyMap<string, unknown> | undefined, key: string): { readonly field: unknown } | undefined {
+export function writtenAt(fields: ReadonlyMap<string, unknown> | undefined, key: string): { readonly field: unknown } | undefined {
   if (!fields) return undefined;
   if (fields.has(key)) return { field: fields.get(key) };
   const alias = ALIAS.exec(key);
@@ -504,7 +478,7 @@ export interface Store extends Holder {
 const RETIRED_OVERLAYS = 8;
 
 /** The mounted views and the ones that left: what a mutation decides for. */
-const deciding = (store: Store): Iterable<View> => (store.retired.size ? [...store.views, ...store.retired] : store.views);
+export const deciding = (store: Store): Iterable<View> => (store.retired.size ? [...store.views, ...store.retired] : store.views);
 
 
 type DocumentNode = Operation['query'];
@@ -741,7 +715,7 @@ const warnedNowhere = new Set<string>();
  * none. Said in development, once per query and path, so a missing shape is never a write that
  * silently does not show.
  */
-function unshaped(document: DocumentNode | undefined, path: string, what: string): void {
+export function unshaped(document: DocumentNode | undefined, path: string, what: string): void {
   if (process.env.NODE_ENV === 'production') return;
   let warned = document ? warnedUnshaped.get(document) : warnedNowhere;
   if (!warned) warnedUnshaped.set(document!, (warned = new Set()));
@@ -1047,10 +1021,10 @@ export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** A response key the compiler gave a field read with arguments: the field's name and a hash of the arguments. */
-const ALIAS = /^(.+)_[0-9a-f]{8}$/;
+export const ALIAS = /^(.+)_[0-9a-f]{8}$/;
 
 /** In what `apply` collects for memoization: a value written whole the result did not carry, at the entity and response key that follow. */
-const UNCARRIED = Symbol('uncarried');
+export const UNCARRIED = Symbol('uncarried');
 
 /**
  * Development, while `warnUnbrought` applies an event: each link `build` could not show for a
@@ -1069,129 +1043,8 @@ export function valueAt(value: Record<string, unknown>, name: string): unknown {
 
 export const entityKey = (typename: string, values: readonly unknown[]) => `${typename}:${JSON.stringify(values)}`;
 
-/**
- * The objects of a literal, with the values `source` has at the same places: the
- * literal itself while the mutation runs, the mutation's result once it is in. Fields
- * left `undefined` in the literal are not written.
- */
-function collect(literal: unknown, source: unknown, shape: OptimisticShape, out: Map<string, Entity>): string | undefined {
-  if (!isObject(literal) || !isObject(source)) return undefined;
-  const names = Object.keys(shape.keys);
-  if (!names.length) {
-    // A payload without key fields: only the way to the objects inside it. Where the
-    // result has `null` or another object, the literal's object is not confirmed.
-    for (const [name, nested] of Object.entries(shape.fields ?? {})) collect(literal[name], source[name], nested, out);
-    return undefined;
-  }
-  const typename = typeof source.__typename === 'string' ? source.__typename : names.length === 1 ? names[0]! : undefined;
-  const keyNames = typename === undefined ? undefined : shape.keys[typename];
-  if (!keyNames) return undefined;
-  const values = keyNames.map((name) => source[name]);
-  if (values.some((value) => value === undefined || value === null)) return undefined;
-  const key = entityKey(typename!, values);
-  let entity = out.get(key);
-  if (!entity) {
-    entity = { typename: typename!, keys: Object.fromEntries(keyNames.map((name, index) => [name, values[index]])), fields: new Map() };
-    out.set(key, entity);
-  }
-  for (const name of Object.keys(literal)) {
-    if (name === '__typename' || keyNames.includes(name) || literal[name] === undefined) continue;
-    const written = shape.values?.[name];
-    if (written) {
-      const value = collectValue(literal[name], literal === source ? undefined : source, name, written, out);
-      if (value !== undefined) entity.fields.set(name, value);
-      continue;
-    }
-    if (!(name in source)) continue;
-    const nested = shape.fields?.[name];
-    const value = source[name];
-    const items = shape.lists?.[name];
-    if (items) {
-      // References: each object's key, and `null` where the list holds one (it keeps its place);
-      // an object without its key fields (or not an object) and the list is not written.
-      const types = Object.keys(items);
-      const entities = Array.isArray(value) ? value.map((item) => {
-        if (item === null) return null;
-        if (!isObject(item)) return undefined;
-        const typename = typeof item.__typename === 'string' ? item.__typename : types.length === 1 ? types[0]! : undefined;
-        const keys = typename === undefined ? undefined : items[typename];
-        const values = keys?.map((key) => item[key]);
-        return values && !values.some((each) => each === undefined || each === null) ? entityKey(typename!, values) : undefined;
-      }) : [undefined];
-      if (!entities.includes(undefined)) entity.fields.set(name, new Refs(entities as (string | null)[], items));
-      continue;
-    }
-    if (nested && isObject(literal[name]) && isObject(value)) {
-      const child = collect(literal[name], value, nested, out);
-      if (child) entity.fields.set(name, new Ref(child));
-    } else if (isObject(value) && '__typename' in value && !isObject(literal[name])) {
-      // Written as `null`, the field selects only `__typename`: the object the server
-      // returned instead is not one the screen can show, so the query's data stays.
-      continue;
-    } else if (nested && value !== null && !isObject(value)) {
-      // An object field written as a condition whose arm is not an object (`c && { ... }`
-      // with c false): only null or an object can stand there.
-      continue;
-    } else {
-      entity.fields.set(name, value);
-    }
-  }
-  return key;
-}
 
-/**
- * A field written as a value (see `OptimisticValue`): `holder` is the result's object that has
- * it once the result is in (undefined while the mutation runs). A field written whole carries
- * the result's value under each response key it has; an object patched, its written fields as
- * the result has them (objects with key fields in it are entities of their own).
- */
-function collectValue(written: unknown, holder: Record<string, unknown> | undefined, name: string, value: OptimisticValue, out: Map<string, Entity>): unknown {
-  if (value.whole) {
-    if (!holder) return new Whole(written, !!value.args);
-    const carried = new Map<string, unknown>();
-    for (const key of Object.keys(holder)) if (key === name || (value.args && ALIAS.exec(key)?.[1] === name)) carried.set(key, holder[key]);
-    return new Whole(written, !!value.args, carried);
-  }
-  if (value.args) {
-    if (typeof written !== 'function' && !isObject(written)) return written === null ? null : undefined;
-    if (!holder) return new Parts(written, value);
-    // The result's object under each response key it has: its fields (what the call wrote, as the result has them).
-    const carried = new Map<string, Part>();
-    for (const key of Object.keys(holder)) {
-      const source = holder[key];
-      if ((key !== name && ALIAS.exec(key)?.[1] !== name) || !isObject(source)) continue;
-      const each = collectPart(isObject(written) ? written : source, source, true, value, out);
-      if (each) carried.set(key, each);
-    }
-    return new Parts(written, value, carried);
-  }
-  if (!isObject(written)) return written === null ? null : undefined;
-  const source = holder ? holder[name] : written;
-  if (!isObject(source)) return source === null ? null : undefined;
-  return collectPart(written, source, !!holder, value, out);
-}
 
-/** The written fields of an object patched (see `Part`), as `source` has them: the written object, or the result's. */
-function collectPart(written: Record<string, unknown>, source: Record<string, unknown>, result: boolean, value: OptimisticValue, out: Map<string, Entity>): Part {
-  const holder = result ? source : undefined;
-  const fields = new Map<string, unknown>();
-  for (const key of Object.keys(written)) {
-    if (key === '__typename' || written[key] === undefined) continue;
-    const below = value.values?.[key];
-    if (below) {
-      const each = collectValue(written[key], holder ? source : undefined, key, below, out);
-      if (each !== undefined) fields.set(key, each);
-      continue;
-    }
-    if (!(key in source)) continue;
-    const nested = value.fields?.[key];
-    if (nested && isObject(written[key]) && isObject(source[key])) {
-      const child = collect(written[key], source[key], nested, out);
-      if (child) fields.set(key, new Ref(child));
-    } else if (!nested || source[key] === null) fields.set(key, source[key]);
-  }
-  return new Part(fields);
-}
 
 /**
  * The objects with key fields in a result (`fields` lists what the operation selects on
@@ -1346,7 +1199,7 @@ function merge(overlays: readonly Overlay[]): Merged {
 }
 
 /** Equality by value, for JSON data, overlay values and `Ref`s. */
-function equal(a: unknown, b: unknown): boolean {
+export function equal(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
@@ -1472,180 +1325,11 @@ function apply(
   /** What a written field shows in place of `current`, the data at `path` (`name` its response key there). */
   const write = (field: unknown, current: unknown, own: string | undefined, name: string, path: string, trail: readonly (string | number)[] | undefined, typed: string): unknown => {
     if (field instanceof Ref) return point(field, current, path, typed);
-    if (field instanceof Refs) return arrange(field, current, path, trail, typed) ?? visit(current, path, trail, typed);
-    if (field instanceof Whole) return whole(field, current, own, name, path, typed) ?? visit(current, path, trail, typed);
-    if (field instanceof Part) return part(field, current, own, path, trail, typed);
-    if (field instanceof Parts) {
-      const each = partAt(field, own, name);
-      return each ? part(each, current, own, path, trail, typed) : visit(current, path, trail, typed);
-    }
+    if (field instanceof Written) return values().shown(field, current, own, name, path, trail, typed);
     used.push(own, name, field);
     return equal(field, current) ? current : field;
   };
 
-  /** The arguments the query reads the field at a response key with, by its document and variables. */
-  const argumentsOf = (key: string): Record<string, unknown> => {
-    const document = variables?.document;
-    const node = document ? fieldsNamed(document).get(key)?.[0] : undefined;
-    return Object.fromEntries((node?.arguments ?? []).map((arg) => [arg.name.value, valueOf(arg.value, variables?.variables)]));
-  };
-  /** A value written for a field at a response key: a function of the arguments called with the query's. */
-  const valueFor = (written: unknown, key: string): unknown =>
-    typeof written === 'function' ? (written as (args: Record<string, unknown>) => unknown)(argumentsOf(key)) : written;
-
-  /**
-   * A field written whole, built to what the query selects there: the result's value where it
-   * carries the response key (and has what the query reads), else the written one; undefined
-   * where neither has what the query reads (it shows its own).
-   */
-  const whole = (field: Whole, current: unknown, own: string | undefined, key: string, path: string, typed: string): unknown => {
-    const given = valueFor(field.written, key);
-    if (field.carried) {
-      // The result's value, and where it lacks a read (one with a variable argument), the written
-      // value's at the same place: the server's word where it has one.
-      const missed = { written: false };
-      const built = field.carried.has(key) ? fit(field.carried.get(key), current, path, typed, given, missed) : undefined;
-      if (built !== undefined) {
-        if (missed.written) used.push(UNCARRIED, own, key);
-        used.push(own, key, field);
-        return equal(built, current) ? current : built;
-      }
-      used.push(UNCARRIED, own, key);
-    }
-    const built = fit(given, current, path, typed);
-    if (built === undefined) return undefined;
-    used.push(own, key, field);
-    return equal(built, current) ? current : built;
-  };
-
-  /**
-   * A value built to what the query selects: `current`, the data there, or the query's shape where
-   * it has none. With `written` (the result's value being built), a field the result lacks comes
-   * from the written value at the same place, an item of a list from the one at its index when
-   * both lists are as long, and `missed` says one did.
-   */
-  const fit = (value: unknown, current: unknown, path: string, typed: string, written?: unknown, missed?: { written: boolean }): unknown => {
-    if (value === undefined || value === null) return value;
-    if (Array.isArray(value)) {
-      const out: unknown[] = [];
-      const beside = Array.isArray(written) && written.length === value.length ? written : undefined;
-      for (const [index, item] of value.entries()) {
-        if (!isObject(item)) {
-          out.push(item);
-          continue;
-        }
-        const member = typeof item.__typename === 'string' ? item.__typename : undefined;
-        const sample = Array.isArray(current) ? current.find((each) => isObject(each) && (member === undefined || each.__typename === member)) : undefined;
-        const shaped = member !== undefined && isObject(shapes?.[`${typed}|${member}`]) ? `${typed}|${member}` : typed;
-        const form = isObject(sample) ? sample : shapes?.[shaped];
-        if (!isObject(form)) unshaped(document, typed, 'an empty list');
-        const built = isObject(form) ? fitObject(item, form, path, isObject(sample) ? typed : shaped, beside?.[index], missed) : undefined;
-        if (built === undefined) return undefined;
-        out.push(built);
-      }
-      return out;
-    }
-    if (isObject(value)) {
-      const form = isObject(current) ? current : shapes?.[typed];
-      if (!isObject(form)) unshaped(document, typed, 'null');
-      return isObject(form) ? fitObject(value, form, path, typed, written, missed) : undefined;
-    }
-    return value;
-  };
-  const fitObject = (
-    value: Record<string, unknown>,
-    form: Readonly<Record<string, unknown>>,
-    path: string,
-    typed: string,
-    written?: unknown,
-    missed?: { written: boolean },
-  ): Record<string, unknown> | undefined => {
-    const fallback = isObject(written) && (written.__typename === undefined || written.__typename === value.__typename) ? written : undefined;
-    const member = typeof value.__typename === 'string' ? value.__typename : undefined;
-    const template = member === undefined ? form : memberOf(form, member);
-    if (!template) return undefined;
-    if (member !== undefined && typeof template.__typename === 'string' && template.__typename !== member) {
-      // An item of another member than the data's: the query's shape of that member.
-      const shaped = shapes?.[`${typed}|${member}`];
-      return isObject(shaped) && shaped !== form ? fitObject(value, shaped, path, `${typed}|${member}`, written, missed) : undefined;
-    }
-    const out: Record<string, unknown> = {};
-    for (const name of Object.keys(template)) {
-      if (name === '__typename') {
-        const typename = member ?? template.__typename;
-        if (typeof typename !== 'string') return undefined;
-        out[name] = typename;
-        continue;
-      }
-      let given = valueFor(valueAt(value, name), name);
-      let beside = fallback && valueFor(valueAt(fallback, name), name);
-      if (given === undefined && beside !== undefined && missed) {
-        missed.written = true;
-        given = beside;
-        beside = undefined;
-      }
-      if (given === undefined) return undefined;
-      if (given === null) {
-        out[name] = null;
-        continue;
-      }
-      if (isObject(given) || (Array.isArray(given) && given.some((item) => isObject(item)))) {
-        const nested = template[name];
-        const child = fit(given, isObject(nested) || Array.isArray(nested) ? nested : undefined, at(path, name), at(typed, name), beside, missed);
-        if (child === undefined) return undefined;
-        out[name] = child;
-      } else out[name] = given;
-    }
-    return out;
-  };
-
-  /**
-   * What an object read with arguments shows at a response key: the result's where it carries the
-   * key, else the written object (a function's for the query's arguments), and the key is marked
-   * as one the result does not carry.
-   */
-  const partAt = (field: Parts, own: string | undefined, key: string): Part | undefined => {
-    const carried = field.carried?.get(key);
-    if (carried) return carried;
-    if (field.carried) used.push(UNCARRIED, own, key);
-    const given = valueFor(field.written, key);
-    return isObject(given) ? collectPart(given, given, false, field.value, new Map()) : undefined;
-  };
-
-  /** An object without key fields written in an object with them: its written fields, where the query shows it. */
-  const part = (field: Part, current: unknown, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined, typed: string): unknown => {
-    if (!isObject(current)) return current;
-    let out = current;
-    for (const name of Object.keys(current)) {
-      const found = writtenAt(field.fields, name);
-      const next = found
-        ? write(found.field, current[name], own, name, at(path, name), trail && [...trail, name], at(typed, name))
-        : visit(current[name], at(path, name), trail && [...trail, name], at(typed, name));
-      if (next === current[name]) continue;
-      if (out === current) out = { ...current };
-      out[name] = next;
-    }
-    return out;
-  };
-
-
-  /**
-   * A list written as references, from this query's own objects of the list: undefined where it
-   * does not have each of them (it shows what it has until the mutation returns).
-   */
-  const arrange = (field: Refs, current: unknown, path: string, trail: readonly (string | number)[] | undefined, typed = path): unknown[] | undefined => {
-    if (!Array.isArray(current)) return undefined;
-    const byKey = new Map<string, unknown>();
-    for (const item of current) {
-      const key = isObject(item) ? entityOf(item, typenames) : undefined;
-      if (key !== undefined) byKey.set(key, item);
-    }
-    if (!field.entities.every((key) => key === null || byKey.has(key))) return undefined;
-    used.push(field);
-    // A `null` item is shown where the written list has it.
-    const out = field.entities.map((key, index) => (key === null ? null : visit(byKey.get(key), path, trail && [...trail, index], typed)));
-    return out.length === current.length && out.every((item, index) => item === current[index]) ? current : out;
-  };
 
   const point = (field: Ref, current: unknown, path: string, typed = path): unknown => {
     const target = field.entity;
@@ -1690,20 +1374,10 @@ function apply(
         }
         const field = found.field;
         used.push(target, name, field);
-        if (field instanceof Whole) {
-          const shown = whole(field, template[name], target, name, at(path, name), at(typed, name));
+        if (field instanceof Written) {
+          const shown = values().built(field, template[name], target, name, path, typed);
           if (shown === undefined) return undefined;
           out[name] = shown;
-        } else if (field instanceof Part || field instanceof Parts) {
-          if (!isObject(template[name])) return undefined;
-          const each = field instanceof Part ? field : partAt(field, target, name);
-          if (!each) return undefined;
-          out[name] = part(each, template[name], target, at(path, name), undefined, at(typed, name));
-        } else if (field instanceof Refs) {
-          // From the list the data shows of the object; a shape has none.
-          const arranged = arrange(field, template[name], at(path, name), undefined, at(typed, name));
-          if (arranged === undefined) return undefined;
-          out[name] = arranged;
         } else if (!(field instanceof Ref)) out[name] = field;
         else {
           const where = at(path, name);
@@ -1723,6 +1397,9 @@ function apply(
     return out;
   };
 
+  // What an optimistic value or `patch` wrote other than values and references (written-values.ts): only overlays made with it installed have any.
+  let written: ReturnType<Values['pass']> | undefined;
+  const values = () => (written ??= writtenPart().pass({ typenames, shapes, used, variables, visit, write, at }));
   // The lists inserts add to and a `remove: { from }` hides objects from (lists.ts): only overlays made with them installed have any.
   const lists = merged.inserts.length || merged.scoped.length ? listsPart().pass({ data, merged, typenames, shapes, used, key, variables, visit, at }) : undefined;
   return visit(data, '', placed ? [] : undefined);
@@ -1828,7 +1505,7 @@ const isRoot = (entity: Entity): boolean => Object.keys(entity.keys).length === 
  * The first field of `entities` that data shows, as `Type.field` (the root's at the top of
  * the data): where a `patch` the result does not carry shows, and so why the key is asked again.
  */
-function writesShown(data: unknown, entities: ReadonlyMap<string, Entity>, typenames: ReadonlyMap<string, readonly string[]>): string | undefined {
+export function writesShown(data: unknown, entities: ReadonlyMap<string, Entity>, typenames: ReadonlyMap<string, readonly string[]>): string | undefined {
   if (isObject(data)) {
     for (const entity of entities.values()) {
       if (!isRoot(entity)) continue;
@@ -2669,7 +2346,7 @@ const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): 
  * mutation, and asks for it once unless the call said `refetch: false`.
  */
 function uncarriedShown(store: Store, overlay: Overlay, key: number, data: unknown): string | undefined {
-  if (!overlay.confirmed || ![...overlay.entities.values()].some((entity) => [...entity.fields.values()].some((field) => field instanceof Whole || field instanceof Part || field instanceof Parts))) return undefined;
+  if (!overlay.confirmed || ![...overlay.entities.values()].some((entity) => [...entity.fields.values()].some((field) => field instanceof Written && !(field instanceof Refs)))) return undefined;
   const used: unknown[] = [];
   apply(data, merge([overlay]), store.typenames, shapesOf(store, key), used, key, store.variables.get(key));
   const at = used.indexOf(UNCARRIED);
@@ -2870,6 +2547,15 @@ export const asArray = (value: unknown): readonly unknown[] => (value === undefi
 
 
 
+/** The entry and the install call an optimistic value and `patch` need: said by the error of a call that has one without them. */
+const PATCHES = ['@tactiql/runtime/patches', 'installPatches()'] as const;
+
+/** The written values' part (written-values.ts): for a call with an optimistic value or `patch` (`call`), else for an overlay that has one. */
+function writtenPart(call = 'an optimistic value or patch'): Values {
+  if (!features.patches) throw notInstalled(call, ...PATCHES);
+  return features.patches;
+}
+
 /** The entry and the install call `insert` and `remove` need: said by the error of a call that has one without them. */
 const LISTS = ['@tactiql/runtime/lists', 'installLists()'] as const;
 
@@ -2884,33 +2570,10 @@ function listsPart(call = 'insert or remove'): Lists {
 
 export function overlayFor(store: Store, artifact: OperationArtifact, request: Request, seq = ++sequence): Overlay {
   const shape = artifact.optimistic;
-  const entities = new Map<string, Entity>();
-  if (shape?.typed) {
-    for (const item of asArray(request.optimistic)) {
-      const typename = isObject(item) && typeof item.__typename === 'string' ? item.__typename : undefined;
-      const typed = typename === undefined ? undefined : shape.typed[typename];
-      if (typed) collect(item, item, typed, entities);
-    }
-  } else if (shape && request.optimistic !== undefined) {
-    collect(request.optimistic, request.optimistic, shape, entities);
-  }
-  const own = new Map(entities);
-  // `patch`: objects the result does not return, written as a typed patch is. Where the
-  // optimistic value writes the same field of the same object, its value shows.
-  const patched = new Map<string, Entity>();
-  const typed = artifact.patch?.typed;
-  if (typed) {
-    for (const item of asArray(request.patch)) {
-      const typename = isObject(item) && typeof item.__typename === 'string' ? item.__typename : undefined;
-      const each = typename === undefined ? undefined : typed[typename];
-      if (each) collect(item, item, each, patched);
-    }
-  }
-  for (const [key, entity] of patched) {
-    const written = entities.get(key);
-    if (!written) entities.set(key, { ...entity, fields: new Map(entity.fields) });
-    else for (const [name, value] of entity.fields) if (!written.fields.has(name)) written.fields.set(name, value);
-  }
+  // The optimistic value and `patch`: the written values' part (patches.ts), which code that writes one installs.
+  const { entities, own, patched } = (shape && request.optimistic !== undefined) || (artifact.patch?.typed && request.patch !== undefined)
+    ? writtenPart(`${artifact.name} with an optimistic value or patch`).overlay(artifact, request)
+    : { entities: new Map<string, Entity>(), own: new Map<string, Entity>(), patched: new Map<string, Entity>() };
   // `remove` and `insert`: the lists' part (lists.ts), which code that calls one installs.
   const { removed, scoped, inserts } = request.remove !== undefined || request.insert !== undefined
     ? listsPart(`${artifact.name} with insert or remove`).overlay(store, artifact, request, seq)
@@ -3132,7 +2795,7 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
       // the server inserted nothing. The value leaves its list, which is not asked.
       if (overlay.inserts.length) overlay.inserts = overlay.inserts.filter((inserted) => !listsPart().insertsNothing(artifact, inserted.type, data));
       const carried = resultEntities(overlay, artifact, value, data);
-      if (overlay.patched.size) uncarry(store, overlay, carried);
+      if (overlay.patched.size) writtenPart().uncarry(store, overlay, carried);
       // `refetch: false`: a result without an object of the list's type to take the value's place leaves the row a literal, so the list is asked.
       // An existing object (query data as the value) is the server's already: it needs no result to replace it.
       for (const inserted of overlay.inserts) if (inserted.promised && inserted.quiet && !inserted.appended && !inserted.existing && !listsPart().carries(inserted, value, artifact.entities)) inserted.quiet = false;
@@ -3217,35 +2880,10 @@ function resultEntities(overlay: Overlay, artifact: OperationArtifact, value: un
   const entities = new Map<string, Entity>();
   if (artifact.entities) collectResult(data, artifact.entities, entities);
   if (overlay.shape?.typed) for (const [key, entity] of overlay.entities) entities.set(key, entity);
-  else if (overlay.shape && overlay.literal !== undefined) collect(overlay.literal, value, overlay.shape, entities);
+  else if (overlay.shape && overlay.literal !== undefined) writtenPart().collect(overlay.literal, value, overlay.shape, entities);
   return entities;
 }
 
-/**
- * Once the result is in: the fields of `patch` it does not carry, and for each key on screen
- * that shows one, why it is asked again (`patch writes Ticket.commentCount`).
- */
-function uncarry(store: Store, overlay: Overlay, carried: ReadonlyMap<string, Entity>): void {
-  const uncarried = new Map<string, Entity>();
-  for (const [key, entity] of overlay.patched) {
-    const returned = carried.get(key);
-    const fields = new Map([...entity.fields].filter(([name]) => !returned?.fields.has(name)));
-    if (fields.size) uncarried.set(key, { ...entity, fields });
-  }
-  overlay.uncarried = uncarried;
-  const typenames = new Map(store.typenames);
-  for (const entity of uncarried.values()) typenames.set(entity.typename, Object.keys(entity.keys));
-  const rules = new Map<number, string>();
-  if (uncarried.size) {
-    for (const view of deciding(store)) {
-      for (const [key, data] of view.shown()) {
-        const field = rules.has(key) ? undefined : writesShown(data, uncarried, typenames);
-        if (field) rules.set(key, `patch writes ${field}`);
-      }
-    }
-  }
-  overlay.rules = rules;
-}
 
 /**
  * The mutation's result came out of the exchanges (the cache has seen it; refetches it

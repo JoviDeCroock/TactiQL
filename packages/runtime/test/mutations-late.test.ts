@@ -68,6 +68,15 @@ export function Adder() {
   return <p>adder: {query.todos.length};</p>;
 }
 `,
+  'Optimist.tsx': `import { startMutation } from './graphql';
+export const optimist: { toggle?: (id: string, done: boolean) => Promise<unknown> } = {};
+/** Toggles a todo, which shows done while the mutation runs. */
+export function Optimist() {
+  const mutation = startMutation();
+  optimist.toggle = (id, done) => mutation.toggle({ id }, { optimistic: { id, done } });
+  return null;
+}
+`,
   'Watch.tsx': `import { startSubscription } from './graphql';
 export function Watch({ id }: { id: string }) {
   const changed = startSubscription().todoChanged({ id });
@@ -138,7 +147,7 @@ async function world(late: boolean, cache: 'document' | 'Graphcache' = 'document
     if (!loaded.has(file)) loaded.set(file, await runtime.load(file));
     return loaded.get(file)!;
   };
-  if (!late) for (const file of ['Mutator.tsx', 'Watch.tsx', 'Adder.tsx']) await load(file);
+  if (!late) for (const file of ['Mutator.tsx', 'Watch.tsx', 'Adder.tsx', 'Optimist.tsx']) await load(file);
   const roots: { container: HTMLElement; root: ReturnType<typeof reactDOM.createRoot> }[] = [];
   const mount = () => {
     const container = document.createElement('div') as unknown as HTMLElement;
@@ -261,6 +270,31 @@ describe('the store of mutations loaded after queries mounted', () => {
     // The row shows while the mutation runs; once it settled, each list it went into is asked again.
     const text = 'list: one, two, three, four;adder: 4;';
     expect(early!.shown).toEqual({ running: text, text, after: ['Adder_add_addTodoMutation four', 'ListQuery', 'AdderQuery'], lists: true });
+    expect(late).toEqual(early);
+  }, compileLimit(2));
+
+  // An optimistic value and `patch` load with the module that writes one (`installPatches()`), here with the store.
+  it('shows an optimistic value while its mutation runs as when its patches were there from the start, with the same requests', async () => {
+    const [early, late] = await both(async (w) => {
+      const { ById } = w.screen;
+      const client = w.connect();
+      const view = w.mount();
+      view.render(client, h(ById, { key: 'a', id: 't1' }));
+      await w.settled();
+      const { Optimist, optimist } = await w.load('Optimist.tsx');
+      view.render(client, h(ById, { key: 'a', id: 't1' }), h(Optimist, { key: 'o' }));
+      await w.settled();
+      const before = w.sent().length;
+      const release = w.hold('Optimist_toggle_toggleMutation');
+      const toggled = optimist.toggle('t1', true);
+      await until(() => expect(view.text()).toBe('t1 one done;'));
+      await release();
+      await toggled;
+      await w.settled();
+      return { text: view.text(), after: w.sent().slice(before), patches: !!w.features.features.patches };
+    });
+    // The todo shows done while the toggle runs and after: its result carries what the screen shows, so nothing is asked again.
+    expect(early!.shown).toEqual({ text: 't1 one done;', after: ['Optimist_toggle_toggleMutation t1'], patches: true });
     expect(late).toEqual(early);
   }, compileLimit(2));
 

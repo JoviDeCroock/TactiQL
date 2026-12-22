@@ -238,11 +238,11 @@ against the same app with the query alone.
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
 | Queries | `startQuery()` | 21.3 | urql alone |
-| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 16.9 | Queries |
-| Optimistic updates | `optimistic` or `patch` in a call | 0.1 | Mutations and events |
-| Lists | `insert` or `remove` in a call | 6.2 | Mutations and events |
+| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 14.9 | Queries |
+| Optimistic updates | `optimistic` or `patch` in a call | 2.3 | Mutations and events |
+| Lists | `insert` or `remove` in a call | 6.6 | Mutations and events |
 | Feeds | `startPages()`, `definePages()` | 10.5 | Queries |
-| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 26.3 | Queries |
+| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 24.4 | Queries |
 | Server rendering | `<Hydrate>` | 10.7 | Queries |
 | Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 20.4 | urql alone |
 | Live queries, no view library | `api.live()` with `signals: true` | 26.1 | urql alone |
@@ -250,12 +250,13 @@ against the same app with the query alone.
 A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
 that does: the compiler adds `installFeeds()` from `@tactiql/runtime/feeds` above the operations
 of a feed, `installMutations()` from `@tactiql/runtime/mutations` in a module with a
-mutation, a subscription or a read of `api.accept`, and `installLists()` from
-`@tactiql/runtime/lists` in a module with a call that has `insert` or `remove`. A feature
-loaded after a screen's queries mounted (a lazy route's chunk) does what it does when it was
-there from the start, with the same requests. Code the compiler does not compile (a test that builds operations by hand)
-installs a feature itself, `import { installFeeds } from '@tactiql/runtime/feeds'; installFeeds();`;
-a call that needs a feature nothing installed throws an error that names this import.
+mutation, a subscription or a read of `api.accept`, `installLists()` from
+`@tactiql/runtime/lists` in a module with a call that has `insert` or `remove`, and
+`installPatches()` from `@tactiql/runtime/patches` in one with a call that has `optimistic` or
+`patch`. A feature loaded after a screen's queries mounted (a lazy route's chunk) does what it
+does when it was there from the start, with the same requests. Code the compiler does not
+compile (a test that builds operations by hand) installs a feature itself,
+`import { installFeeds } from '@tactiql/runtime/feeds'; installFeeds();`; a call that needs a feature nothing installed throws an error that names this import.
 `@tactiql/runtime/testing` installs every feature.
 
 A normalized cache is the one feature an app turns on itself. `connect({ url })` uses urql's

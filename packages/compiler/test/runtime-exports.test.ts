@@ -25,6 +25,7 @@ const EXPORTS: Readonly<Record<string, string>> = {
   installFeeds: 'none: nothing (fills the feeds slot of the runtime)',
   installMutations: 'none: nothing (fills the mutations slot of the runtime)',
   installLists: 'none: nothing (fills the lists slot of the runtime)',
+  installPatches: 'none: nothing (fills the patches slot of the runtime)',
   normalizedCache: "none: Graphcache's options or exchange (what it caches is keyed by the config's graphcache, whose key fields every operation fetches)",
   persistedHash: 'none: a document',
   toDocument: 'none: an artifact',

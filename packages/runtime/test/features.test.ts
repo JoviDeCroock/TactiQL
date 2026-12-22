@@ -178,4 +178,19 @@ describe('features', () => {
     // A mutation without them needs no lists.
     expect(() => views.start(client, add, {}).fail()).not.toThrow();
   });
+
+  it('says which import is missing when a mutation writes an optimistic value or a patch with patches not installed', async () => {
+    vi.resetModules();
+    const { installMutations } = await import('../src/mutations.ts');
+    const views = await import('../src/views.ts');
+    installMutations();
+    const client = serve([]);
+    const shape = { keys: { Comment: ['id'] } };
+    const edit: OperationArtifact = { kind: 'mutation', name: 'EditComment', id: 'edit-comment', document: 'mutation EditComment { editComment { __typename id text } }', typenames: ['Comment'], entities: { Comment: { keys: ['id'], fields: ['text'] } }, optimistic: shape, patch: { keys: {}, typed: { Comment: shape } } };
+    const line = "import { installPatches } from '@tactiql/runtime/patches'; installPatches();";
+    expect(() => views.start(client, edit, { optimistic: { id: 'c1', text: 'new' } })).toThrow('needs @tactiql/runtime/patches, which is not loaded');
+    expect(() => views.start(client, edit, { patch: { __typename: 'Comment', id: 'c1', text: 'new' } })).toThrow(line);
+    // The same call without them needs no patches.
+    expect(() => views.start(client, edit, {}).fail()).not.toThrow();
+  });
 });

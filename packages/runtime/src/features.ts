@@ -13,6 +13,7 @@
 import type { createPages } from './pages.ts';
 import type { Lists } from './list-overlays.ts';
 import type { MutationStore } from './views.ts';
+import type { Values } from './written-values.ts';
 
 export interface Features {
   /** Feeds: `startPages()`, `definePages()` read by `api.live()`. Filled by `installFeeds()` of `@tactiql/runtime/feeds`. */
@@ -27,6 +28,11 @@ export interface Features {
    * mutation runs, or with a subscription's events. Filled by `installLists()` of `@tactiql/runtime/lists`.
    */
   lists?: Lists;
+  /**
+   * The values a call writes, its optimistic value and `patch`: shown while the mutation runs.
+   * Filled by `installPatches()` of `@tactiql/runtime/patches`.
+   */
+  patches?: Values;
   /**
    * What only a normalized cache needs (Graphcache's quirks, the config's directive values kept
    * apart): filled by `normalizedCache()` of `@tactiql/runtime/graphcache`.

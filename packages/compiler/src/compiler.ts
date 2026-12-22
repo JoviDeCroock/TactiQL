@@ -5567,6 +5567,11 @@ export class Compiler implements AnalysisHost {
       const install = analysis.binding('$tactiqlLists');
       declarations = `import { installLists as ${install} } from ${JSON.stringify(`${features}/lists`)};${install}();` + declarations;
     }
+    // An optimistic value and `patch` show what a call writes while it runs: the written values' part of the store does.
+    if (features && analysis.operations.some((operation) => operation.optimistic || operation.patch)) {
+      const install = analysis.binding('$tactiqlPatches');
+      declarations = `import { installPatches as ${install} } from ${JSON.stringify(`${features}/patches`)};${install}();` + declarations;
+    }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));
     // `<Later>` is handed the objects its parts arrive on, as this module's compiled code reads them.
