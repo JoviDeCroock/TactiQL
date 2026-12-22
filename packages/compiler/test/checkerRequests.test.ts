@@ -44,6 +44,23 @@ export function page() { return display({ render: (todo) => todo.text }); }`);
     expect(requests('getTypeOfPropertyOfType', 'getTypesOfType', 'getSignaturesOfType', 'getSymbolOfType', 'getParameterType', 'batchRequests')).toBeLessThan(32);
   }, compileLimit(1));
 
+  it('checks the parameters of a constructor together and follows the getter in the last slot', async () => {
+    const options = Array.from({ length: 48 }, (_, i) => `readonly field${i}: Option`);
+    const { result, requests } = await check(`import { startQuery } from './graphql';
+type Option = { text: string };
+const choice: Option = { text: 'ready' };
+class Row {
+  constructor(${options.join(', ')}, readonly load: () => unknown) {}
+}
+function get(): unknown { return startQuery().todo({ id: 'x' })!; }
+export function page() {
+  const row = new Row(${options.map(() => 'choice').join(', ')}, get);
+  return (row.load() as any).text;
+}`);
+    expect(result.diagnostics.map((d) => d.code)).toEqual(['TACTIQL1056']);
+    expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
+  }, compileLimit(1));
+
   it('follows returned object literals without enumerating each result type', async () => {
     const helpers = Array.from({ length: 48 }, (_, i) => `export function make${i}() { return { field${i}: 1 }; }`);
     const { result, requests } = await check(`import { startQuery, type Todo } from './graphql';

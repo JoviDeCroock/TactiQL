@@ -2569,6 +2569,16 @@ export abstract class FragmentSpreads extends Callbacks {
       }
       return;
     }
+    if (inputs.length > 1 && fn.parameters.length > 1) {
+      // Fetch the parameter types we will compare in one request. Several
+      // members of an object literal can belong to the same parameter.
+      const parameters = new Set<Ast.ParameterDeclaration>();
+      for (const { index, expression } of inputs) {
+        const parameter = fn.parameters[index + shift];
+        if (parameter && this.mayEraseInput(parameter, expression)) parameters.add(parameter);
+      }
+      if (parameters.size > 1) this.prefetchTypes([...parameters]);
+    }
     for (const input of inputs) this.checkErasedArgument(node, fn, input.expression, input.index + shift, input.name);
     if (!this.isCallLike(node)) return;
     // callInputs takes object literals apart and leaves function literals to

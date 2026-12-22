@@ -907,6 +907,12 @@ export abstract class TypedPositions extends FragmentOwners {
     this.getterReaders.push({ file, site: node.pos, start: fn.body.pos, end: fn.body.end, inputs: input ? [input] : [] });
   }
 
+  /** A direct schema argument is handled by its fragment. A scalar has no fields to lose. */
+  protected mayEraseInput(parameter: Ast.ParameterDeclaration, expression: Ast.Node): boolean {
+    return this.isFunctionLiteral(expression) ||
+      (!!parameter.dotDotDotToken || !this.carriedAt(expression).length) && !this.primitiveType(this.typeAt(expression));
+  }
+
   /**
    * A callback's result or a member of an object can carry query data even
    * when the input itself has no fragment slot. Check it against the type
@@ -917,8 +923,7 @@ export abstract class TypedPositions extends FragmentOwners {
     const last = fn.parameters.length - 1;
     const parameter = fn.parameters[Math.min(index, last)];
     if (!parameter || index > last && !parameter.dotDotDotToken) return;
-    const callback = this.isFunctionLiteral(expression);
-    if (!callback && !item && ((!parameter.dotDotDotToken && this.carriedAt(expression).length) || this.primitiveType(this.typeAt(expression)))) return;
+    if (!item && !this.mayEraseInput(parameter, expression)) return;
     let own = this.withoutNullish(this.constraintOf(this.typeAt(parameter)));
     if (parameter.dotDotDotToken) {
       // The first slots of a rest tuple can have different types. Looking at
@@ -931,7 +936,7 @@ export abstract class TypedPositions extends FragmentOwners {
     if (!target || !(target.flags & (TypeFlags.Any | TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return;
     // Many callbacks return a scalar or the parameter's own T. Rule those out
     // once at the parameter before asking for the type of each arrow.
-    if (callback && target.flags & TypeFlags.Object && this.scalarResults(target)) return;
+    if (this.isFunctionLiteral(expression) && target.flags & TypeFlags.Object && this.scalarResults(target)) return;
     const given = item ?? this.typeAt(expression);
     if (!(given.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union | TypeFlags.Unknown | TypeFlags.NonPrimitive))) return;
     this.noteGetterReader(node, fn, target, { expression, index, name: prop });
