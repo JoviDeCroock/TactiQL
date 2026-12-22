@@ -2590,6 +2590,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     if (name === 'CastKeyItems') expect(reportedDocuments('castKeyErrors.tsx').castKeyErrors_CastKeyItemsQuery).toMatch(/\bname\b/);
   });
 
+  // Each was silent: the component's reads through the undeclared prop were not fetched.
+  it.each([
+    ['SpreadPropLiteral', true], ['SpreadPropAny', true], ['SpreadPropHelper', true], ['SpreadPropElement', true],
+    ['SpreadPropPassed', false], ['SpreadPropFields', false], ['SpreadPropHeld', false],
+  ])('reports schema data spread into a component whose props do not declare it: %s', (name, reported) => {
+    const lines = readFileSync(file('spreadPropErrors.tsx'), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    const own = compile('spreadPropErrors.tsx').diagnostics.filter((d) => d.line >= start && d.line <= end);
+    expect(own.map((d) => `${d.code}[${d.recipe}]`)).toEqual(reported ? ['TACTIQL1160[declare-prop]'] : []);
+    if (reported) expect(own[0]!.message).toMatch(/^"todo" is schema data spread from .* into <SpreadProp\w+Badge>, whose props have no "todo"/);
+    if (name === 'SpreadPropHeld') expect(reportedDocuments('spreadPropErrors.tsx').spreadPropErrors_SpreadPropHeldQuery).toMatch(/\bname\b/);
+  });
+
   it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
     const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
     const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;

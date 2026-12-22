@@ -611,8 +611,14 @@ export abstract class TypedPositions extends FragmentOwners {
     for (const node of calls) {
       if (!this.isCallLike(node) && this.isIntrinsicTag(node.tagName)) continue;
       // (A named input is a JSX attribute or child, or a property of an object literal argument.)
-      const holding = this.callInputs(node).inputs.filter((input) => !input.spread && input.name !== undefined && !input.nested &&
+      const inputs = this.callInputs(node).inputs;
+      const holding = inputs.filter((input) => !input.spread && input.name !== undefined && !input.nested &&
         this.carriedAt(input.expression).length > 0);
+      // A spread of an object that holds data in a property (`{...{ todo }}`, `{...extra}`): each such property, by name.
+      // Not the component's own props handed on (`{...rest}`), and not the data itself spread (`{...todo}`, its fields).
+      const spread = inputs.filter((input) => input.spread && !input.nested && !this.passedThrough(input.expression) && !this.carriedAt(input.expression).length)
+        .flatMap((input) => this.dataMembers(input.expression).map((name) => ({ ...input, name, spreadOf: input.expression })));
+      holding.push(...spread);
       if (!holding.length) continue;
       const callee = this.isCallLike(node) ? this.skipOuter(node.expression) : node.tagName;
       if (this.typeAt(callee).flags & TypeFlags.Any) continue;
@@ -624,18 +630,54 @@ export abstract class TypedPositions extends FragmentOwners {
         const members = place.flags & TypeFlags.Union ? (place as Sync.UnionOrIntersectionType).getTypes() : [place];
         if (members.some((member) => member.flags & loose || !(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) ||
           this.checker.getIndexInfosOfType(member).length > 0 || this.facts.propertyType(member, input.name!) !== undefined)) continue;
+        // (Through `createElement(Badge, { ... })`: Badge's props.)
+        const component = this.isCallLike(node) && /(^|\.)createElement$/.test(this.text(callee)) && node.arguments?.[0] &&
+          this.skipOuter(node.arguments[0]).kind === this.kind.Identifier ? this.text(this.skipOuter(node.arguments[0])) : undefined;
+        const props = !this.isCallLike(node) || component !== undefined;
+        const spreadOf = (input as { spreadOf?: Ast.Node }).spreadOf;
+        if (spreadOf) {
+          const name = component ?? this.shortText(callee);
+          const where = props ? `<${name}>, whose props have no "${input.name}"` : `${name}(), whose parameter has no "${input.name}"`;
+          this.report('error', codes.typedAny, spreadOf,
+            `"${input.name}" is schema data spread from "${this.shortText(spreadOf)}" into ${where}: inside ${name} it is not schema data to the type ` +
+              `checker, so what ${name} reads of it cannot be followed back to the query and is not fetched. Add "${input.name}" to ` +
+              `${props ? 'its props' : 'its parameter'}, typed with the generated type, or leave it out of what is spread.`,
+            { recipe: 'declare-prop' });
+          continue;
+        }
         const at = input.expression.parent?.kind === this.kind.JsxExpression ? input.expression.parent.parent!.kind === this.kind.JsxAttribute
           ? (input.expression.parent.parent as Ast.JsxAttribute).name : input.expression : input.expression.parent?.kind === this.kind.PropertyAssignment
           ? (input.expression.parent as Ast.PropertyAssignment).name : input.expression;
-        const name = this.shortText(callee);
-        const where = this.isCallLike(node) ? `${name}(), whose parameter has no "${input.name}"` : `<${name}>, whose props have no "${input.name}"`;
+        const name = component ?? this.shortText(callee);
+        const where = props ? `<${name}>, whose props have no "${input.name}"` : `${name}(), whose parameter has no "${input.name}"`;
         this.report('error', codes.typedAny, at,
           `"${input.name}" is handed to ${where}: inside ${name} it is not schema data to the type checker, so what ${name} reads of it ` +
-            `cannot be followed back to the query and is not fetched. Add "${input.name}" to ${this.isCallLike(node) ? 'its parameter' : 'its props'}, ` +
+            `cannot be followed back to the query and is not fetched. Add "${input.name}" to ${props ? 'its props' : 'its parameter'}, ` +
             'typed with the generated type, or leave it out.',
           { recipe: 'declare-prop' });
       }
     }
+  }
+
+  /** The properties of a value's type that hold schema data (`todo` of `{ label: string; todo: Todo }`), by name. */
+  private dataMembers(value: Ast.Node): string[] {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.withoutNullish(this.typeAt(value));
+    if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection))) return [];
+    const properties = this.checker.getPropertiesOfType(type);
+    if (!properties.length) return [];
+    const types = this.facts.typesOfSymbols(properties);
+    return properties.filter((_, index) => this.facts.carried(this.withoutNullish(types[index]!)).length > 0).map((property) => property.name);
+  }
+
+  /** Whether a spread hands on the function's own parameter or a part of it (`{...props}`, `{...rest}`): its props passed through. */
+  private passedThrough(value: Ast.Node): boolean {
+    const k = this.kind;
+    const root = this.rootOf(value);
+    if (root.kind !== k.Identifier) return false;
+    let declaration: Ast.Node | undefined = this.declarationOf(root);
+    while (declaration?.kind === k.BindingElement) declaration = declaration.parent?.parent;
+    return declaration?.kind === k.Parameter;
   }
 
   /** For `checkUntypedCalls`: why a callee is typed any, as far as its import says. */

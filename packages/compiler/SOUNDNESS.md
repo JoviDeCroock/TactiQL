@@ -982,6 +982,7 @@ analysis.
 | `updatedState` | 1 | own |  |
 | `stateOf` | 1 | own |  |
 | `libraryArgument` | 1 | path |  |
+| `passedThrough` | 1 | own | whether a spread names a parameter of the function it is in, or a part of one |
 | `whyAny` | 2 | nodes | a declaration's initializer and annotation, and an ambient module's declarations (a message only) |
 | `anyParameter` | 4 | nodes | the parameters and body of the function a call runs |
 | `whyAnyType` | 1 | nodes | the declaration a type name resolves to: an import, a type alias (a message only) |
