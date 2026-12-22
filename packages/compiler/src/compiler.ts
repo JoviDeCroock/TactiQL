@@ -5682,20 +5682,22 @@ export class Compiler implements AnalysisHost {
       }
       // Only include reads inside a function this module gives a getter to.
       // A broken sibling in the same file need not be part of this screen.
-      const readers = analysis.getterReaders.filter((reader) => reader.file !== analysis.file);
+      const readers = analysis.getterReaders.map((reader) => ({ reader, caller: analysis }));
       const seen = new Set<string>();
-      for (const { file, start, end } of readers) {
+      for (const { reader, caller } of readers) {
+        const { file, start, end } = reader;
         const key = file + ':' + start;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const owner = this.analyze(file);
+        const owner = file === analysis.file ? analysis : this.analyze(file);
         if (!owner) continue;
-        entered(owner.file);
+        if (file !== analysis.file) entered(owner.file);
+        imported.push(...owner.getterProblems(reader, caller));
+        if (file === analysis.file || seen.has(key)) continue;
+        seen.add(key);
         for (const problem of owner.diagnostics) {
           if (problem.start < start || problem.end > end) continue;
           if (problem.code === codes.callbackReturn || problem.code === codes.untraceable && problem.recipe === 'pass-as-parameter') imported.push(problem);
         }
-        for (const next of owner.getterReaders) if (next.site >= start && next.site < end) readers.push(next);
+        for (const next of owner.getterReaders) if (next.site >= start && next.site < end) readers.push({ caller: owner, reader: next });
       }
       return [
         ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...imported, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),

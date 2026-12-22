@@ -319,9 +319,9 @@ export abstract class Callbacks extends PackageForms {
       let inner = this.callbacksIn(value);
       if (followBound && !inner.fns.length && !inner.params.length) {
         const bound = this.boundOf(value);
-        // Bound arguments shift parameter positions, but the query the
-        // function itself returns still comes from its original body.
-        if (bound) inner = this.callbacksIn(bound.fn);
+        // A getter can be bound or picked by destructuring. What it
+        // returns still comes from the original function's body.
+        inner = this.functionsCalled(bound?.fn ?? value);
       }
       out.fns.push(...inner.fns);
       out.params.push(...inner.params);
@@ -330,6 +330,13 @@ export abstract class Callbacks extends PackageForms {
     out.params.push(...found.params);
     out.unknown ??= found.unknown;
     return out;
+  }
+
+  /** The getters this module passes, including a callback forwarded by another reader. */
+  getterSources(expression: Ast.Node, path: readonly string[]): readonly FnNode[] {
+    const found = this.functionsAlong(expression, path, true);
+    for (const param of found.params) found.fns.push(...this.host.bindersOf(param.fn, param.index, param.path, true).fns);
+    return found.fns;
   }
 
   /** The values `functionsAlong` finds the functions of. */

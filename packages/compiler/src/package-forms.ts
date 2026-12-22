@@ -7,13 +7,13 @@
  */
 import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullType, type GraphQLField } from 'graphql';
 import type { Entry, Slot } from './analysis-results.ts';
-import type { CallLike, FnNode, FormKey, FormUses, Input, ParamPath, SinkContext, Target, Value, Write } from './analysis-types.ts';
+import type { CallLike, FnNode, FormKey, FormUses, GetterReader, Input, ParamPath, SinkContext, Target, Value, Write } from './analysis-types.ts';
 import { lazyValue, readableWithout } from './analyze-functions.ts';
 import { ELEMENT, EMPTY, HOOKS_THAT_DO_NOT_THROW, MAP_KEYED, QUIET_ANY_CALLEES, REPORTED, WHOLE_READERS, WIDE_KEY } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath, isLanguageLibPath, ITEM_CALLBACKS, ROW_MEMBERS, takesAsValue } from './builtins.ts';
 import type { ChildInstance, ChildProp } from './children-columns.ts';
-import { codes, type RecipeId } from './diagnostics.ts';
+import { codes, type Diagnostic, type RecipeId } from './diagnostics.ts';
 import { CALL_DEPTH, checkBody, type Builtin, type Called, type EffectKey, type Effects, type GenericFn, type LooseRelations, type Relations, type Unresolved } from './generic-effects.ts';
 import type { FragmentIR, SelectionSet } from './ir.ts';
 import { holderStarts } from './loose-flows.ts';
@@ -3845,8 +3845,49 @@ export abstract class PackageForms extends ReturnSummaries {
     if (this.facts.carried(type).length && this.facts.direct(this.withoutNullish(this.listItem(type) ?? type)).length) return;
     const callee = this.invokedBy(call)?.fn ?? call.expression;
     const value = this.boundOf(callee)?.fn ?? callee;
-    const param = this.paramPathOf(value) ?? this.restGetter(value);
-    if (!param?.fn.body) return;
+    const direct = this.paramPathOf(value) ?? this.restGetter(value);
+    if (direct) return this.checkGetterResult(call, type, direct);
+    // A parameter may have been stored first, as in const holder = { load }.
+    for (const param of this.functionsCalled(value).params) this.checkGetterResult(call, type, param);
+    for (const param of this.constructorGetters(value)) this.checkGetterResult(call, type, param);
+  }
+
+  /** A callback passed to a constructor, invoked there or through the field it initializes. */
+  private constructorGetters(value: Ast.Node): ParamPath[] {
+    const k = this.kind;
+    const member = this.calleeMember(value);
+    const name = member?.nameNode ?? this.skipOuter(value);
+    const declared = name.kind === k.Identifier ? this.declarationOf(name) : undefined;
+    if (!declared?.parent || declared.getSourceFile().fileName !== this.file) return [];
+    if (declared.kind === k.Parameter && declared.parent.kind === k.Constructor) {
+      const fn = this.implementationOf(declared.parent);
+      const index = fn?.parameters.findIndex((p) => p.pos === declared.pos);
+      return fn && index !== undefined && index >= 0 ? [{ fn, index, path: [] }] : [];
+    }
+    if (!member?.name || declared.kind !== k.PropertyDeclaration) return [];
+    const fn = this.implementationOf(declared.parent);
+    if (!fn?.body) return [];
+    const params: ParamPath[] = [];
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.BinaryExpression) {
+        const assignment = node as Ast.BinaryExpression;
+        const key = this.calleeMember(assignment.left);
+        if (assignment.operatorToken.kind === k.EqualsToken && key?.receiver.kind === k.ThisKeyword && key.name === member.name) {
+          const param = this.ownParamPath(assignment.right, fn);
+          if (param) params.push({ fn, ...param });
+        }
+      }
+      if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
+    };
+    visit(fn.body);
+    return params;
+  }
+
+  private checkGetterResult(call: Ast.CallExpression, type: Sync.Type, param: ParamPath): void {
+    if (!param.fn.body) return;
+    const { TypeFlags } = this.host.backend.sync;
+    const around = this.functionOf(call);
+    const reader = around && this.isFnNode(around) ? around : param.fn;
     if (type.flags & TypeFlags.Any) {
       // An explicitly untyped parameter or return is checked at the argument.
       const parameter = param.fn.parameters[param.index];
@@ -3856,7 +3897,7 @@ export abstract class PackageForms extends ReturnSummaries {
       if (declared.flags & TypeFlags.Any ||
           this.facts.callSignaturesOf(declared).some((s) => this.checker.getReturnTypeOfSignature(s).flags & TypeFlags.Any)) return;
     }
-    const effects = this.looseUseOf(param.fn, call);
+    const effects = this.looseUseOf(reader, call);
     const used = (e: Effects) => e.reads.length || e.transfers.length || e.unresolved.length;
     if (!used(effects)) return;
     // An await is a new starting point. The caller can test the result
@@ -3867,9 +3908,9 @@ export abstract class PackageForms extends ReturnSummaries {
     if (awaited) {
       const item = this.listItem(this.checker.getAwaitedType(type) ?? type);
       if (item && !this.looselyTyped(item) && !this.holdsUnknown(item) &&
-          awaited.every((node) => !this.looseUseOf(param.fn, node, [], true).reads.length)) return;
+          awaited.every((node) => !this.looseUseOf(reader, node, [], true).reads.length)) return;
     }
-    const lost = this.host.bindersOf(param.fn, param.index, param.path, true).fns.find((owner) => {
+    const loses = (owner: FnNode) => {
       if (owner.getSourceFile().fileName === this.file && this.diagnostics.some((d) =>
         d.code === codes.typedAny && d.start <= owner.getStart(this.sourceFile) && d.end >= owner.end)) return false;
       let read = false;
@@ -3882,15 +3923,45 @@ export abstract class PackageForms extends ReturnSummaries {
         const place = this.hiddenGetterPath(result, path, !!(type.flags & TypeFlags.Any));
         if (!place) return;
         read = !awaited && !place.path.length && !place.list ||
-          (awaited ?? [call]).some((node) => used(this.looseUseOf(param.fn, node, place.path, place.list)));
+          (awaited ?? [call]).some((node) => used(this.looseUseOf(reader, node, place.path, place.list)));
       });
       return read;
+    };
+    const lost = this.host.bindersOf(param.fn, param.index, param.path, true).fns.find(loses);
+    const start = call.getStart(this.sourceFile);
+    if (this.diagnostics.some((d) => d.severity === 'error' && d.start <= start && d.end >= call.end)) return;
+    const message = (owner: FnNode) =>
+      `"${this.text(call.expression)}" returns query data from the function at ${this.host.position(owner)}. Its type hides the fields read here. ` +
+      'Read the fields in the callback and return those, or pass the data itself as a typed parameter.';
+    if (lost) this.report('error', codes.callbackReturn, call, message(lost), { recipe: 'return-from-parameters' });
+    else this.getterUses.push({
+      body: param.fn.body.pos, index: param.index, path: param.path,
+      check: (owner) => loses(owner)
+        ? this.diagnostic('error', codes.callbackReturn, start, call.end, message(owner), { recipe: 'return-from-parameters' })
+        : undefined,
     });
-    if (!lost || this.diagnostics.some((d) => d.severity === 'error' && d.start <= call.getStart(this.sourceFile) && d.end >= call.end)) return;
-    this.report('error', codes.callbackReturn, call,
-      `"${this.text(call.expression)}" returns query data from the function at ${this.host.position(lost)}. Its type hides the fields read here. ` +
-      'Read the fields in the callback and return those, or pass the data itself as a typed parameter.',
-      { recipe: 'return-from-parameters' });
+  }
+
+  // A signature's references need not include calls through an alias, .bind or .apply.
+  // Keep the unresolved reads to check against the arguments the caller actually passed.
+  private readonly getterUses: { body: number; index: number; path: readonly string[]; check: (owner: FnNode) => Diagnostic | undefined }[] = [];
+
+  getterProblems(reader: GetterReader, caller: { getterSources(expression: Ast.Node, path: readonly string[]): readonly FnNode[] }): Diagnostic[] {
+    const problems: Diagnostic[] = [];
+    for (const use of this.getterUses) {
+      if (reader.start !== use.body) continue;
+      for (const input of reader.inputs) {
+        if (input.index !== use.index || input.name !== undefined && use.path[0] !== input.name) continue;
+        for (const owner of caller.getterSources(input.expression, input.name === undefined ? use.path : use.path.slice(1))) {
+          const problem = use.check(owner);
+          if (problem) {
+            problems.push(problem);
+            break;
+          }
+        }
+      }
+    }
+    return problems;
   }
 
   /** A call of args[1] on a rest tuple receives the next positional argument. */

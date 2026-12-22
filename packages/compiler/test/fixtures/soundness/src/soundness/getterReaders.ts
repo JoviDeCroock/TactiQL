@@ -23,3 +23,29 @@ export async function readLater(load: () => Promise<unknown>) {
 export function compare(load: () => unknown, pair: () => { shown: unknown; other: unknown }) {
   return typeof load() === 'object' && load() === load() && typeof pair().shown === 'object' && pair().other !== null;
 }
+
+export function readBoxed(load: () => unknown) {
+  const holder = { load };
+  return (holder.load() as any).author?.name;
+}
+
+const reader = {
+  read(load: () => unknown) {
+    return (load() as any).author?.name;
+  },
+};
+export const readAlias = reader.read;
+
+export function readPicked(load: () => unknown) {
+  return (load() as any).author?.name;
+}
+
+export class RowLoader {
+  readonly reload: () => unknown;
+  constructor(readonly load: () => unknown, reload: () => unknown) {
+    this.reload = reload;
+  }
+  read() {
+    return [(this.load() as any).author?.name, (this.reload() as any).author?.name];
+  }
+}

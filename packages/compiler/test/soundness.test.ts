@@ -2409,7 +2409,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('checks a getter handed to a callback after an edit changes what its imported body returns as unknown', () => {
-    const name = 'typedGetters.ts';
+    const name = 'importedGetters.ts';
     const owner = file('getterSource.ts');
     const readers = file('getterReaders.ts');
     const original = readFileSync(owner, 'utf8');
@@ -2422,10 +2422,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         { file: file(name), code: 'TACTIQL1160', recipe: 'return-read-fields' },
         { file: file(name), code: 'TACTIQL1160', recipe: 'return-read-fields' },
         { file: file(name), code: 'TACTIQL1160', message: expect.stringContaining('"after"') },
-        { file: readers, line: 2, code: 'TACTIQL1056', recipe: 'return-from-parameters' },
-        { file: readers, line: 7, code: 'TACTIQL1056', recipe: 'return-from-parameters' },
-        { file: readers, line: 16, code: 'TACTIQL1056', recipe: 'return-from-parameters' },
-        { file: readers, line: 20, code: 'TACTIQL1056', recipe: 'return-from-parameters' },
+        ...[2, 7, 16, 20, 29, 34, 40, 49, 49].map((line) => ({
+          file: readers, line, code: 'TACTIQL1056', recipe: 'return-from-parameters',
+        })),
       ]);
       expect(failures(compile(name).diagnostics)).toEqual(problems());
       // Only the member read as any matters. Changing which one holds the

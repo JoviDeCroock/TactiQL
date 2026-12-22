@@ -7,7 +7,7 @@
  * calls it.
  */
 import type { Lost } from './analysis-results.ts';
-import type { CallLike, FnNode, Input, SinkContext } from './analysis-types.ts';
+import type { CallLike, FnNode, GetterReader, Input, SinkContext } from './analysis-types.ts';
 import { CALLED, ELEMENT } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
@@ -886,22 +886,25 @@ export abstract class TypedPositions extends FragmentOwners {
   }
 
   /** Calls handing a function a possible getter of query data, with the body it may read the data in. */
-  readonly getterReaders: { file: string; site: number; start: number; end: number }[] = [];
+  readonly getterReaders: GetterReader[] = [];
 
   /** A callback can return data to the callee without taking any data itself.
    * There is then no parameter fragment to link the caller to a failed read. */
-  protected noteGetterReader(node: CallLike, fn: FnNode, declared: Sync.Type): void {
+  protected noteGetterReader(node: CallLike, fn: FnNode, declared: Sync.Type, input?: GetterReader['inputs'][number]): void {
     if (!fn.body) return;
     const file = fn.getSourceFile().fileName;
     const last = this.getterReaders.at(-1);
-    if (last && last.site === node.pos && last.start === fn.body.pos && last.file === file) return;
+    if (last && last.site === node.pos && last.start === fn.body.pos && last.file === file) {
+      if (input) last.inputs.push(input);
+      return;
+    }
     const type = this.withoutNullish(this.constraintOf(declared));
     const { TypeFlags } = this.host.backend.sync;
     if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return;
     // The body already checks the actual reads. A non-scalar result is enough
     // to visit it, without expanding the result types of every client method.
     if (!this.facts.callSignaturesOf(type).some((s) => !this.primitiveType(this.checker.getReturnTypeOfSignature(s)))) return;
-    this.getterReaders.push({ file, site: node.pos, start: fn.body.pos, end: fn.body.end });
+    this.getterReaders.push({ file, site: node.pos, start: fn.body.pos, end: fn.body.end, inputs: input ? [input] : [] });
   }
 
   /**
@@ -924,14 +927,14 @@ export abstract class TypedPositions extends FragmentOwners {
       own = slot ?? this.checker.getIndexTypeOfType(own, IndexKind.Number) ?? own;
     }
     const target = prop === undefined || own.flags & TypeFlags.Any ? own : this.facts.propertyType(own, prop);
-    if (target && target.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive)) this.noteGetterReader(node, fn, item ?? this.typeAt(expression));
+    if (target && target.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive)) this.noteGetterReader(node, fn, item ?? this.typeAt(expression), { expression, index, name: prop });
     if (!target || !(target.flags & (TypeFlags.Any | TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return;
     // Many callbacks return a scalar or the parameter's own T. Rule those out
     // once at the parameter before asking for the type of each arrow.
     if (callback && target.flags & TypeFlags.Object && this.scalarResults(target)) return;
     const given = item ?? this.typeAt(expression);
     if (!(given.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union | TypeFlags.Unknown | TypeFlags.NonPrimitive))) return;
-    this.noteGetterReader(node, fn, target);
+    this.noteGetterReader(node, fn, target, { expression, index, name: prop });
     // A spread in JSX, createElement, .call or .apply can pass an entire
     // props object here instead of one input per property.
     if (prop === undefined && (!this.isCallLike(node) || node.arguments?.[index] !== expression) &&
@@ -940,7 +943,7 @@ export abstract class TypedPositions extends FragmentOwners {
       this.facts.prefetchCallbacks(target, members);
       for (const member of members) {
         const type = this.facts.propertyType(target, member.name);
-        if (type) this.noteGetterReader(node, fn, type);
+        if (type) this.noteGetterReader(node, fn, type, { expression, index, name: prop });
       }
     }
     const lost = this.erasedDataPath(given, target, () => [expression], this.overwrittenKeys(expression));

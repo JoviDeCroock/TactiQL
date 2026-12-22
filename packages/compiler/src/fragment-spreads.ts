@@ -2528,6 +2528,11 @@ export abstract class FragmentSpreads extends Callbacks {
       }
     }
     if (fn?.body) this.checkErasedArguments(node, fn, inputs);
+    else if (node.kind === this.kind.NewExpression) {
+      for (const ctor of this.calleeBodies(node as Ast.NewExpression)) {
+        if (ctor.body) this.checkErasedArguments(node, ctor, inputs);
+      }
+    }
   }
 
   private checkErasedArguments(node: CallLike, fn: FnNode, inputs: readonly Input[]): void {

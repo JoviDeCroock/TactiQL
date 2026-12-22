@@ -18,3 +18,6 @@ export function queryNested() {
   const pair = queryPair();
   return { pair };
 }
+
+const source = { row(): unknown { return queryRow(); } };
+export const { row: pickedRow } = source;

@@ -171,6 +171,15 @@ export interface Target {
   late?: true;
 }
 
+/** A call that hands a possible getter to a body, with its arguments after expanding the call. */
+export interface GetterReader {
+  file: string;
+  site: number;
+  start: number;
+  end: number;
+  inputs: Pick<Input, 'expression' | 'index' | 'name'>[];
+}
+
 export interface ParamPath {
   fn: FnNode;
   index: number;
