@@ -861,6 +861,9 @@ export class BuildSession {
    */
   private *behindSteps(compiler: Compiler): Steps<string[]> {
     yield* compiler.sharedFieldsSteps();
+    // A mutation whose result carries what every query reads links every query of the project: one a step first.
+    const carriers = [...this.behind.keys()].some((id) => (this.operations.get(id) ?? []).some((operation) => compiler.readsProjectQueries(operation)));
+    if (carriers) yield* compiler.projectQueriesSteps();
     for (const [id, compile] of [...this.behind]) {
       yield;
       // Compiled since (a transform): what the tool holds is current.

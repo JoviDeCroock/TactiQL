@@ -201,6 +201,64 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     expect([...answered, ...sent.flat()].sort()).toEqual(feeds);
   });
 
+  it("a mutation whose result carries what every query reads links the project's queries one a step, after a save and in a check in steps", async () => {
+    // Three queries of a todo by its id, reading what `pick` reads: a save of pick changes what each links to, and what
+    // the mutation carries (the document cache carries what a query holding the todo by its key reads).
+    const detail = (n: number) => `import { startQuery } from './graphql'; import { pick } from './pick'; export function Detail${n}() { const todo = startQuery().todo({ id: 'one' }); return todo && pick(todo); }`;
+    const pick = (field: string) => `import type { Todo } from './graphql'; export function pick(todo: Todo) { return todo.${field}; }`;
+    await start({ 'pick.ts': pick('text'), 'd1.ts': detail(1), 'd2.ts': detail(2), 'd3.ts': detail(3), 'add.ts': "import { startMutation } from './graphql'; export function Add() { const m = startMutation(); return async () => (await m.addTodo({ text: 'new' })).id; }" });
+    const sent: string[][] = [];
+    session.followUp = (ids) => sent.push(ids);
+    expect(transform('write.ts').operations[0]!.document).toMatch(/^\s*text\s*$/m);
+    /** Queries linked for the first time since the last change, counted as `count` runs. */
+    let linked = 0;
+    const counting = (compiler: Compiler) => {
+      const inner = compiler as unknown as { links: Map<unknown, unknown>; linkOnce(operation: { operation: string }): unknown };
+      const linkOnce = inner.linkOnce;
+      inner.linkOnce = function (this: typeof inner, operation) {
+        if (operation.operation === 'query' && !this.links.has(operation)) linked++;
+        return linkOnce.call(this, operation);
+      };
+    };
+    counting(session.compiler!);
+    const perStep: number[] = [];
+    const steps = session as unknown as { behindSlice(): void };
+    const behindSlice = steps.behindSlice;
+    steps.behindSlice = function (this: BuildSession) {
+      const before = linked;
+      behindSlice.call(this);
+      perStep.push(linked - before);
+    };
+
+    write('pick.ts', pick('done'));
+    expect(changed('pick.ts')).toEqual([]);
+    await lookUntil(() => session.behindPending, (pending) => !pending, { timeout: 30_000, every: 5 });
+    expect(sent.flat()).toEqual([path('write.ts')]);
+    expect(perStep.reduce((sum, count) => sum + count, 0)).toBe(3);
+    expect(Math.max(...perStep)).toBe(1);
+    const fresh = new BuildSession({ config: { root, schema: 'schema.graphql', backend, mutationResults: 'shared' } });
+    await fresh.start(root, { serve: true, production: false });
+    try {
+      const done = transform('write.ts').code;
+      expect(done).toMatch(/\bdone\b/);
+      expect(done).toBe(fresh.transform(path('write.ts'), readFileSync(path('write.ts'), 'utf8'))!.code);
+    } finally {
+      fresh.close();
+    }
+
+    // A check in steps (the snapshot's) of a cold start: no step links more than one query either.
+    const cold = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
+    try {
+      counting(cold);
+      const run = cold.checkSteps();
+      let most = 0;
+      for (let before = linked, step = run.next(); !step.done; before = linked, step = run.next()) most = Math.max(most, linked - before);
+      expect(most).toBe(1);
+    } finally {
+      cold.close();
+    }
+  });
+
   it('rechecks callers when a module starts implementing a member looked up by type', async () => {
     await start({
       'site.ts': "import { startQuery, type Todo } from './graphql'; interface Cell { render(t: Todo): unknown } " +

@@ -1476,19 +1476,47 @@ export class Compiler implements AnalysisHost {
     for (const file of sources) {
       if (known.has(file) && !this.staleQueries.has(file)) continue;
       const out: LinkedOperation[] = [];
-      const analysis = this.analyze(file);
-      if (analysis && !analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        for (const operation of analysis.operations) {
-          if (operation.operation !== 'query') continue;
-          const linked = this.link(operation);
-          if (!linked.derived && !linked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) out.push(linked);
-        }
-      }
+      for (const operation of this.queriesIn(file)) this.addQuery(out, operation);
       known.set(file, out);
     }
     this.staleQueries.clear();
     if (known.size > sources.length) for (const file of [...known.keys()]) if (!sources.includes(file)) known.delete(file);
     return sources.flatMap((file) => known.get(file) ?? []);
+  }
+
+  /** A module's queries, to link (`addQuery`) for `projectQueries`: none while it has errors. */
+  private queriesIn(file: string): OperationIR[] {
+    const analysis = this.analyze(file);
+    if (!analysis || analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return [];
+    return analysis.operations.filter((operation) => operation.operation === 'query');
+  }
+
+  private addQuery(out: LinkedOperation[], operation: OperationIR): void {
+    const linked = this.link(operation);
+    if (!linked.derived && !linked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) out.push(linked);
+  }
+
+  /**
+   * `projectQueries` in steps: the modules the index of reads analyses (`sharedFieldsSteps`), then each query of the
+   * project not linked since the last change, one a step. What a mutation whose result carries what every query reads
+   * links before its own link, which then finds them all linked.
+   */
+  *projectQueriesSteps(): Steps<void> {
+    yield* this.sharedFieldsSteps();
+    yield;
+    if (!this.queryFields.initialized) this.queriesByFile = undefined;
+    this.queryFields.fieldsOf('', () => this.schemaModules(), (file) => this.analyze(file));
+    const known = (this.queriesByFile ??= new Map());
+    for (const file of this.schemaModules()) {
+      if (known.has(file) && !this.staleQueries.has(file)) continue;
+      const out: LinkedOperation[] = [];
+      for (const operation of this.queriesIn(file)) {
+        yield;
+        this.addQuery(out, operation);
+      }
+      known.set(file, out);
+      this.staleQueries.delete(file);
+    }
   }
 
   /**
@@ -1541,7 +1569,12 @@ export class Compiler implements AnalysisHost {
    * query reads (`mutationResults: 'shared'`). Without it a mutation's result asks only the queries with a `stableUnder`.
    */
   readsFieldIndex(operation: LinkedOperation): boolean {
-    return this.sharedReads.has(operation) || (this.carried.has(operation) && this.config.mutationResults === 'shared');
+    return this.sharedReads.has(operation) || this.readsProjectQueries(operation);
+  }
+
+  /** Whether what this mutation's result carries is found from every query of the project, linked (`projectQueriesSteps`). */
+  readsProjectQueries(operation: LinkedOperation): boolean {
+    return this.carried.has(operation) && this.config.mutationResults === 'shared';
   }
 
   /** Whether another module changed the fields this operation selects for the cache. */
@@ -6134,7 +6167,8 @@ export class Compiler implements AnalysisHost {
       for (const operation of analysis.operations) {
         yield* this.spreadModulesSteps(operation, spread);
         const shared = operation.operation === 'subscription' ? this.config.subscriptionResults === 'shared' : operation.operation === 'mutation' && this.config.mutationResults === 'shared';
-        if (shared) yield* this.sharedFieldsSteps();
+        // A mutation's result that carries what every query reads links every query first: one a step.
+        if (shared) yield* operation.operation === 'mutation' ? this.projectQueriesSteps() : this.sharedFieldsSteps();
         yield;
         const linked = during({ task: 'linking', operation: operation.name, file: operation.file }, () => this.link(operation));
         if (files) queue.push(...linked.dependencies);
