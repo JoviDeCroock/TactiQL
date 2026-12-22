@@ -27,7 +27,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
-import { buildSchema, getNamedType, isEnumType, isListType, isNonNullType, isObjectType, isScalarType, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
+import { buildSchema, getNamedType, isEnumType, isLeafType, isListType, isNonNullType, isObjectType, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
 import { SyntaxKind, type Node, type SourceFile } from 'typescript/ast';
 import { BuildSession, type BackendName, type CheckResult } from '../src/index.ts';
 import { closeJsxParser, withTsx } from './jsxCalls.ts';
@@ -228,7 +228,7 @@ function anotherField(schema: ReturnType<typeof buildSchema>, read: ReadonlySet<
     for (const [name, field] of Object.entries(fields).sort(([a], [b]) => a.localeCompare(b))) {
       if (read.has(name) || field.args.some((arg) => isNonNullType(arg.type))) continue;
       const named = getNamedType(field.type);
-      if (isScalarType(named) || isEnumType(named)) return name;
+      if (isLeafType(named)) return name;
     }
   }
   return undefined;
@@ -468,7 +468,7 @@ class Build {
   /** What a tool holds of each module, as this build compiled it last. */
   readonly held = new Map<string, Held>();
   /** What each module's output depends on, as the session said (to group modules: see `runMatrix`). */
-  readonly depends = new Map<string, { files: readonly string[]; importersOf: readonly string[]; anything: boolean; operations: readonly string[] }>();
+  readonly depends = new Map<string, { files: readonly string[]; importersOf: readonly string[]; anything: boolean; operations: readonly string[]; related: readonly string[] }>();
   readonly root: string;
   readonly snapshot: string;
   constructor(root: string, backend: BackendName, snapshot: string, config: MatrixConfig = {}) {
@@ -497,7 +497,11 @@ class Build {
       this.held.delete(file);
       return undefined;
     }
-    if (result) this.depends.set(file, { ...result.depends, operations: [...new Set(result.operations.flatMap((operation) => operation.dependencies))] });
+    if (result) this.depends.set(file, {
+      ...result.depends,
+      operations: [...new Set(result.operations.flatMap((operation) => operation.dependencies))],
+      related: result.diagnostics.flatMap((diagnostic) => diagnostic.related?.map((location) => location.file) ?? []),
+    });
     const held: Held = {
       output: describeResult(this.root, result),
       dependencies: result?.dependencies ?? [],
@@ -566,7 +570,7 @@ const ANCHOR = join('src', 'matrixAnchor.ts');
 /** A fixture project's schema. */
 export const schemaOf = (fixture: string) => buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
 
-export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (type: string) => readonly string[], includeSingles = false): string | undefined {
+export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (type: string) => readonly string[], singleFields?: 'plain' | 'leaves'): string | undefined {
   const query = schema.getQueryType();
   if (!query) return undefined;
   const literal = (named: GraphQLNamedType): string | undefined => {
@@ -646,18 +650,29 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
   // A mutation configured to leave refetching to the document cache
   // carries only what spares a query another request. A list in the
   // same query would force it to refetch, even for these single objects.
+  // Some projects also read lists of scalars and fields of the next object
+  // in such a query. Try those separately so we add only what matches.
   const singles: string[] = [];
-  if (includeSingles) for (const [name, edge] of reached) {
+  if (singleFields) for (const [name, edge] of reached) {
     if (!edge || edge.parent !== query.name || edge.list) continue;
     const type = schema.getType(name) as GraphQLObjectType;
     const plain = fieldsOf(name).filter((key) => {
       const field = type.getFields()[key]!;
-      return !field.args.length && !isListType(isNonNullType(field.type) ? field.type.ofType : field.type);
+      const result = isNonNullType(field.type) ? field.type.ofType : field.type;
+      return !field.args.length && (!isListType(result) || (singleFields === 'leaves' && isLeafType(getNamedType(result))));
     });
     if (plain.length) singles.push(
       '', `export function useMatrixRead${name}() {`,
       `  const value = startQuery().${edge.access};`,
-      ...plain.map((key) => `  void value?.${key};`), '}',
+      ...plain.flatMap((key) => {
+        const child = getNamedType(type.getFields()[key]!.type);
+        if (singleFields !== 'leaves' || !isObjectType(child)) return [`  void value?.${key};`];
+        const leaves = fieldsOf(child.name).filter((field) => {
+          const nested = child.getFields()[field]!;
+          return !nested.args.length && isLeafType(getNamedType(nested.type));
+        });
+        return leaves.length ? leaves.map((field) => `  void value?.${key}?.${field};`) : [`  void value?.${key};`];
+      }), '}',
     );
   }
   return [`import { startQuery } from './graphql';`, '', '/** What the whole project reads (written by the edit matrix). */', 'export function useMatrixAnchor() {', '  const query = startQuery();', ...block(query.name, 'query', '  '), '}', ...singles, ''].join('\n');
@@ -829,11 +844,17 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
     const rel = (file: string) => relative(whole, file);
     let anchor: string | undefined;
     let withSingles: string | undefined;
+    let withLeaves: string | undefined;
+    const namesakes = new Map<string, readonly string[]>();
     const full = await coldBuild(whole, backend, scratch, config, {
       inspect(session) {
         const fields = (type: string) => session.compiler!.sharedFields(type);
+        for (const group of groups) for (const file of group) namesakes.set(file, session.compiler!.namesakesOf(file));
         anchor = anchorModule(schema, fields);
-        if (anchor) withSingles = anchorModule(schema, fields, true);
+        if (anchor) {
+          withSingles = anchorModule(schema, fields, 'plain');
+          withLeaves = anchorModule(schema, fields, 'leaves');
+        }
       },
     });
     counts.anchored = anchor !== undefined;
@@ -857,22 +878,27 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
     for (const [index, group] of groups.entries()) {
       if (options.groups && !options.groups(index)) continue;
       const began = performance.now();
-      // Try the modules named in the linked operations before all their
-      // dependencies. A method lookup may have consulted hundreds of files
-      // to find the few whose fragments an operation uses. Every attempt
-      // must still match each module's output in the full project.
+      // Try the modules a diagnostic points to or an operation uses before all
+      // their dependencies. A method lookup may have consulted hundreds of files.
+      // Every attempt must match each module's output in the full project.
       const context = new Set(group);
       const linked = new Set(group);
+      const related = new Set(group);
       for (const file of group) {
         const depends = full.depends.get(file);
+        for (const other of depends?.related ?? []) for (const member of groupOf.get(other) ?? []) related.add(member);
         for (const other of depends?.operations ?? []) for (const member of groupOf.get(other) ?? []) linked.add(member);
         for (const other of [...(depends?.files ?? []), ...(depends?.importersOf ?? [])]) for (const member of groupOf.get(other) ?? []) context.add(member);
       }
+      const names = new Set(group.flatMap((file) => namesakes.get(file) ?? []));
+      for (const file of related) context.add(file);
       for (const file of linked) context.add(file);
       let placed = 0;
       const attempts = [{ members: group, body: anchor }];
-      if (linked.size > group.length && linked.size < context.size) attempts.push({ members: [...linked], body: anchor });
       if (withSingles !== anchor) attempts.push({ members: group, body: withSingles });
+      if (withLeaves !== withSingles) attempts.push({ members: group, body: withLeaves });
+      if (related.size > group.length && related.size < context.size) attempts.push({ members: [...related], body: anchor });
+      if (linked.size > group.length && linked.size < context.size) attempts.push({ members: [...linked], body: anchor });
       if (context.size > group.length) {
         attempts.push({ members: [...context], body: anchor });
         // The extra module may itself hold a list a mutation inserts into.
@@ -880,9 +906,16 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
       }
       for (const { members, body } of attempts) {
         const root = copyFixture(fixture, [...shared, ...members].map(rel));
-        if (body !== undefined) writeFileSync(join(root, ANCHOR), body);
         try {
           const there = (file: string) => join(root, rel(file));
+          if (body !== undefined) writeFileSync(join(root, ANCHOR), body);
+          // The path of another List.tsx can rename this group's ListQuery.
+          // Keep the path alone where the group does not need its contents.
+          for (const name of names) {
+            if (!groupOf.has(name) || existsSync(there(name))) continue;
+            mkdirSync(dirname(there(name)), { recursive: true });
+            writeFileSync(there(name), 'export {};\n');
+          }
           const cold = await coldBuild(root, backend, scratch, config);
           const same = group.every((file) => cold.outputs.get(there(file))?.split('<root>').join('') === full.outputs.get(file)?.split('<root>').join(''));
           if (!same) continue;
