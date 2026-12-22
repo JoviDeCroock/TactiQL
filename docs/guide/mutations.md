@@ -932,9 +932,14 @@ $ tactiql print LiveComments_commentAddedSubscription
 
 ### The cache
 
-Every operation selects `id` (the `keyFields` config) on each object that has one, so
-a normalized cache such as Graphcache can identify objects and a mutation's result
-updates them.
+TactiQL uses urql's document cache: `connect({ url })` sets it up, and there is nothing to
+configure. It keeps each query's result whole. TactiQL adds what an app misses in it: a
+mutation's result patches the objects on screen, and only the queries the patch cannot fill are
+asked again. A normalized cache, which keeps one record per object for every query to read, is
+[opt-in](#opting-in-to-the-normalized-cache).
+
+Every operation selects `id` (the `keyFields` config) on each object that has one: that is how a
+mutation's result finds the objects to update, with either cache.
 
 - **Under an interface or a union**, each type it can be gets its key, whichever types the
   code narrows to: an `author` that is an `Actor` (no `id` of its own) selects `... on Node
@@ -986,8 +991,7 @@ updates them.
     `stableUnder` can keep it shows of its items. A query asked again all the same (a list
     of the type, a link to it from an object not reached by key, a field of the object with
     arguments) adds nothing.
-  - With Graphcache in the project (the package depends on `@urql/exchange-graphcache`, or
-    `graphcache: true`), and for a call with its own `refetch`: what any query in the project
+  - With Graphcache (`graphcache: true` in the config), and for a call with its own `refetch`: what any query in the project
     reads of the type.
   - At an interface or union (`pin(id:): Node`, `Todo | ValidationError`): only of the types
     the mutation's code narrows to, and of the others their keys. A query that holds the
@@ -1177,11 +1181,17 @@ export function Retitle({ id }: { id: string }) {
   then requests once. Graphcache keeps its data and requests nothing, but for a query with a
   list of the result's type when the result is an object new to it, which it asks itself.
 
-**Graphcache's options from the schema.** In a package that depends on
-`@urql/exchange-graphcache` (or with `graphcache: true` in the config), `tactiql codegen`
-writes `graphql.cache.ts` next to the generated module, and keeps it current wherever the
-generated module is (the Vite plugin, `@tactiql/unplugin`, `withTactiql()`, `tactiql check`;
-`tactiql codegen --check` in CI fails when it is not):
+### Opting in to the normalized cache
+
+Graphcache pays off when many screens show the same objects and should open from what is
+loaded already, without a request, or when the app keeps its data offline. It adds its own weight
+to the bundle, and keys and `updates` to maintain; start without it. To opt in, install
+`@urql/exchange-graphcache` and set `graphcache: true` in the config. (Installing the package
+alone changes nothing; a client that uses it without the setting is a warning, TACTIQL1251.)
+`tactiql codegen` then writes `graphql.cache.ts` next to the generated module, Graphcache's
+options from the schema, and keeps it current wherever the generated module is (the Vite plugin,
+`@tactiql/unplugin`, `withTactiql()`, `tactiql check`; `tactiql codegen --check` in CI fails when
+it is not). Give them to the client's cache:
 
 ```ts fragment
 import { cacheExchange } from '@urql/exchange-graphcache';

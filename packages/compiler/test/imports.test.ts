@@ -1,7 +1,7 @@
 /**
  * What the compiler says about how modules import each other and what they import:
  * an import in other case than the file (TACTIQL1260), Graphcache with documents stripped
- * (TACTIQL1261), and two modules producing one name (TACTIQL2001, naming the other file
+ * (TACTIQL1261) or in a config that does not say so (TACTIQL1251), and two modules producing one name (TACTIQL2001, naming the other file
  * relative to the root).
  */
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -64,7 +64,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
       'client.ts': `import { cacheExchange } from '@urql/exchange-graphcache';\nexport const exchange = cacheExchange;\n`,
       'page.ts': `import { startQuery } from './graphql';\nexport function Page() {\n  return startQuery().todos({ limit: 1 }).map((todo) => todo.text);\n}\n`,
     };
-    const stripped = await compilerFor(files, { persisted: { manifest: 'persisted-operations.json', stripDocuments: true } });
+    const stripped = await compilerFor(files, { graphcache: true, persisted: { manifest: 'persisted-operations.json', stripDocuments: true } });
     const client = join(stripped.root, 'src', 'client.ts');
     const found = stripped.compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1261');
     expect(found).toEqual([expect.objectContaining({ severity: 'error', file: client, line: 1 })]);
@@ -73,13 +73,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
     // A build that keeps the documents (a dev server) says nothing.
     expect(stripped.compiler.transform(client, undefined, { stripDocuments: false })!.diagnostics).toEqual([]);
 
-    const production = await compilerFor(files, { persisted: { manifest: 'persisted-operations.json', stripDocuments: 'production' } });
+    const production = await compilerFor(files, { graphcache: true, persisted: { manifest: 'persisted-operations.json', stripDocuments: 'production' } });
     const [message] = production.compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1261').map((diagnostic) => diagnostic.message);
     expect(message).toContain("stripDocuments: 'production'");
     expect(message).toContain('of production builds');
 
-    const kept = await compilerFor(files, { persisted: { manifest: 'persisted-operations.json' } });
+    const kept = await compilerFor(files, { graphcache: true, persisted: { manifest: 'persisted-operations.json' } });
     expect(kept.compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1261')).toEqual([]);
+  });
+
+  it('warns where the app sets up Graphcache and the config does not say so (TACTIQL1251)', async () => {
+    const files = {
+      'client.ts': `import { cacheExchange } from '@urql/exchange-graphcache';\nexport const exchange = cacheExchange;\n`,
+      'client.test.ts': `import { cacheExchange } from '@urql/exchange-graphcache';\nexport const exchange = cacheExchange;\n`,
+      'page.ts': `import { startQuery } from './graphql';\nexport function Page() {\n  return startQuery().todos({ limit: 1 }).map((todo) => todo.text);\n}\n`,
+    };
+    const said = async (config: Partial<TactiqlConfig>) => {
+      const { root, compiler } = await compilerFor(files, config);
+      return compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1251').map((diagnostic) => [diagnostic.severity, diagnostic.file.slice(root.length), diagnostic.line, diagnostic.recipe]);
+    };
+    // The module that makes the client, not the test: a test may try the other cache.
+    expect(await said({})).toEqual([['warning', '/src/client.ts', 1, 'say-graphcache']]);
+    expect(await said({ graphcache: true })).toEqual([]);
+    expect(await said({ graphcache: false })).toEqual([]);
   });
 
   it('names the other module of a duplicate name relative to the root (TACTIQL2001)', async () => {

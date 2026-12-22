@@ -1499,12 +1499,22 @@ describe('graphql.cache.ts', () => {
     return dir;
   };
 
-  it('init writes it, and a client module with the generated options spread in', async () => {
+  it('init keeps to the document cache, says so where Graphcache is installed, and writes nothing for it', async () => {
     const dir = graphcacheProject('9.0.3');
+    const { status, json } = await tactiqlIn(dir, 'init', '--json');
+    expect(status).toBe(0);
+    expect(json.created).toEqual(['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx']);
+    expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).not.toContain('graphcache');
+    expect(json.decisions).toContainEqual(expect.stringContaining("Cache: urql's document cache, the default. @urql/exchange-graphcache is installed and no module uses it"));
+  });
+
+  it('init writes it with graphcache: true in the config, and a client module with the generated options spread in', async () => {
+    const dir = graphcacheProject('9.0.3');
+    writeFileSync(join(dir, 'tactiql.config.ts'), "export default { schema: 'schema.graphql', graphcache: true };\n");
     const result = await tactiqlIn(dir, 'init', '--json');
     expect(result.status).toBe(0);
     const json = result.json;
-    expect(json.created).toEqual(['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx', 'src/client.ts']);
+    expect(json.created).toEqual(['src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx', 'src/client.ts']);
     // No urql client in the project: init writes one, with the generated options spread in.
     expect(json.decisions).toContain('urql: no client found; wrote src/client.ts with Graphcache and the generated keys.');
     expect(readFileSync(join(dir, 'src', 'graphql.cache.ts'), 'utf8')).toContain("U: ['A', 'B'],");
@@ -1533,6 +1543,9 @@ describe('graphql.cache.ts', () => {
     expect(result.status).toBe(0);
     const json = result.json;
     expect(json.decisions).toContainEqual(expect.stringContaining("Graphcache: add afterCacheExchange() from '@tactiql/runtime' right after the cacheExchange in src/client.ts"));
+    // The app runs on Graphcache: the config it writes says so.
+    expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain('  graphcache: true,\n');
+    expect(json.created).toContain('src/graphql.cache.ts');
     expect(readFileSync(join(dir, 'src', 'client.ts'), 'utf8')).toBe(own);
   });
 
@@ -1549,7 +1562,7 @@ describe('graphql.cache.ts', () => {
 
   it('codegen --check fails on a stale file and writes nothing; codegen warns about an old Graphcache', async () => {
     const dir = graphcacheProject('7.1.0');
-    writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
+    writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', graphcache: true }));
     const run = (...args: string[]) => tactiqlIn(dir, 'codegen', ...args);
     const check = await run('--check', '--json');
     expect(check.status).toBe(1);

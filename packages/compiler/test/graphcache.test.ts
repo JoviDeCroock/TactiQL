@@ -230,13 +230,14 @@ describe('graphql.cache.ts', () => {
 describe('when graphql.cache.ts is written', () => {
   const sdl = 'type Query { a: A } type A { name: String }';
 
-  it('with Graphcache a dependency of the package, or graphcache: true; never with false', () => {
+  it('with graphcache: true in the config, and not for a dependency of the package', () => {
     const using = project({ 'package.json': JSON.stringify({ dependencies: { '@urql/exchange-graphcache': '^9.0.0' } }), 'schema.graphql': sdl });
     const plain = project({ 'package.json': JSON.stringify({ dependencies: {} }), 'schema.graphql': sdl });
     const files = (root: string, graphcache?: boolean | 'schema') =>
       generatedFiles(resolveConfig({ root, schema: 'schema.graphql', ...(graphcache === undefined ? {} : { graphcache }) })).map((file) => file.path.slice(root.length));
     // graphql.testing.ts (mockClient) is written for every project on @tactiql/runtime.
-    expect(files(using)).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
+    expect(files(using)).toEqual(['/src/graphql.ts', '/src/graphql.testing.ts']);
+    expect(files(using, true)).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
     expect(files(plain)).toEqual(['/src/graphql.ts', '/src/graphql.testing.ts']);
     expect(files(plain, true)).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
     expect(files(using, false)).toEqual(['/src/graphql.ts', '/src/graphql.testing.ts']);

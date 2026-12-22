@@ -96,7 +96,7 @@ export function Cancel({ id }: { id: string }) {
 `,
 };
 
-/** The app in a git repository of its own, with its schema module; Graphcache listed in package.json or not. */
+/** The app in a git repository of its own, with its schema module; on Graphcache by its config or on the document cache. */
 function project(name: string, graphcache: boolean): string {
   const root = join(scratch, name);
   mkdirSync(join(root, 'src'), { recursive: true });
@@ -104,8 +104,8 @@ function project(name: string, graphcache: boolean): string {
   copyFileSync(join(app, 'tsconfig.json'), join(root, 'tsconfig.json'));
   for (const file of ['jsx.d.ts', 'modules.d.ts', 'runtime.d.ts']) copyFileSync(join(app, 'src', file), join(root, 'src', file));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, file), text);
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name, private: true, ...(graphcache ? { dependencies: { '@urql/exchange-graphcache': '9.0.3' } } : {}) }));
-  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name, private: true }));
+  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', ...(graphcache ? { graphcache: true } : {}) }));
   expect(tactiql(root, 'codegen').status).toBe(0);
   return root;
 }

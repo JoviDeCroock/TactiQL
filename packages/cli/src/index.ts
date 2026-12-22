@@ -57,7 +57,6 @@ import {
   writeSchemaModule,
   generatedFiles,
   staleGeneratedFiles,
-  dependsOnGraphcache,
   companionPath,
   BECAUSE_KINDS,
   fieldModules,
@@ -139,7 +138,7 @@ const COMMANDS: Record<string, Command> = {
     summary: 'Generate the TypeScript schema module from the GraphQL schema, and the operations snapshot',
     details:
       'Writes the schema module (output), and next to it graphql.cache.ts (Graphcache\'s possibleTypes and keys) when the\n' +
-      'package depends on @urql/exchange-graphcache or the config says graphcache: true. --check writes nothing and\n' +
+      'config opts in to that cache (graphcache: true). --check writes nothing and\n' +
       'exits 1 when a generated file is not what codegen would write (for CI). Warns (TACTIQL1250) when the installed\n' +
       'Graphcache is older than 8.1, which ignores possibleTypes.\n' +
       'The operations snapshot (tactiql.operations.graphql, the config\'s snapshot): every request the app sends, field by\n' +
@@ -1130,7 +1129,7 @@ async function run(
       } catch (error) {
         throw new UsageError((error as Error).message, 'config');
       }
-      const warning = (config.graphcache ?? dependsOnGraphcache(config.root)) ? graphcacheVersionDiagnostic(config.root) : undefined;
+      const warning = config.graphcache ? graphcacheVersionDiagnostic(config.root) : undefined;
       const diagnostics = warning ? [warning] : [];
       // The operations snapshot: when the project keeps one, or --snapshot asks for it the first time.
       if (options.snapshot && !config.snapshot) throw new UsageError('--snapshot: the config turns the operations snapshot off (snapshot: false).', 'config');

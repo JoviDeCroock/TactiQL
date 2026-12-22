@@ -292,19 +292,6 @@ function packageJsonOf(dir: string): string | undefined {
   }
 }
 
-/** Whether the project's package depends on Graphcache (dependencies of any kind). */
-export function dependsOnGraphcache(root: string): boolean {
-  const file = packageJsonOf(root);
-  if (!file) return false;
-  try {
-    const manifest = JSON.parse(readFileSync(file, 'utf8'));
-    return [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies, manifest.optionalDependencies]
-      .some((deps) => deps && typeof deps === 'object' && Object.hasOwn(deps, GRAPHCACHE_PACKAGE));
-  } catch {
-    return false;
-  }
-}
-
 /** The version of Graphcache installed for the project, and where its manifest is. */
 export function installedGraphcache(root: string): { version: string; file: string } | undefined {
   try {

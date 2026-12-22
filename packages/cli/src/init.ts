@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import {
   companionPath,
-  dependsOnGraphcache,
   generatedFiles,
   hasDefault,
   introspectSchema,
@@ -81,12 +80,14 @@ function keylessStep(names: readonly string[], run: string): string {
 /** Packages that bring `@preact/signals-core`, which `signals: true` builds on. */
 const SIGNALS_PACKAGES = ['@preact/signals', '@preact/signals-react', '@preact/signals-core'];
 
-function configSource(schema: string, tsconfig: string | undefined, deps: Record<string, string>): string {
+function configSource(schema: string, tsconfig: string | undefined, deps: Record<string, string>, graphcache: boolean): string {
   const runtime = deps.preact && !deps.react ? "  runtime: '@tactiql/runtime/preact',\n" : '';
   // A signals package in the project: queries as signals, `api.live()`.
   const signals = SIGNALS_PACKAGES.some((name) => deps[name]) ? '  signals: true,\n' : '';
   const project = tsconfig ? `  tsconfig: '${tsconfig}',\n` : '';
-  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${project}${runtime}${signals}}`;
+  // The app's own client runs on Graphcache: the normalized cache is opted in to here, never taken from package.json.
+  const cache = graphcache ? '  graphcache: true,\n' : '';
+  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${project}${runtime}${signals}${cache}}`;
   // `defineConfig` only adds types; without the compiler installed a plain object works.
   return deps['@tactiql/compiler']
     ? `import { defineConfig } from '@tactiql/compiler';\n\nexport default defineConfig(${body});\n`
@@ -273,7 +274,7 @@ interface UrqlSetup {
 function findUrql(root: string, generated: readonly string[]): UrqlSetup {
   const found: UrqlSetup = { provider: [], client: [], graphcache: [], observed: [], spreads: [] };
   for (const file of sourceFiles(root)) {
-    if (generated.includes(file)) continue;
+    if (generated.includes(file) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(file)) continue;
     const text = readFileSync(file, 'utf8');
     const urql = /from\s+['"](urql|@urql\/core|@urql\/preact|@tactiql\/runtime\/(react|preact))['"]/.test(text);
     if (!urql && !text.includes('@urql/exchange-graphcache')) continue;
@@ -557,11 +558,12 @@ export async function initProject(context: Context, options: InitOptions): Promi
     const output = join(cwd, 'src/graphql.ts');
     const tsconfig = findTsconfig(cwd, output);
     decisions.push(tsconfig.decision);
-    const source = configSource(schemaFile!, tsconfig.path, deps);
+    const normalized = findUrql(cwd, [companionPath(output, 'cache')]).graphcache.length > 0;
+    const source = configSource(schemaFile!, tsconfig.path, deps, normalized);
     write(join(cwd, 'tactiql.config.ts'), source);
     decisions.push(`Config: ${dryRun ? 'would write' : 'wrote'} tactiql.config.ts (schema, output src/graphql.ts${tsconfig.path ? `, tsconfig ${tsconfig.path}` : ''}).`);
     config = dryRun
-      ? resolveConfig({ schema: schemaFile!, output: 'src/graphql.ts', ...(tsconfig.path ? { tsconfig: tsconfig.path } : {}), ...(deps.preact && !deps.react ? { runtime: '@tactiql/runtime/preact' } : {}), ...(SIGNALS_PACKAGES.some((name) => deps[name]) ? { signals: true } : {}) }, cwd)
+      ? resolveConfig({ schema: schemaFile!, output: 'src/graphql.ts', ...(tsconfig.path ? { tsconfig: tsconfig.path } : {}), ...(deps.preact && !deps.react ? { runtime: '@tactiql/runtime/preact' } : {}), ...(SIGNALS_PACKAGES.some((name) => deps[name]) ? { signals: true } : {}), ...(normalized ? { graphcache: true } : {}) }, cwd)
       : await loadConfig(cwd);
   }
   context.config = config;
@@ -631,7 +633,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
   // With Graphcache: a client module with the generated options spread in, unless the app has a client.
   const cache = companionPath(config.output, 'cache');
   const client = join(dirname(config.output), 'client.ts');
-  const graphcache = (config.graphcache ?? dependsOnGraphcache(config.root)) && generatedFiles(config, model).some(({ path }) => path === cache);
+  const graphcache = !!config.graphcache && generatedFiles(config, model).some(({ path }) => path === cache);
   if (graphcache && !urql.client.length && !existsSync(client)) {
     write(client, clientSource(basename(cache).replace(/\.[cm]?ts$/, '')));
     decisions.push(`urql: no client found; ${dryRun ? 'would write' : 'wrote'} ${relative(cwd, client)} with Graphcache and the generated keys.`);
@@ -639,6 +641,12 @@ export async function initProject(context: Context, options: InitOptions): Promi
     decisions.push(`Graphcache: ${show(urql.spreads)} already spreads the generated options (${relative(cwd, cache)}) into its cacheExchange.`);
   } else if (graphcache && urql.graphcache.length) {
     decisions.push(`Graphcache: spread the generated options into the app's cacheExchange in ${show(urql.graphcache)}: cacheExchange({ ...graphcache, ...yours }), graphcache from ${relative(cwd, cache)} (keys and possibleTypes for every type). Not edited: the app's options are its own.`);
+  }
+  if (config.graphcache === undefined && urql.graphcache.length) {
+    decisions.push(`Graphcache: the app sets it up in ${show(urql.graphcache)}, and the config does not say so: add graphcache: true to it, and "tactiql codegen" writes ${relative(cwd, cache)} (keys and possibleTypes from the schema).`);
+  }
+  if (config.graphcache === undefined && !urql.graphcache.length && deps['@urql/exchange-graphcache']) {
+    decisions.push("Cache: urql's document cache, the default. @urql/exchange-graphcache is installed and no module uses it: for a normalized cache, add graphcache: true to the config and run init again.");
   }
   // The app's own Graphcache client: tactiql sees what the cache forwards only through its exchange right after it.
   const unobserved = urql.graphcache.filter((file) => !urql.observed.includes(file));

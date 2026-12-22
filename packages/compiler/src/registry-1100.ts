@@ -1393,6 +1393,24 @@ export const registry1100 = {
       },
     ],
   },
+  TACTIQL1251: {
+    title: 'Graphcache in a project whose config does not say so (warning)',
+    rule: "Say graphcache: true when the app's client runs on Graphcache",
+    explanation:
+      "TactiQL compiles for urql's document cache unless the config says otherwise; installing Graphcache changes nothing. The two " +
+      'caches ask different queries again after a mutation, so in an app on Graphcache "tactiql print" would name the wrong ones, and ' +
+      'graphql.cache.ts (its keys and possibleTypes, from the schema) is not written. What the app shows is right either way: at ' +
+      'run time TactiQL goes by the cache the client has.',
+    recipes: [
+      {
+        id: 'say-graphcache',
+        when: "A module of the app imports Graphcache and the config has no graphcache setting",
+        title: 'Opt in to the normalized cache (the config)',
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\ngraphcache: true,",
+      },
+    ],
+  },
   TACTIQL1260: {
     title: 'An import names a file in other case',
     rule: "Write the file's name as it is on disk",

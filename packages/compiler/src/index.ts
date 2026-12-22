@@ -5,7 +5,7 @@ export { CheckCancelled, Compiler, generatedFiles, manifestOf, manifestText, roo
 export { doingOf, during } from './doing.ts';
 export { liveWatchdogs } from './checker-watchdog.ts';
 export type { Doing } from './doing.ts';
-export { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessInSchema, schemaTable, installedGraphcache } from './companions.ts';
+export { companionPath, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessInSchema, schemaTable, installedGraphcache } from './companions.ts';
 export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, fileStamp, stripsDocuments } from './build.ts';
 export { writeManifestFile } from './manifest-file.ts';

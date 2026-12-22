@@ -53,7 +53,7 @@ unambiguous and prints the two lines otherwise, adds the generated files to the
 `globalIgnores([...])` of an ESLint config that has one (as create-vite's does; ESLint's default
 settings warn about their `/* eslint-disable */` otherwise) and says to elsewhere, and finds the app's urql `Provider` and
 client: it adds no second client. It writes `tactiql.config.ts`, `src/graphql.ts` (and
-`graphql.testing.ts`, `graphql.cache.ts` with Graphcache) and `src/QueryRoot.tsx`, nothing
+`graphql.testing.ts`; with an app's own Graphcache client `graphcache: true` in the config and `graphql.cache.ts`) and `src/QueryRoot.tsx`, nothing
 the app already has, and prints the first component to write, on the schema's first query
 field. Run again, it writes nothing. Once the first screen reads data, `tactiql codegen
 --snapshot` writes the operations snapshot, `tactiql.operations.graphql`, which `tactiql codegen`
@@ -116,7 +116,9 @@ export function BookDetails({ id }: { id: string }) {
 ## Coming from urql and Graphcache
 
 tactiql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
-how the cache learns about a mutation.
+how the cache learns about a mutation. An app on Graphcache keeps it: `graphcache: true` in the
+config says so (`tactiql init` writes it when it finds your client), since TactiQL otherwise
+compiles for urql's document cache.
 
 - **Instead of `cache.invalidate` and `updates`**: what follows is urql's document cache
   (`cacheExchange` from `@urql/core`). Every query carries the object types its response

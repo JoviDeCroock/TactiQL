@@ -8,7 +8,7 @@ Every `tactiql` command, and the loop an agent runs with them.
 tactiql --version                 installed CLI version, even outside a project (-v for short)
 tactiql init [--agents]            config, codegen, the Vite plugin, the first component; --schema <url>: introspect
                                  (--header "Name: value"); --dry-run; --agents writes the agent guide into AGENTS.md
-tactiql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
+tactiql codegen [--check]          generate the schema module (and graphql.cache.ts with graphcache: true), and the
                                  operations snapshot when the project keeps one (--snapshot: the first time);
                                  --check: exit 1 when a generated file is out of date, writing nothing
 tactiql diff [files...]            what a change costs: the operations against the base's snapshot, most expensive

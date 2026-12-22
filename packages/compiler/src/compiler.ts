@@ -36,7 +36,7 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { checkerProcessOf, loadBackend, transportOf, type Ast, type Backend, type CheckerProcess, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
-import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, idFieldsOf, keylessNote, keylessSelected } from './companions.ts';
+import { companionPath, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, idFieldsOf, keylessNote, keylessSelected } from './companions.ts';
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
 import { TypeLists, writeArtifact } from './compact.ts';
 import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport, type RequestWatch } from './checker-failure.ts';
@@ -688,7 +688,7 @@ function codegenPlan(config: ResolvedConfig) {
   const core = config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`);
   return {
     module: { path: config.output, options: { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, keys: config.keys, signals: config.signals, ...(Object.keys(config.operationDirectives).length ? { operationDirectives: config.operationDirectives } : {}) } },
-    cache: (config.graphcache ?? dependsOnGraphcache(config.root))
+    cache: config.graphcache
       ? { path: companionPath(config.output, 'cache'), options: { keyFields: config.keyFields, keys: config.keys, schema: config.graphcache === 'schema' } }
       : undefined,
     // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
@@ -1046,7 +1046,7 @@ export class Compiler implements AnalysisHost {
    * read again by a key), with the config's two ways to settle them: key fields, or `embedKeyless`.
    */
   keylessNote(operations: readonly Pick<LinkedOperation, 'document' | 'kind'>[]): string | undefined {
-    if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
+    if (!this.config.graphcache) return undefined;
     return during({ task: 'writing the note on keyless types' }, () => {
       const queries = operations.filter((operation) => operation.kind === 'query').map((operation) => operation.document);
       const names = keylessSelected(this.schema, queries, (type) => this.keyFieldsOf(type), this.config.keys);
@@ -1065,7 +1065,7 @@ export class Compiler implements AnalysisHost {
 
   /** TACTIQL1250, when graphql.cache.ts is generated for a Graphcache that ignores its possibleTypes. */
   graphcacheDiagnostic(): Diagnostic | undefined {
-    if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
+    if (!this.config.graphcache) return undefined;
     return graphcacheVersionDiagnostic(this.config.root);
   }
 
@@ -1383,9 +1383,9 @@ export class Compiler implements AnalysisHost {
     return new Map([...carriedFields(shared ? rows : rows.filter((row) => declaredStable(row, starts)), itemFields)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([type, names]) => [type, [...names].sort()]));
   }
 
-  /** Whether the project runs on Graphcache: the config says so, or its package depends on it. */
+  /** Whether the project runs on Graphcache: the config says so. */
   graphcache(): boolean {
-    return !!(this.config.graphcache ?? dependsOnGraphcache(this.config.root));
+    return !!this.config.graphcache;
   }
 
   /**
@@ -5797,14 +5797,26 @@ export class Compiler implements AnalysisHost {
    * `stripDocuments` the compiled operations carry none, and it cannot write them. Said at
    * the import of `@urql/exchange-graphcache` in the builds that strip (`strip`: those of
    * this transform, or for a check of the project the config's setting).
+   *
+   * Without `graphcache` in the config the project is compiled for urql's document cache:
+   * a module of the app that imports Graphcache is a warning, since what `tactiql print` says of
+   * the queries a mutation asks again is then the other cache's rule (not in tests, and not with
+   * `graphcache: false`, which says the import is meant).
    */
   private graphcacheDiagnostics(analysis: ModuleAnalysis, strip: boolean | 'production'): Diagnostic[] {
-    if (!strip) return [];
+    const unsaid = this.config.graphcache === undefined && !this.isTest(analysis.file);
+    if (!strip && !unsaid) return [];
     const source = this.sourceFileOf(analysis.file);
-    const node = source?.imports.find((specifier) => /^@urql\/exchange-graphcache(\/|$)/.test((specifier as Ast.StringLiteral).text));
+    const node = source?.imports.find((specifier) => /^(@urql\/exchange-graphcache|@tactiql\/runtime\/graphcache)(\/|$)/.test((specifier as Ast.StringLiteral).text));
     if (!node) return [];
+    const at = [node.end - (node as Ast.StringLiteral).text.length - 2, node.end] as const;
+    const found: Diagnostic[] = unsaid ? [analysis.diagnostic('warning', codes.graphcacheUnsaid, at[0], at[1],
+      "This module sets up Graphcache, and the config does not say the app runs on it: it is compiled for urql's document cache, so graphql.cache.ts is not written " +
+      'and "tactiql print" names the queries a mutation asks again by the wrong cache\'s rule. Add graphcache: true to tactiql.config.ts (graphcache: false when the app\'s client keeps the document cache).',
+      { recipe: 'say-graphcache' })] : [];
+    if (!strip) return found;
     const setting = this.config.persisted?.stripDocuments === 'production' ? "stripDocuments: 'production'" : 'stripDocuments: true';
-    return [analysis.diagnostic('error', codes.stripWithGraphcache, node.end - (node as Ast.StringLiteral).text.length - 2, node.end,
+    return [...found, analysis.diagnostic('error', codes.stripWithGraphcache, at[0], at[1],
       `Graphcache needs the query documents to normalize results, and ${setting} leaves them out of the compiled operations${strip === 'production' ? ' of production builds' : ''}. ` +
       "Set persisted.stripDocuments to false and send ids with @urql/exchange-persisted (generateHash: persistedHash), which keeps the documents for the cache.")];
   }
