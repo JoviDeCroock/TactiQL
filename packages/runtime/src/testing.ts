@@ -24,11 +24,13 @@ import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.
 import type { DirectiveValues } from './directives.ts';
 import { onSuperseded } from './ledger.ts';
 import { installFeeds } from './feeds.ts';
+import { installMutations } from './mutations.ts';
 import { isPeek, isSentByServer, keptPatches, listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
 // Fixtures and logs of feeds that no compiled code started yet (see features.ts).
 installFeeds();
+installMutations();
 
 /**
  * Any part of a schema type: each field optional, a field with arguments given as its

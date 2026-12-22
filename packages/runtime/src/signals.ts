@@ -60,7 +60,7 @@ import type { ConnectOptions } from './hydration.ts';
 import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError } from './errors.ts';
 import { guardData, liveMocks, markStale, sentVariables, type MockedState } from './guard.ts';
 import { toDocument, withTypenames, type OperationArtifact, type QueryErrorEntry, type RefetchOptions } from './index.ts';
-import * as optimism from './optimistic.ts';
+import * as optimism from './views.ts';
 import { sameParam, type createPages, type PagesRun, type PagesView } from './pages.ts';
 import { features, notInstalled } from './features.ts';
 import { answeredSince, holdOnScreen, lastWrite } from './ledger.ts';

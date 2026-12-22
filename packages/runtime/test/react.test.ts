@@ -13,6 +13,8 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 const { Component, StrictMode, Suspense, act, createElement } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider, startMutation, startQuery, startSubscription } = await import('../src/react.ts');
+// Mutations built by hand, not by the compiler, which would install the store of mutations where they are.
+(await import('../src/mutations.ts')).installMutations();
 
 interface Stream {
   kind: string;

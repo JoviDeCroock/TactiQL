@@ -11,10 +11,16 @@
  * update, two entries) keeps the first.
  */
 import type { createPages } from './pages.ts';
+import type { MutationStore } from './views.ts';
 
 export interface Features {
   /** Feeds: `startPages()`, `definePages()` read by `api.live()`. Filled by `installFeeds()` of `@tactiql/runtime/feeds`. */
   pages?: typeof createPages;
+  /**
+   * The store of mutations, subscription events and `api.accept()`: what patches the screen and
+   * decides what to ask again. Filled by `installMutations()` of `@tactiql/runtime/mutations`.
+   */
+  store?: MutationStore;
 }
 
 export const features: Features = {};

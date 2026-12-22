@@ -1,10 +1,10 @@
 {
   "urql": 11200,
-  "query": 53600,
-  "mutation": 53800,
-  "optimistic": 53800,
-  "feed": 64100,
-  "hydrate": 65100,
-  "preact": 52700,
-  "live": 59300
+  "query": 32600,
+  "mutation": 54800,
+  "optimistic": 54800,
+  "feed": 43100,
+  "hydrate": 43900,
+  "preact": 31700,
+  "live": 38000
 }

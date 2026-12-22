@@ -5452,7 +5452,9 @@ export class Compiler implements AnalysisHost {
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
     // Live queries a hot update disposes with the module (see `TransformOptions.hot`).
     const lives = options.hot ? analysis.moduleLives() : [];
-    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length) {
+    // A module that reads `api.accept` without an operation of its own still installs the store of mutations.
+    const accepts = !!coreRuntimeOf(this.config.runtime) && analysis.readsAccept();
+    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length && !accepts) {
       return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
@@ -5487,6 +5489,11 @@ export class Compiler implements AnalysisHost {
     if (core && analysis.operations.some((operation) => analysis.isFeed(operation))) {
       const install = analysis.binding('$tactiqlFeeds');
       declarations = `import { installFeeds as ${install} } from ${JSON.stringify(`${core}/feeds`)};${install}();` + declarations;
+    }
+    // Mutations, subscriptions and `api.accept()` patch what is on screen: the store of mutations does.
+    if (core && (accepts || analysis.operations.some((operation) => operation.operation !== 'query'))) {
+      const install = analysis.binding('$tactiqlMutations');
+      declarations = `import { installMutations as ${install} } from ${JSON.stringify(`${core}/mutations`)};${install}();` + declarations;
     }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));

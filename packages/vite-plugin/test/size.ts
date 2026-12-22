@@ -27,7 +27,7 @@ export interface SizeApp {
 export const APPS: readonly SizeApp[] = [
   { name: 'urql', project: 'urql', entry: 'urql.tsx', feature: 'urql alone', turnsOn: '`@urql/core` and `urql`, without TactiQL' },
   { name: 'query', project: 'react', entry: 'query.tsx', feature: 'Queries', turnsOn: '`startQuery()`', over: 'urql' },
-  { name: 'mutation', project: 'react', entry: 'mutation.tsx', feature: 'Mutations', turnsOn: '`startMutation()`', over: 'query' },
+  { name: 'mutation', project: 'react', entry: 'mutation.tsx', feature: 'Mutations and events', turnsOn: '`startMutation()`, `startSubscription()`, `api.accept()`', over: 'query' },
   { name: 'optimistic', project: 'react', entry: 'optimistic.tsx', feature: 'Optimistic updates', turnsOn: '`optimistic`, `patch`, `insert` or `remove` in a call', over: 'mutation' },
   { name: 'feed', project: 'react', entry: 'feed.tsx', feature: 'Feeds', turnsOn: '`startPages()`, `definePages()`', over: 'query' },
   { name: 'hydrate', project: 'react', entry: 'hydrate.tsx', feature: 'Server rendering', turnsOn: '`<Hydrate>`', over: 'query' },

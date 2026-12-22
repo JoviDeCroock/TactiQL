@@ -13,8 +13,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
+import { installMutations } from '../src/mutations.ts';
 import { connect, refetch } from '../src/signals.ts';
 import { sleep } from './framework-views.ts';
+
+// Mutations built by hand, not by the compiler, which would install the store of mutations where they are.
+installMutations();
 
 const definition: CompiledDefinition = {
   arity: 0,

@@ -11,7 +11,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
 import type { OperationArtifact } from '../src/index.ts';
+import { installMutations } from '../src/mutations.ts';
 import { Provider, startMutation, startQuery, startSubscription } from '../src/preact.ts';
+
+// Mutations built by hand, not by the compiler, which would install the store of mutations where they are.
+installMutations();
 
 // What the compiler turns `const query = startQuery(); query.viewer.name` into.
 const $tactiql_ViewerQuery: OperationArtifact = {

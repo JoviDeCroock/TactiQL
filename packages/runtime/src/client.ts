@@ -17,7 +17,7 @@ import {
   type RequestPolicy,
 } from '@urql/core';
 import { filter, map, onEnd, pipe, subscribe as wonkaSubscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
-import { accept, type AcceptOptions } from './accept.ts';
+import type { AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
 import { createClient, isClient, isSharedClient, refuseInSharedCache, streams, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { followParts, pageError, place } from './parts.ts';
@@ -25,7 +25,7 @@ import { notCompiled, toDocument, withTypenames, type MutationOptions, type Oper
 import { now } from './clock.ts';
 import { callDirectives, changeDirectives, contextOf, directiveValuesOf, noteAskedIn, onDirectivesChange, sameDirectives, sentWith, setDirectiveValues, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
-import * as optimism from './optimistic.ts';
+import * as optimism from './views.ts';
 import { answerOnItsWay, answerOrAsk, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -1476,7 +1476,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
     },
 
     accept(result, options) {
-      accept(client, result, options);
+      optimism.storeFor('api.accept()').accept(client, result, options);
     },
 
     mutation: mutationExecutor(client),

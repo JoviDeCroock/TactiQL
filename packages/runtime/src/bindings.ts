@@ -62,7 +62,7 @@ import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
 import { callDirectives, changedBy, contextOf, directivesSeen, onDirectivesChange, sentWith } from './directives.ts';
 import { currentRender } from '@tactiql/runtime/request';
-import * as optimism from './optimistic.ts';
+import * as optimism from './views.ts';
 import { waitsForCache } from './isolation.ts';
 import type { createPages, PageCallback, PagesHost, PagesThen, PageVariables } from './pages.ts';
 import { features, notInstalled } from './features.ts';

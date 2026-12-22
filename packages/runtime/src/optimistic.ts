@@ -61,7 +61,8 @@ import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 import { contextOf } from './directives.ts';
 
-import { because, currentReason, listen, onScreen, sentAfterMutation, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
+import { because, currentReason, listen, sentAfterMutation, skippedBy, tagOf, type RequestTag } from './reasons.ts';
+import { dropRetired, feedOf, feedsShowing, originals, pathTo, placeOf, retiredOf, screenOf, type Asked, type FeedInfo, type GivenPage, type Holder, type MutationStore, type Place, type View } from './views.ts';
 import { now, onSuperseded, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, heldStale, listOf, membersIn, nullPlace, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
@@ -414,57 +415,11 @@ interface Stamp {
   readonly run: number;
 }
 
-/**
- * A mounted `startQuery()` call site or `startPages()` feed. Views register while
- * mounted, whether or not any overlay exists, so a mutation can reach what is on screen.
- */
-export interface View {
-  /** The object types the view's query can contain (`artifact.typenames`): what `refetch: ['Todo']` reaches. */
-  readonly typenames?: readonly string[] | undefined;
-  /** Where the view's query can hold each keyed type (its artifact's `open` and `reads`): whether a result patched it in full. */
-  readonly places?: Places | undefined;
-  /** The query keys this view shows, with the response data it last received for each. */
-  shown(): Iterable<readonly [key: number, data: unknown]>;
-  /** Whether the view last received a result for the key that is being refreshed, or none yet. */
-  loading(key: number): boolean;
-  /** The overlays changed: render again if what this view shows changes. */
-  changed(): void;
-  /**
-   * Requests the key again from the network, keeping what is shown until it is in.
-   * False when the view cannot now (a feed that is not mounted yet).
-   */
-  reexecute(key: number): boolean;
-  /**
-   * Whether what the view shows for the key is an older result than the last it received:
-   * a feed holds a page's new result back until its chain of pages is consistent. The
-   * overlays stay over what it shows until it shows the new one (see `displayed`).
-   */
-  holds?(key: number): boolean;
-  /**
-   * A feed: the fields of its items whose change does not move one (`stableUnder`), which its
-   * pages are decided by together (see `stays` in refetch-rule.ts).
-   */
-  stableUnder?(): readonly string[] | undefined;
-  /**
-   * Keys the view loads to show in place of what it shows (`keepPrevious`: new arguments):
-   * their answers may predate a mutation that settles meanwhile, so its overlay holds them too.
-   */
-  replacing?(): Iterable<number>;
-  /** Keys whose response is still arriving in parts (`<Later>`): an event's insert waits there for its list. */
-  coming?(): Iterable<number>;
-}
 
-interface Store {
-  readonly client: Client;
+interface Store extends Holder {
   overlays: Overlay[];
   /** Bumped whenever what `patch` returns may change. */
   version: number;
-  readonly views: Set<View>;
-  /**
-   * Per mounted view: the keys it showed that the staleness rule has decided for this
-   * mount (see `watch`). A key the view shows that is not in it yet is checked once.
-   */
-  readonly decided: Map<View, Set<number>>;
   /** Set while a check of the views' keys is queued (see `checkSoon`), or of the pages of feeds inserted into (`feedsMoved`). */
   checking: boolean;
   movingFeeds: boolean;
@@ -472,9 +427,6 @@ interface Store {
   readonly wire: Map<number, Set<Sent>>;
   /** Per result from the network the client delivered: the requests of its key whose response had come then (see `fresh`). */
   readonly delivered: WeakMap<OperationResult, readonly Sent[]>;
-  /** The variables and document each query key was last received with. */
-  readonly variables: Map<number, Asked>;
-  readonly policies: Map<number, string | undefined>;
   /** Counts the operations seen on `operations$` while active. */
   clock: number;
   /** Counts the times the store became active: stamps of an earlier run are not numbered any more. */
@@ -545,125 +497,14 @@ interface Store {
    * that would have asked them asks them itself (`ruled`).
    */
   readonly dropped: Set<number>;
-  /**
-   * Views that left the screen, kept for their keys' next mount, oldest first (see `retire`):
-   * at most `RETIRED` of them.
-   */
-  readonly retired: Set<Retired>;
 }
 
-/**
- * A view that left the screen while urql's document cache held its keys: what it showed of
- * each, as it last received it. A mutation decides for it as for a mounted view (`decideViews`):
- * where the rule leaves it alone, the cache lets go of its result all the same (`store.dropped`),
- * and the key's next mount is answered by `refill` with this data and the confirmed patches over
- * it, as the view would show it had it stayed mounted. Anything that would have asked a mounted
- * view drops it, and that mount asks, as it does without one.
- */
-interface Retired extends View {
-  readonly data: ReadonlyMap<number, unknown>;
-  /**
-   * Its keys the staleness rule left to the overlays, as it does a mounted view's (see
-   * `patched`): the next view that shows the key from the cache takes this over (`refreshStale`).
-   */
-  readonly decided: Set<number>;
-}
-
-/** How many views a client keeps once they left the screen (a feed is one): the oldest goes first. */
-const RETIRED = 50;
 /** How many confirmed overlays may hold one key of a retired view: one more lets the view go. */
 const RETIRED_OVERLAYS = 8;
-
-/** Clients whose cache is urql's document cache (see `documentCache`): the only ones that keep views that left. */
-const documentCaches = new WeakSet<Client>();
-
-/**
- * The client's cache is urql's document cache (`connect` makes it so when its exchanges have
- * `cacheExchange`): a key it lets go of after a mutation is answered by what tactiql kept of a
- * view that left (`Retired`). A normalized cache keeps its own data: nothing is kept for it.
- */
-export function documentCache(client: Client): void {
-  documentCaches.add(client);
-}
 
 /** The mounted views and the ones that left: what a mutation decides for. */
 const deciding = (store: Store): Iterable<View> => (store.retired.size ? [...store.views, ...store.retired] : store.views);
 
-/**
- * A view leaves the screen: what it showed of each key no other view shows is kept, for the
- * key's next mount (see `Retired`). Not on a server (a client per request, no mutations), not
- * under a normalized cache, nor for a key loading or held back (what it shows is older than
- * what the view received).
- */
-function retire(store: Store, view: View, shown: readonly (readonly [number, unknown])[], decided: ReadonlySet<number>): void {
-  if (typeof window === 'undefined' || !documentCaches.has(store.client) || current?.deref() !== store.client) return;
-  const live = new Set<number>();
-  for (const other of store.views) for (const [key] of other.shown()) live.add(key);
-  const kept = shown.filter(([key, data]) => data != null && !live.has(key));
-  if (!kept.length || kept.length !== shown.length && view.stableUnder) return;
-  for (const key of kept.map(([key]) => key)) dropRetired(store, key);
-  const stable = view.stableUnder?.();
-  const record: Retired = {
-    data: new Map(kept),
-    decided: new Set(kept.map(([key]) => key).filter((key) => decided.has(key))),
-    typenames: view.typenames,
-    places: view.places,
-    ...(view.stableUnder ? { stableUnder: () => stable } : {}),
-    shown: () => record.data.entries(),
-    loading: () => false,
-    changed: () => {},
-    // What would ask the view again lets it go: the key's next mount asks, as without it.
-    reexecute: () => {
-      store.retired.delete(record);
-      return true;
-    },
-  };
-  store.retired.add(record);
-  for (const oldest of store.retired) {
-    if (store.retired.size <= RETIRED) break;
-    store.retired.delete(oldest);
-  }
-}
-
-/**
- * The client the last view mounted under. A view that mounts under another one may be the app
- * replacing its client (a Provider switch, signing out): a view that stayed mounted would have
- * moved to it, and asked there. The views the former client kept are let go, and none is kept
- * for it any more (its old screen unmounting after the switch). Two Providers on one page lose
- * them the same way: a plain miss, as without them.
- */
-let current: WeakRef<Client> | undefined;
-function mountsUnder(client: Client): void {
-  const former = current?.deref();
-  if (former === client) return;
-  if (former) stores.get(former)?.retired.clear();
-  current = new WeakRef(client);
-}
-
-/**
- * The cache's data of the key is replaced from elsewhere (a server's payload, restored by
- * hydration): what a view that left kept of it is older, and is let go.
- */
-export function replacedFor(client: Client, key: number): void {
-  const store = stores.get(client);
-  if (store?.retired.size) dropRetired(store, key);
-}
-
-/** For tests: the keys the client keeps of views that left the screen, oldest first. */
-export function retiredKeys(client: Client): number[] {
-  return [...(stores.get(client)?.retired ?? [])].flatMap((record) => [...record.data.keys()]);
-}
-
-/** Lets go of the retired view that has the key: its next mount asks, as without one. */
-function dropRetired(store: Store, key: number): void {
-  for (const record of store.retired) if (record.data.has(key)) store.retired.delete(record);
-}
-
-/** The retired view that has the key, if any. */
-function retiredOf(store: Store, key: number): Retired | undefined {
-  for (const record of store.retired) if (record.data.has(key)) return record;
-  return undefined;
-}
 
 type DocumentNode = Operation['query'];
 
@@ -691,11 +532,6 @@ interface ValueNode {
   readonly fields?: readonly { readonly name: { readonly value: string }; readonly value: ValueNode }[];
 }
 
-/** A query's variables and document, which an insert's list is compared with. */
-interface Asked {
-  readonly variables: Readonly<Record<string, unknown>> | undefined;
-  readonly document: DocumentNode | undefined;
-}
 
 /** The object the server returned for an inserted one: its key, and the overlay of the insert. */
 interface Alias {
@@ -853,11 +689,6 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
   }
 }
 
-/** What a mounted view shows of the key, as it last received it; `undefined` when none shows it. */
-function shownOf(store: Store, key: number): unknown {
-  for (const view of store.views) for (const [shown, data] of view.shown()) if (shown === key && data !== undefined) return data;
-  return undefined;
-}
 
 /**
  * A read of a key urql's document cache let go of as it asked it again after a mutation that
@@ -926,13 +757,18 @@ function unshaped(document: DocumentNode | undefined, path: string, what: string
 function storeOf(client: Client): Store {
   let store = stores.get(client);
   if (!store) {
-    // Before `instrument` wraps the client's entry points: the tags go under its wrappers.
-    tagRequests(client);
+    // The views on screen, and what the store keeps of each key, from before it was loaded:
+    // the registry made them (with the request tags, under the wrappers of `instrument`).
+    const { views, decided, retired, variables, policies } = screenOf(client);
     store = {
       client,
+      views,
+      decided,
+      retired,
+      variables,
+      policies,
       overlays: [],
       version: 0,
-      views: new Set(),
       clock: 0,
       run: 0,
       keys: new Map(),
@@ -948,13 +784,10 @@ function storeOf(client: Client): Store {
       freshAt: new Map(),
       history: [],
       historyFrom: -1,
-      decided: new Map(),
       checking: false,
       movingFeeds: false,
       wire: new Map(),
       delivered: new WeakMap(),
-      variables: new Map(),
-      policies: new Map(),
       filtering: 0,
       claims: [],
       buffer: [],
@@ -967,14 +800,10 @@ function storeOf(client: Client): Store {
       during: new Set(),
       reasked: new Map(),
       dropped: new Set(),
-      retired: new Set(),
     };
     stores.set(client, store);
     observeOperations(store);
     const made = store;
-    // Views register as their render commits, before urql's hooks subscribe: what they show
-    // counts for the requests of their keys (see reasons.ts `owedAsks`, `afterCache`).
-    onScreen(client, { shown: (key) => shownOf(made, key), refill: (operation) => refill(made, operation) });
     // A key torn down: urql let go of its requests still on their way (see `mark`). One whose
     // response came may have reached the cache, and is counted when the cache hands it out.
     pipe(client.operations$, subscribe((operation: Operation) => {
@@ -2687,17 +2516,8 @@ const memos = new WeakMap<object, Memo>();
  * from, pending or confirmed), so memoized components and effect dependencies do not
  * churn; `data` itself when none does.
  */
-/** What `patch` made a copy of: response data without the overlays. */
-const originals = new WeakMap<object, object>();
 
-/** The response data a patched object (or array) was made from; the value itself when it is not a copy. */
-export function unpatched<T>(value: T): T {
-  let current: unknown = value;
-  while (typeof current === 'object' && current !== null && originals.has(current)) current = originals.get(current);
-  return current as T;
-}
-
-export function patch<T>(client: Client, key: number, data: T, shapes?: Shapes): T {
+function patch<T>(client: Client, key: number, data: T, shapes?: Shapes): T {
   const store = stores.get(client);
   if (!store?.overlays.length || typeof data !== 'object' || data === null) return data;
   store.shapes.set(key, shapes);
@@ -2763,28 +2583,23 @@ export function overlayCount(client: Client): number {
  * answer from the network makes it new, so a request that fails leaves it to be asked
  * again on the next mount.
  */
-export function watch(client: Client, view: View): () => void {
+function mounted(client: Client): void {
+  // The registry (views.ts `watch`) holds the view, and what it decided for it.
   const store = storeOf(client);
-  store.views.add(view);
-  store.decided.set(view, new Set());
-  mountsUnder(client);
   if (store.patchedAt.size || store.fieldsPatchedAt.size || store.retired.size) checkSoon(store);
-  return () => {
-    const shown = [...view.shown()].filter(([key]) => !view.holds?.(key) && !view.loading(key));
-    const decided = store.decided.get(view) ?? new Set();
-    store.views.delete(view);
-    store.decided.delete(view);
-    retire(store, view, shown, decided);
-    // A view that goes away and comes straight back (a remount) keeps its overlays.
-    if (store.overlays.length) setTimeout(() => sweep(store), 0);
-  };
+}
+
+/** A view left (views.ts `watch` retired it): a view that goes away and comes straight back (a remount) keeps its overlays. */
+function left(client: Client): void {
+  const store = stores.get(client);
+  if (store?.overlays.length) setTimeout(() => sweep(store), 0);
 }
 
 /**
  * Whether the data a result of this key brought (recorded by `fetched`) is older than the
  * latest patch of a type its query can contain: the staleness rule, for a caller that is no view.
  */
-export function outdated(client: Client, key: number, typenames: readonly string[] | undefined, data: unknown, places?: Places): boolean {
+function outdated(client: Client, key: number, typenames: readonly string[] | undefined, data: unknown, places?: Places): boolean {
   const store = stores.get(client);
   return !!store && stale(store, key, typenames, data, places);
 }
@@ -2794,7 +2609,7 @@ export function outdated(client: Client, key: number, typenames: readonly string
  * before and after its request (see `awaitResult` and the hooks' first load in bindings.ts),
  * and a request on its way sent after it is as new as the patch (`api.fetch`).
  */
-export function patches(client: Client): number {
+function patches(client: Client): number {
   return stores.get(client)?.tick ?? 0;
 }
 
@@ -2978,7 +2793,7 @@ const unanswered = new WeakSet<Operation>();
  * the query's answer, and a reader waits for the next one as for a stale result. It is known
  * before any reader sees it (the client's listeners see a result first, see reasons.ts).
  */
-export function reasking(result: Received): boolean {
+function reasking(result: Received): boolean {
   return !!result.operation && result.data == null && !result.error && unanswered.has(result.operation);
 }
 
@@ -3113,7 +2928,7 @@ export interface Received {
  * A view received a result (not every one: a render can skip some). The result's
  * stamp says which request it answers; confirmed overlays the key holds are reviewed.
  */
-export function received(client: Client, key: number, result: Received): void {
+function received(client: Client, key: number, result: Received): void {
   // A query's first result comes before its view registers: the store is made here.
   const store = storeOf(client);
   fresh(store, key, result);
@@ -3197,7 +3012,7 @@ export function received(client: Client, key: number, result: Received): void {
  * the request count as answered, so the overlay stays over the data on screen until
  * the view shows what the cache now has.
  */
-export function answered(client: Client, key: number, result: Received): void {
+function answered(client: Client, key: number, result: Received): void {
   const store = storeOf(client);
   fresh(store, key, result);
   if (!store?.overlays.length || result.stale || result.error || result.data == null) return;
@@ -3236,14 +3051,14 @@ function answeredBy(store: Store, state: KeyState, result: Received): number[] {
  * A view now shows the results it held back (see `View.holds`): the overlays of their keys
  * are reviewed against them.
  */
-export function displayed(client: Client, shown: Iterable<readonly [key: number, data: unknown]>): void {
+function displayed(client: Client, shown: Iterable<readonly [key: number, data: unknown]>): void {
   const store = stores.get(client);
   if (!store?.overlays.length) return;
   for (const [key, data] of shown) review(store, key, data);
 }
 
 /** A result fetched outside any view (a preload): as new as when its request went to the network. */
-export function fetched(client: Client, key: number, result: Received): void {
+function fetched(client: Client, key: number, result: Received): void {
   const store = storeOf(client);
   fresh(store, key, result);
 }
@@ -3592,7 +3407,7 @@ function agrees(store: Store, overlay: Overlay, key: number, data: unknown): boo
 const bySeq = (a: Overlay, b: Overlay) => a.seq - b.seq;
 
 /** A view shows another key than before: keys no view shows any more are released, after the current task. */
-export function moved(client: Client): void {
+function moved(client: Client): void {
   const store = stores.get(client);
   if (store?.overlays.length) setTimeout(() => sweep(store), 0);
 }
@@ -3678,38 +3493,6 @@ export interface Request {
 }
 
 /** The feed `insert.into` names, as `startPages()` handed it out: its page keys, first to last (see pages.ts). */
-/** Page one of a nested feed, which is its parent's: the list's object (`null`: the root), its response key, and the feed's other pages. */
-export interface GivenPage {
-  readonly parent: unknown;
-  readonly key: string;
-  readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
-  /** A parent without key fields: the query key whose data has it, and where (see `placeOf`). */
-  readonly place?: Place | undefined;
-  readonly except: (key: number) => boolean;
-}
-
-/** A place in a query's response data: the query key, and the response keys and list indexes to it. */
-export interface Place {
-  readonly key: number;
-  readonly path: readonly (string | number)[];
-}
-
-/**
- * Where a mounted view shows an object of response data: the first query key whose data
- * has it, found by identity. What a list of a parent without key fields is known by.
- */
-export function placeOf(client: Client, object: unknown): Place | undefined {
-  const store = stores.get(client);
-  if (!store || typeof object !== 'object' || object === null) return undefined;
-  for (const view of store.views) {
-    for (const [key, data] of view.shown()) {
-      const path = pathTo(data, object, []);
-      if (path) return { key, path };
-    }
-  }
-  return undefined;
-}
-
 /** Whether a path in data is the one a place names. */
 const sameTrail = (trail: readonly (string | number)[], path: readonly (string | number)[]) =>
   trail.length === path.length && trail.every((step, index) => step === path[index]);
@@ -3770,43 +3553,6 @@ function listPlaceOf(store: Store, list: unknown): { parent: unknown; key: strin
   return undefined;
 }
 
-/** The response keys and list indexes from data to an object in it, found by identity. */
-export function pathIn(data: unknown, object: unknown): (string | number)[] | undefined {
-  return typeof object === 'object' && object !== null ? pathTo(data, object, []) : undefined;
-}
-
-function pathTo(value: unknown, target: object, at: (string | number)[]): (string | number)[] | undefined {
-  if (value === target) return at;
-  if (typeof value !== 'object' || value === null) return undefined;
-  for (const [name, child] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
-    const found = typeof child === 'object' && child !== null ? pathTo(child, target, [...at, name]) : undefined;
-    if (found) return found;
-  }
-  return undefined;
-}
-/** What `startPages()` knows of the feed behind a `Pages` object, as its call site shows it now. */
-export interface FeedInfo {
-  /** Its pages' keys in load order: page one first. */
-  readonly keys: readonly number[];
-  readonly hasMore: boolean;
-  /** A `{ previous }` feed: `hasMore` is `hasPrevious`, and page one holds the list's end. */
-  readonly backward?: boolean;
-  /**
-   * A `{ previous }` feed whose pages chain by cursors (page one's parameter is no number): an
-   * item appended at its end moves no boundary of an earlier page. With offsets it does (each
-   * earlier page's offset counts from the end), so those are asked again as for any insert.
-   */
-  readonly appends?: boolean;
-  readonly within?: string;
-  readonly list?: string;
-  readonly given?: GivenPage;
-}
-let feedOf: (pages: unknown) => FeedInfo | undefined = () => undefined;
-let feedsShowing: (client: Client, first: number) => FeedInfo[] = () => [];
-export function setFeedLookup(lookup: typeof feedOf, showing: typeof feedsShowing): void {
-  feedOf = lookup;
-  feedsShowing = showing;
-}
 
 const asArray = (value: unknown): readonly unknown[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
 
@@ -4135,7 +3881,7 @@ const changes = (overlay: Overlay) => overlay.entities.size > 0 || overlay.remov
  * `remove` and `insert` options show while it runs (none when they show nothing). Its
  * result patches what is on screen once it is in, with or without one.
  */
-export function start(client: Client, artifact: OperationArtifact, request: Request): Pending {
+function start(client: Client, artifact: OperationArtifact, request: Request): Pending {
   const store = storeOf(client);
   // The requests a mutation's result causes are sent while it passes the exchanges: from now on they are tracked.
   track(store);
@@ -4223,7 +3969,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
  * A subscription event: its objects with key fields patch what is on screen, like a
  * mutation's result. Nothing is refetched, unless the subscription names types to.
  */
-export function event(client: Client, artifact: OperationArtifact, data: unknown, refetch?: readonly string[], lists?: EventLists, context = ''): void {
+function event(client: Client, artifact: OperationArtifact, data: unknown, refetch?: readonly string[], lists?: EventLists, context = ''): void {
   if (artifact.entities) {
     const store = storeOf(client);
     const overlay = overlayFor(store, artifact, { refetch: refetch ?? false, context });
@@ -4822,3 +4568,24 @@ function warnUnmatched(store: Store, overlay: Overlay): void {
     );
   }
 }
+
+/** The store, as `installMutations()` puts it in the runtime's slot (see views.ts, which hands over to it). */
+export const store: Omit<MutationStore, 'accept'> = {
+  mounted,
+  left,
+  received,
+  answered,
+  fetched,
+  displayed,
+  moved,
+  patch,
+  patches,
+  outdated,
+  reasking,
+  refill: (client, operation) => {
+    const store = stores.get(client);
+    return store && refill(store, operation);
+  },
+  start,
+  event,
+};

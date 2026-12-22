@@ -2,8 +2,9 @@
  * The runtime's features reach a production bundle where the code uses them, and only there: the
  * compiler installs a feature with a call above the operations that need it (see features.ts of the
  * runtime), which every bundler keeps although the runtime says it has no side effects, while a
- * module without those operations leaves the feature out. Each bundler builds a module with a feed
- * and one without, minified for production, with the runtime bundled as an app has it.
+ * module without those operations leaves the feature out. Each bundler builds a module with a feed,
+ * one with a mutation and one with a query alone, minified for production, with the runtime bundled
+ * as an app has it.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -28,6 +29,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A sentence only the feeds have (pages.ts): in a bundle, the feeds are in it. */
 const FEEDS = 'a feed pages one way for now';
+/** A sentence only the store of mutations has (the refetch rule): in a bundle, the store is in it. */
+const MUTATIONS = 'refetch: [] names no type';
 /** A sentence of the core every app has (bindings.ts). */
 const CORE = 'refetch() takes what startQuery() or startPages() returned';
 
@@ -36,6 +39,7 @@ const FILES: Record<string, string> = {
   'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', strict: true, skipLibCheck: true, noEmit: true }, include: ['src'] }),
   // Functions, not components: the bundlers need no JSX, and the compiler compiles them the same.
   'src/query.ts': "import { startQuery } from './graphql';\nexport function viewerName() {\n  return startQuery().viewer.name;\n}\n",
+  'src/mutation.ts': "import { startMutation } from './graphql';\nexport function toggle(id: string) {\n  return startMutation().toggleTodo({ id }).then((todo) => todo?.status);\n}\n",
   'src/feed.ts': "import { startPages } from './graphql';\nexport function todoTexts() {\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n  );\n  return feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.text);\n}\n",
 };
 
@@ -138,14 +142,19 @@ const BUNDLERS: Record<string, Bundle> = {
 
 describe('features in production bundles', () => {
   for (const [name, bundle] of Object.entries(BUNDLERS)) {
-    it(`${name}: a module with a feed bundles the feeds, a module without one does not`, async () => {
+    it(`${name}: a module with a feed bundles the feeds, one with a mutation the store of mutations, a module with neither neither`, async () => {
       const root = project(name);
       const feed = await bundle(root, 'feed');
+      const mutation = await bundle(root, 'mutation');
       const query = await bundle(root, 'query');
       expect(feed).toContain(CORE);
       expect(feed).toContain(FEEDS);
+      expect(feed).not.toContain(MUTATIONS);
+      expect(mutation).toContain(MUTATIONS);
+      expect(mutation).not.toContain(FEEDS);
       expect(query).toContain(CORE);
       expect(query).not.toContain(FEEDS);
+      expect(query).not.toContain(MUTATIONS);
     }, compileLimit(3));
   }
 });

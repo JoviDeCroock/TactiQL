@@ -59,6 +59,10 @@
       "types": "./dist/feeds.d.ts",
       "default": "./dist/feeds.js"
     },
+    "./mutations": {
+      "types": "./dist/mutations.d.ts",
+      "default": "./dist/mutations.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

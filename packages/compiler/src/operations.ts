@@ -181,6 +181,31 @@ export abstract class Operations extends Hoisting {
     return pure;
   }
 
+  /**
+   * Whether the module reads `accept` off what `connect(client)` returns (`api.accept(result)`,
+   * `const { accept } = api`): the runtime's store of mutations applies the result, and is
+   * installed in the module that reads it (see `compileModule`). Only reads named `accept` ask
+   * the checker. One it cannot see (`api['accept']`) throws at run time, naming the import.
+   */
+  readsAccept(): boolean {
+    if (!this.sourceFile.text.includes('accept')) return false;
+    const k = this.kind;
+    let found = false;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (node.kind === k.PropertyAccessExpression) {
+        const access = node as Ast.PropertyAccessExpression;
+        if (access.name.text === 'accept' && this.facts.isApi(this.typeAt(access.expression))) found = true;
+      } else if (node.kind === k.BindingElement && node.parent?.kind === k.ObjectBindingPattern) {
+        const element = node as Ast.BindingElement;
+        if (this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName) === 'accept' && this.facts.isApi(this.typeAt(node.parent))) found = true;
+      }
+      if (!found) node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    return found;
+  }
+
   protected operationFor(call: Ast.CallExpression): OperationIR | undefined {
     const key = keyOf(call);
     let operation = this.operationsByCall.get(key);

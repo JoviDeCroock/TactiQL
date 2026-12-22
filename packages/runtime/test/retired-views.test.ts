@@ -10,7 +10,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { restore } from '../src/hydration.ts';
-import { retiredKeys, watch } from '../src/optimistic.ts';
+import { retiredKeys, watch } from '../src/views.ts';
 import { requestLog } from '../src/testing.ts';
 import { build, scratch } from './compiled-project.ts';
 import { frameworks, mount, sleep, type Framework } from './framework-views.ts';

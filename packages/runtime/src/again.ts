@@ -20,7 +20,7 @@
 import type { Client } from '@urql/core';
 import { callDirectives, valuesOfData } from './directives.ts';
 import { unguarded } from './guard.ts';
-import { unpatched, watch, type View } from './optimistic.ts';
+import { unpatched, watch, type View } from './views.ts';
 
 /** What `temporaryId()` starts with: never a key the server gives. */
 export const TEMPORARY_KEY = 'tactiql:temporary:';

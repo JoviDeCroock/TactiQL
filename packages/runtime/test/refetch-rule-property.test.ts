@@ -15,7 +15,11 @@ import { compactPlaces, queryPlaces } from '../../compiler/src/refetch-rule.ts';
 import { nullableShapes } from '../../compiler/src/optimistic.ts';
 import { SchemaModel } from '../../compiler/src/schema.ts';
 import type { OperationArtifact } from '../src/index.ts';
-import { patch, start, verdictFor, watch } from '../src/optimistic.ts';
+import { verdictFor } from '../src/optimistic.ts';
+import { installMutations } from '../src/mutations.ts';
+import { patch, start, watch } from '../src/views.ts';
+
+installMutations();
 
 const schema = SchemaModel.fromSDL(`
   type Query { ticket(id: ID!): Ticket }

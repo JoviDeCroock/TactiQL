@@ -15,7 +15,7 @@ import { answeredSince, holdOnScreen, lastWrite, shownAgain } from './ledger.ts'
 import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, PreviousPages, QueryErrorEntry } from './index.ts';
-import * as optimism from './optimistic.ts';
+import * as optimism from './views.ts';
 import { noteOf, type RouteNote } from './routes.ts';
 import { now } from './clock.ts';
 import { askedOwn, callDirectives, changedBy, directivesSeen, onDirectivesChange, valuesOfData, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';

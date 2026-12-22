@@ -4,7 +4,7 @@
  */
 import type { Client } from '@urql/core';
 import type { OperationArtifact } from './index.ts';
-import * as optimism from './optimistic.ts';
+import { store } from './optimistic.ts';
 import { unguarded } from './guard.ts';
 import { changedHere } from './hydration.ts';
 import { contextOfValues, directiveValuesOf } from './directives.ts';
@@ -99,5 +99,5 @@ export function accept(client: Client, value: unknown, options: AcceptOptions = 
   // What a server sent before this is older: a <Hydrate> rendered later does not put it back.
   changedHere(client);
   // In the values the client sends now: the results asked in others are not written.
-  optimism.event(client, artifact, { accepted: data }, options.refetch, undefined, contextOfValues(directiveValuesOf(client)));
+  store.event(client, artifact, { accepted: data }, options.refetch, undefined, contextOfValues(directiveValuesOf(client)));
 }

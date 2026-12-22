@@ -39,7 +39,7 @@ import { now, processUniqueId } from './clock.ts';
 import { withDirectiveIsolation } from './isolation.ts';
 import { canonicalDirectives, copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, madeByTactiql, noteRun, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
-import { documentCache, replacedFor } from './optimistic.ts';
+import { documentCache, replacedFor } from './views.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
