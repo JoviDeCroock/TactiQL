@@ -283,7 +283,9 @@ export const api = connect({ url: '/graphql', exchanges: [normalizedCache({ ...g
   entry alone: an app on the document cache ships none of it.
 - Graphcache's own `cacheExchange()` on a client where TactiQL sees what the cache forwards
   (`connect()`, or one with `afterCacheExchange()`) throws at the first query, in production
-  too, with the line to change. `afterCacheExchange()` stays for the document cache and caches
+  too, with the line to change. On a client of your own without `afterCacheExchange()`,
+  development says the line once, at the first query the cache asks again from its own data.
+  `afterCacheExchange()` stays for the document cache and caches
   of your own; on a client with `normalizedCache()` it does nothing.
 - In tests, `mockClient(fixture, { exchanges: [normalizedCache({ ...graphcache })] })`; the
   fixture client keeps the document cache by default.

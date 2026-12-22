@@ -11,7 +11,7 @@ import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
-import { afterCacheExchange, droppedWarningAfter } from '../src/reasons.ts';
+import { afterCacheExchange } from '../src/reasons.ts';
 import { connect, refetch } from '../src/signals.ts';
 import { requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
@@ -150,14 +150,36 @@ describe('the ledger and afterCacheExchange() where the app builds the client', 
   });
 
   it('G3 an app\'s own client on Graphcache\'s own cacheExchange(), without afterCacheExchange(): what the user sees after an older answer, and development says what to do', async () => {
-    droppedWarningAfter(50);
     const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [ownGraphcache({ keys }), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
     const end = await olderAnswerLast(client);
-    await sleep(120);
-    droppedWarningAfter(3000);
     const said = warn.mock.calls.map((call) => String(call[0])).join('\n');
     // Known: it can show data from before the mutation. Development says so, and the line that fixes it, once.
     expect(end.shown === 'v1#3' || /data from before the mutation[^]*exchanges: \[normalizedCache\(\{ \.\.\.graphcache \}\), fetchExchange\]/.test(said), `shown ${end.shown}, cached ${end.cached}, warned: ${said || 'nothing'}; ${end.lines}`).toBe(true);
+  });
+
+  it('G7 an app\'s own client on Graphcache\'s own cacheExchange(), without afterCacheExchange(): once the cache asks a query again from its own data, development says once to use normalizedCache', async () => {
+    const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [ownGraphcache({ keys }), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
+    const server = (client as unknown as { server: ReturnType<typeof createServer> }).server;
+    const live = connect(client).live(definition);
+    const stop = effect(() => void live.data.value);
+    try {
+      await until(() => expect((live.data.peek() as { text: string } | undefined)?.text).toBe('v0#1'));
+      expect(warn).not.toHaveBeenCalled();
+      // Another query's answer writes the todo: Graphcache asks NewestQuery again from its own data.
+      const other = client.query('query OtherQuery { todo { __typename id text } }', {}, { requestPolicy: 'network-only' }).toPromise();
+      await until(() => expect(server.held.map((each) => each.request)).toEqual([2]));
+      server.release(2);
+      await other;
+      await until(() => expect((live.data.peek() as { text: string } | undefined)?.text).toBe('v0#2'));
+      const said = warn.mock.calls.map((call) => String(call[0])).filter((each) => each.includes('from its own data'));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain('NewestQuery');
+      expect(said[0]).toContain("exchanges: [normalizedCache({ ...graphcache }), fetchExchange]");
+    } finally {
+      for (const each of server.held.splice(0)) each.release();
+      stop();
+      live.dispose();
+    }
   });
 
   it('G4 two clients, the same query: one client\'s newer answer never drops the other client\'s', async () => {

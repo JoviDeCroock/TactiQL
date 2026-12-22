@@ -10,7 +10,6 @@ import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { afterCacheExchange } from '../src/index.ts';
-import { droppedWarningAfter } from '../src/reasons.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
 
@@ -216,7 +215,6 @@ describe('two queries that undo each other', () => {
 describe("a client of the app's on Graphcache's own cacheExchange(), without afterCacheExchange()", () => {
   it('nothing is asked (the reader waits, as on urql alone), and development says once which line to add', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    droppedWarningAfter(20);
     const { client, server } = setup(() => [ownGraphcache(), fetchExchange]);
     const states: State[] = [];
     const stop = connect(client).watch(viewerOfK, (state: State) => states.push(state));
@@ -224,14 +222,14 @@ describe("a client of the app's on Graphcache's own cacheExchange(), without aft
       await until(() => expect(states.at(-1)?.loading).toBe(false));
       await move(client, server, 2);
       await until(() => expect(warn).toHaveBeenCalledOnce());
-      expect(String(warn.mock.calls[0]![0])).toContain("put normalizedCache from '@tactiql/runtime/graphcache' in place of Graphcache's cacheExchange");
+      // Said at the cache's first ask from its own data, before the reader has waited (see after-cache-position G7).
+      expect(String(warn.mock.calls[0]![0])).toContain("put normalizedCache from '@tactiql/runtime/graphcache' in place of its cacheExchange");
       expect(server.sent).toEqual(['K', 'Q']);
       expect(states.at(-1)).toMatchObject({ loading: true, data: { id: '1' } });
       // Said once per client.
       await move(client, server, 3);
       expect(warn).toHaveBeenCalledOnce();
     } finally {
-      droppedWarningAfter(3000);
       stop();
     }
   });

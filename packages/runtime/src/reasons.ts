@@ -408,6 +408,7 @@ export function tagRequests(client: Client): void {
       return reexecute.call(client, tag(state, operation, { reason: 'stale', cause: { name: 'cache-and-network' }, after: prior.id, page: prior.page }));
     }
     const tagged = asked(state, tag(state, operation, { ...(prior ? again(state, prior) : { reason: 'cache' }), reasked: true }));
+    if (process.env.NODE_ENV !== 'production') unfollowed(state, operation);
     // The cache asks while a mutation's result passes its exchange; the mutation is known
     // once that result came out, before the refetch is dispatched (a microtask later).
     // urql dispatches what it queued a microtask later, all at once: one microtask before
@@ -715,15 +716,6 @@ function misplaced(client: Client, operation: Operation): void {
   );
 }
 
-/** How long a reader waits on a cache's ask with no result before development says why (see `dropped`). */
-let unobservedAfter = 3000;
-/** Tests: a shorter wait before that message. */
-export function droppedWarningAfter(ms: number): void {
-  unobservedAfter = ms;
-}
-/** Clients told once that their drops cannot be seen. */
-const toldUnobserved = new WeakSet<Tagging>();
-
 /**
  * Graphcache (9.0.3) asks a query again by itself when an answer changes what it reads. When
  * that read misses inside its loop guard (the keys it asks while a query's answer passes) it
@@ -737,8 +729,8 @@ const toldUnobserved = new WeakSet<Tagging>();
  * the answer to such an ask causes, of a key whose latest answer came from one too.
  *
  * Without `afterCacheExchange()` what the cache forwarded is not seen: nothing is asked (the
- * readers wait, as on urql alone), and development says which line to add once a reader
- * still waits on such an ask a few seconds later.
+ * readers wait, as on urql alone); development said which line to change at the cache's
+ * first such ask (see `unfollowed`).
  */
 function dropped(state: Tagging, operation: Operation): void {
   const own = tagOf(operation) as Tag | undefined;
@@ -747,10 +739,7 @@ function dropped(state: Tagging, operation: Operation): void {
   if (!own?.reasked || policy === 'network-only' || policy === 'cache-only') return;
   if (state.resulted.has(own) || state.forwarded.has(own) || state.sending.has(key) || state.ledger.onItsWay(key) || state.droppedAsked.has(key)) return;
   if (state.mutating.size || !state.reading.get(key)) return;
-  if (!state.observes) {
-    if (process.env.NODE_ENV !== 'production' && !toldUnobserved.has(state)) unobserved(state, operation, own);
-    return;
-  }
+  if (!state.observes) return;
   if (state.inWake && state.droppedAnswered.has(key)) {
     for (const listener of state.listeners) listener.loop?.(own as RequestTag);
     if (process.env.NODE_ENV !== 'production') {
@@ -768,20 +757,27 @@ function dropped(state: Tagging, operation: Operation): void {
   state.reexecute(tag(state, ask, { reason: 'stale', cause: { name: 'dropped' }, after: own.id, detail: `the cache dropped #${own.id}`, page: own.page }));
 }
 
-/** Development: a reader waits on the cache's ask, and nothing can tell whether the cache sent it. Said once per client. */
-function unobserved(state: Tagging, operation: Operation, own: Tag): void {
-  setTimeout(() => {
-    if (toldUnobserved.has(state) || state.resulted.has(own) || !state.reading.get(operation.key) || state.ledger.onItsWay(operation.key)) return;
-    toldUnobserved.add(state);
-    console.warn(
-      `tactiql: ${nameOf(operation)} waits on the cache's own ask of it (#${own.id}), with no answer after ${unobservedAfter / 1000} s. ` +
-        'Graphcache drops such an ask when it misses while another query\'s answer passes, and then nothing is sent: its readers ' +
-        "wait for good. tactiql asks it once when it can see what the cache forwards: put normalizedCache from '@tactiql/runtime/graphcache' " +
-        'in place of Graphcache\'s cacheExchange, exchanges: [normalizedCache({ ...graphcache }), fetchExchange]. Without it tactiql cannot tell either which request an answer is for (Graphcache ' +
-        'hands every answer out as the latest request of its query and variables): an answer from before a mutation that comes ' +
-        'while the mutation\'s re-ask is on its way shows, lets go of optimistic values and settles a refetch() as if from after it.',
-    );
-  }, unobservedAfter);
+/** Clients told once that their cache asks again from its own data where tactiql sees nothing it forwards. */
+const toldUnfollowed = new WeakSet<Tagging>();
+
+/**
+ * Development: the cache asked a query again from its own data (not `network-only`: urql's
+ * document cache asks the network), as a normalized cache does after a write, and tactiql sees
+ * nothing of what it forwards: Graphcache's own `cacheExchange()` in an app's own client, with
+ * no `afterCacheExchange()`. Said once per client, at the first such ask.
+ */
+function unfollowed(state: Tagging, operation: Operation): void {
+  const policy = operation.context.requestPolicy;
+  if (operation.kind !== 'query' || policy === 'network-only' || policy === 'cache-only') return;
+  if (state.observes || toldUnfollowed.has(state)) return;
+  toldUnfollowed.add(state);
+  console.warn(
+    `tactiql: this client's cache asked ${nameOf(operation)} again from its own data, as a normalized cache does, and tactiql sees ` +
+      'nothing of what it forwards. Then an answer from before a mutation can show, a query the cache drops is never asked, and a ' +
+      'query it answers with no data during a mutation sent past tactiql is not asked again. On Graphcache, put normalizedCache from ' +
+      "'@tactiql/runtime/graphcache' in place of its cacheExchange, with the same options: exchanges: [normalizedCache({ ...graphcache }), " +
+      "fetchExchange]. On a normalized cache of your own, put afterCacheExchange() from '@tactiql/runtime' right after it.",
+  );
 }
 
 /** A refetch whose cause is known a microtask later (see `attribute`). */
