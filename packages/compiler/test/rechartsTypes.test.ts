@@ -46,7 +46,8 @@ describe.skipIf(!dir)('the copy of recharts\' declarations', () => {
       '',
     ].join('\n'));
     const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
-    const output = execFileSync(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', '--module', 'esnext', '--moduleResolution', 'bundler',
+    // The install may be inside another project. Check just the two files below with these options.
+    const output = execFileSync(process.execPath, [tsc, '--ignoreConfig', '--noEmit', '--strict', '--skipLibCheck', '--module', 'esnext', '--moduleResolution', 'bundler',
       '--target', 'es2022', '--jsx', 'react-jsx', '--types', 'react', 'check.ts', 'copy.d.ts'], { cwd: dir!, encoding: 'utf8' });
     expect(output).toBe('');
   }, compileLimit(10));
