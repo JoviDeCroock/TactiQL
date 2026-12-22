@@ -146,7 +146,8 @@ line, `+ title (deprecated)`, `+ viewer { login name } (deprecated: login)`), `r
 - **Keeping it current.** `tactiql codegen` writes it (it compiles the project, and writes
   nothing while there are errors); the Vite plugin while the dev server or a watch build runs,
   `@tactiql/unplugin` in watch mode (Rollup, Rolldown, webpack, Rspack, esbuild), and
-  `withTactiql()` in `next dev` with webpack. A dev server writes it once saves settle, from the
+  `withTactiql()` in `next dev` with webpack. A dev server writes it once saves settle, and a
+  watch build once a build ends (whole, when the watch stops first), from the
   modules the save compiled again: the operations made of a changed module are made again, the
   others kept; only the first write, and the one after a schema change or a module with
   errors, checks the whole project. It makes the file a module or an operation at a time between

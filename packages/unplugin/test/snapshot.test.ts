@@ -1,9 +1,11 @@
 /**
  * The operations snapshot in watch mode, with the bundlers other than Vite: Rollup's watch
  * mode writes it after each build, webpack and Rspack in watch mode after each emit,
- * esbuild on a context's rebuilds; a file that would be the same is not written again, and
- * the write starts no build (no watcher loop). A one-off build writes none, and says once
- * which operations were renamed since the committed one.
+ * esbuild on a context's rebuilds, each time in steps once the build settles, and whole when
+ * the watch ends first; a file that would be the same is not written again, and the write
+ * starts no build (no watcher loop). A one-off build writes none, and says once which
+ * operations were renamed since the committed one. The tests wait for the file by what it
+ * holds, and for each write by its end (`scheduleSnapshot`'s `written`), never for a time.
  */
 import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
-import { afterAll, describe, expect, it, onTestFailed, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { BuildSession } from '@tactiql/compiler';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
@@ -44,9 +46,34 @@ function edit(root: string, file: string, from: string, to: string): void {
 const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
 const written = (root: string) => statSync(join(root, SNAPSHOT)).mtimeMs;
 
+/** How many writes of the snapshot the plugin scheduled, and what each that ran said: whether it changed the file. */
+let scheduled = 0;
+const writes: boolean[] = [];
+const schedule = BuildSession.prototype.scheduleSnapshot;
+BuildSession.prototype.scheduleSnapshot = function (this: BuildSession, delay?: number, written?: (wrote: boolean) => void) {
+  scheduled++;
+  return schedule.call(this, delay, (wrote) => {
+    writes.push(wrote);
+    written?.(wrote);
+  });
+};
+afterAll(() => {
+  BuildSession.prototype.scheduleSnapshot = schedule;
+});
+beforeEach(() => {
+  scheduled = 0;
+  writes.length = 0;
+});
+
 /** Whether a condition holds within `timeout` ms and `timeout / 25` looks, looked at every 25 ms (lookUntil's rule). */
 async function eventually(condition: () => boolean, timeout = 60_000): Promise<boolean> {
   return lookUntil(condition, (held) => held, { timeout, every: 25 });
+}
+
+/** Waits for the `count`th write of the snapshot to run: what it said, whether it changed the file. */
+async function wrote(count: number): Promise<boolean | undefined> {
+  await eventually(() => writes.length >= count);
+  return writes[count - 1];
 }
 
 /** Rollup reads neither TypeScript nor imports without extensions. */
@@ -78,20 +105,33 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
       plugins: [tactiqlEsbuild({ config })],
       logLevel: 'silent',
     });
+    let disposed = false;
     try {
       // The first build may be a one-off: nothing written.
       await context.rebuild();
+      expect(scheduled).toBe(0);
       expect(snapshot(root)).toBeUndefined();
       await context.rebuild();
+      expect(await wrote(1)).toBe(true);
       expect(snapshot(root)).toContain('# queries_viewerQuery · query');
       const first = written(root);
       await context.rebuild();
+      expect(await wrote(2)).toBe(false);
       expect(written(root)).toBe(first);
       edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
       await context.rebuild();
-      expect(snapshot(root)).toContain('    #@ read at src/contact.ts › viewerContact\n    email\n');
-    } finally {
+      expect(await eventually(() => snapshot(root)?.includes('    #@ read at src/contact.ts › viewerContact\n    email\n') ?? false)).toBe(true);
+      // The context ends right after a rebuild, within the write's delay: the write is made as it ends, whole (a
+      // session closed with the write pending would drop it, and this one would never end).
+      edit(root, 'src/contact.ts', 'return user?.email;', 'return user?.name;');
+      await context.rebuild();
+      expect(writes).toHaveLength(3);
+      disposed = true;
       await context.dispose();
+      expect(await wrote(4)).toBe(true);
+      expect(snapshot(root)).toContain('    #@ read at src/contact.ts › viewerContact, src/name.ts › viewerName\n    name\n');
+    } finally {
+      if (!disposed) await context.dispose();
     }
   });
 
@@ -142,7 +182,7 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
     try {
       await built(0);
       expect(failure).toBeUndefined();
-      expect(snapshot(root)).toContain('# queries_viewerQuery · query');
+      expect(await wait('the first snapshot', () => snapshot(root)?.includes('# queries_viewerQuery · query') ?? false)).toBe(true);
       // An edit that changes it: written again after that build.
       const before = snapshot(root);
       let since = ends;
@@ -176,10 +216,16 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
         await plugin.buildStart.call({ addWatchFile() {} });
         try {
           taps.get('afterEmit')!();
-          expect(snapshot(root) !== undefined, `watchMode: ${watchMode}`).toBe(watchMode);
-          if (!watchMode) continue;
+          expect(scheduled > 0, `watchMode: ${watchMode}`).toBe(watchMode);
+          if (!watchMode) {
+            expect(snapshot(root)).toBeUndefined();
+            continue;
+          }
+          expect(await wrote(1)).toBe(true);
+          expect(snapshot(root)).toContain('# queries_viewerQuery · query');
           const first = written(root);
           taps.get('afterEmit')!();
+          expect(await wrote(2)).toBe(false);
           expect(written(root)).toBe(first);
         } finally {
           taps.get(watchMode ? 'watchClose' : 'done')!();

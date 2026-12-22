@@ -67,10 +67,21 @@ interface OutputLike {
 const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((options = {}, meta) => {
   const shared = options.session;
   const session = shared ?? new BuildSession(options);
-  /** Ends the session, unless it is shared: its owner does. */
+  /**
+   * Ends the session, unless it is shared: its owner does. A snapshot write a watch build scheduled is made first, whole:
+   * a watch stopped right after a build writes what it changed.
+   */
   const close = () => {
-    if (!shared) session.close();
+    if (shared) return;
+    session.flushSnapshot();
+    session.close();
   };
+  /**
+   * Watch mode: the operations snapshot kept current after each build. Written in steps once the build settles (see
+   * `BuildSession.scheduleSnapshot`), between the bundler's other work: a dev server in the same process (webpack's,
+   * Rspack's) answers a request meanwhile after one step at most, not after the whole write.
+   */
+  const keepSnapshot = () => void session.scheduleSnapshot();
   const framework = meta.framework;
   const pending: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
   let watchWebpack = false;
@@ -132,7 +143,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
     compiler.hooks.afterEmit.tap('tactiql', () => {
       if (!session.failed && session.config?.persisted) session.writeManifest();
       // Watch mode (webpack --watch, a dev server, next dev): the operations snapshot kept current.
-      if (compiler.watchMode && !session.failed) session.writeSnapshot();
+      if (compiler.watchMode && !session.failed) keepSnapshot();
     });
     compiler.hooks.done.tap('tactiql', () => {
       if (!compiler.watchMode) close();
@@ -280,7 +291,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
       // Rollup and Rolldown run hooks with their own context, which says whether they watch.
       const watching = (this as { meta?: { watchMode?: boolean } }).meta?.watchMode;
       // Watch mode: the operations snapshot kept current after each build.
-      if ((framework === 'rollup' || framework === 'rolldown') && watching && !session.failed) session.writeSnapshot();
+      if ((framework === 'rollup' || framework === 'rolldown') && watching && !session.failed) keepSnapshot();
       if ((framework === 'rollup' || framework === 'rolldown') && !watching) close();
     },
 
@@ -308,7 +319,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
         let builds = 0;
         build.onEnd((result) => {
           if (!result.errors.length && !session.failed && session.config?.persisted) session.writeManifest();
-          if (++builds > 1 && !result.errors.length && !session.failed) session.writeSnapshot();
+          if (++builds > 1 && !result.errors.length && !session.failed) keepSnapshot();
           // A build after this one is a rebuild of a context (watch, serve, rebuild()): notes from then on.
           session.watching();
         });
@@ -332,7 +343,11 @@ export const tactiql: UnpluginInstance<TactiqlUnpluginOptions | undefined, false
         const plugin = bundlers.esbuild({ ...options, session });
         let registered = false;
         build.onStart(() => { registered = false; });
-        if (!options.session) build.onDispose(() => session.close());
+        // A snapshot write a rebuild scheduled is made first (see `close` above).
+        if (!options.session) build.onDispose(() => {
+          session.flushSnapshot();
+          session.close();
+        });
         // unplugin supplies file dependencies but cannot return esbuild's watchDirs.
         // Attach both lists to the first module it handles in each build. Returning a
         // separate onLoad result would bypass the remaining loaders for that module.
