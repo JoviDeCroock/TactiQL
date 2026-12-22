@@ -10,10 +10,12 @@
  * sent over HTTP while it is under way, timed to its answer; `--whole` makes the write in one piece, as
  * before it was made in steps (the request then sent as it begins). `--subscription` opens a page with
  * a subscription too, whose event selects what every query reads on its type
- * (`subscriptionResults: 'shared'`).
+ * (`subscriptionResults: 'shared'`): the save is answered without it, and its module is compiled after
+ * in steps and sent as an update of its own (`BuildSession.followUp`); its line says when that came.
+ * `--now` compiles it before the save is answered, as before.
  *
  *   pnpm build && node packages/vite-plugin/bench/one-page.ts [--features 100] [--pages 1] [--edits widelyMarkup,widely,component]
- *     [--subscription] [--snapshot [--whole]] [--backend typescript|tsrs]
+ *     [--subscription [--now]] [--snapshot [--whole]] [--backend typescript|tsrs]
  *
  * Times are wall clock on this machine: compare runs made under the same load. Requests and modules
  * analysed are the same on every run.
@@ -37,6 +39,7 @@ const { values } = parseArgs({
     subscription: { type: 'boolean', default: false },
     snapshot: { type: 'boolean', default: false },
     whole: { type: 'boolean', default: false },
+    now: { type: 'boolean', default: false },
     backend: { type: 'string', default: 'typescript' },
   },
 });
@@ -92,10 +95,21 @@ const step = (session: BuildSession, run: () => void, whole: boolean) => {
     writing = undefined;
   }
 };
-const prototype = BuildSession.prototype as unknown as { slice(): void; scheduleSnapshot: BuildSession['scheduleSnapshot'] };
+const prototype = BuildSession.prototype as unknown as { slice(): void; behindSlice(): void; scheduleSnapshot: BuildSession['scheduleSnapshot'] };
 const slice = prototype.slice;
 prototype.slice = function (this: BuildSession) {
+  // A step of the compile of the modules a save left behind is not the write's.
+  if ((this as unknown as { behindRun?: unknown }).behindRun) return slice.call(this);
   step(this, () => slice.call(this), false);
+};
+/** The compile of the modules the save under way left behind: its steps, the longest, and when it sent them. */
+let behind: { steps: number; longest: number; sentAt?: number; requests?: number; analysed?: number; ids?: number } = { steps: 0, longest: 0 };
+const behindSlice = prototype.behindSlice;
+prototype.behindSlice = function (this: BuildSession) {
+  const begin = performance.now();
+  behindSlice.call(this);
+  behind.steps++;
+  behind.longest = Math.max(behind.longest, performance.now() - begin);
 };
 if (values.whole) {
   // The write as it was made before steps: the whole of it once the delay passes.
@@ -128,7 +142,9 @@ export function Live0(props: { authorId: string }) {
 `);
   }
   const plugin = tactiql({ config: { schema: 'schema.graphql', backend: values.backend as BackendName, ...(values.snapshot ? { snapshot: true } : {}) } }) as Plugin;
-  let hot: { start: number; end: number; reported: number } | undefined;
+  let hot: { start: number; end: number; reported: number; requests: number; analysed: number } | undefined;
+  /** The requests the save under way has sent. */
+  let counts: Map<string, number> | undefined;
   /** When the edit being measured was saved (`Date.now()`, as Vite stamps a change). */
   let savedAt = 0;
   const hotUpdate = plugin.hotUpdate as (this: unknown, options: HotUpdateOptions) => EnvironmentModuleNode[] | void;
@@ -139,7 +155,11 @@ export function Live0(props: { authorId: string }) {
     const begin = performance.now();
     const result = hotUpdate.call(this, options);
     const reported = Array.isArray(result) ? result.length : 0;
-    hot = { start: hot?.start ?? begin, end: performance.now(), reported: Math.max(hot?.reported ?? 0, reported) };
+    hot = {
+      start: hot?.start ?? begin, end: performance.now(), reported: Math.max(hot?.reported ?? 0, reported),
+      // What the first call sent: the one that compiles.
+      requests: hot?.requests ?? (counts ? total(counts) : 0), analysed: hot?.analysed ?? analysed(),
+    };
     return result;
   };
   const opened = performance.now();
@@ -192,6 +212,11 @@ export function Live0(props: { authorId: string }) {
     };
     for (let page = 0; page < pages; page++) await open(`/src/f${page}/Page${page}.tsx`);
     if (values.subscription) await open('/src/f0/Live0.tsx');
+    const followUp = session!.followUp;
+    session!.followUp = values.now ? undefined : (ids) => {
+      Object.assign(behind, { sentAt: performance.now(), requests: counts ? total(counts) : 0, analysed: analysed(), ids: ids.length });
+      followUp?.(ids);
+    };
     console.log(`${features * 5} modules, ${values.backend}; ${pages} page(s)${values.subscription ? ' and a subscription' : ''} open: ${served.size} modules served, ${analysed()} analysed; start and open ${Math.round(performance.now() - opened)} ms`);
     if (values.snapshot) {
       for (const waited = performance.now(); !writes.length && performance.now() - waited < 60_000; ) await sleep(20);
@@ -205,7 +230,8 @@ export function Live0(props: { authorId: string }) {
       for (const [label, next] of [[name, edit.from ? text.replace(edit.from, edit.to) : text + edit.to], [`${name} undone`, text]] as const) {
         hot = undefined;
         writes.length = 0;
-        const counts = countRequests(session!.compiler as Compiler);
+        counts = countRequests(session!.compiler as Compiler);
+        behind = { steps: 0, longest: 0 };
         const saved = performance.now();
         savedAt = Date.now();
         const during = values.snapshot ? duringWrite() : undefined;
@@ -218,8 +244,16 @@ export function Live0(props: { authorId: string }) {
         // As the HMR client asks for them again: over HTTP, stamped with the save.
         for (const url of ['/src/shared/Label.tsx', '/src/f0/Page0.tsx']) await (await fetch(`http://127.0.0.1:${port}${url}?t=${savedAt}`)).text();
         const answered = performance.now();
-        console.log(`${label.padEnd(20)} watcher ${Math.round(heard.start - saved)} ms, hotUpdate ${Math.round(heard.end - heard.start)} ms (${heard.reported} modules), ` +
-          `Label and Page0 ${Math.round(answered - asked)} ms; save to page ${Math.round(answered - saved)} ms; ${total(counts)} requests, ${analysed()} modules analysed`);
+        console.log(`${label.padEnd(20)} watcher ${Math.round(heard.start - saved)} ms, hotUpdate ${Math.round(heard.end - heard.start)} ms (${heard.reported} modules, ` +
+          `${heard.requests} requests, ${heard.analysed} analysed), Label and Page0 ${Math.round(answered - asked)} ms; save to page ${Math.round(answered - saved)} ms; ` +
+          `${total(counts)} requests, ${analysed()} modules analysed`);
+        if (values.subscription) {
+          for (const waited = performance.now(); session!.behindPending && performance.now() - waited < 60_000; ) await sleep(5);
+          console.log(behind.sentAt === undefined
+            ? `  then the modules left behind: ${behind.steps} step(s), the longest ${Math.round(behind.longest)} ms; none changed`
+            : `  then the modules left behind: ${behind.ids} sent ${Math.round(behind.sentAt - saved)} ms after the save, ${behind.steps} step(s), the longest ${Math.round(behind.longest)} ms; ` +
+              `${behind.requests} requests, ${behind.analysed} modules analysed by then`);
+        }
         if (values.snapshot) {
           const asked = await during;
           for (const waited = performance.now(); !writes.length && performance.now() - waited < 60_000; ) await sleep(20);
