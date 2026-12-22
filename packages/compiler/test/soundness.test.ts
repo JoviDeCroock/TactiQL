@@ -2604,6 +2604,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     if (name === 'SpreadPropHeld') expect(reportedDocuments('spreadPropErrors.tsx').spreadPropErrors_SpreadPropHeldQuery).toMatch(/\bname\b/);
   });
 
+  // Each was silent: author.name, read back out of the container, was not fetched.
+  it.each([
+    ['LooseHeldKeySet', true], ['LooseHeldGet', true], ['LooseHeldKeysSpread', true], ['LooseHeldForEachKey', true],
+    ['LooseHeldSetValues', true], ['LooseHeldListFind', true],
+    ['LooseHeldWeak', false], ['LooseHeldCache', false], ['LooseHeldIterated', false], ['LooseHeldTyped', false],
+  ])('reports schema data put into a container typed loosely and read back by a field: %s', (name, reported) => {
+    const lines = readFileSync(file('looseHeldErrors.tsx'), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    const own = compile('looseHeldErrors.tsx').diagnostics.filter((d) => d.line >= start && d.line <= end);
+    expect(own.map((d) => d.code)).toEqual(reported ? ['TACTIQL1001'] : []);
+    if (reported) expect(own[0]!.message).toMatch(/(gives back|hands "\w+") the Todo data put into "\w+" typed .*type what it holds as Todo/);
+    if (name === 'LooseHeldIterated' || name === 'LooseHeldTyped') {
+      expect(reportedDocuments('looseHeldErrors.tsx')[`looseHeldErrors_${name}Query`]).toMatch(/author[\s\S]*\bname\b/);
+    }
+  });
+
   it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
     const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
     const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;

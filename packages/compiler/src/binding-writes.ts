@@ -1513,7 +1513,7 @@ export abstract class BindingWrites extends Resolution {
           written = this.resolveMember(write.at, write.source, write.name);
           break;
       }
-      if (written !== CYCLE && !written.targets.length && this.carriedAt(node).length) {
+      if (written !== CYCLE && !written.targets.length && (this.carriedAt(node).length || this.isLooseWhy(written.why))) {
         return {
           targets: EMPTY.targets,
           why: written.why ?? `"${label}" is assigned at line ${this.lineOf(node)} a value that cannot be traced`,
@@ -1535,9 +1535,37 @@ export abstract class BindingWrites extends Resolution {
       if (list !== CYCLE && list.page) return list;
       // What is iterated is reported already (a definition passed without its name): its elements say nothing more.
       if (list !== CYCLE && list.why === REPORTED && !list.targets.length) return list;
+      // Data a container gives back typed loosely (`for (const key of m.keys())` of a `Map<object, number>`): why.
+      if (list !== CYCLE && !list.targets.length && this.isLooseWhy(list.why)) return { targets: EMPTY.targets, why: list.why };
       return { targets: list.targets };
     }
     return EMPTY;
+  }
+
+  /**
+   * An item (or a Map's key) an item callback of a list, Map or Set is handed (`m.forEach((value, key) => ...)`), typed so
+   * that it says nothing of it (`object`, `unknown`), where the code put schema data in: what is read of it by a field's
+   * name says why (see `heldLoosely`). Undefined for any other parameter.
+   */
+  private itemTypedLoosely(fn: FnNode, parameter: Ast.ParameterDeclaration): Value | undefined {
+    const k = this.kind;
+    let at: Ast.Node = fn;
+    while (at.parent?.kind === k.ParenthesizedExpression) at = at.parent;
+    const call = at.parent;
+    if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], at)) return undefined;
+    const member = this.calleeMember((call as Ast.CallExpression).expression);
+    if (!member?.name || !ITEM_CALLBACKS.has(member.name)) return undefined;
+    const index = fn.parameters.indexOf(parameter);
+    if (index !== 0 && index !== 1) return undefined;
+    if (!this.saysNothing(this.withoutNullish(this.typeAt(parameter)))) return undefined;
+    if (index === 1 && !/^(Readonly)?(Map|Set)$/.test(this.withoutNullish(this.typeAt(member.receiver)).getSymbol()?.name ?? '')) return undefined;
+    const held = this.resolve(member.receiver);
+    if (held === CYCLE) return undefined;
+    if (!held.targets.length) return this.isLooseWhy(held.why) ? { targets: EMPTY.targets, why: held.why } : undefined;
+    const typenames = [...new Set(held.targets.map((target) => target.set.type))].join(' | ');
+    return { targets: EMPTY.targets, why: this.looseWhy(`"${this.shortText((call as Ast.CallExpression).expression)}" hands "${this.text(parameter.name)}" ` +
+      `the ${typenames} data put into "${this.shortText(member.receiver)}" typed ${this.checker.typeToString(this.typeAt(parameter))}, which says nothing of ` +
+      `what is read of it (type what it holds as ${typenames})`, this.shortText(member.receiver)) };
   }
 
   protected resolveBindingElement(element: Ast.BindingElement): Value {
@@ -2692,6 +2720,10 @@ export abstract class BindingWrites extends Resolution {
     }
 
     const callback = this.callbackOf(fn);
+    if (!callback) {
+      const loose = this.itemTypedLoosely(fn, parameter);
+      if (loose) return loose;
+    }
     if (callback?.why === REPORTED) return { targets: EMPTY.targets, why: REPORTED };
     if (callback?.why) {
       // Reported once, at the callback, rather than at each read.

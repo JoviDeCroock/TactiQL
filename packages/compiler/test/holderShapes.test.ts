@@ -119,7 +119,7 @@ const EXPECTED: Record<string, string> = {
   'setter-gen': 'TACTIQL1160', 'map-gen': 'TACTIQL1096', 'proto-gen': 'TACTIQL1160', 'iface-gen': 'TACTIQL1352', 'global-gen': 'TACTIQL1160',
   'member-gen': 'TACTIQL1160',
   // A container of R's module that is read, handed out or exported: what is read of it is not followed.
-  'same-map': 'TACTIQL1096', 'same-mapUnknown': 'TACTIQL1096', 'same-mapHanded': 'TACTIQL1096', 'same-mapObject': 'TACTIQL1096',
+  'same-map': 'TACTIQL1096', 'same-mapUnknown': 'TACTIQL1001', 'same-mapHanded': 'TACTIQL1096', 'same-mapObject': 'TACTIQL1096',
   'same-listAny': 'TACTIQL1096', 'same-exportLater': 'TACTIQL1096',
   'same-analytics': 'quiet', 'same-setSame': 'quiet',
 };

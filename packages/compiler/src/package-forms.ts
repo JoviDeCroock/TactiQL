@@ -4710,6 +4710,10 @@ export abstract class PackageForms extends ReturnSummaries {
         [...target.set.fields.keys()].every((field) => field === '__typename' || (keys && this.host.identityOf(target.set.type).includes(field))));
       if (!empty && !keyed) continue;
       const call = this.callAround(expression);
+      // Put into a container typed loosely whose read of a field is an error already (`(byId.get(id) as { text: string }).text`,
+      // TACTIQL1001): one cause, said there.
+      const into = keys && call?.kind === this.kind.CallExpression ? this.skipOuter(call.expression) : undefined;
+      if (into?.kind === this.kind.PropertyAccessExpression && this.looselyReported(this.shortText((into as Ast.PropertyAccessExpression).expression))) continue;
       // `Object.is(todo, last)` compares.
       if (call && this.text(this.skipOuter(call.expression)) === 'Object.is') {
         const is = this.checker.getSymbolAtLocation((this.skipOuter(call.expression) as Ast.PropertyAccessExpression).name);
@@ -5380,22 +5384,32 @@ export abstract class PackageForms extends ReturnSummaries {
       return;
     }
     if (call.kind === this.kind.NewExpression) {
-      // `new Map<string, unknown>([[todo.id, todo]])`, `new Set<object>(todos)`: what it is made with is put in.
+      // `new Map<string, unknown>([[todo.id, todo]])`, `new Set<object>(todos)`, `new Map<object, number>([[todo, 1]])`:
+      // what it is made with is put in. (A WeakMap's keys cannot be listed: only its values are read back.)
       if (!call.arguments?.length || !/^(Weak)?Map$|^Set$/.test(this.text(this.skipOuter(call.expression)))) return;
       const made = this.withoutNull(this.typeAt(call));
       const name = made.getSymbol()?.name ?? '';
-      const slot = /^(Weak)?Map$/.test(name) ? this.facts.typeArguments(made)[1] : name === 'Set' ? this.facts.typeArguments(made)[0] : undefined;
+      const held = this.facts.typeArguments(made);
+      const slots = name === 'Map' ? [0, 1] : name === 'WeakMap' ? [1] : name === 'Set' ? [0] : [];
       const given = call.arguments?.[0];
-      if (!given || !slot || !this.saysNothing(slot) || !(this.carriedAt(given).length || this.mayHoldSchema(given))) return;
-      for (const value of this.valuesMadeWith(call)) {
-        this.putLoosely.add(keyOf(value));
-        this.sink(value, slot, `a ${name} of values typed ${this.checker.typeToString(slot)}`);
+      const loose = slots.filter((at) => !!held[at] && this.saysNothing(held[at]!));
+      if (!given || !loose.length || !(this.carriedAt(given).length || this.mayHoldSchema(given))) return;
+      for (const at of loose) {
+        const slot = held[at]!;
+        const what = name === 'Map' && at === 0 ? `a Map of keys typed ${this.checker.typeToString(slot)}` : `a ${name} of values typed ${this.checker.typeToString(slot)}`;
+        for (const value of this.valuesMadeWith(call, name === 'Set' ? undefined : at)) {
+          this.putLoosely.add(keyOf(value));
+          this.sink(value, slot, what);
+        }
       }
       return;
     }
     const member = this.calleeMember(call.expression);
     const method = member?.name;
     if (!member || !method || !['push', 'unshift', 'splice', 'fill', 'set', 'add'].includes(method) || !call.arguments.length) return;
+    // `rows.set(todo, true)` on a Map of keys typed loosely: the key is put in, and read back by `keys()`, `entries()`,
+    // `forEach` or iteration (not a WeakMap's, which cannot be listed).
+    if (method === 'set' && call.arguments.length > 1 && this.carriedAt(call.arguments[0]!).length) this.putKey(call as Ast.CallExpression, member.receiver);
     // (Only data that the query has: asked first, before the checker is asked anything.)
     const puts = method === 'set' ? call.arguments.slice(1, 2) : method === 'splice' ? call.arguments.slice(2) : method === 'fill' ? call.arguments.slice(0, 1) : call.arguments;
     if (!puts.some((put) => this.carriedAt(this.spreadOperand(put)).length)) return;
@@ -5419,11 +5433,22 @@ export abstract class PackageForms extends ReturnSummaries {
     }
   }
 
+  /** `putIntoContainer` for the key of `set` on a Map (not a WeakMap) whose keys are typed loosely (`Map<object, boolean>`). */
+  private putKey(call: Ast.CallExpression, receiver: Ast.Node): void {
+    const map = this.withoutNull(this.typeAt(receiver));
+    const slot = map.getSymbol()?.name === 'Map' ? this.facts.typeArguments(map)[0] : undefined;
+    // (Only asked by key here, `cache.get(todo) ?? cache.set(todo, ...)`: no key of it is listed anywhere.)
+    if (!slot || !this.saysNothing(slot) || this.onlyFilledHere(receiver, true)) return;
+    const key = call.arguments[0]!;
+    this.putLoosely.add(keyOf(key));
+    this.sink(key, slot, `"${this.text(receiver)}" holds keys typed ${this.checker.typeToString(slot)}`);
+  }
+
   /**
-   * What `new Map(...)` or `new Set(...)` is made with: each value of a list written out (`[[todo.id, todo]]`), so the
-   * advice names it, else the whole list.
+   * What `new Map(...)` or `new Set(...)` is made with: each value of a list written out (`[[todo.id, todo]]`), or each
+   * key (`at` 0), so the advice names it, else the whole list.
    */
-  private valuesMadeWith(made: Ast.NewExpression): Ast.Expression[] {
+  private valuesMadeWith(made: Ast.NewExpression, at = 1): Ast.Expression[] {
     const k = this.kind;
     const given = made.arguments?.[0];
     if (!given) return [];
@@ -5432,7 +5457,7 @@ export abstract class PackageForms extends ReturnSummaries {
     const set = this.text(made.expression) === 'Set';
     return (entries as Ast.ArrayLiteralExpression).elements.flatMap((element) => {
       const entry = this.skipOuter(element);
-      const value = !set && entry.kind === k.ArrayLiteralExpression ? (entry as Ast.ArrayLiteralExpression).elements[1] : element;
+      const value = !set && entry.kind === k.ArrayLiteralExpression ? (entry as Ast.ArrayLiteralExpression).elements[at] : element;
       return value ? [value] : [];
     });
   }
@@ -5551,10 +5576,10 @@ export abstract class PackageForms extends ReturnSummaries {
    * Whether a container typed loosely (a Map, Set or list of any, unknown or object) is one no value is read out of: a
    * `const` or `let` of this module, not exported, made there (`new Set()`, `[]`, `{ cache: new Map() }`), each use of
    * which, through the same members as `receiver`, puts into it or asks it without taking a value out (`has`, `delete`,
-   * `clear`, `size`, `length`). A value read out of it (`get`, iteration, an index, it handed on or exported) is typed
+   * `clear`, `size`, `length`; with `keys`, `get` too). A value read out of it (`get`, iteration, an index, it handed on or exported) is typed
    * so that nothing says what is read of it, so the compiler cannot follow that read to what is put in.
    */
-  private onlyFilledHere(receiver: Ast.Node): boolean {
+  private onlyFilledHere(receiver: Ast.Node, keys = false): boolean {
     const k = this.kind;
     const path: string[] = [];
     let root = this.skipOuter(receiver);
@@ -5572,7 +5597,8 @@ export abstract class PackageForms extends ReturnSummaries {
         !(this.isContainer(variable.initializer) || this.skipOuter(variable.initializer).kind === k.ObjectLiteralExpression)) return false;
     const symbol = this.checker.getSymbolAtLocation(variable.name);
     if (!symbol) return false;
-    const asks = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add', 'has', 'delete', 'clear']);
+    // (For its keys, `get` gives a value out, not a key.)
+    const asks = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add', 'has', 'delete', 'clear', ...keys ? ['get'] : []]);
     for (const handle of this.referencesTo(symbol)) {
       const reference = handle.resolve();
       if (!reference || same(reference, variable.name)) continue;

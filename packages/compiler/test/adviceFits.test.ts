@@ -856,9 +856,10 @@ export function $Inspect() {
 }
 `,
   },
-  // Todos kept in a Map<string, unknown> and read back cast.
+  // Todos kept in a Map<string, unknown> and read back cast: the read of a field is the error (the put's TACTIQL1096 is
+  // the same cause), and typing what the Map holds is the fix.
   K1096c: {
-    reported: ["TACTIQL1096[send-fields]"],
+    reported: ["TACTIQL1001[pass-as-parameter]"],
     reads: ["Todo.text"],
     before: `import { startQuery } from './graphql';
 
@@ -870,12 +871,12 @@ export function $Lookup({ id }: { id: string }) {
   return <p>{found?.text}</p>;
 }
 `,
-    after: `import { startQuery } from './graphql';
+    after: `import { startQuery, type Todo } from './graphql';
 
 export function $Lookup({ id }: { id: string }) {
   const todos = startQuery().todos({ limit: 20 });
-  const byId = new Map<string, unknown>();
-  for (const todo of todos) byId.set(todo.id, { text: todo.text });
+  const byId = new Map<string, Todo>();
+  for (const todo of todos) byId.set(todo.id, todo);
   const found = byId.get(id) as { text: string } | undefined;
   return <p>{found?.text}</p>;
 }

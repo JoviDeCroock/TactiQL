@@ -14,6 +14,9 @@ import { KEPT_CODES, LOSS_CAUSES, LOSS_HELP, LOSS_RECIPE, whyRecipe, WRITE_IN_SI
 import { CYCLE, EMPTY, MOCK_FILE, MOCK_MODULE, RENDER_HOOKS, REPORTED, WIDE_KEY } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { ELEMENT_KEEPERS, isExternalPath } from './builtins.ts';
+
+/** Methods of a Map, Set, list or iterator that give back what it holds (`Array.from` what it is given). */
+const HANDS_BACK = new Set(['get', 'values', 'keys', 'entries', 'at', 'find', 'findLast', 'pop', 'shift', 'next', 'from', 'slice', 'filter', 'toReversed', 'toSorted']);
 import { DEFINE_QUERY, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from './codegen.ts';
 import { ContextData } from './context-data.ts';
 import { codes, type Diagnostic, type RecipeId } from './diagnostics.ts';
@@ -1023,6 +1026,12 @@ export abstract class Resolution extends ContextData {
       return { targets: EMPTY.targets, why: REPORTED };
     }
     const base = this.resolve(receiver);
+    // Schema data a container gave back typed loosely, read by a field's name through a type of the code's (`as { author:
+    // ... }`): the field is the data's, and not fetched (see `heldLoosely`).
+    if (!base.targets.length && base.why && this.looseWhys.has(base.why) && this.schema.isFieldName(name)) {
+      this.untraceable(receiver, base.why, access, name, base.lost);
+      return { targets: EMPTY.targets, why: REPORTED };
+    }
     const member = this.memberOf(base, name, access, receiver);
     // Narrowed to `never` (`isUser(todo)` with a Todo): the checker says so too, but a
     // field read there must not be fetched for nothing silently.
@@ -3019,7 +3028,7 @@ export abstract class Resolution extends ContextData {
       const copy = this.libraryCopy(call as Ast.CallExpression);
       if (Array.isArray(copy)) typenames = [...new Set([...typenames, ...copy])];
     }
-    if (!typenames.length) return this.genericResult(call, receiver) ?? EMPTY;
+    if (!typenames.length) return this.genericResult(call, receiver) ?? this.heldLoosely(call, receiver) ?? EMPTY;
     const passed = this.returnSources(call.arguments ?? []);
     if (typeof passed === 'string') return { targets: EMPTY.targets, why: passed };
     const given = this.union([receiver, ...passed]);
@@ -3032,6 +3041,59 @@ export abstract class Resolution extends ContextData {
     if (!targets.length && !given.why && [receiver, ...passed].some((node) => node && this.resolve(node) === CYCLE)) return CYCLE;
     // Given data that cannot be traced (`new Set(getRows())`): what it hands back cannot either, for the same reason.
     return targets.length ? { targets } : given.why && !given.targets.length ? { targets, why: given.why } : EMPTY;
+  }
+
+  /**
+   * A method of a Map, Set, list or iterator, or `Array.from`, that gives back what it holds, typed so that the type says
+   * nothing of it (`m.get(key)` of a `Map<number, object>`, `m.keys()` of a `Map<object, number>`), where the code put
+   * schema data in (`m.set(1, todo)`): the data comes back, but nothing ties what is read of it to the query, so it is
+   * not followed, and a read of a field of it says why (TACTIQL1001). Undefined for any other call.
+   */
+  private heldLoosely(call: Ast.CallExpression | Ast.NewExpression, receiver: Ast.Node | undefined): Value | undefined {
+    const k = this.kind;
+    if (call.kind !== k.CallExpression) return undefined;
+    const callee = this.skipOuter((call as Ast.CallExpression).expression);
+    const method = callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : undefined;
+    if (!method || !HANDS_BACK.has(method)) return undefined;
+    const inputs = method === 'from' ? (call as Ast.CallExpression).arguments.slice(0, 1) : receiver ? [receiver] : [];
+    if (!inputs.length || !this.loosely(this.withoutNullish(this.typeAt(call)), 0)) return undefined;
+    const given = this.union(inputs);
+    if (!given.targets.length) return given.why ? { targets: EMPTY.targets, why: given.why } : undefined;
+    const typenames = [...new Set(given.targets.map((target) => target.set.type))].join(' | ');
+    const why = `"${this.shortText(call)}" gives back the ${typenames} data put into "${this.shortText(inputs[0]!)}" typed ` +
+      `${this.checker.typeToString(this.typeAt(call))}, which says nothing of what is read of it (type what it holds as ${typenames})`;
+    this.looseWhys.set(why, this.shortText(inputs[0]!));
+    return { targets: EMPTY.targets, why };
+  }
+
+  /** The reasons `heldLoosely` gave, each with the container it names: a read of a field through any type says them (see `resolveMember`). */
+  private looseWhys = new Map<string, string>();
+
+  /** A reason of `heldLoosely`'s kind, given elsewhere (a callback's parameter typed loosely), for the container `held`. */
+  protected looseWhy(why: string, held: string): string {
+    this.looseWhys.set(why, held);
+    return why;
+  }
+
+  /** Whether an error says a reason of `heldLoosely`'s kind for the container written `held`: what is put into it is said there. */
+  protected looselyReported(held: string): boolean {
+    const whys = [...this.looseWhys].filter(([, container]) => container === held).map(([why]) => why);
+    return whys.length > 0 && this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && whys.some((why) => diagnostic.message.includes(why)));
+  }
+
+  /** Whether a reason is one of `heldLoosely`'s kind. */
+  protected isLooseWhy(why: string | undefined): boolean {
+    return why !== undefined && this.looseWhys.has(why);
+  }
+
+  /** Whether a type says nothing of what it holds: `object`, `unknown` or `any`, or a list, iterator, tuple, Map or Set of them. */
+  private loosely(type: Sync.Type, depth: number): boolean {
+    const { TypeFlags, ObjectFlags } = this.host.backend.sync;
+    if (depth > 3) return false;
+    if (this.saysNothing(type)) return true;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.loosely(member, depth));
+    if (!(type.flags & TypeFlags.Object) || !((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference)) return false;
+    return this.facts.typeArguments(type).some((argument) => this.loosely(this.withoutNullish(argument), depth + 1));
   }
 
   /** Whether a type is or holds (in type arguments, elements, properties and index signatures, 3 levels) a function. */
