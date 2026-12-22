@@ -784,16 +784,31 @@ function dropped(state: Tagging, operation: Operation): void {
 /** Clients told once that their cache asks again from its own data where tactiql sees nothing it forwards. */
 const toldUnfollowed = new WeakSet<Tagging>();
 
+/** Development, by client: the results of its operations handed out so far, and the key of the last (see `unfollowed`). */
+const handedOut = new WeakMap<Tagging, { count: number; key: number }>();
+
 /**
  * Development: the cache asked a query again from its own data (not `network-only`: urql's
  * document cache asks the network), as a normalized cache does after a write, and tactiql sees
  * nothing of what it forwards: Graphcache's own `cacheExchange()` in an app's own client, with
- * no `afterCacheExchange()`. Said once per client, at the first such ask.
+ * no `afterCacheExchange()`. A cache asks while it writes another operation's answer, which comes
+ * out of the exchanges right after; an app that calls `client.reexecuteOperation()` itself, on any
+ * cache or none, has no answer passing, and is told nothing. Said once per client, at the first
+ * such ask.
  */
 function unfollowed(state: Tagging, operation: Operation): void {
   const policy = operation.context.requestPolicy;
   if (operation.kind !== 'query' || policy === 'network-only' || policy === 'cache-only') return;
   if (state.observes || toldUnfollowed.has(state)) return;
+  const before = handedOut.get(state)?.count ?? 0;
+  queueMicrotask(() => {
+    const last = handedOut.get(state);
+    if (last && last.count !== before && last.key !== operation.key) tellUnfollowed(state, operation);
+  });
+}
+
+function tellUnfollowed(state: Tagging, operation: Operation): void {
+  if (toldUnfollowed.has(state)) return;
   toldUnfollowed.add(state);
   console.warn(
     `tactiql: this client's cache asked ${nameOf(operation)} again from its own data, as a normalized cache does, and tactiql sees ` +
@@ -1099,6 +1114,7 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
   const report = (result: OperationResult) => {
     if (seen.has(result)) return;
     seen.add(result);
+    if (process.env.NODE_ENV !== 'production') handedOut.set(state, { count: (handedOut.get(state)?.count ?? 0) + 1, key: result.operation.key });
     // Every result passes here before it is handed out: the entities of nested feeds read again by their path are noted.
     noteRoutes(operation, result);
     const answering = tagOf(result.operation);

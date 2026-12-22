@@ -5,10 +5,11 @@
  * `v<mutations run>#<request>` and holds every answer after the first until released.
  */
 import { effect } from '@preact/signals-core';
-import { Client, cacheExchange, fetchExchange, mapExchange, type Exchange } from '@urql/core';
+import { Client, cacheExchange, createRequest, fetchExchange, makeOperation, mapExchange, type Exchange } from '@urql/core';
 import { cacheExchange as ownGraphcache } from '@urql/exchange-graphcache';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pipe, subscribe } from 'wonka';
 import type { CompiledDefinition } from '../src/client.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
@@ -179,6 +180,32 @@ describe('the ledger and afterCacheExchange() where the app builds the client', 
       for (const each of server.held.splice(0)) each.release();
       stop();
       live.dispose();
+    }
+  });
+
+  it.each([
+    ['no cache', (): Exchange[] => [fetchExchange]],
+    ["urql's document cache", (): Exchange[] => [cacheExchange, fetchExchange]],
+  ] as const)('G8 an app\'s own client on %s that calls client.reexecuteOperation() itself is told nothing: no cache asked', async (_name, exchanges) => {
+    const server = createServer();
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: exchanges(), fetch: server.fetch, preferGetMethod: false });
+    connect(client);
+    const operation = client.createRequestOperation('query', createRequest('query OwnQuery { todo { __typename id text } }', {}));
+    const answers: unknown[] = [];
+    const reading = pipe(client.executeRequestOperation(operation), subscribe((result) => void answers.push(result.data)));
+    try {
+      await until(() => expect(answers).toHaveLength(1));
+      for (const requestPolicy of ['cache-first', 'cache-and-network'] as const) {
+        const before = answers.length;
+        client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy }));
+        await until(() => {
+          for (const each of server.held.splice(0)) each.release();
+          expect(answers.length).toBeGreaterThan(before);
+        });
+      }
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      reading.unsubscribe();
     }
   });
 
