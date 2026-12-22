@@ -19,7 +19,9 @@ type Subscription { todoChanged(id: ID!): Todo }
 `;
 const schema = buildSchema(SDL);
 
-export const CONFIG = { operationDirectives: { inContext: ['country'] } };
+export const CONFIG = {
+  // The rows are about results that carry what a screen shows, and about those that do not.
+  mutationResults: 'shared', operationDirectives: { inContext: ['country'] } };
 
 export const FILES: Record<string, string> = {
   'App.tsx': `import { connect, definePages, refetch, startMutation, startPages, startQuery, startSubscription, temporaryId } from './graphql';

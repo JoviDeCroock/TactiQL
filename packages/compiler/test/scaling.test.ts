@@ -945,7 +945,8 @@ interface Measured {
 
 async function measure(backend: BackendName, features: number, edits: readonly (keyof typeof EDITS)[], graphcache = false): Promise<Measured> {
   const root = mkdtempSync(join(tmpdir(), `tactiql-scaling-${features}-`));
-  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, graphcache } });
+  // With Graphcache, what a read costs that every mutation result then carries: `mutationResults: 'shared'`.
+  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, graphcache, ...(graphcache ? { mutationResults: 'shared' as const } : {}) } });
   try {
     generate(root, features);
     await session.start(root, { serve: true, production: false });
