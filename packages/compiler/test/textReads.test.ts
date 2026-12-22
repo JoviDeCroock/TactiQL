@@ -127,6 +127,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     byToken: 'file names by token: a file that starts naming one is the `names` dependency',
     resolutions: 'import resolutions: the `importers` dependency',
     canonical: 'paths',
+    packageDependencies: 'package names from the package.json files of installed packages: a change of what is installed changes the program and empties it',
     nonlocalReferences: 'a flag of a source file its asker read, recorded where it took the file',
   },
   'shared-fields.ts': Object.fromEntries(['contributors', 'argumentsBy', 'counts', 'sorted', 'entries'].map((name) =>

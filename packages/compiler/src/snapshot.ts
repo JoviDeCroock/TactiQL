@@ -175,7 +175,7 @@ export function namesakesIn(compiler: Compiler): (file: string) => string[] {
 /** The snapshot of these operations (those only tests start are left out, as in the manifest). */
 export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[]): Snapshot {
   const operations = appOperations(linked);
-  const reads = readIndex(compiler, compiler.sourceFiles());
+  const reads = readIndex(compiler, compiler.readingModules());
   const places = placesOf(compiler);
   return assemble(compiler, operations.map((operation) =>
     during({ task: 'writing the snapshot of', operation: operation.name, file: operation.file }, () => partOf(compiler, operation, reads, places))));
@@ -489,7 +489,7 @@ export class SnapshotTracker {
     if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined;
     const operations = appOperations(result.operations);
     const depends = this.dependsOf();
-    const reads = yield* readIndexSteps(this.compiler, this.compiler.sourceFiles());
+    const reads = yield* readIndexSteps(this.compiler, this.compiler.readingModules());
     const places = placesOf(this.compiler);
     const parts = new Map<string, Part>();
     for (const operation of operations) {

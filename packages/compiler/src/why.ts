@@ -695,7 +695,7 @@ class Why {
     let selections = this.structural.get(key);
     if (!selections) {
       selections = [];
-      const sources = compiler.sourceFiles();
+      const sources = compiler.readingModules();
       let files = sources;
       const reach = modules && !answersFromProject(compiler) ? new Set(compiler.importersOf(modules)) : undefined;
       // A module declaring globals passes the type on to modules that do not import it.

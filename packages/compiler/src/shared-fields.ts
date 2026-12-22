@@ -62,11 +62,12 @@ export class SharedFields {
       this.sorted.clear();
       this.entries.clear();
     } else {
-      for (const file of files) if (this.contributors.has(file)) this.dirty?.add(file);
+      // Also one that was no contributor: a change can make a module reach the schema, and those that import it.
+      for (const file of files) this.dirty?.add(file);
     }
   }
 
-  /** The modules the next question analyses (every module, before the first; those changed since, after). */
+  /** The modules the next question analyses (every module schema data can be in, before the first; those changed since, after). */
   pending(sources: () => readonly string[]): readonly string[] {
     return this.dirty ? [...this.dirty] : sources();
   }

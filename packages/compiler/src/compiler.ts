@@ -1284,7 +1284,7 @@ export class Compiler implements AnalysisHost {
       readsOn: (type: string) => this.readsOn(type),
       argumentsRead: (type: string, entry: string) => {
         entered(fieldsOn(type));
-        return indexReads(() => this.queryFields.argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)));
+        return indexReads(() => this.queryFields.argumentsOf(type, entry, () => this.schemaModules(), (file) => this.analyze(file)));
       },
     };
     this.linker = new Linker(host);
@@ -1321,7 +1321,7 @@ export class Compiler implements AnalysisHost {
     // What every query and fragment of the project reads on the type (see `projectQueries`).
     entered(fieldsOn(type));
     if (this.carrying) return this.carrying.get(type) ?? [];
-    return indexReads(() => this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file)));
+    return indexReads(() => this.queryFields.fieldsOf(type, () => this.schemaModules(), (file) => this.analyze(file)));
   }
 
   /**
@@ -1330,7 +1330,7 @@ export class Compiler implements AnalysisHost {
    */
   readsOn(type: string): readonly string[] {
     entered(fieldsOn(type));
-    return indexReads(() => this.queryFields.entriesOf(type, () => this.sourceFiles(), (file) => this.analyze(file)));
+    return indexReads(() => this.queryFields.entriesOf(type, () => this.schemaModules(), (file) => this.analyze(file)));
   }
 
   /** While a mutation is linked with urql's document cache: what its result carries for other queries, by type (see `linkCarrying`). */
@@ -1470,8 +1470,8 @@ export class Compiler implements AnalysisHost {
     entered(WHOLE_PROJECT);
     // The index's bookkeeping is what keeps these: without it (never built, or let go), every module is linked again.
     if (!this.queryFields.initialized) this.queriesByFile = undefined;
-    this.queryFields.fieldsOf('', () => this.sourceFiles(), (file) => this.analyze(file));
-    const sources = this.sourceFiles();
+    this.queryFields.fieldsOf('', () => this.schemaModules(), (file) => this.analyze(file));
+    const sources = this.schemaModules();
     const known = (this.queriesByFile ??= new Map());
     for (const file of sources) {
       if (known.has(file) && !this.staleQueries.has(file)) continue;
@@ -1590,7 +1590,7 @@ export class Compiler implements AnalysisHost {
         }
         for (const inline of set.inline.values()) walk(inline, root, path);
       };
-      for (const file of this.sourceFiles()) {
+      for (const file of this.schemaModules()) {
         const analysis = this.analyze(file);
         if (!analysis) continue;
         for (const fragment of analysis.fragments.values()) walk(fragment.set, fragment, []);
@@ -5900,6 +5900,14 @@ export class Compiler implements AnalysisHost {
     }))];
   }
 
+  /** What a module no schema data can be in still says (see `schemaModules`): the checks of its text, without its analysis. */
+  private textDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]>, stripDocuments: boolean | 'production'): Diagnostic[] {
+    return within(this.outputFrame(analysis.file), () => [
+      ...this.parseDiagnostics(analysis, parsed), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis),
+      ...this.linkDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
+    ]);
+  }
+
   private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
     const source = this.sourceFileOf(analysis.file);
     if (!source) return [];
@@ -6101,7 +6109,7 @@ export class Compiler implements AnalysisHost {
    * result (`sharedFields`): its link analyses no module but those, in the end, it finds some other way.
    */
   *checkSteps(files?: readonly string[]): Steps<CheckResult> {
-    const queue = files ? [...files] : this.sourceFiles();
+    const queue = files ? [...files] : [...this.schemaModules()];
     const visited = new Set<string>();
     const spread = new Set<string>();
     for (let index = 0; index < queue.length; index++) {
@@ -6143,7 +6151,7 @@ export class Compiler implements AnalysisHost {
 
   /** The modules the index of reads by type analyses when it is next asked (`sharedFields`), analysed one a step. */
   *sharedFieldsSteps(): Steps<void> {
-    for (const file of this.queryFields.pending(() => this.sourceFiles())) {
+    for (const file of this.queryFields.pending(() => this.schemaModules())) {
       yield;
       this.analyze(file);
     }
@@ -6171,7 +6179,72 @@ export class Compiler implements AnalysisHost {
     throw new CheckCancelled();
   }
 
+  /**
+   * The modules schema data can be in (see `CallerIndex.schemaRegion`), in the order of `sourceFiles`; every module where
+   * imports do not tell. The rest is never analysed for a check of the project. One of them can still get data by a
+   * way no import shows (it adds itself to a list the region runs): the read or the refusal is then the region's, at
+   * the place the data leaves it, so the module itself has nothing to say.
+   */
+  schemaModules(): readonly string[] {
+    return this.perSnapshot('schemaModules', () => {
+      const region = this.callerIndex().schemaRegion(this.config.output);
+      return region ? this.sourceFiles().filter((file) => region.has(file)) : this.sourceFiles();
+    });
+  }
+
+  /**
+   * The modules a read of the project's operations can be in: those schema data can be in and, once a check of the
+   * project is made, those its analyses looked into (a function the project hands to a list by a way no import shows
+   * reads what the list is run with), and those that can read a member of a type of the project's own the data was
+   * handed to: they name the member, and import the module declaring it. Before a check, every module.
+   */
+  readingModules(): readonly string[] {
+    if (!this.checkedWhole()) return this.sourceFiles();
+    return this.perSnapshot('readingModules', () => {
+      const region = this.schemaModules();
+      const sources = this.sourceFiles();
+      if (region.length === sources.length) return sources;
+      const reached = new Set(region);
+      for (const file of reached) {
+        for (const uses of [this.analysisUses, this.linkUses, this.outputUses]) for (const other of uses.get(file)?.analyses ?? []) reached.add(other);
+      }
+      const paths = new Map(sources.map((file) => [this.sourceFileOf(file)?.path as string | undefined, file]));
+      // By member name: the modules declaring it, or any module, for a member declared outside the project's.
+      const members = new Map<string, Set<string> | 'any'>();
+      for (const file of region) {
+        for (const { field, declarations } of this.analyses.get(file)?.structural ?? []) {
+          for (const declaration of declarations) {
+            const known = members.get(field);
+            const declares = paths.get(declaration.slice(0, declaration.lastIndexOf(':')));
+            if (known === 'any') continue;
+            if (!declares) members.set(field, 'any');
+            else if (known) known.add(declares);
+            else members.set(field, new Set([declares]));
+          }
+        }
+      }
+      const importers = new Map<string, ReadonlySet<string>>();
+      for (const [field, declaring] of members) {
+        const files = declaring === 'any' ? undefined : [...declaring].sort();
+        const key = files?.join('\n') ?? '';
+        let known = importers.get(key);
+        if (files && !known) importers.set(key, (known = new Set(this.importersOf(files))));
+        for (const file of this.callerIndex().filesContaining(field)) if (!known || known.has(file)) reached.add(file);
+      }
+      return sources.filter((file) => reached.has(file));
+    });
+  }
+
   private checkFiles(files: readonly string[] | undefined): CheckResult {
+    if (files) return this.checkModules(files);
+    const result = this.checkModules(this.sourceFiles(), new Set(this.schemaModules()));
+    // Kept for the snapshot: which operations include a fragment is then a filter of these (`operationsIncluding`).
+    this.snapshotData.set(WHOLE_CHECK, result);
+    return result;
+  }
+
+  /** Checks the modules given, and what their operations depend on; with `whole`, the project's, analysing those of `whole`. */
+  private checkModules(files: readonly string[], whole?: ReadonlySet<string>): CheckResult {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];
     const stubs: LinkedOperation[] = [];
@@ -6185,10 +6258,10 @@ export class Compiler implements AnalysisHost {
     const elsewhere = (root: OperationIR | FragmentIR) =>
       ({ related: [this.locate(root.file, root.start, root.end, `the other "${root.name}"`)] });
 
-    const queue = files ? [...files] : this.sourceFiles();
+    const queue = [...files];
     // The whole project's parse errors in one request, by file (a module's own, when only some are checked).
     let parsed: Map<string, Sync.Diagnostic[]> | undefined;
-    if (!files) {
+    if (whole) {
       parsed = new Map();
       for (const each of this.program.getSyntacticDiagnostics(queue)) {
         const list = parsed.get(each.fileName ?? '');
@@ -6199,6 +6272,11 @@ export class Compiler implements AnalysisHost {
     const visited = new Set<string>();
     for (let index = 0; index < queue.length; index++) {
       this.checkpoint();
+      if (whole && !whole.has(queue[index]!)) {
+        const module = this.analysisOf(queue[index]!);
+        if (module) diagnostics.push(...this.textDiagnostics(module, parsed!, this.config.persisted?.stripDocuments ?? false));
+        continue;
+      }
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
@@ -6218,7 +6296,7 @@ export class Compiler implements AnalysisHost {
         else operations.push(linked);
         // A route's pages operation, by its own name (\`tactiql print\`), once however many parents share it.
         for (const route of linked.routes ?? []) if (!operations.includes(route.pages)) operations.push(route.pages);
-        if (files) queue.push(...linked.dependencies);
+        if (!whole) queue.push(...linked.dependencies);
       }
     }
 
@@ -6227,17 +6305,14 @@ export class Compiler implements AnalysisHost {
     const graphcache = this.graphcacheDiagnostic();
     if (graphcache) diagnostics.push(enrich(graphcache));
 
-    const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
+    const fed = !whole ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
     for (const operation of fed) diagnostics.push(...operation.diagnostics);
 
     const unsent = stubs.map((stub): UnsentOperation => ({
       name: stub.name, kind: 'query', file: stub.file, variables: stub.variables, feed: stub.feed!,
       sentBy: [...new Set(operations.flatMap((operation) => (operation.routes ?? []).filter((route) => route.feed === stub.name).map((route) => route.pages.name)))].sort(),
     }));
-    const result: CheckResult = { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
-    // Kept for the snapshot: which operations include a fragment is then a filter of these (`operationsIncluding`).
-    if (!files) this.snapshotData.set(WHOLE_CHECK, result);
-    return result;
+    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
   }
 
   /** @internal The whole check made of this snapshot, if one was: every operation of the project, linked. */

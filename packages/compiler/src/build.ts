@@ -657,7 +657,7 @@ export class BuildSession {
       return this.closedManifest.text;
     }
     const operations = [...this.operations.values()].flat();
-    if (compiler) for (const file of compiler.sourceFiles()) if (!this.operations.has(file)) operations.push(...compiler.operationsOf(file));
+    if (compiler) for (const file of compiler.schemaModules()) if (!this.operations.has(file)) operations.push(...compiler.operationsOf(file));
     return manifestText(operations, this.config.root);
   }
 
@@ -719,7 +719,7 @@ export class BuildSession {
       return undefined;
     }
     const operations = [...this.operations.values()].flat();
-    for (const source of compiler.sourceFiles()) if (!this.operations.has(source)) operations.push(...compiler.operationsOf(source));
+    for (const source of compiler.schemaModules()) if (!this.operations.has(source)) operations.push(...compiler.operationsOf(source));
     const names = new Set(operations.filter((operation) => !operation.test).flatMap((operation) => [
       operation.name,
       ...(operation.retries ?? []).flatMap((way) => (way.retry ? [way.retry.name] : [])),

@@ -33,8 +33,11 @@
  * Tokens over-approximate (strings and comments count too), which only costs time.
  * Escaped identifiers and strings (`use\u0054`, `'\x75seT'`) are tokenized decoded as well.
  */
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { Ast, Sync } from './backend.ts';
+import { TACTIQL_PACKAGES } from './config.ts';
+import { PackageManifests, tactiqlPackageOf } from './own-packages.ts';
 import { frameMethods, readText, type ReadFrame } from './text-reads.ts';
 
 /** A pseudo-token for files that read a property named `default`. */
@@ -99,6 +102,22 @@ const NONE: readonly string[] = Object.freeze([]);
 const JS_EXTENSIONS = ['.js', '.jsx', '.mjs', '.cjs'];
 const SCRIPT_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', ...JS_EXTENSIONS];
 const isPackageFile = (file: string) => file.includes('/node_modules/');
+/** The package a bare specifier names (`@scope/name/path`, `name/path`). */
+const packageNameOf = (specifier: string) => specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/');
+/** The package a file under `node_modules` is of. */
+const packageOfPath = (file: string) => {
+  const at = file.lastIndexOf('/node_modules/');
+  return at < 0 ? undefined : packageNameOf(file.slice(at + '/node_modules/'.length));
+};
+/** The packages a package's package.json says it uses (none, when it cannot be read). */
+function dependenciesIn(directory: string): readonly string[] {
+  try {
+    const parsed = JSON.parse(readFileSync(`${directory}/package.json`, 'utf8')) as Record<string, Record<string, string> | undefined>;
+    return Object.keys({ ...parsed.dependencies, ...parsed.peerDependencies, ...parsed.optionalDependencies });
+  } catch {
+    return [];
+  }
+}
 
 export class CallerIndex {
   /**
@@ -123,6 +142,8 @@ export class CallerIndex {
   private globals: string[] | undefined;
   private programFiles = '';
   private packagesReachProject: boolean | undefined;
+  /** By package directory, kept while the program has the same files. */
+  private packageDependencies = new Map<string, readonly string[]>();
   private nonlocalReferences = new WeakMap<Ast.SourceFile, boolean>();
   /**
    * Package files (under `node_modules`) that project files import and that import
@@ -283,6 +304,7 @@ export class CallerIndex {
     this.resolutions.clear();
     this.canonical.clear();
     this.packagesReachProject = undefined;
+    this.packageDependencies.clear();
     this.nonlocalReferences = new WeakMap();
     this.importers = undefined;
   }
@@ -362,6 +384,74 @@ export class CallerIndex {
       }
     }
     return reached;
+  }
+
+  /**
+   * The modules schema data can be in: those that reach the generated module (`output`) or a package of
+   * TactiQL's through imports, and every module these reach, which they can hand data to.
+   * Undefined when imports do not tell: a resolution failed, a global file reaches the schema (every
+   * module sees it without an import; what a `/// <reference>` brings in without one is global too), or a
+   * package can import project files.
+   */
+  schemaRegion(output: string): Set<string> | undefined {
+    const importers = this.resolveImporters();
+    if (!importers || this.bridges.size) return undefined;
+    const reached = new Set<string>();
+    try {
+      const reaches = this.packagesReachingTactiql();
+      if (!reaches) return undefined;
+      for (const file of this.files.keys()) {
+        const { specifiers, targets } = this.resolutions.get(file)!;
+        const starts = file === output || specifiers.some((specifier, index) => {
+          const target = targets[index];
+          return target === output || TACTIQL_PACKAGES.has(packageNameOf(specifier)) || (!!target && (!!tactiqlPackageOf(target) || reaches.has(packageOfPath(target) ?? '')));
+        });
+        if (starts) reached.add(file);
+      }
+    } catch {
+      return undefined;
+    }
+    for (const file of reached) for (const importer of importers.byFile.get(file) ?? NONE) reached.add(importer);
+    if (this.globalFiles().some((file) => file !== output && reached.has(file))) return undefined;
+    for (const file of reached) for (const target of this.importsOf(file)!) reached.add(target);
+    // An import that resolves to nothing may be a misspelt one of the schema: its module has that to say.
+    for (const file of this.files.keys()) if (this.unresolvedImportsOf(file).length) reached.add(file);
+    return reached;
+  }
+
+  /**
+   * The names of the packages of the program whose package.json depends on one of TactiQL's, directly or
+   * through another: their types can hold schema data. Undefined when one depends on a package whose
+   * files are the project's own.
+   */
+  private packagesReachingTactiql(): ReadonlySet<string> | undefined {
+    const directories = new Map<string, string>();
+    for (const file of this.program!.getSourceFileNames()) {
+      const name = isPackageFile(file) ? packageOfPath(file) : undefined;
+      // Two versions of one package: both package.json files count.
+      if (name) directories.set(file.slice(0, file.lastIndexOf(`/node_modules/${name}`) + `/node_modules/${name}`.length), name);
+    }
+    const own = new Set<string>();
+    const manifests = new PackageManifests();
+    for (const file of this.files.keys()) {
+      const manifest = manifests.nearest(dirname(file));
+      if (manifest?.name) own.add(manifest.name);
+    }
+    const dependents = new Map<string, Set<string>>();
+    for (const [directory, name] of directories) {
+      const known = this.packageDependencies.get(directory);
+      const dependencies = known ?? dependenciesIn(directory);
+      if (!known) this.packageDependencies.set(directory, dependencies);
+      for (const dependency of dependencies) {
+        if (own.has(dependency)) return undefined;
+        let names = dependents.get(dependency);
+        if (!names) dependents.set(dependency, (names = new Set()));
+        names.add(name);
+      }
+    }
+    const reaching = new Set<string>(TACTIQL_PACKAGES);
+    for (const name of reaching) for (const dependent of dependents.get(name) ?? NONE) reaching.add(dependent);
+    return reaching;
   }
 
   /** Every project file of the program. */

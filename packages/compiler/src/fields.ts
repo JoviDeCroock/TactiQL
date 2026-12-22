@@ -111,12 +111,12 @@ export type ReadIndex = Map<string, Map<string, FieldBecause[]>>;
  * (see `fieldModules`), where every read that lands in them is. With `options.operations`,
  * what lands in those operations only (every operation of their names, for the same index).
  */
-export function readIndex(compiler: Compiler, files: readonly string[] = compiler.sourceFiles(), options: WhyOptions = {}): ReadIndex {
+export function readIndex(compiler: Compiler, files: readonly string[] = compiler.readingModules(), options: WhyOptions = {}): ReadIndex {
   return runSteps(readIndexSteps(compiler, files, options));
 }
 
 /** `readIndex` in steps: one module's reads a step. */
-export function* readIndexSteps(compiler: Compiler, files: readonly string[] = compiler.sourceFiles(), options: WhyOptions = {}): Steps<ReadIndex> {
+export function* readIndexSteps(compiler: Compiler, files: readonly string[] = compiler.readingModules(), options: WhyOptions = {}): Steps<ReadIndex> {
   const index: ReadIndex = new Map();
   for (const file of new Set(files)) {
     yield;

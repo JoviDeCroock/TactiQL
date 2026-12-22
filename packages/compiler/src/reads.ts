@@ -601,7 +601,7 @@ function fieldReadIndex(compiler: Compiler): ReadonlyMap<string, readonly FieldR
   return compiler.perSnapshot('fieldReads', () => {
     const index = new Map<string, FieldRead[]>();
     compiler.check();
-    for (const file of compiler.sourceFiles()) {
+    for (const file of compiler.readingModules()) {
       const analysis = compiler.analyze(file);
       if (!analysis || analysis.file !== file) continue;
       const text = analysis.sourceText;
