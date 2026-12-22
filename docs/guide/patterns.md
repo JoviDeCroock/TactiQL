@@ -64,8 +64,8 @@ export function TodoScreen({ limit, showComments }: { limit: string; showComment
 | Instead of | Write | Code |
 | --- | --- | --- |
 | A todo in a store, or in state whose setter a child gets | Its id; look the todo up in the query's list | TACTIQL1001 |
-| `any`, or a cast that hides the type | The type from `./graphql`, or one that names the fields | TACTIQL1160 |
-| `todo[key]` with `key: string` | `key: 'text' \| 'done'` | TACTIQL1013 |
+| `any`, as a type or a cast | The type from `./graphql`, or one that names the fields | TACTIQL1160 |
+| `todo[key]` with `key: string`, or `todo as Record<string, unknown>` | `key: 'text' \| 'done'`, or a type that names the fields | TACTIQL1013 |
 | An argument read from the query's own data | A child component that takes the value and starts its own query | TACTIQL1004 |
 | A whole todo for code the compiler cannot see (analytics, a package's `.d.ts`) | The values it needs: `track({ id: todo.id })` | TACTIQL1352 |
 | `JSON.stringify(todo)` | The fields you mean: `JSON.stringify({ text: todo.text })` | TACTIQL1351 |
