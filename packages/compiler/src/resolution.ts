@@ -884,6 +884,9 @@ export abstract class Resolution extends ContextData {
     return keys;
   }
 
+  /** Where `reportWideKey` said a key names too many fields: the key, the type it suggests, the line (a value taken by it is said by `checkSerialized`). */
+  protected narrowedKeys = new Map<string, { key: string; narrow: string; line: number }>();
+
   /** Keys `keysOfType` took from the calls of a function (`keysPassed`), not from the key's type. */
   private typeDispatchedBy = new WeakSet<Ast.Node>();
 
@@ -908,6 +911,7 @@ export abstract class Resolution extends ContextData {
     if (fields.length <= 1 || (!heavy.length && fields.length <= WIDE_KEY)) return;
     const light = fields.filter((key) => !heavy.includes(key));
     const narrow = (light.length ? light.slice(0, 3) : fields.slice(0, 1)).map((key) => `'${key}'`).join(' | ');
+    this.narrowedKeys.set(keyOf(at), { key: this.text(expression), narrow, line: this.lineOf(at) });
     this.report('warning', codes.wideKey, at,
       `"${this.text(at)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(expression)}" (${fields.join(', ')}), so each is selected wherever this is read` +
       (heavy.length ? `, ${heavy.map((name) => `"${name}"`).join(', ')} with ${heavy.length === 1 ? 'its' : 'their'} key fields and what is read from ${heavy.length === 1 ? 'it' : 'them'}, a list for every item` : '') +

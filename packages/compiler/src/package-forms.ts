@@ -4756,6 +4756,18 @@ export abstract class PackageForms extends ReturnSummaries {
       // A definition's data has readers elsewhere, whose fields its one operation fetches too.
       const shared = targets.map((target) => this.definitionConsumers.has(target.root as FragmentIR) ? this.consumers.get(target.root as FragmentIR) : undefined).find(Boolean);
       const callee = this.calleeTextOf(expression);
+      // A value taken by a key that can name object fields (`const { [k]: value } = comment`, TACTIQL1343 at the binding):
+      // the fix is that key typed as the fields it reads, so that the value is never an object.
+      const binding = expression.kind === this.kind.Identifier ? this.declarationOf(expression) : undefined;
+      const narrowed = binding?.kind === this.kind.BindingElement ? this.narrowedKeys.get(keyOf(binding)) : undefined;
+      if (narrowed && !keyed) {
+        this.report('warning', codes.serializedData, expression,
+          `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) reads no field the compiler ` +
+            `can see. "${name}" is taken by "${narrowed.key}", which can name object fields (TACTIQL1343, line ${narrowed.line}): type "${narrowed.key}" as the ` +
+            `fields it reads (${narrowed.narrow}), so that "${name}" is never an object.`,
+          { recipe: 'send-fields' });
+        continue;
+      }
       if (keyed) {
         this.report('error', codes.computedKey, expression,
           `"${name}" is passed where any key can be read, so the compiler cannot tell which fields to fetch. Pass an object with the fields it needs, such as ${fix}.`,

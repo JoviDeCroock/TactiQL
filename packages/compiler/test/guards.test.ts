@@ -183,6 +183,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
       '"comment[k]" can read 3 fields of Comment by "k" (author, body, id), so each is selected wherever this is read, "author" with its ' +
       "key fields and what is read from it, a list for every item. Type the key as the fields it reads ('body' | 'id'), or read each field by name.",
     );
+    // A value taken by that key and serialized (`String(value)`): TACTIQL1096 says the key's fix, which type-checks (was
+    // `{ name: value.name }`, which does not on a value that may be a string).
+    const serialized = result.diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1096')!;
+    expect(`${serialized.line}:${serialized.column}`).toBe('23:41');
+    expect(serialized.message).toContain('"value" is taken by "k", which can name object fields (TACTIQL1343, line 22): type "k" as the fields it reads (\'body\' | \'id\'), so that "value" is never an object.');
     // What is selected does not change: each field the key's type allows, the author by its key fields.
     const documents = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ')]));
     expect(documents.keyed_WideQuery).toContain('comments(first: 3) { __typename author { __typename id } body id }');
