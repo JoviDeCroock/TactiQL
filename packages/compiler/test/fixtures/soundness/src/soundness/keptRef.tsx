@@ -35,3 +35,11 @@ export function RefSeen() {
   }, [todos]);
   return <button onClick={() => alert(seen.current.filter((todo) => todo.done).length)}>done</button>;
 }
+
+// Filled once, when it is empty: a test of the ref (`!latest.current`, `typeof`) reads it, it does not change it.
+export function RefLazy() {
+  const todos = startQuery().todos({ limit: 3 });
+  const latest = useRef<Todo | null>(null);
+  if (!latest.current) latest.current = todos[0] ?? null;
+  return <p>{typeof latest.current === 'object' && latest.current?.author?.name}</p>;
+}

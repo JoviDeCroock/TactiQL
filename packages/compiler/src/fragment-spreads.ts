@@ -1037,7 +1037,9 @@ export abstract class FragmentSpreads extends Callbacks {
       if (parent && this.isAssignment(parent) && same(parent.left, outer)) {
         if (parent.operatorToken.kind !== k.EqualsToken) return this.lostKept(parent, `${this.usedAt(`${label}.current`, 'changed', parent)} with what the compiler does not follow`);
         out.values.push(parent.right);
-      } else if (parent && (parent.kind === k.DeleteExpression || parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression)) {
+      } else if (parent && (parent.kind === k.DeleteExpression || parent.kind === k.PostfixUnaryExpression || (parent.kind === k.PrefixUnaryExpression &&
+          // (`!ref.current`, `-ref.current`: read. `++ref.current`: changed.)
+          [k.PlusPlusToken, k.MinusMinusToken].includes((parent as Ast.PrefixUnaryExpression).operator)))) {
         return this.lostKept(parent, `${this.usedAt(`${label}.current`, 'changed', parent)} with what the compiler does not follow`);
       }
     }

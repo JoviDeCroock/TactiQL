@@ -1523,6 +1523,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(document('RefLast')).not.toContain('@include');
     // A list assigned from itself.
     expect(document('RefSeen')).toMatch(/\bdone\b/);
+    // Filled when empty (`if (!latest.current) latest.current = ...`): the test reads the ref (was: refused as a change).
+    expect(document('RefLazy')).toMatch(/author \{\s+__typename\s+name\s+\}/);
   });
 
   it('refuses a ref handed on, changed in place or given data it cannot trace, naming the shape that is followed', () => {
