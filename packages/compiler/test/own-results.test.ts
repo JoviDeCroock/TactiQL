@@ -5,7 +5,7 @@
  * is told which fields of which queries its result leaves as they were.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runtimeStub } from './projectRuntime.ts';
@@ -130,6 +130,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('results that select what the
     for (const file of ['src/feeds.ts', 'src/Stable.tsx']) rmSync(join(root, file));
     compiler.update({ changed: [join(root, 'src/calls.tsx')], deleted: ['src/feeds.ts', 'src/Stable.tsx'].map((file) => join(root, file)) });
   }, compileLimit(5));
+
+  it('compiles a module with a mutation without analyzing the modules that show its objects', async () => {
+    const analyzed = async (stable: string) => {
+      writeFileSync(join(root, 'src/Page.tsx'), page('todo.text'));
+      writeFileSync(join(root, 'src/calls.tsx'), "import { startMutation } from './graphql';\nexport function Toggle({ id }: { id: string }) { const m = startMutation(); return <button onClick={() => void m.toggle({ id }, { optimistic: { id, done: true } })}>x</button>; }\n");
+      writeFileSync(join(root, 'src/Stable.tsx'), stable);
+      const alone = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      try {
+        alone.transform(join(root, 'src/calls.tsx'));
+        return [...(alone as unknown as { analyses: Map<string, unknown> }).analyses.keys()].map((file) => file.slice(root.length + 5)).sort();
+      } finally {
+        alone.close();
+        writeFileSync(join(root, 'src/calls.tsx'), calls);
+        rmSync(join(root, 'src/Stable.tsx'));
+      }
+    };
+    copyFileSync(join(dirname(runtimeStub), 'jsx.d.ts'), join(root, 'src/jsx.d.ts'));
+    expect(await analyzed("import { startQuery } from './graphql';\nexport function Stable() { return startQuery().todos.length; }\n")).toEqual(['calls.tsx']);
+    // A list that declares it is looked at, and nothing else.
+    expect(await analyzed("import { startQuery } from './graphql';\nexport function Stable() { return startQuery({ stableUnder: ['done'] }).todos.map((todo) => todo.text).join(); }\n")).toEqual(['Stable.tsx', 'calls.tsx']);
+  }, compileLimit(6));
 
   it('selects on a subscription\'s event what other screens show: nothing asks them again', () => {
     const event = () => operations().get('Live_toggledSubscription')!.document;

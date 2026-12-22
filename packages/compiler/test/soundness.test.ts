@@ -247,6 +247,10 @@ interface Run {
   sent: { operation: string; variables: Record<string, unknown> | undefined }[];
 }
 
+/** Compiled code without the install of the runtime's feeds above a feed's operation: these runs have a `startPages()` of their own. */
+const runnable = <T extends { code?: string | undefined }>(result: T): T =>
+  ({ ...result, ...(result.code === undefined ? {} : { code: result.code.replace(/import \{ installFeeds as ([\w$]+) \} from "[^"]*";\1\(\);/, '') }) });
+
 describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) => {
   let compiler: Compiler;
   let ownCompiler: Compiler;
@@ -268,7 +272,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const project = projectOf(name);
     return project === own ? ownCompiler : project === unknownPrototype ? unknownCompiler : compiler;
   };
-  const compile = (name: string, verify = false) => compilerOf(name).transform(file(name), undefined, { verify })!;
+  const compile = (name: string, verify = false) => runnable(compilerOf(name).transform(file(name), undefined, { verify })!);
   /** Errors only: a warning (a request sent when it need not be) says nothing about soundness. */
   const failures = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
 
@@ -540,7 +544,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         for (const [mode, each] of [['inline', inline], ['native', native]] as const) {
           let result;
           try {
-            result = each.transform(path, cell.code, { verify: true })!;
+            result = runnable(each.transform(path, cell.code, { verify: true })!);
           } catch (error) {
             problems.push(`${cell.id} (${mode}): the compiler throws ${(error as Error).message}`);
             continue;
@@ -1781,7 +1785,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const problems: string[] = [];
     try {
       for (const cell of returnedCells()) {
-        const result = compiler.transform(path, cell.code, { verify: true })!;
+        const result = runnable(compiler.transform(path, cell.code, { verify: true })!);
         const errors = failures(result.diagnostics);
         if (errors.length) {
           problems.push(`${cell.id}: ${errors.map((error) => `${error.code} ${error.message}`).join(' | ')}`);

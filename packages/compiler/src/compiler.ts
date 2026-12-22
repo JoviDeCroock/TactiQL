@@ -1339,11 +1339,9 @@ export class Compiler implements AnalysisHost {
   /** What a mutation's first document (without fields for other queries) carries for them (see `linkCarrying`). */
   private carriedBy(first: LinkResult, entities: LinkedOperation['entities']): ReadonlyMap<string, readonly string[]> {
     if (!entities) return new Map();
-    const queries = this.projectQueries();
     const shared = this.config.mutationResults === 'shared';
-    const starts = shared ? new Map<never, never>() : this.stableStarts();
     // Without `shared`, only a list whose author wrote a `stableUnder` has a mutation carry anything for it.
-    const all = shared ? queries : queries.filter((query) => Array.isArray(query.stableUnder) || starts.has(query.name));
+    const { queries: all, starts } = shared ? { queries: this.projectQueries(), starts: new Map<never, never>() } : this.stableQueries();
     if (!all.length) return new Map();
     const itemFields = this.itemFields(all);
     const rows = afterMutation(entities, first.typenames, all, mutationResultTypes(this.schema, first.document, entities),
@@ -1408,8 +1406,6 @@ export class Compiler implements AnalysisHost {
    * does not analyze every module the project has to know what a mutation carries.
    */
   private queriesByFile: Map<string, LinkedOperation[]> | undefined;
-  /** Kept with them: the names of a module's feed definitions' operations, and the definitions it starts with a `stableUnder`. */
-  private readonly feedsByFile = new Map<string, { readonly definitions: ReadonlyMap<string, string>; readonly starts: ModuleAnalysis['stableStarts'] }>();
   private readonly staleQueries = new Set<string>();
 
   /** What a change can change of the project's queries (see `queriesByFile`): undefined, all of them. */
@@ -1439,9 +1435,6 @@ export class Compiler implements AnalysisHost {
       if (known.has(file) && !this.staleQueries.has(file)) continue;
       const out: LinkedOperation[] = [];
       const analysis = this.analyze(file);
-      const definitions = new Map(analysis?.operations.filter((operation) => operation.definition && analysis.isFeed(operation)).map((operation) => [operation.definition!, operation.name]));
-      if (analysis && (definitions.size || analysis.stableStarts.length)) this.feedsByFile.set(file, { definitions, starts: analysis.stableStarts });
-      else this.feedsByFile.delete(file);
       if (analysis && !analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
         for (const operation of analysis.operations) {
           if (operation.operation !== 'query') continue;
@@ -1452,23 +1445,47 @@ export class Compiler implements AnalysisHost {
       known.set(file, out);
     }
     this.staleQueries.clear();
-    if (known.size > sources.length) for (const file of [...known.keys()]) if (!sources.includes(file)) {
-      known.delete(file);
-      this.feedsByFile.delete(file);
-    }
+    if (known.size > sources.length) for (const file of [...known.keys()]) if (!sources.includes(file)) known.delete(file);
     return sources.flatMap((file) => known.get(file) ?? []);
   }
 
-  /** What the `startPages()` calls of each feed definition declare as its `stableUnder`, by its operation's name (after `projectQueries`). */
-  private stableStarts(): ReadonlyMap<string, readonly (readonly string[])[]> {
-    const out = new Map<string, (readonly string[])[]>();
-    for (const { starts } of this.feedsByFile.values()) {
-      for (const { file, definition, fields } of starts) {
-        const name = this.feedsByFile.get(file)?.definitions.get(definition);
-        if (name) out.set(name, [...(out.get(name) ?? []), fields]);
+  /**
+   * The queries whose author wrote a `stableUnder`, linked, and what the `startPages()` calls of a feed definition
+   * declare, by its operation's name. Only the modules that have the word in their text are analyzed, and those of the
+   * definitions they start: in a project without one, a mutation asks nothing of the other modules, so that a page's
+   * output does not depend on every module of the project.
+   */
+  private stableQueries(): { readonly queries: readonly LinkedOperation[]; readonly starts: ReadonlyMap<string, readonly (readonly string[])[]> } {
+    const starts = new Map<string, (readonly string[])[]>();
+    const queries = new Map<string, LinkedOperation>();
+    const linked = (operation: OperationIR) => {
+      const known = queries.get(operation.name);
+      if (known) return known;
+      const query = this.link(operation);
+      if (!query.derived && !query.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) queries.set(operation.name, query);
+      return query;
+    };
+    const sound = (file: string) => {
+      const analysis = this.analyze(file);
+      return analysis && !analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error') ? analysis : undefined;
+    };
+    const mentioning = new Set(this.callerIndex().filesWith('stableUnder'));
+    for (const file of this.sourceFiles()) {
+      if (!mentioning.has(file)) continue;
+      const analysis = sound(file);
+      if (!analysis) continue;
+      for (const operation of analysis.operations) {
+        if (operation.operation === 'query' && (operation.stableUnder || Array.isArray(analysis.stableUnderOf(operation)))) linked(operation);
+      }
+      for (const { file: home, definition, fields } of analysis.stableStarts) {
+        const owner = sound(home);
+        const operation = owner?.operations.find((each) => each.definition === definition && owner.isFeed(each));
+        if (!operation) continue;
+        const { name } = linked(operation);
+        starts.set(name, [...(starts.get(name) ?? []), fields]);
       }
     }
-    return out;
+    return { queries: [...queries.values()], starts };
   }
 
   /** Whether this operation's document consulted the project-wide field index, or the queries of the project. */
