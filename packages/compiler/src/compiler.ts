@@ -361,6 +361,11 @@ export interface EditEffect {
    * that joins or leaves the program with the edit, or the record itself failing (`editRecordFailures`).
    */
   readonly everything?: string;
+  /**
+   * Those changed only after their last token (comments or blank lines at their end, see `Compiler.afterLastToken`):
+   * no node of theirs changed, so only frames of their own module fall by them.
+   */
+  readonly inert: readonly string[];
   /** The frames that fall: analyses by their file, links as `link:file`, a module's output as `output:file`. */
   readonly falls: ReadonlySet<string>;
   /** Wall time of the digests, the importer lookups and the frames, in ms. */
@@ -384,9 +389,37 @@ interface PendingEdit {
   readonly analyses?: ReadonlyMap<string, ModuleAnalysis | null>;
   /** What each frame that entered `CARRIED` carried, in the snapshot before (`carriedInSnapshot`). */
   readonly carried?: ReadonlyMap<string, readonly Carried[]>;
+  /** The changed files whose change came after their last token (`Compiler.afterLastToken`). */
+  readonly inert?: ReadonlySet<string>;
   readonly ms: number;
 }
 
+
+/**
+ * Whether `text` from `from` on is white space and complete comments only, starting with white space (or empty): nothing
+ * there can join the token before it or be read as one. Any other character, an unclosed comment, a conflict marker or an
+ * unusual space: no.
+ */
+function onlyTrivia(text: string, from: number): boolean {
+  if (from < text.length && !/[ \t\v\f\r\n\u00a0\ufeff\u2028\u2029]/.test(text[from]!)) return false;
+  for (let at = from; at < text.length; ) {
+    const char = text[at]!;
+    if (/[ \t\v\f\r\n\u00a0\ufeff\u2028\u2029]/.test(char)) {
+      at++;
+    } else if (text.startsWith('//', at)) {
+      const line = text.slice(at).search(/[\r\n\u2028\u2029]/);
+      if (line < 0) return true;
+      at += line;
+    } else if (text.startsWith('/*', at)) {
+      const close = text.indexOf('*/', at + 2);
+      if (close < 0) return false;
+      at = close + 2;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** A file whose declarations are its text: a declaration file, or one the checker emits none for (JSON). */
 const declaresItsText = (file: string) => /\.d\.[cm]?ts$/.test(file) || !/\.[cm]?[jt]sx?$/.test(file);
@@ -2567,12 +2600,17 @@ export class Compiler implements AnalysisHost {
       deleted.push(...gone);
     }
     const edited = [...changed, ...overlaid, ...once.keys()];
+    // The files changed only after their last token (`afterLastToken`): every node of theirs is what it was.
+    const inert = !created.length && !deleted.length ? within(ownFrame(), () => this.afterLastToken(edited, once)) : new Map<string, string>();
     // What the edit record reads (the declarations of the changed files, before and after) is its own, owed by no frame.
-    const pending = within(ownFrame(), () => this.editBefore(edited, { ...options, created, deleted }));
-    const local = edited.length > 0 && !created.length && !deleted.length && edited.every((file) => this.isProjectSource(file));
-    const changes = local ? edited : [];
+    const pending = within(ownFrame(), () => this.editBefore(edited, { ...options, created, deleted }, new Set(inert.keys())));
+    const semantic = edited.filter((file) => !inert.has(file));
+    // Nothing any module reads changed: the project's queries stay as they are.
+    let quiet = edited.length > 0 && !semantic.length && !created.length && !deleted.length;
+    const local = semantic.length > 0 && !created.length && !deleted.length && semantic.every((file) => this.isProjectSource(file));
+    const changes = local ? semantic : [];
     // Both sides of an import edit count: a caller may stop reading one module and start reading another.
-    this.invalidateFieldContributions(changes);
+    if (!quiet) this.invalidateFieldContributions(changes);
     const previousFiles = this.queryFields.initialized ? this.programFiles() : undefined;
     const previous = this.snapshot;
     const layer = [...this.overlay, ...once];
@@ -2585,8 +2623,18 @@ export class Compiler implements AnalysisHost {
         fileSystem: layer.length ? this.backend.fs.createFileSystemLayer(layer) : undefined,
         ensurePrograms: true,
       });
-      if (!local) this.callers.resetResolutions();
+      if (!local && !quiet) this.callers.resetResolutions();
       this.bind();
+      // The checker read the file after it was judged: when it holds another text now, it is an edit like any other,
+      // whose region of the project's queries was not taken before the change: they are all taken again.
+      const moved = [...inert].filter(([file, text]) => within(ownFrame(), () => this.program.getSourceFile(file))?.text !== text).map(([file]) => file);
+      if (moved.length) {
+        for (const file of moved) inert.delete(file);
+        quiet = false;
+        this.callers.resetResolutions();
+        this.queryFields.invalidate();
+        this.invalidateQueries();
+      }
     } catch (error) {
       // The checker refused the update (two spellings of one file, a path it cannot take) or took it and has no
       // project after it: back to the snapshot, overlay and shadowed files before, which the next update builds on.
@@ -2595,6 +2643,7 @@ export class Compiler implements AnalysisHost {
       for (const file of shadowedBefore) this.shadowed.add(file);
       this.edit = undefined;
       this.editRest = undefined;
+      this.inertInUpdate = new Set();
       if (this.snapshot !== previous) {
         const failed = this.snapshot;
         this.snapshot = previous;
@@ -2612,10 +2661,11 @@ export class Compiler implements AnalysisHost {
         this.queryFields.invalidate();
         this.invalidateQueries();
       }
-      else this.invalidateFieldContributions(changes);
+      else if (!quiet) this.invalidateFieldContributions(changes);
     }
+    this.inertInUpdate = new Set(inert.keys());
     this.editRest = undefined;
-    this.edit = pending && within(ownFrame(), () => this.editAfter(pending));
+    this.edit = pending && within(ownFrame(), () => this.editAfter({ ...pending, inert: this.inertInUpdate }));
     if (!this.queryFields.initialized) {
       this.projectWideLookup = false;
       this.searchedMembers.clear();
@@ -2658,6 +2708,52 @@ export class Compiler implements AnalysisHost {
   }
 
   private edit: EditEffect | undefined;
+  /** The files the last update changed only after their last token (see `afterLastToken`). */
+  private inertInUpdate: ReadonlySet<string> = new Set();
+
+  /**
+   * Whether the last update changed this file only after its last token (comments or blank lines added, changed or
+   * removed at its end): every token of it, and so every node, is where and what it was, and nothing another module
+   * reads of it changed. Its own module's output may (it holds its text).
+   */
+  changedOnlyAtEnd(file: string): boolean {
+    return this.inertInUpdate.has(this.knownName(file));
+  }
+
+  /**
+   * Of the files an update changes, those whose new text (an overlay's, a shadowed file's in `once`, else the one on disk)
+   * keeps the old text up to the end of its last token and has only comments and white space after it, as the old one
+   * did: by the new text they were judged by (the update checks the checker took that one). A file with no token is not
+   * one (a comment there can be a triple-slash directive or a pragma), nor one whose end starts right after its last
+   * token with something other than white space.
+   */
+  private afterLastToken(edited: readonly string[], once: ReadonlyMap<string, string>): Map<string, string> {
+    const inert = new Map<string, string>();
+    for (const file of new Set(edited)) {
+      // A path the checker refuses (an empty one) is no file of the program: the update's own refusal, after this, puts
+      // the compiler back as it was.
+      const before = (() => {
+        try {
+          return this.program.getSourceFile(file);
+        } catch {
+          return undefined;
+        }
+      })();
+      if (!before) continue;
+      const end = before.endOfFileToken.pos;
+      if (end <= 0) continue;
+      const overlaid = this.overlayKeyOf(file);
+      const now = overlaid !== undefined ? this.overlay.get(overlaid) : once.get(file) ?? (existsSync(file) ? readSourceText(file) : undefined);
+      if (now === undefined) continue;
+      if (now === before.text) {
+        inert.set(file, now);
+        continue;
+      }
+      if (now.length < end || !now.startsWith(before.text.slice(0, end))) continue;
+      if (onlyTrivia(before.text, end) && onlyTrivia(now, end)) inert.set(file, now);
+    }
+    return inert;
+  }
 
   /** What the last `update` makes fall of what the check before it computed; undefined when nothing had been computed. */
   lastEdit(): EditEffect | undefined {
@@ -2671,7 +2767,7 @@ export class Compiler implements AnalysisHost {
   /** What `lastEdit` still owes of the last edit: the frames that fall by what modules read on a type. */
   private editRest: (() => void) | undefined;
 
-  private editBefore(edited: readonly string[], options: UpdateOptions): PendingEdit | undefined {
+  private editBefore(edited: readonly string[], options: UpdateOptions, inert: ReadonlySet<string>): PendingEdit | undefined {
     if (!this.analysisUses.size && !this.linkUses.size && !this.outputUses.size) return undefined;
     const start = performance.now();
     const changed = [...new Set(edited)].sort();
@@ -2692,7 +2788,7 @@ export class Compiler implements AnalysisHost {
       const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
       const analyses = [...frames.values()].some((frame) => [...frame.entered].some((id) => id.startsWith(FIELDS_ON))) ? new Map(this.analyses) : undefined;
       const carried = [...frames.values()].some((frame) => frame.entered.has(CARRIED)) ? new Map(this.carriedInSnapshot) : undefined;
-      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed).digests, analyses, carried, ms: performance.now() - start };
+      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed.filter((file) => !inert.has(file))).digests, analyses, carried, ms: performance.now() - start };
     } catch (error) {
       // The record never stops an update: what it could not take makes every frame fall.
       return { changed, frames, everything: this.recordFailed('before', error), ...none, ms: performance.now() - start };
@@ -2749,19 +2845,23 @@ export class Compiler implements AnalysisHost {
       else if (joined) everything = `${joined} joined the program`;
     }
     let declarations: string[] = [];
-    if (!everything && changed.length) {
+    // A file changed only after its last token: no node of it changed, so what other modules read of it is what it was.
+    const inert = pending.inert ?? new Set<string>();
+    const read = changed.filter((file) => !inert.has(file));
+    if (!everything && read.length) {
       try {
-        const after = this.declarationDigests(changed);
-        declarations = changed.filter((file) => declaresItsText(file) || after.broken.has(file) || after.digests.get(file) !== pending.digests.get(file));
+        const after = this.declarationDigests(read);
+        declarations = read.filter((file) => declaresItsText(file) || after.broken.has(file) || after.digests.get(file) !== pending.digests.get(file));
       } catch (error) {
         everything = this.recordFailed('after', error);
       }
     }
     const edited = new Set(changed);
+    const readers = new Set(read);
     const reached = new Set(declarations.flatMap((file) => pending.importers.get(file) ?? [file]));
     const falls = new Set<string>();
     for (const [id, frame] of frames) {
-      if (everything || edited.has(frame.file) || reached.has(frame.file) || (edited.size && frame.entered.has(WHOLE_PROJECT)) || [...frame.texts].some((file) => edited.has(file))) falls.add(id);
+      if (everything || edited.has(frame.file) || reached.has(frame.file) || (readers.size && frame.entered.has(WHOLE_PROJECT)) || [...frame.texts].some((file) => readers.has(file))) falls.add(id);
     }
     // A frame that entered one that fell owes what it owes.
     const spread = () => {
@@ -2777,7 +2877,7 @@ export class Compiler implements AnalysisHost {
     spread();
     // A frame that entered what the project reads on a type (`fieldsOn`) falls when a module whose analysis fell reads
     // other fields on it than before. An analysis's frame is keyed by its file.
-    const effect = { changed, declarations, ...(everything ? { everything } : {}), falls, ms: pending.ms + performance.now() - start };
+    const effect = { changed, declarations, ...(everything ? { everything } : {}), inert: changed.filter((file) => inert.has(file)), falls, ms: pending.ms + performance.now() - start };
     const { analyses: before, carried } = pending;
     this.editRest = everything || (!before && !carried) ? undefined : () => {
       const rest = performance.now();

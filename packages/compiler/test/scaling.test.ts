@@ -1020,8 +1020,20 @@ describe('what an edit costs a session', () => {
     }
   });
 
-  it('a global declaration file compiles every module again: a cold compile', () => {
+  it('a comment added at the end of a global declaration file compiles nothing again: no node of the file changed', () => {
     expect(small.edits.global!.affected).toEqual([]);
-    expect(small.edits.global!.requests).toBeGreaterThan(small.handOut * 0.8);
+    // The update and the edit record: a handful of requests, where every module was compiled again (a cold compile).
+    expect(small.edits.global!.requests).toBeLessThan(small.handOut / 100);
+  });
+
+  it('the requests of a component every feature renders and of a comment at the end of a global declaration file, held to their record', () => {
+    const made = { widely: [small.edits.widely!.requests, large.edits.widely!.requests], global: [small.edits.global!.requests] };
+    console.log(`checker requests on ${backend}, ${SMALL} and ${LARGE} features: ${JSON.stringify(made)}`);
+    // Counts are the same on every run and under any load. At most 1.5 times the record (as `MEASURES`): a count that
+    // goes up is a finding; one that goes down is recorded again.
+    const RECORDED = { widely: [2706, 10_506], global: [6] };
+    for (const name of ['widely', 'global'] as const) {
+      made[name].forEach((count, index) => expect(count, `${name} at ${[SMALL, LARGE][index]} features: recorded ${RECORDED[name][index]}`).toBeLessThanOrEqual(Math.ceil(RECORDED[name][index]! * 1.5)));
+    }
   });
 });

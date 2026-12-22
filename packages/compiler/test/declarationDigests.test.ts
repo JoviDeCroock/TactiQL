@@ -110,6 +110,46 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit makes fall, on 
     expect(falls).toEqual(expect.arrayContaining(['src/App.tsx', 'link:src/App.tsx', 'output:src/App.tsx']));
   }, compileLimit(4));
 
+  /** After a warm check, overlays `file` with `change` of its text: the effect, and the frames that fall. */
+  const ending = async (file: string, change: (text: string) => string) => {
+    const root = project(keys);
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    try {
+      compiler.check();
+      const path = join(root, 'src', file);
+      compiler.update({ overlay: { [path]: change(readFileSync(path, 'utf8')) } });
+      const effect = compiler.lastEdit()!;
+      return { effect, inert: effect.inert.map((each) => each.split('/').pop()), falls: [...effect.falls].map((id) => id.replace(`${root}/`, '')).sort() };
+    } finally {
+      compiler.close();
+    }
+  };
+
+  it('keeps every reader of a declaration file whose change comes after its last token: no node of it changed', async () => {
+    const { effect, inert, falls } = await ending('external.d.ts', (text) => `${text}\n// a note\n/* and a block\n   comment */\n\n`);
+    expect(inert).toEqual(['external.d.ts']);
+    expect(effect.declarations).toEqual([]);
+    expect(falls).toEqual([]);
+  }, compileLimit(4));
+
+  it("drops the module's own frames for a change after its last token, and no importer's", async () => {
+    const { inert, falls } = await ending('Keys.ts', (text) => `${text}// at the end\n`);
+    expect(inert).toEqual(['Keys.ts']);
+    expect(falls.filter((id) => id.includes('Consumer'))).toEqual([]);
+  }, compileLimit(4));
+
+  it.each([
+    ['a comment before the first declaration, which moves every token', (text: string) => `// first\n${text}`],
+    ['a comment right after the last token', (text: string) => `${text.trimEnd()}// glued\n`],
+    ['an unclosed comment at the end', (text: string) => `${text}\n/* open\n`],
+    ['a declaration at the end', (text: string) => `${text}\nexport declare const more: number;\n`],
+  ])('drops the readers of a declaration file for %s', async (_, change) => {
+    const { effect, inert, falls } = await ending('external.d.ts', change);
+    expect(inert).toEqual([]);
+    expect(effect.declarations.map((file) => file.split('/').pop())).toEqual(['external.d.ts']);
+    expect(falls).toEqual(expect.arrayContaining(['src/Consumer.ts', 'link:src/Consumer.ts', 'output:src/Consumer.ts']));
+  }, compileLimit(4));
+
   it('drops every frame for a file that is no file of the program', async () => {
     const root = project(keys);
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));

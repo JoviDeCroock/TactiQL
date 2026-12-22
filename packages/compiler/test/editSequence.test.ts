@@ -131,6 +131,8 @@ interface Step {
   /** A file it deletes is reported as changed, as a watcher may. */
   readonly deletedAsChanged?: boolean;
   readonly restart?: boolean;
+  /** It changes its file only after the last token (`EditEffect.inert`): only the file's own frames fall by it. */
+  readonly atEnd?: boolean;
 }
 
 const todoType = "import type { Todo } from './graphql';\n";
@@ -178,7 +180,9 @@ const STEPS: readonly Step[] = [
   { name: 'a comment in a helper', writes: { 'src/labels.ts': labels.replace('export function', '// A label.\nexport function') } },
   { name: 'the helper reads one more field', writes: { 'src/labels.ts': labels.replace('return todo.text;', 'return `${todo.text} ${todo.done}`;') } },
   { name: 'the helper undone', writes: { 'src/labels.ts': labels } },
+  { name: 'comments at the end of a helper', writes: { 'src/labels.ts': `${labels}\n// The end.\n/* Of the helpers. */\n` }, atEnd: true },
   { name: "a declaration file's parameter type", writes: { 'src/external.d.ts': PROJECT['src/external.d.ts']!.replace('Pick<Todo, TextKey>', "Pick<Todo, TextKey | 'done'>") } },
+  { name: 'comments at the end of a declaration file', writes: { 'src/external.d.ts': `${PROJECT['src/external.d.ts']!.replace('Pick<Todo, TextKey>', "Pick<Todo, TextKey | 'done'>")}\n// Declared elsewhere.\n\n` }, atEnd: true },
   { name: 'a type alias a type-only import names, two files away', writes: { 'src/Keys.ts': PROJECT['src/Keys.ts']!.replace("TextKey = 'text'", "TextKey = 'text' | 'tags'") } },
   { name: 'an interface a type-only import names', writes: { 'src/Keys.ts': PROJECT['src/Keys.ts']!.replace("TextKey = 'text'", "TextKey = 'text' | 'tags'").replace("  key: 'text';", "  key: 'text' | 'done';") } },
   { name: "a barrel's re-export retargeted", writes: { 'src/barrel.ts': "export { Row } from './AltRow';\n" } },
@@ -277,6 +281,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('an edit sequence, on %s', (b
         compiler.update(step.deletedAsChanged ? { changed: [...files.changed, ...files.deleted], created: files.created } : files);
         const effect = compiler.lastEdit();
         expect(effect, step.name).toBeDefined();
+        if (step.atEnd) expect(effect?.inert.map((file) => file.slice(root.length + 1)), step.name).toEqual(Object.keys(step.writes));
         if (step.everything) {
           expect(effect?.everything, step.name).toMatch(step.everything);
           expect(effect?.falls.size, step.name).toBe(recorded);

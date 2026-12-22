@@ -498,11 +498,15 @@ export class BuildSession {
     // A changed import can bring an existing file outside tsconfig.include into
     // the program. Its next edit also has to be visible to rebuild().
     if (this.watchingSharedReads) this.watchProjectFiles();
-    const affected = this.affected(changes.map((change) => change.file), { reached, everything });
+    // Each change only after the last token of its file (comments or blank lines at its end): no module reads anything
+    // that changed, so none but the changed ones compiles to something else (`Compiler.changedOnlyAtEnd`).
+    const quiet = !schema && !everything && !packages.length &&
+      changes.every((change) => change.event === 'update' && updated.includes(change.file) && compiler.changedOnlyAtEnd(change.file));
+    const affected = quiet ? [] : this.affected(changes.map((change) => change.file), { reached, everything });
     // The snapshot follows the modules: another schema or tsconfig is a new one, and so is a file
     // that appears or goes away (any import may resolve elsewhere: every module may change).
     if (schema || everything) this.snapshotTracker = undefined;
-    for (const file of [...changes.map((change) => change.file), ...affected, ...compiler.serverChanges()]) this.snapshotChanges.add(file);
+    for (const file of [...changes.map((change) => change.file), ...affected, ...(quiet ? [] : compiler.serverChanges())]) this.snapshotChanges.add(file);
     for (const file of reached) this.snapshotReached.add(file);
     return affected;
   }
