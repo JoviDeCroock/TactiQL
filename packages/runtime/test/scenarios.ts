@@ -4,7 +4,7 @@
  * `preact-pages.test.ts`); each provides a `View` that renders with its library.
  */
 import { Client, cacheExchange, fetchExchange, mapExchange, type CombinedError, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, introspectionFromSchema, parse } from 'graphql';
 import { afterEach, describe as vitestDescribe, expect, it as vitestIt } from 'vitest';
 import { afterCacheExchange, type OperationArtifact, type Pages, type PreviousPages } from '../src/index.ts';

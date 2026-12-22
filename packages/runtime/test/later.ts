@@ -5,7 +5,7 @@
  * a part is held at the server until the test releases it.
  */
 import { Client, cacheExchange, composeExchanges, fetchExchange, subscriptionExchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { persistedExchange } from '@urql/exchange-persisted';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect } from '../src/client.ts';

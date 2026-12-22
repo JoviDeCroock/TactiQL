@@ -21,6 +21,17 @@ export interface Features {
    * decides what to ask again. Filled by `installMutations()` of `@tactiql/runtime/mutations`.
    */
   store?: MutationStore;
+  /**
+   * What only a normalized cache needs (Graphcache's quirks, the config's directive values kept
+   * apart): filled by `normalizedCache()` of `@tactiql/runtime/graphcache`.
+   */
+  normalized?: NormalizedCache;
+}
+
+/** The normalized cache's part of the runtime (see graphcache.ts). */
+export interface NormalizedCache {
+  /** Whether the exchange holds back the teardown of the key's request on its way until its answer is in (isolation.ts `withholds`). */
+  withholds(client: object, key: number): boolean;
 }
 
 export const features: Features = {};

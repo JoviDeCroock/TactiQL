@@ -90,7 +90,8 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
   the end: under Graphcache, the subscription's `updates` function runs twice for that event,
   also when it is the only one, so write it to change nothing the second time.
 - Mutations go through the real cache and the real optimistic code: urql's document cache
-  by default, Graphcache with `mockClient(fixture, { exchanges: [cacheExchange({ ...graphcache })] })`.
+  by default, Graphcache with `mockClient(fixture, { exchanges: [normalizedCache({ ...graphcache })] })`
+  (`normalizedCache` from `@tactiql/runtime/graphcache`).
   React and Preact screens, server rendering and `connect(client)` (`fetch`, `query`,
   `live`, `mutation`) run on it unchanged. Documents must be kept: with persisted operations
   only (a production build), it throws saying tests need a development build.

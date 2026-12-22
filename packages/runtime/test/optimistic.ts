@@ -6,7 +6,7 @@
  * data from before a mutation that overtakes it.
  */
 import { Client, CombinedError, cacheExchange, fetchExchange, subscriptionExchange, type Exchange, type ExecutionResult, type RequestPolicy } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { painted } from './preact-frames.ts';

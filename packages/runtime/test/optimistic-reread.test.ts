@@ -20,7 +20,8 @@
  * mutation instead; urql's document cache with TactiQL's option.
  */
 import { cacheExchange, fetchExchange, type Client, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache, type CacheExchangeOpts } from '@urql/exchange-graphcache';
+import type { CacheExchangeOpts } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Window } from 'happy-dom';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';

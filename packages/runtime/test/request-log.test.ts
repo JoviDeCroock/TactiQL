@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { Client, cacheExchange, fetchExchange, gql } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { pipe, subscribe } from 'wonka';
 import { describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';

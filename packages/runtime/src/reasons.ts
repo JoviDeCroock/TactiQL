@@ -484,18 +484,38 @@ const AFTER_CACHE = Symbol.for('tactiql.afterCache');
  * says the line to write (see `misplaced`).
  */
 export function afterCacheExchange(): Exchange {
+  return afterCacheOf(false);
+}
+
+/** Clients with a `normalizedCache()`: an `afterCacheExchange()` of theirs, above it or after it, does nothing. */
+const normalizedOn = new WeakSet<Client>();
+
+/**
+ * `afterCacheExchange()`, or the part of `normalizedCache()` right after Graphcache
+ * (`normalized`): elsewhere, a cache that forwards as Graphcache does is one the runtime was
+ * not set up for (see `ownGraphcache`). An `afterCacheExchange()` on a client with a
+ * `normalizedCache()` (a line kept from before it) does nothing: the one in it acts.
+ */
+export function afterCacheOf(normalized: boolean): Exchange {
   const exchange: Exchange = ({ client, forward }) => {
     watch(client);
+    if (normalized) normalizedOn.add(client);
+    // Known once every exchange is made, before the first operation.
+    const redundant = () => !normalized && normalizedOn.has(client);
     let above = false;
     const unmarked = new Set<number>();
-    const below = afterCache(client, forward, () => !above);
+    const below = afterCache(client, forward, () => !above && !redundant(), undefined, normalized);
     return (operations$) =>
       pipe(
         operations$,
-        onPush((operation: Operation) => void (cacheable(operation) && (outcomeOf(operation) ? unmarked.delete(operation.key) : unmarked.add(operation.key)))),
+        onPush((operation: Operation) => {
+          if (!cacheable(operation)) return;
+          if (outcomeOf(operation)) unmarked.delete(operation.key);
+          else unmarked.add(operation.key);
+        }),
         below,
         onPush((result: OperationResult) => {
-          if (above || !unmarked.has(result.operation.key) || !outcomeOf(result.operation)) return;
+          if (above || redundant() || !unmarked.has(result.operation.key) || !outcomeOf(result.operation)) return;
           above = true;
           misplaced(client, result.operation);
         }),
@@ -540,9 +560,38 @@ export function seesForwards(client: Client): boolean {
   return !!tagging.get(client)?.observes;
 }
 
+/** Marks an exchange that holds `afterCacheExchange()` (`normalizedCache()`): `connect(options)` adds none after it. */
+export function holdsAfterCache(exchange: Exchange): Exchange {
+  return Object.assign(exchange, { [AFTER_CACHE]: true });
+}
+
 /** Whether an exchange is `afterCacheExchange()`'s. */
 export function isAfterCache(exchange: Exchange): boolean {
   return !!(exchange as unknown as Record<symbol, unknown>)[AFTER_CACHE];
+}
+
+/**
+ * Graphcache (9.0.3) forwards every operation with `context.optimistic` set (`false` on a
+ * query): urql's document cache leaves the context as it came.
+ */
+function forwardedByGraphcache(operation: Operation): boolean {
+  return operation.kind === 'query' && typeof operation.context.optimistic === 'boolean';
+}
+
+/**
+ * The client's cache is Graphcache's own `cacheExchange()`, not `normalizedCache()`: what a
+ * normalized cache needs (its directive values kept apart, the store of mutations, what follows
+ * its quirks) is not loaded, and readers could be shown another request's data. Thrown as the
+ * cache forwards its first query, in production too: the same at every start, so a build
+ * that ran once in development never ships it.
+ */
+export function ownGraphcache(): never {
+  throw new Error(
+    "tactiql: this client's cache is Graphcache's own cacheExchange(), which tactiql does not follow: what a normalized cache needs " +
+      "is in @tactiql/runtime/graphcache. Put normalizedCache in its place, with the same options: import { normalizedCache } from " +
+      "'@tactiql/runtime/graphcache'; exchanges: [normalizedCache({ ...graphcache }), fetchExchange] (it includes " +
+      'afterCacheExchange(): take that line out). For offlineExchange, normalizedCache(offlineExchange({ ...graphcache })).',
+  );
 }
 
 /** A query a cache answers or forwards marked (urql's cache and Graphcache mark what they forward). */
@@ -567,9 +616,10 @@ function watch(client: Client): void {
  * cache forwards (by tag, and the keys of queries on their way), and drops an answer older than
  * one it passed already before the cache stores it (see `superseded` in ledger.ts).
  */
-function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, seen?: (operation: Operation) => void): ExchangeIO {
+function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, seen?: (operation: Operation) => void, normalized = false): ExchangeIO {
   const forwarding = (operation: Operation) => {
     seen?.(operation);
+    if (!normalized && acts() && forwardedByGraphcache(operation)) ownGraphcache();
     const state = tagging.get(client);
     if (!state || !acts()) return;
     if (operation.kind === 'teardown') {
@@ -660,8 +710,8 @@ function misplaced(client: Client, operation: Operation): void {
   console.warn(
     `tactiql: afterCacheExchange() is listed above the cache: an answer of ${nameOf(operation)} came back to it from the cache. ` +
       'Above the cache it cannot drop an answer from before a mutation before the cache stores it, so the user can see data ' +
-      'from before the mutation. Put it right after the cache: exchanges: [cacheExchange, afterCacheExchange(), fetchExchange] ' +
-      '(with Graphcache, cacheExchange({ ...graphcache })). Until then tactiql leaves it out on this client.',
+      'from before the mutation. Put it right after the cache: exchanges: [cacheExchange, afterCacheExchange(), fetchExchange]. ' +
+      'Until then tactiql leaves it out on this client.',
   );
 }
 
@@ -726,9 +776,8 @@ function unobserved(state: Tagging, operation: Operation, own: Tag): void {
     console.warn(
       `tactiql: ${nameOf(operation)} waits on the cache's own ask of it (#${own.id}), with no answer after ${unobservedAfter / 1000} s. ` +
         'Graphcache drops such an ask when it misses while another query\'s answer passes, and then nothing is sent: its readers ' +
-        'wait for good. tactiql asks it once when it can see what the cache forwards: add afterCacheExchange() from ' +
-        "'@tactiql/runtime' right after the cache, exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] " +
-        '(connect(options) does it by itself). Without it tactiql cannot tell either which request an answer is for (Graphcache ' +
+        "wait for good. tactiql asks it once when it can see what the cache forwards: put normalizedCache from '@tactiql/runtime/graphcache' " +
+        'in place of Graphcache\'s cacheExchange, exchanges: [normalizedCache({ ...graphcache }), fetchExchange]. Without it tactiql cannot tell either which request an answer is for (Graphcache ' +
         'hands every answer out as the latest request of its query and variables): an answer from before a mutation that comes ' +
         'while the mutation\'s re-ask is on its way shows, lets go of optimistic values and settles a refetch() as if from after it.',
     );

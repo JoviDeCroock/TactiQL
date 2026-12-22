@@ -12,7 +12,8 @@
  */
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { cacheExchange as ownGraphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
@@ -39,7 +40,8 @@ const bump: OperationArtifact = { kind: 'mutation', name: 'Bump', id: 'bump', do
 const caches = [
   ['document cache', (): Exchange[] => [cacheExchange]],
   ['document cache, afterCacheExchange', (): Exchange[] => [cacheExchange, afterCacheExchange()]],
-  ['Graphcache', (): Exchange[] => [graphcache()]],
+  // Graphcache's own cacheExchange(): tactiql cannot see what it forwards (normalizedCache() holds afterCacheExchange()).
+  ['Graphcache', (): Exchange[] => [ownGraphcache()]],
   ['Graphcache, afterCacheExchange', (): Exchange[] => [graphcache(), afterCacheExchange()]],
 ] as const;
 

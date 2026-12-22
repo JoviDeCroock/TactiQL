@@ -26,14 +26,10 @@
  * A hook that subscribes again also tears down the ask on its way: that teardown is held until its
  * answer is in (`withholds`), and the request that subscribes again takes the answer.
  */
-import { cacheExchange, createRequest, fetchExchange, makeOperation, type Client, type GraphQLRequest, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
+import { cacheExchange, makeOperation, type Client, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
 import { filter, makeSubject, merge, onPush, pipe, share, subscribe, type Source } from 'wonka';
 import { contextOf, homeContextOf } from './directives.ts';
-import { teardownWent, withheldWhen } from './ledger.ts';
-import { isAfterCache } from './reasons.ts';
-
-/** By client, the index of its cache in the exchanges, once seen. */
-const caches = new WeakMap<Client, { index: number }>();
+import { teardownWent } from './ledger.ts';
 
 /** By client, the keys whose ask again is on its way: a teardown of one waits for its answer. */
 const askingBy = new WeakMap<Client, Set<number>>();
@@ -47,7 +43,6 @@ export function withholds(client: Client, key: number): boolean {
   // Asked as the teardown goes out, before this exchange takes it in (the ledger hears it first).
   return !!askingBy.get(client)?.has(key);
 }
-withheldWhen(withholds);
 
 /** The operation's values of the config's directives (see `contextOf`); undefined for one without such a directive. */
 function directedIn(operation: Pick<Operation, 'query' | 'variables'>): string | undefined {
@@ -81,96 +76,16 @@ function typesOf(result: OperationResult): Set<string> {
 /** A mutation's answer that changed something: data, no error (an error asks nothing again). */
 const wrote = (result: OperationResult) => result.operation.kind === 'mutation' && !result.error && result.data != null;
 
-/** What a cache marks the queries it forwards (and answers) with. */
-const marked = (operation: Operation) => operation.context.meta?.cacheOutcome !== undefined;
-
-/** Clients whose exchanges hold no cache: the probe passed every one of them unmarked. */
-const cacheless = new WeakSet<Client>();
-
-/** Whether the client's cache is known: seen, or known to be none. */
-const known = (client: Client) => caches.has(client) || cacheless.has(client);
-
 /**
- * What finds the cache when an operation in other values comes before it was seen: a query of the
- * root's `__typename` that a cache answers itself or forwards marked, and that no exchange sends on
- * (see `withDirectiveIsolation`). Its own document: no request of the app has its key.
+ * `normalizedCache()` in a client TactiQL makes (`connect(options)`, `mockClient()`): the
+ * normalized cache, with what keeps the config's directive values apart (see the module comment)
+ * around it.
  */
-let probeRequest: GraphQLRequest | undefined;
-const probe = () => (probeRequest ??= createRequest('query TactiqlCacheProbe { __typename }', {}));
-const isProbe = (operation: Operation) => operation.key === probe().key;
-
-/** By client: the operations in other values that wait until the cache is known, and how they go on. */
-const waiting = new WeakMap<Client, { held: Operation[]; probing: boolean; release(operation: Operation): void }>();
-
-/**
- * Whether a request in other values than the client's home would wait for the client's cache to
- * be known (see `holds`): a `cache-only` read of it answers nothing yet, whether there is a cache
- * or not.
- */
-export function waitsForCache(client: Client, request: GraphQLRequest): boolean {
-  return waiting.has(client) && !known(client) && away(client, request);
-}
-
-/** The cache is known (at `index`, or none): what waited for it goes on, and the probe is ended. */
-function found(client: Client, index: number | undefined): void {
-  if (known(client)) return;
-  if (index === undefined) cacheless.add(client);
-  else caches.set(client, { index });
-  const state = waiting.get(client);
-  if (!state) return;
-  const held = state.held.splice(0);
-  if (state.probing) {
-    state.probing = false;
-    state.release(makeOperation('teardown', probe(), held[0]?.context ?? ({} as Operation['context'])));
-  }
-  for (const operation of held) state.release(operation);
-}
-
-/**
- * `connect(options)`: each exchange, watched for being the cache (it takes a query in unmarked
- * and forwards it marked, as urql's cache and Graphcache do with a miss). Once the cache is seen
- * and is not urql's document cache, operations in other values than the client's home go past it.
- * One the cache took in before it was seen, and forwards, goes the same way from there.
- */
-export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange[] {
-  // urql's document cache: a result per request already.
-  if (exchanges.includes(cacheExchange)) return [...exchanges];
-  // Exchanges that are no cache keep what they are (`withAfterCache` knows them by it).
-  const watched = (exchange: Exchange) => exchange !== fetchExchange && !isAfterCache(exchange);
-  const indices = exchanges.flatMap((exchange, index) => (watched(exchange) ? [index] : []));
-  const first = indices[0];
-  const last = indices.at(-1);
-  return exchanges.map((exchange, index): Exchange => !watched(exchange) ? exchange : (input) => {
+export function isolate(cache: Exchange): Exchange {
+  return (input) => {
     const { client } = input;
-    // The first watched exchange holds what comes in other values before the cache is known (a store
-    // filled before any request, Graphcache's offline storage, holds the home values' records), and
-    // sends the probe that finds it.
+    // Teardowns held until their answer is in.
     const released = makeSubject<Operation>();
-    if (index === first) {
-      waiting.set(client, { held: [], probing: false, release: released.next });
-    }
-    const holds = (operation: Operation): boolean => {
-      if (index !== first || known(client) || isProbe(operation)) return false;
-      const state = waiting.get(client)!;
-      if (operation.kind === 'teardown') {
-        const at = state.held.findIndex((each) => each.key === operation.key);
-        if (at < 0) return false;
-        state.held.splice(at, 1);
-        return true;
-      }
-      if (!away(client, operation)) return false;
-      state.held.push(operation);
-      if (!state.probing) {
-        state.probing = true;
-        const context = { ...operation.context, requestPolicy: 'cache-first' as const, meta: undefined };
-        queueMicrotask(() => state.probing && !known(client) && released.next(makeOperation('query', probe(), context)));
-      }
-      return true;
-    };
-    const passing = () => {
-      const cache = caches.get(client);
-      return cache?.index === index;
-    };
     // What goes past the normalized cache: into a document cache of its own, whose requests join
     // what the normalized cache forwards (urql lets an exchange forward once), and whose answers
     // come back to it by their keys.
@@ -244,37 +159,15 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
       }
       toAside.next(operation);
     };
-    const unmarked = new Set<number>();
     const forward: ExchangeIO = (forwarded$) => {
-      const own$ = pipe(
-        forwarded$,
-        onPush((operation: Operation) => {
-          if (!known(client) && operation.kind === 'query' && unmarked.has(operation.key) && marked(operation)) found(client, index);
-        }),
-        filter((operation: Operation) => {
-          // The probe goes no further than the cache, or the last exchange watched: never to the network.
-          if (isProbe(operation)) {
-            if (operation.kind === 'query' && !known(client)) {
-              if (marked(operation)) found(client, index);
-              else if (index === last) found(client, undefined);
-            }
-            return !(passing() || index === last || (known(client) && !caches.has(client)));
-          }
-          // Taken in before the cache was seen, and forwarded by it: from here on, past it.
-          if (operation.kind === 'teardown' || !passing() || !away(client, operation)) return true;
-          goPast(operation);
-          return false;
-        }),
-      );
-      answers$ = pipe(input.forward(merge([own$, asideForwarded.source])), share);
+      answers$ = pipe(input.forward(merge([forwarded$, asideForwarded.source])), share);
       return pipe(answers$, filter((result: OperationResult) => !asideKeys.has(result.operation.key)));
     };
-    const io = exchange({ ...input, forward });
-    // What comes in: past what is held, and with what was released.
+    const io = cache({ ...input, forward });
+    // What comes in, with the teardowns that waited for an answer.
     const taken = (operations$: Source<Operation>) => pipe(
-      merge([pipe(operations$, filter((operation: Operation) => !holds(operation))), released.source]),
+      merge([operations$, released.source]),
       onPush((operation: Operation) => {
-        if (operation.kind === 'query' && !marked(operation)) unmarked.add(operation.key);
         const reader = operation.kind === 'teardown' ? homeReaders.get(operation.key) : undefined;
         if (reader) reader.active = false;
         if (operation.kind !== 'query') return;
@@ -289,9 +182,9 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
         return false;
       }),
       filter((operation: Operation) => {
-        if (!passing() || !away(client, operation)) return true;
+        if (!away(client, operation)) return true;
         goPast(operation);
-        // A teardown reaches the normalized cache too: an operation it took in before it was seen ends there.
+        // A teardown reaches the normalized cache too: what it holds of the key ends there (an operation in other values never got in).
         return operation.kind === 'teardown';
       }),
       // Once per operation, however often the cache subscribes to what it takes in (Graphcache does
@@ -302,15 +195,8 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
       merge([
         pipe(
           io(taken(operations$)),
-          // The probe's answer: the cache answered it itself (marked), and no reader asked for it.
-          filter((result: OperationResult) => {
-            if (!isProbe(result.operation)) return true;
-            if (marked(result.operation)) found(client, index);
-            return false;
-          }),
           // What the normalized cache answers is in the home values: its readers, and its writes for the other side.
           onPush((result: OperationResult) => {
-            if (!passing()) return;
             const { key } = result.operation;
             // The network's answer to an ask again: a teardown that waited for it goes on.
             if (result.operation.kind === 'query' && asking.has(key) && !result.stale && result.operation.context.requestPolicy === 'network-only') {
@@ -329,5 +215,5 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
         ),
         results.source,
       ]);
-  });
+  };
 }

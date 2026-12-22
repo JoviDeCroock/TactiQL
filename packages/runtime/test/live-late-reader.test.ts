@@ -2,7 +2,7 @@
  * The compiler puts a later reader's field argument in the first request of a live query, follows its signal while that reader is not mounted, and the reader mounts without another request.
  */
 import { effect, type Signal } from '@preact/signals-core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { cleanUp, project } from './live-build.ts';

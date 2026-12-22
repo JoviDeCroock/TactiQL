@@ -237,13 +237,14 @@ against the same app with the query alone.
 | Feature | What turns it on | KB gzip | On top of |
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
-| Queries | `startQuery()` | 21.4 | urql alone |
-| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 22.2 | Queries |
+| Queries | `startQuery()` | 21.3 | urql alone |
+| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 22.1 | Queries |
 | Optimistic updates | `optimistic`, `patch`, `insert` or `remove` in a call | 0.0 | Mutations and events |
 | Feeds | `startPages()`, `definePages()` | 10.5 | Queries |
-| Server rendering | `<Hydrate>` | 11.3 | Queries |
-| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 20.5 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 26.8 | urql alone |
+| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 31.6 | Queries |
+| Server rendering | `<Hydrate>` | 10.5 | Queries |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 20.4 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 25.9 | urql alone |
 
 A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
 that does: the compiler adds `installFeeds()` from `@tactiql/runtime/feeds` above the operations
@@ -255,9 +256,37 @@ installs a feature itself, `import { installFeeds } from '@tactiql/runtime/feeds
 a call that needs a feature nothing installed throws an error that names this import.
 `@tactiql/runtime/testing` installs every feature.
 
-An app on Graphcache that sends mutations past TactiQL (urql's `useMutation`) and has none of
-its own installs the mutations feature once, so that a query Graphcache answers with no data
-while such a mutation runs is asked again; development builds warn when this happens.
+A normalized cache is the one feature an app turns on itself. `connect({ url })` uses urql's
+document cache; an app on Graphcache puts `normalizedCache()` from `@tactiql/runtime/graphcache`
+among its client's exchanges in place of Graphcache's own `cacheExchange()`, with the same
+options:
+
+```ts
+// src/client.ts
+import { normalizedCache } from '@tactiql/runtime/graphcache';
+import { fetchExchange } from 'urql';
+import { connect } from './graphql';
+import { graphcache } from './graphql.cache';
+
+const updates = {}; // your Graphcache updates
+export const api = connect({ url: '/graphql', exchanges: [normalizedCache({ ...graphcache, updates }), fetchExchange] });
+```
+
+- `normalizedCache(options)` is one urql exchange, for `connect({ exchanges })` or a
+  `new Client({ exchanges })` of the app's: Graphcache's `cacheExchange(options)` with
+  `afterCacheExchange()` right after it, and around it what keeps the results of other values
+  of the config's operation directives out of the normalized cache. Given an exchange in place
+  of options, it holds that one: `normalizedCache(offlineExchange({ ...graphcache, storage }))`.
+- It installs the mutations feature as well: on a normalized cache TactiQL follows every
+  mutation the app sends, urql's `useMutation` included.
+- `@urql/exchange-graphcache` is an optional peer dependency of the runtime, imported by this
+  entry alone: an app on the document cache ships none of it.
+- Graphcache's own `cacheExchange()` on a client where TactiQL sees what the cache forwards
+  (`connect()`, or one with `afterCacheExchange()`) throws at the first query, in production
+  too, with the line to change. `afterCacheExchange()` stays for the document cache and caches
+  of your own; on a client with `normalizedCache()` it does nothing.
+- In tests, `mockClient(fixture, { exchanges: [normalizedCache({ ...graphcache })] })`; the
+  fixture client keeps the document cache by default.
 
 The numbers are measured again by the repository's tests, so they change with the code.
 

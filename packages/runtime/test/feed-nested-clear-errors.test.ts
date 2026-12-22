@@ -3,7 +3,7 @@
  * a forward feed's and a `{ previous }` feed's.
  */
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 import type { OperationArtifact } from '../src/index.ts';

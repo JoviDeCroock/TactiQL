@@ -1,7 +1,7 @@
 /**
  * A live query and a mounted hook of the same request share one request (React StrictMode, Preact; both caches); either may leave while the other keeps receiving results.
  */
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { effect } from '@preact/signals-core';
 import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';

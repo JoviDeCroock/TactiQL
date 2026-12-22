@@ -8,7 +8,7 @@
  * a subscription's event ask nothing again.
  */
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Window } from 'happy-dom';
 import { onPush, pipe } from 'wonka';
 import { join } from 'node:path';
@@ -606,24 +606,20 @@ describe.each(['react', 'preact'] as const)('%s, document cache: an ask owed to 
 });
 
 describe.each(['react', 'preact'] as const)('%s, a client without a cache, with an exchange of the app', (framework) => {
-  it('its first reader in other values (the US) sends its first request twice; every reader after it, once', async () => {
+  it('its first reader in other values (the US) sends its request once, as every reader after it', async () => {
     const { fetch, sent } = server();
     const api = apiOf(framework, 'none', fetch);
     const { prices } = projects.get(framework)!;
     const view = await screen(framework, api.client);
     try {
-      // Mounted before anything was sent: whether the client has a cache is not known yet, and a read
-      // in other values waits until it is. The call site subscribes as under a cache, and without one
-      // React's hook, subscribing once the first request ended, sends it again (Preact's subscribes
-      // while it is on its way): the cost of not taking the client for one without a cache when it has
-      // one (Graphcache) and its first reader is in other values.
+      // Mounted before anything was sent: a client without normalizedCache() keeps no values apart, so
+      // nothing waits to learn what its cache is, and its first read in other values is one request.
       view.show(prices.PriceInUS);
       await view.until(([us]) => expect(us).toBe('Kettle US 10'));
       await settled(sent);
-      expect(queriesIn(sent)).toEqual(framework === 'react' ? ['p1 US', 'p1 US'] : ['p1 US']);
+      expect(queriesIn(sent)).toEqual(['p1 US']);
       sent.length = 0;
-      // Known by then (the subscribed request's own result does not count as a cache's): each reader
-      // after it holds its own result, one request each.
+      // Each reader after it holds its own result, one request each.
       view.show(prices.PriceInUS, prices.Price, prices.MissingInUS);
       await view.until((parts) => expect(parts.slice(0, 3)).toEqual(['Kettle US 10', 'Kettle CA 10', 'none']));
       await settled(sent);

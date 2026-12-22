@@ -17,7 +17,8 @@
  * Graphcache: flip its `it.fails`).
  */
 import { Client, fetchExchange, gql, type OperationResult } from '@urql/core';
-import { cacheExchange, type CacheExchangeOpts } from '@urql/exchange-graphcache';
+import type { CacheExchangeOpts } from '@urql/exchange-graphcache';
+import { normalizedCache as cacheExchange } from '../src/graphcache.ts';
 import { pipe, subscribe } from 'wonka';
 import { expect, it } from 'vitest';
 

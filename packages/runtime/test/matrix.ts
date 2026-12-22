@@ -6,7 +6,7 @@
  * The same scenarios run in React and Preact (`react-matrix.test.ts`, `preact-matrix.test.ts`).
  */
 import { Client, cacheExchange, createRequest, fetchExchange, ssrExchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pipe, subscribe } from 'wonka';
 import { afterCacheExchange, connect, toDocument, type OperationArtifact } from '../src/index.ts';

@@ -63,6 +63,10 @@
       "types": "./dist/mutations.d.ts",
       "default": "./dist/mutations.js"
     },
+    "./graphcache": {
+      "types": "./dist/graphcache.d.ts",
+      "default": "./dist/graphcache.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -75,6 +79,7 @@
   "peerDependencies": {
     "@preact/signals-core": "^1.9.0",
     "@urql/core": "^6.0.3",
+    "@urql/exchange-graphcache": "^9.0.3",
     "@urql/preact": "^5.0.0",
     "preact": ">=10.7.2",
     "react": ">=18",
@@ -82,6 +87,9 @@
   },
   "peerDependenciesMeta": {
     "@preact/signals-core": {
+      "optional": true
+    },
+    "@urql/exchange-graphcache": {
       "optional": true
     },
     "@urql/preact": {

@@ -4,7 +4,7 @@
  * `connect()` lists it. The server (`helpdesk.ts`) answers from its state when a request
  * arrives and holds the answer back: a slow response.
  */
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { frameworks, mount, sleep } from './framework-views.ts';
 import { close, helpdeskServer, setStatus, ticketQuery } from './helpdesk.ts';

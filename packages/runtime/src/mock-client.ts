@@ -99,9 +99,9 @@ export interface MockFixture<Q = unknown, M = unknown, S = unknown> {
 
 export interface MockClientOptions {
   /**
-   * Exchanges in front of the fixture, in order: a cache (`cacheExchange` of
-   * `@urql/core`, the default, or Graphcache's with the generated options), or any other.
-   * `[]` for none.
+   * Exchanges in front of the fixture, in order: a cache (`cacheExchange` of `@urql/core`, the
+   * default, or `normalizedCache()` of `@tactiql/runtime/graphcache` with the generated options),
+   * or any other. `[]` for none.
    */
   exchanges?: readonly Exchange[];
   /** The client's `requestPolicy`, `cache-first` unless given. */

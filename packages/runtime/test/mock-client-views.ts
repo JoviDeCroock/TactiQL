@@ -7,7 +7,7 @@
  * same field function, a mutation's result patches the screen.
  */
 import { stripTypeScriptTypes } from 'node:module';
-import { cacheExchange as graphcacheExchange } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcacheExchange } from '../src/graphcache.ts';
 import type { Exchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SchemaModel, generateGraphcacheModule, schemaTable } from '../../compiler/src/index.ts';

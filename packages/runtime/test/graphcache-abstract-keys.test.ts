@@ -70,7 +70,7 @@ const before = () => document.replace(/\n( *)\.\.\. on Node \{\n\1 {2}__typename
 /** Runs the issue's query, then reads the Bot by its id from the cache alone; what Graphcache warned. */
 async function run(source: string) {
   vi.resetModules();
-  const { cacheExchange } = await import('@urql/exchange-graphcache');
+  const { normalizedCache: cacheExchange } = await import('../src/graphcache.ts');
   const code = generateGraphcacheModule(SchemaModel.fromSDL(SDL), { keyFields: ['id'], schema: false });
   const { graphcache } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`);
   const client = new Client({

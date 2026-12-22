@@ -5,7 +5,7 @@
  * until `retry`"; "Graphcache: as above".
  */
 import { cacheExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { createElement } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { afterCacheExchange } from '../../src/reasons.ts';

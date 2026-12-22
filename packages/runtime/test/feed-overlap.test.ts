@@ -18,7 +18,7 @@
  *   (`keepPrevious` shows the previous list, stale), before the new first page is in.
  */
 import { Window } from 'happy-dom';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages, PreviousPages } from '../src/index.ts';

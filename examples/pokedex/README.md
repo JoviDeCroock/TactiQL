@@ -98,10 +98,11 @@ aggregate over a relation: `type.pokemontypes_aggregate({ where }).aggregate?.co
 
 ## Two caches
 
-[`src/client.ts`](src/client.ts#L11-L14) sets up urql's document cache, or, with
+[`src/client.ts`](src/client.ts#L12-L15) sets up urql's document cache, or, with
 `?cache=graphcache` in the address, Graphcache with the options tactiql generates from the schema
 ([`src/graphql.cache.ts`](src/graphql.cache.ts), written by `tactiql codegen` because the package
-depends on `@urql/exchange-graphcache`: the key of each type, `() => null` for the aggregates).
+depends on `@urql/exchange-graphcache`: the key of each type, `() => null` for the aggregates),
+through `normalizedCache()` from `@tactiql/runtime/graphcache`.
 Both send the same requests here, and both tests run on both.
 
 This app needs only the document cache: it never changes data, and every screen is a query of

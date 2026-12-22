@@ -10,7 +10,7 @@
  */
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, createRequest, fetchExchange, makeOperation, mapExchange, type Exchange, type Operation, type OperationResult } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { pipe, subscribe } from 'wonka';
 import { describe, expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';

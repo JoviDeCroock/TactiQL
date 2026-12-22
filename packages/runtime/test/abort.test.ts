@@ -6,7 +6,7 @@
  * Graphcache; the core `connect` and the one of the signals entry.
  */
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
 import { connect as connectSignals } from '../src/signals.ts';

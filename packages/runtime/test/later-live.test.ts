@@ -7,7 +7,7 @@
  * event: a part is held at the server until the test releases it.
  */
 import { composeExchanges } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';

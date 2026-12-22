@@ -7,7 +7,7 @@
  */
 import { effect, signal } from '@preact/signals-core';
 import type { Client, Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { describe, expect, it } from 'vitest';
 import { connect, type Live } from '../src/signals.ts';
 import { createServer, until } from './scenarios.ts';

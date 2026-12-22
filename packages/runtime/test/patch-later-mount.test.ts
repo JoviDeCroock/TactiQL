@@ -5,7 +5,7 @@
  * that reads `openCount`), two patches of one field, and `api.mutation` with nothing mounted.
  * React and Preact, urql's document cache and Graphcache.
  */
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { frameworks, mount, sleep } from './framework-views.ts';
 import { addComment, commentCountQuery, helpdeskServer, openCountQuery, patched, setStatus, ticketQuery } from './helpdesk.ts';

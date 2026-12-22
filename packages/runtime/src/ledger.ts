@@ -41,6 +41,7 @@
  */
 import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
 import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
+import { features } from './features.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -312,7 +313,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
       // Its holders left: what was kept back for them is not asked.
       ledger.away.delete(operation.key);
       // An exchange holds this teardown until the answer is in (isolation.ts): still on its way.
-      if (!withheld(client, operation.key)) forget(ledger, operation.key);
+      if (!features.normalized?.withholds(client, operation.key)) forget(ledger, operation.key);
       return;
     }
     const tick = ++ledger.tick;
@@ -407,17 +408,6 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     ledger.ask(operation);
   };
   return view;
-}
-
-/** Whether an exchange holds back the teardown of the key's request on its way (see `withheldWhen`). */
-let withheld: (client: Client, key: number) => boolean = () => false;
-
-/**
- * Tells the ledger which teardowns an exchange holds back until their request's answer is in
- * (isolation.ts, an ask again after a mutation in other values): the request stays on its way.
- */
-export function withheldWhen(predicate: (client: Client, key: number) => boolean): void {
-  withheld = predicate;
 }
 
 /** A teardown held back went on after its answer (nothing subscribed again): nothing of the key is on its way. */
@@ -688,7 +678,8 @@ function changed(ledger: Ledger, key: number): void {
 
 /**
  * Development: an answer came out of the cache with the operation of a request answered
- * already, and the client lists no `afterCacheExchange()`. Said once per client.
+ * already, and the client lists no `afterCacheExchange()` (nor `normalizedCache()`, which holds
+ * one). Said once per client.
  */
 function rewritten(ledger: Ledger, result: OperationResult): void {
   if (process.env.NODE_ENV === 'production' || ledger.told) return;
@@ -698,8 +689,9 @@ function rewritten(ledger: Ledger, result: OperationResult): void {
       'under the operation of a request answered already. A normalized cache (Graphcache) hands every answer out as the latest ' +
       'request of its query and variables, so with two of them on their way at once nothing after the cache can tell which ' +
       'request an answer is for: one from before a mutation shows as if from after it, lets go of its optimistic value and ' +
-      "settles a refetch(). The line that fixes it: add afterCacheExchange() from '@tactiql/runtime' right after the cache, " +
-      'exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] (connect(options) does it by itself).',
+      "settles a refetch(). The line that fixes it: on Graphcache, normalizedCache from '@tactiql/runtime/graphcache' in place of " +
+      'its cacheExchange, exchanges: [normalizedCache({ ...graphcache }), fetchExchange]; on a cache of your own, afterCacheExchange() ' +
+      "from '@tactiql/runtime' right after it.",
   );
 }
 

@@ -16,7 +16,7 @@ import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
 import { fixtureTsconfig } from './compiled-project.ts';
 import { until } from './scenarios.ts';

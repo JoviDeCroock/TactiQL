@@ -5,7 +5,7 @@
  * result for new variables outside Suspense mode); that look is no request of its own.
  */
 import { cacheExchange as documentCache, fetchExchange, gql, type Client, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
 import { rmSync } from 'node:fs';
 import { afterAll, expect, it } from 'vitest';

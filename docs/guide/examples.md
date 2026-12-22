@@ -39,7 +39,7 @@ Where each feature of the guide is shown, by file:
 | `patch` of a value no mutation returns (the root's `openCount`), asked again on success | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L79), [todos/test/App.test.tsx](../../examples/todos/test/App.test.tsx#L95-L122) |
 | `insert` carrying a list and query data, `remove` | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L28-L31), [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L54) |
 | A server action's result applied with `api.accept` | [next/src/app/actions.ts](../../examples/next/src/app/actions.ts#L10-L14), [next/src/app/todos/[id]/LiveStatus.tsx](../../examples/next/src/app/todos/[id]/LiveStatus.tsx#L17) |
-| Graphcache with the generated options | [pokedex/src/client.ts](../../examples/pokedex/src/client.ts#L11-L14) |
+| Graphcache with the generated options | [pokedex/src/client.ts](../../examples/pokedex/src/client.ts#L12-L15) |
 | `refetch(query)`, `refetch(feed)` | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L44), [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L58) |
 | `isRefreshing`: the data on screen asked again (not by a poll) | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L44), [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L58-L60), [session/src/Notes.tsx](../../examples/session/src/Notes.tsx#L33), [next/src/app/inbox/Inbox.tsx](../../examples/next/src/app/inbox/Inbox.tsx#L15), [todos/test/App.test.tsx](../../examples/todos/test/App.test.tsx#L268-L329) |
 | `QueryBoundary` with Retry | [pokedex/src/Root.tsx](../../examples/pokedex/src/Root.tsx#L10-L25), [rick-and-morty/src/Root.tsx](../../examples/rick-and-morty/src/Root.tsx#L10-L24) |

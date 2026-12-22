@@ -1,5 +1,5 @@
 import { cacheExchange, fetchExchange, mapExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { persistedExchange } from '@urql/exchange-persisted';
 import { Window } from 'happy-dom';
 import { useLayoutEffect } from 'react';

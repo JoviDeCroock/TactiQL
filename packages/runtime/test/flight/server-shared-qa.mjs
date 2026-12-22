@@ -1,6 +1,6 @@
 import { Writable } from 'node:stream';
 import { cacheExchange, fetchExchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../../dist/graphcache.js';
 import { createElement, Suspense } from 'react';
 import { renderToPipeableStream } from 'react-server-dom-webpack/server';
 import { connect, Hydrate, Later } from '../../dist/react-server.js';

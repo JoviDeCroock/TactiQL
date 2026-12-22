@@ -52,7 +52,7 @@ async function generated(schema = false): Promise<Record<string, unknown>> {
 
 async function client(options: Record<string, unknown>): Promise<Client> {
   vi.resetModules();
-  const { cacheExchange } = await import('@urql/exchange-graphcache');
+  const { normalizedCache: cacheExchange } = await import('../src/graphcache.ts');
   return new Client({
     url: 'http://localhost/graphql',
     preferGetMethod: false,

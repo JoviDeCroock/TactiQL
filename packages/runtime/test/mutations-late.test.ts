@@ -8,7 +8,6 @@
  * React only: the registry and the store are below the bindings, which call them alike.
  */
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -80,7 +79,8 @@ async function fresh() {
   const features = await import('../src/features.ts');
   const optimistic = await import('../src/optimistic.ts');
   const views = await import('../src/views.ts');
-  return { load, screen, bindings, features, optimistic, views };
+  const { normalizedCache } = await import('../src/graphcache.ts');
+  return { load, screen, bindings, features, optimistic, views, normalizedCache };
 }
 
 const line = (sent: Sent) => [sent.operation, ...Object.entries(sent.variables).filter(([key]) => key !== 'inContext_country').map(([, value]) => String(value))].join(' ');
@@ -115,7 +115,7 @@ async function world(late: boolean, cache: 'document' | 'Graphcache' = 'document
     };
   };
   const connect = () =>
-    runtime.screen.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: { inContext: { country: 'CA' } }, exchanges: [cache === 'Graphcache' ? graphcache() : cacheExchange, subscriptionExchange({ forwardSubscription: server.forwardSubscription as never }), fetchExchange] }).client as Client;
+    runtime.screen.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: { inContext: { country: 'CA' } }, exchanges: [cache === 'Graphcache' ? runtime.normalizedCache() : cacheExchange, subscriptionExchange({ forwardSubscription: server.forwardSubscription as never }), fetchExchange] }).client as Client;
   const loaded = new Map<string, Record<string, any>>();
   const load = async (file: string) => {
     if (!loaded.has(file)) loaded.set(file, await runtime.load(file));
@@ -239,6 +239,7 @@ describe('the store of mutations loaded after queries mounted', () => {
   }, compileLimit(2));
 
   // The document cache and Graphcache: which answer is newer is told differently by each (a refetch the document cache asks; Graphcache's own data).
+  // normalizedCache() installs the store as the client is made: with Graphcache only the mutation's module comes late.
   it.each(['document', 'Graphcache'] as const)('takes a query\'s answer held on the wire while the store loaded and a mutation of its object ran as when the store was there: %s', async (cache) => {
     const [early, late] = await both(async (w) => {
       const { ById, Comments } = w.screen;

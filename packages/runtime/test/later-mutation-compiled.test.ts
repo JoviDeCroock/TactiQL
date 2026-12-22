@@ -7,7 +7,7 @@
  */
 import { rmSync } from 'node:fs';
 import { cacheExchange as documentCache, composeExchanges, type Client } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { afterCacheExchange } from '../src/index.ts';

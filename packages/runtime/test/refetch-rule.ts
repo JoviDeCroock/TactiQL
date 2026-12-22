@@ -4,7 +4,7 @@
  * says which and why (`cause.rule`, the mutation entry's `skipped`). The same scenarios run in
  * React and Preact (`react-refetch-rule.test.ts`, `preact-refetch-rule.test.ts`).
  */
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { cacheExchange, type Client, type Exchange } from '@urql/core';
 import { effect } from '@preact/signals-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

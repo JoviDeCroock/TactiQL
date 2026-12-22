@@ -3,8 +3,9 @@
  * compiler installs a feature with a call above the operations that need it (see features.ts of the
  * runtime), which every bundler keeps although the runtime says it has no side effects, while a
  * module without those operations leaves the feature out. Each bundler builds a module with a feed,
- * one with a mutation and one with a query alone, minified for production, with the runtime bundled
- * as an app has it.
+ * one with a mutation, one with a query alone and one whose client has a normalized cache
+ * (`normalizedCache()`, the one feature the app installs itself), minified for production, with the
+ * runtime bundled as an app has it.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -31,6 +32,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const FEEDS = 'a feed pages one way for now';
 /** A sentence only the store of mutations has (the refetch rule): in a bundle, the store is in it. */
 const MUTATIONS = 'refetch: [] names no type';
+/** Graphcache, which only `@tactiql/runtime/graphcache` imports: outside the bundle, its import is in it. */
+const GRAPHCACHE = '@urql/exchange-graphcache';
 /** A sentence of the core every app has (bindings.ts). */
 const CORE = 'refetch() takes what startQuery() or startPages() returned';
 
@@ -40,6 +43,7 @@ const FILES: Record<string, string> = {
   // Functions, not components: the bundlers need no JSX, and the compiler compiles them the same.
   'src/query.ts': "import { startQuery } from './graphql';\nexport function viewerName() {\n  return startQuery().viewer.name;\n}\n",
   'src/mutation.ts': "import { startMutation } from './graphql';\nexport function toggle(id: string) {\n  return startMutation().toggleTodo({ id }).then((todo) => todo?.status);\n}\n",
+  'src/normalized.ts': "import { fetchExchange } from '@urql/core';\nimport { normalizedCache } from '@tactiql/runtime/graphcache';\nexport { viewerName } from './query';\nexport const exchanges = [normalizedCache({}), fetchExchange];\n",
   'src/feed.ts': "import { startPages } from './graphql';\nexport function todoTexts() {\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n  );\n  return feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.text);\n}\n",
 };
 
@@ -142,11 +146,16 @@ const BUNDLERS: Record<string, Bundle> = {
 
 describe('features in production bundles', () => {
   for (const [name, bundle] of Object.entries(BUNDLERS)) {
-    it(`${name}: a module with a feed bundles the feeds, one with a mutation the store of mutations, a module with neither neither`, async () => {
+    it(`${name}: a module with a feed bundles the feeds, one with a mutation the store of mutations, a normalized cache Graphcache and the store, a module with none of them none`, async () => {
       const root = project(name);
       const feed = await bundle(root, 'feed');
       const mutation = await bundle(root, 'mutation');
       const query = await bundle(root, 'query');
+      const normalized = await bundle(root, 'normalized');
+      expect(normalized).toContain(GRAPHCACHE);
+      expect(normalized).toContain(MUTATIONS);
+      expect(normalized).not.toContain(FEEDS);
+      for (const without of [feed, mutation, query]) expect(without).not.toContain(GRAPHCACHE);
       expect(feed).toContain(CORE);
       expect(feed).toContain(FEEDS);
       expect(feed).not.toContain(MUTATIONS);

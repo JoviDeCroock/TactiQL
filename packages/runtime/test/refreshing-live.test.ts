@@ -5,7 +5,7 @@
  * live feed: a page it shows asked again, never the page `loadMore()` asks for (`feed.loading`).
  */
 import { effect, signal } from '@preact/signals-core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { cacheExchange } from '@urql/core';
 import { describe, expect, it } from 'vitest';
 import { mutationExecutor, type CompiledDefinition, type CompiledFeedDefinition } from '../src/client.ts';

@@ -5,7 +5,7 @@
  * document cache and Graphcache. The same scenarios run in React and Preact.
  */
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { relayPagination } from '@urql/exchange-graphcache/extras';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, expect, it as vitestIt, vi } from 'vitest';

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, cacheExchange as documentCache, createRequest, fetchExchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { persistedExchange } from '@urql/exchange-persisted';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, sentOperations, type LinkedOperation } from '../../compiler/src/index.ts';

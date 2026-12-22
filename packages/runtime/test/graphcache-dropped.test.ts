@@ -5,7 +5,8 @@
  * Graphcache asks K again inside its loop guard and sends nothing: tactiql asks K once.
  */
 import { Client, fetchExchange, gql, makeOperation, mapExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { cacheExchange as ownGraphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { afterCacheExchange } from '../src/index.ts';
@@ -212,18 +213,18 @@ describe('two queries that undo each other', () => {
   });
 });
 
-describe("a client of the app's without afterCacheExchange()", () => {
+describe("a client of the app's on Graphcache's own cacheExchange(), without afterCacheExchange()", () => {
   it('nothing is asked (the reader waits, as on urql alone), and development says once which line to add', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     droppedWarningAfter(20);
-    const { client, server } = setup((cache) => [cache, fetchExchange]);
+    const { client, server } = setup(() => [ownGraphcache(), fetchExchange]);
     const states: State[] = [];
     const stop = connect(client).watch(viewerOfK, (state: State) => states.push(state));
     try {
       await until(() => expect(states.at(-1)?.loading).toBe(false));
       await move(client, server, 2);
       await until(() => expect(warn).toHaveBeenCalledOnce());
-      expect(String(warn.mock.calls[0]![0])).toContain('add afterCacheExchange() from \'@tactiql/runtime\' right after the cache');
+      expect(String(warn.mock.calls[0]![0])).toContain("put normalizedCache from '@tactiql/runtime/graphcache' in place of Graphcache's cacheExchange");
       expect(server.sent).toEqual(['K', 'Q']);
       expect(states.at(-1)).toMatchObject({ loading: true, data: { id: '1' } });
       // Said once per client.
@@ -235,7 +236,7 @@ describe("a client of the app's without afterCacheExchange()", () => {
     }
   });
 
-  it('connect(options) with Graphcache has it by itself: the drop is asked', async () => {
+  it('connect(options) with normalizedCache() has it by itself: the drop is asked', async () => {
     const sent: string[] = [];
     const api = connect({
       url: 'http://localhost/graphql',

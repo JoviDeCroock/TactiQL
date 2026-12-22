@@ -14,7 +14,8 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cacheExchange, Client, fetchExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { cacheExchange as ownGraphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, graphql } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -44,7 +45,7 @@ type Cache = 'document' | 'Graphcache';
 type Component = () => string;
 type Reader = 'Header' | 'Account' | 'History' | 'Placed' | 'Last' | 'ByCode' | 'Team' | 'Member';
 type Calls = () => Record<string, () => Promise<unknown>>;
-type Options = NonNullable<Parameters<typeof graphcache>[0]>;
+type Options = NonNullable<Parameters<typeof ownGraphcache>[0]>;
 
 /** The fixture compiled as a project on the cache, its modules written as an app's build would. */
 async function compile(cache: Cache) {
@@ -127,11 +128,11 @@ function server(placed = false) {
 
 const apps = { document: await compile('document'), Graphcache: await compile('Graphcache') };
 
-/** The client set-ups: urql's document cache, and Graphcache with its generated options, with and without `afterCacheExchange()`. */
+/** The client set-ups: urql's document cache, and Graphcache with its generated options, through `normalizedCache()` and on its own without `afterCacheExchange()`. */
 const setups: { name: string; cache: Cache; exchanges: (options?: Options) => Exchange[]; sees: boolean }[] = [
   { name: "urql's document cache", cache: 'document', exchanges: () => [cacheExchange, afterCacheExchange()], sees: true },
   { name: 'Graphcache', cache: 'Graphcache', exchanges: (options = apps.Graphcache.options) => [graphcache(options), afterCacheExchange()], sees: true },
-  { name: 'Graphcache, without afterCacheExchange()', cache: 'Graphcache', exchanges: (options = apps.Graphcache.options) => [graphcache(options)], sees: false },
+  { name: "Graphcache's own cacheExchange(), without afterCacheExchange()", cache: 'Graphcache', exchanges: (options = apps.Graphcache.options) => [ownGraphcache(options)], sees: false },
 ];
 
 /** The generated options with an app's own updater on `addItemToOrder`, which does nothing: Graphcache then lets go of no order. */

@@ -8,7 +8,7 @@
  * as the request log says. The scenarios run in React (`react-refreshing.test.ts`); Preact
  * (`preact-refreshing.test.ts`) runs those where its binding is what is tested (see `ledger`; the other cases of a table run in React).
  */
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { cacheExchange, type Client } from '@urql/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { painted } from './preact-frames.ts';

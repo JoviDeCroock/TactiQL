@@ -5,7 +5,7 @@
  * and that a browser which ran every script hydrates each without a request.
  */
 import { cacheExchange, type Exchange, type OperationResult } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { createElement, Suspense, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { filter, onEnd, pipe, subscribe, take, toPromise } from 'wonka';

@@ -6,7 +6,7 @@
  * Preact, urql's document cache and Graphcache.
  */
 import { Window } from 'happy-dom';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { PassThrough } from 'node:stream';
 import type { OperationArtifact, Pages } from '../src/index.ts';

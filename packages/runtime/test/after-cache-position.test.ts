@@ -1,12 +1,13 @@
 /**
  * The answer ledger and `afterCacheExchange()` where an app builds the client: the exchange's
- * position, a Graphcache client without it, `connect(options)` with exchanges of the app's
- * own. One query and variables, as test/answer-order-property.test.ts: the server answers
+ * position, a client on Graphcache's own `cacheExchange()`, `connect(options)` with exchanges of
+ * the app's own. One query and variables, as test/answer-order-property.test.ts: the server answers
  * `v<mutations run>#<request>` and holds every answer after the first until released.
  */
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, mapExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { cacheExchange as ownGraphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
@@ -97,19 +98,21 @@ describe('the ledger and afterCacheExchange() where the app builds the client', 
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   afterEach(() => warn.mockClear());
 
-  it('G0 control: [cache, afterCacheExchange(), fetch]: screen and cache end on the newer answer (document cache and Graphcache)', async () => {
-    for (const cache of [(): Exchange => cacheExchange, (): Exchange => graphcache({ keys })]) {
-      const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [cache(), afterCacheExchange(), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
-      const end = await olderAnswerLast(client);
-      expect([end.shown, end.cached], end.lines).toEqual(['v1#3', 'v1#3']);
-    }
+  it.each([
+    ['[cacheExchange, afterCacheExchange(), fetch]', (): Exchange[] => [cacheExchange, afterCacheExchange(), fetchExchange]],
+    ['[normalizedCache, fetch]', (): Exchange[] => [graphcache({ keys }), fetchExchange]],
+    // A line kept from before normalizedCache(), on either side of it: the one in it acts, and nothing is said.
+    ['[normalizedCache, afterCacheExchange(), fetch]', (): Exchange[] => [graphcache({ keys }), afterCacheExchange(), fetchExchange]],
+    ['[afterCacheExchange(), normalizedCache, fetch]', (): Exchange[] => [afterCacheExchange(), graphcache({ keys }), fetchExchange]],
+  ] as const)('G0 control: %s: screen and cache end on the newer answer', async (_name, exchanges) => {
+    const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: exchanges(), fetch: server.fetch, preferGetMethod: false }));
+    const end = await olderAnswerLast(client);
+    expect([end.shown, end.cached], end.lines).toEqual(['v1#3', 'v1#3']);
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['document cache', (): Exchange => cacheExchange],
-    ['Graphcache', (): Exchange => graphcache({ keys })],
-  ] as const)('G1 afterCacheExchange() listed before the cache (%s): development says the line once, and the log never says superseded for an answer that shows', async (_name, cache) => {
-    const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [afterCacheExchange(), cache(), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
+  it('G1 afterCacheExchange() listed before the document cache: development says the line once, and the log never says superseded for an answer that shows', async () => {
+    const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [afterCacheExchange(), cacheExchange, fetchExchange], fetch: server.fetch, preferGetMethod: false }));
     const end = await olderAnswerLast(client);
     const said = warn.mock.calls.map((call) => String(call[0])).filter((each) => each.includes('listed above the cache'));
     expect(said, end.lines).toHaveLength(1);
@@ -134,15 +137,27 @@ describe('the ledger and afterCacheExchange() where the app builds the client', 
     expect([end.shown, end.cached], end.lines).toEqual(['v1#3', 'v1#3']);
   });
 
-  it('G3 an app\'s own Graphcache client without afterCacheExchange(): what the user sees after an older answer, and development says what to do', async () => {
+  it.each([
+    ['connect({ exchanges: [cacheExchange(graphcache), fetch] })', (fetch: typeof globalThis.fetch): Client => connect({ url: 'http://localhost/graphql', exchanges: [ownGraphcache({ keys }), fetchExchange], fetch, preferGetMethod: false } as never).client],
+    ['new Client({ exchanges: [cacheExchange(graphcache), afterCacheExchange(), fetch] })', (fetch: typeof globalThis.fetch): Client => new Client({ url: 'http://localhost/graphql', exchanges: [ownGraphcache({ keys }), afterCacheExchange(), fetchExchange], fetch, preferGetMethod: false })],
+  ] as const)('G6 %s: Graphcache\'s own cacheExchange() where tactiql sees what the cache forwards throws at the first query, with the line to change, and sends nothing', async (_name, make) => {
+    const server = createServer();
+    const client = make(server.fetch);
+    await expect(client.query(toDocument(definition.artifact), {}).toPromise()).rejects.toThrow(
+      "Put normalizedCache in its place, with the same options: import { normalizedCache } from '@tactiql/runtime/graphcache'",
+    );
+    expect(server.requests).toBe(0);
+  });
+
+  it('G3 an app\'s own client on Graphcache\'s own cacheExchange(), without afterCacheExchange(): what the user sees after an older answer, and development says what to do', async () => {
     droppedWarningAfter(50);
-    const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [graphcache({ keys }), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
+    const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [ownGraphcache({ keys }), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
     const end = await olderAnswerLast(client);
     await sleep(120);
     droppedWarningAfter(3000);
     const said = warn.mock.calls.map((call) => String(call[0])).join('\n');
     // Known: it can show data from before the mutation. Development says so, and the line that fixes it, once.
-    expect(end.shown === 'v1#3' || /data from before the mutation[^]*exchanges: \[cacheExchange\(\{ \.\.\.graphcache \}\), afterCacheExchange\(\), fetchExchange\]/.test(said), `shown ${end.shown}, cached ${end.cached}, warned: ${said || 'nothing'}; ${end.lines}`).toBe(true);
+    expect(end.shown === 'v1#3' || /data from before the mutation[^]*exchanges: \[normalizedCache\(\{ \.\.\.graphcache \}\), fetchExchange\]/.test(said), `shown ${end.shown}, cached ${end.cached}, warned: ${said || 'nothing'}; ${end.lines}`).toBe(true);
   });
 
   it('G4 two clients, the same query: one client\'s newer answer never drops the other client\'s', async () => {

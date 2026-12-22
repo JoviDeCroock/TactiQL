@@ -7,7 +7,7 @@
  */
 import { Provider } from '@tactiql/runtime/react';
 import { lineOf, requestLog } from '@tactiql/runtime/testing';
-import { cacheExchange } from '@urql/exchange-graphcache';
+import { normalizedCache } from '@tactiql/runtime/graphcache';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
@@ -47,7 +47,7 @@ async function until(done: () => boolean) {
 
 describe.each([
   ['the document cache', () => mockClient(fixture)],
-  ['Graphcache', () => mockClient(fixture, { exchanges: [cacheExchange({ ...graphcache })] })],
+  ['Graphcache', () => mockClient(fixture, { exchanges: [normalizedCache({ ...graphcache })] })],
 ])('on %s', (_name, client) => {
   it('loads the next page at the end of the grid, and starts over for a type', async () => {
     const mock = client();

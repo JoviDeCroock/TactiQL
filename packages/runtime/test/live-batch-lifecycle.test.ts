@@ -3,7 +3,7 @@
  */
 import { batch, computed, effect, signal } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import { connect, refetch } from '../src/signals.ts';

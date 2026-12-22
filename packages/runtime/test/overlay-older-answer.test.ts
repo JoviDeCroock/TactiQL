@@ -20,7 +20,8 @@
  */
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { cacheExchange as ownGraphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
@@ -63,7 +64,8 @@ const caches = [
   ['document cache, afterCacheExchange', (): Exchange[] => [cacheExchange, afterCacheExchange()]],
   ['Graphcache, afterCacheExchange', (): Exchange[] => [graphcache(), afterCacheExchange()]],
   ['document cache, no afterCacheExchange', (): Exchange[] => [cacheExchange]],
-  ['Graphcache, no afterCacheExchange', (): Exchange[] => [graphcache()]],
+  // Graphcache's own cacheExchange(): normalizedCache() holds afterCacheExchange().
+  ['Graphcache, no afterCacheExchange', (): Exchange[] => [ownGraphcache()]],
 ] as const;
 
 const cases = caches.flatMap(([name, exchanges]) => (['api.fetch', 'refetch(live)'] as const).map((older) => [name, older, exchanges] as const));

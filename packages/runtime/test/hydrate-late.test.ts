@@ -64,7 +64,7 @@ const friendFor = (name: string, request?: Request, session?: string) => payload
 let requestIds = 0;
 const requestNow = (): Request => ({ id: `late-request-${++requestIds}`, startedAt: Date.now() });
 
-const caches = [['document cache', async () => (await import('@urql/core')).cacheExchange], ['Graphcache', async () => (await import('@urql/exchange-graphcache')).cacheExchange()]] as const;
+const caches = [['document cache', async () => (await import('@urql/core')).cacheExchange], ['Graphcache', async () => (await import('../src/graphcache.ts')).normalizedCache()]] as const;
 type Cache = (typeof caches)[number][1];
 /** A client of one account (`session`: what `connect({ session })` names): the server answers as it, each request counted. */
 const account = async (name: string, cache: Cache, requests: string[], session?: string) => {

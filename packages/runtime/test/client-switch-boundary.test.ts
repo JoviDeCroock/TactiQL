@@ -4,7 +4,7 @@
  * `b`, and a subscription folded with a reducer keeps no event of `a`. An error of the
  * client that is still above stays until retry.
  */
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Client, cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { frameworks, mount } from './framework-views.ts';

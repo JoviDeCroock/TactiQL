@@ -39,6 +39,22 @@ export function homeContextOf(client: Client): string {
 /** The clients TactiQL made (`connect(options)`, `mockClient()`): those whose results in other values it keeps apart (see isolation.ts). */
 const madeHere = new WeakSet<Client>();
 
+/** An exchange's variant for a client TactiQL makes (see `inTactiqlClient`). */
+const IN_TACTIQL_CLIENT = Symbol.for('tactiql.inTactiqlClient');
+
+/**
+ * `exchange`, which a client TactiQL makes (`connect(options)`, `mockClient()`) takes as
+ * `variant`: one the app made never has values other than its own (see `appClientRefuses`).
+ */
+export function inTactiqlClient<T extends object>(exchange: T, variant: T): T {
+  return Object.assign(exchange, { [IN_TACTIQL_CLIENT]: variant });
+}
+
+/** The exchanges of a client TactiQL makes: each in its variant for one (see `inTactiqlClient`). */
+export function forTactiqlClient<T extends object>(exchanges: readonly T[]): T[] {
+  return exchanges.map((exchange) => ((exchange as Record<symbol, T | undefined>)[IN_TACTIQL_CLIENT] ?? exchange));
+}
+
 /** Notes a client TactiQL made itself (see `madeHere`). */
 export function madeByTactiql(client: Client): void {
   madeHere.add(client);

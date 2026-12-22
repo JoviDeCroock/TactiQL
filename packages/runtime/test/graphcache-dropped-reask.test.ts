@@ -13,7 +13,7 @@
  * meanwhile, see reasons.ts `dropped`).
  */
 import { Client, fetchExchange, gql, type OperationResult } from '@urql/core';
-import { cacheExchange } from '@urql/exchange-graphcache';
+import { normalizedCache as cacheExchange } from '../src/graphcache.ts';
 import { pipe, subscribe } from 'wonka';
 import { expect, it } from 'vitest';
 

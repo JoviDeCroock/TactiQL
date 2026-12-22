@@ -18,7 +18,6 @@ import type { OperationArtifact } from './index.ts';
 import type { Places } from './refetch-rule.ts';
 import type { EventLists, NullableShape, Pending, Received, Request } from './optimistic.ts';
 export type { EventLists, Pending, Received, Request };
-import { pipe, subscribe } from 'wonka';
 import { features, notInstalled } from './features.ts';
 import { onScreen } from './reasons.ts';
 
@@ -68,27 +67,8 @@ export function screenOf(client: Client): Holder {
     // Views register as their render commits, before urql's hooks subscribe: what they show
     // counts for the requests of their keys (see reasons.ts `owedAsks`, `afterCache`).
     onScreen(client, { shown: (key) => shownOf(made, key), refill: (operation) => features.store?.refill(client, operation) });
-    if (process.env.NODE_ENV !== 'production') warnRawMutations(client);
   }
   return screen;
-}
-
-/**
- * Development: a mutation the app sends past tactiql (`client.mutation`, urql's `useMutation`)
- * while the store is not loaded. The store follows such a mutation for Graphcache, which answers
- * a query sent during it with no data (see optimistic.ts `emptyAnswer`); an app whose own code has
- * no mutation of tactiql's does not load it. Said once per client.
- */
-function warnRawMutations(client: Client): void {
-  const seen = pipe(client.operations$, subscribe((operation: Operation) => {
-    if (operation.kind !== 'mutation' || operation.context.tactiqlMutation || features.store) return;
-    seen.unsubscribe();
-    console.warn(
-      'tactiql: a mutation was sent past tactiql (client.mutation, or urql\'s useMutation) while @tactiql/runtime/mutations is not loaded. ' +
-        'With Graphcache, a query it answers with no data while such a mutation runs is then not asked again. An app on Graphcache that sends its own ' +
-        "mutations installs it once: import { installMutations } from '@tactiql/runtime/mutations'; installMutations();",
-    );
-  }));
 }
 
 /**

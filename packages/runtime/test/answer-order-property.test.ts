@@ -21,7 +21,7 @@
  */
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { pipe, subscribe } from 'wonka';
 import { expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';

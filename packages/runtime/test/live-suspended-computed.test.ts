@@ -2,7 +2,7 @@
  * Preact: a computed reader of a live query that suspended and was removed leaves no request running, and a later argument change starts none.
  */
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Window } from 'happy-dom';
 import { expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';

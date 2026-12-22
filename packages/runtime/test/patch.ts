@@ -7,7 +7,7 @@
  * name. Each runs with urql's document cache and with Graphcache, in React and Preact
  * (`react-patch.test.ts`, `preact-patch.test.ts`).
  */
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import type { Client } from '@urql/core';
 import { effect } from '@preact/signals-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

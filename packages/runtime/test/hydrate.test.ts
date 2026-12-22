@@ -547,7 +547,7 @@ describe('the tab client (React)', () => {
     function Viewer() {
       return bindings.startQuery(viewer) as string;
     }
-    const caches = [['document cache', async () => (await import('@urql/core')).cacheExchange], ['Graphcache', async () => (await import('@urql/exchange-graphcache')).cacheExchange()]] as const;
+    const caches = [['document cache', async () => (await import('@urql/core')).cacheExchange], ['Graphcache', async () => (await import('../src/graphcache.ts')).normalizedCache()]] as const;
     /** A client of one account: the server answers with its name, and each request is counted under it. */
     const account = async (name: string, cache: () => Promise<import('@urql/core').Exchange>, requests: string[]) => {
       const { fetchExchange } = await import('@urql/core');
@@ -736,7 +736,7 @@ describe('the tab client (React)', () => {
       optimistic: { keys: { User: ['id'] } },
     };
     const config = { url: 'http://localhost/graphql' };
-    const caches = [['document cache', async () => (await import('@urql/core')).cacheExchange], ['Graphcache', async () => (await import('@urql/exchange-graphcache')).cacheExchange()]] as const;
+    const caches = [['document cache', async () => (await import('@urql/core')).cacheExchange], ['Graphcache', async () => (await import('../src/graphcache.ts')).normalizedCache()]] as const;
 
     /** A server with one viewer, whose mutation answers may be held; the browser's client in a Provider, as a client layout makes it. */
     const setup = async (cache: () => Promise<import('@urql/core').Exchange>) => {

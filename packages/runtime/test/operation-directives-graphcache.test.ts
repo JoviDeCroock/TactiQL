@@ -14,7 +14,8 @@
  *   values never lands in it.
  */
 import { fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache, offlineExchange, type CacheExchangeOpts, type SerializedEntries, type StorageAdapter } from '@urql/exchange-graphcache';
+import { offlineExchange, type CacheExchangeOpts, type SerializedEntries, type StorageAdapter } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Window } from 'happy-dom';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -278,7 +279,7 @@ describe.each(['react', 'preact'] as const)('%s: Graphcache’s config acts on t
     const environment = process.env.NODE_ENV;
     process.env.NODE_ENV = 'development';
     const { fetch, sent } = server();
-    const api = apiOf(framework, offlineExchange({ storage }), fetch);
+    const api = apiOf(framework, graphcache(offlineExchange({ storage })), fetch);
     const { writes, prices } = projects.get(framework)!;
     const view = await screen(framework, api.client);
     try {

@@ -105,7 +105,7 @@ function fixture(hold = gate()) {
 async function graphcacheExchange() {
   const code = generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields: ['id'], schema: false });
   const { graphcache } = (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)) as { graphcache: object };
-  const { cacheExchange } = await import('@urql/exchange-graphcache');
+  const { normalizedCache: cacheExchange } = await import('../src/graphcache.ts');
   // The test app compiles without keyFields: its users are embedded.
   return cacheExchange({ ...graphcache, keys: { User: () => null } });
 }

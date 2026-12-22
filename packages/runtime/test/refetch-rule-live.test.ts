@@ -6,7 +6,7 @@
  * signal reading one request are in the shared suite (`refetch-rule.ts`).
  */
 import { effect } from '@preact/signals-core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import type { Client } from '@urql/core';
 import { describe, expect, it } from 'vitest';
 import { mutationExecutor, type CompiledDefinition } from '../src/client.ts';

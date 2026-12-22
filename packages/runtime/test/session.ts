@@ -9,7 +9,7 @@
  */
 import { batch, computed, effect, signal } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, makeResult, subscriptionExchange, type Exchange, type ExecutionResult, type Operation } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { describe, expect, it } from 'vitest';
 import { merge, makeSubject, onPush, pipe } from 'wonka';
 import type { CompiledDefinition } from '../src/client.ts';

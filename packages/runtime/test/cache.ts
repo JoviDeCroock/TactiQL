@@ -4,8 +4,8 @@
  * cache and Graphcache. The same scenarios run in React and Preact (`react-cache.test.ts`,
  * `preact-cache.test.ts`).
  */
-import { cacheExchange, ssrExchange, subscriptionExchange, type Client, type Exchange, type OperationResult } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { cacheExchange, mapExchange, ssrExchange, subscriptionExchange, type Client, type Exchange, type OperationResult } from '@urql/core';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, beforeEach, describe as vitestDescribe, expect, it as vitestIt, vi } from 'vitest';
 import { fromPromise, mergeMap, pipe } from 'wonka';
 import { painted } from './preact-frames.ts';
@@ -1290,7 +1290,9 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       };
       // The newer request fails: only the older one's answer, from before the patch, is shown.
       server.fail = ({ operation }) => operation === 'TodosQuery' && held.length === 2 && server.requests.length === held[1];
-      const client = server.client(exchange());
+      // The network's answers of the query, as they come back to the cache.
+      let answered = 0;
+      const client = server.client(exchange(), mapExchange({ onResult: (result) => void (result.operation.kind === 'query' && answered++) }));
       start(client, h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
       await until(() => expect(text()).toBe(ALL));
       // A first patch: from here on requests carry when they went out.
@@ -1307,8 +1309,11 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
         second = client.query(toDocument(todosQuery), { limit }, { requestPolicy: 'network-only' }).toPromise();
         await until(() => expect(held).toHaveLength(2));
         expect(server.requests.length).toBe(requests + 1);
+        const before = answered;
         older.release();
-        await first;
+        // Its answer is in. With afterCacheExchange() (normalizedCache()) it is dropped, as older than the newer request on its
+        // way: `first` resolves with the newer request's answer, released below.
+        await until(() => expect(answered).toBe(before + 1));
         await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
         await sleep(20);
         // The older answer does not take back the mutation's result.
@@ -1576,7 +1581,8 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     }
 
     // With afterCacheExchange() (connect() adds it): the failed request's answer has no data, and is not what the cache holds to show.
-    for (const behind of [false, true]) {
+    // normalizedCache() holds it already: once, on the document cache.
+    for (const behind of label === 'document cache' ? [false, true] : [false]) {
       it(`asks again on the next mount when the request for a stale query failed (${label}${behind ? ', afterCacheExchange()' : ''})`, async () => {
         const server = createServer();
         const client = server.client(exchange(), ...(behind ? [afterCacheExchange()] : []));

@@ -5,7 +5,7 @@
  * under urql's document cache and Graphcache; Preact (`preact-refreshing.test.ts`) runs those
  * where its binding is what is tested (see `ledger`; the other cases of a table run in React).
  */
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import type { Client } from '@urql/core';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { painted } from './preact-frames.ts';

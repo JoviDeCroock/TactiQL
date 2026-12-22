@@ -13,7 +13,7 @@
 import { Window } from 'happy-dom';
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, ssrExchange, type Exchange } from '@urql/core';
-import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect } from '../src/signals.ts';
 import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';

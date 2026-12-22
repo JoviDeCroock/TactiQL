@@ -4,7 +4,7 @@
  * how. The screens on top of it, in React and Preact, are in `mock-client-views.ts`.
  */
 import { gql, type Client, type OperationResult } from '@urql/core';
-import { cacheExchange as graphcacheExchange } from '@urql/exchange-graphcache';
+import { normalizedCache as graphcacheExchange } from '../src/graphcache.ts';
 import { pipe, subscribe } from 'wonka';
 import { describe, expect, it } from 'vitest';
 import { SchemaModel, generateGraphcacheModule, schemaTable } from '../../compiler/src/index.ts';
