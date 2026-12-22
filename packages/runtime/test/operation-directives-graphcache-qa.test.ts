@@ -9,6 +9,7 @@
  */
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
+import { connect } from '../src/signals.ts';
 import { Window } from 'happy-dom';
 import { onPush, pipe } from 'wonka';
 import { join } from 'node:path';
@@ -673,4 +674,28 @@ describe('react, a cache of the app\'s own: one tactiql does not know (urql\'s c
       view.unmount();
     }
   }, compileLimit(1));
+});
+
+describe('an argument given null and one not given: values of their own', () => {
+  it('normalizedCache(): a query asked with null is sent, and leaves what was asked without it alone', async () => {
+    const sent: unknown[] = [];
+    const api = connect({
+      url: 'http://127.0.0.1:9/graphql',
+      exchanges: [graphcache(), fetchExchange],
+      preferGetMethod: false,
+      // Without the argument the server takes its own default (Canada); null asks for the world's price.
+      fetch: async (_url: unknown, init?: { body?: unknown }) => {
+        const { variables } = JSON.parse(String(init?.body)) as { variables: Record<string, unknown> };
+        const country = 'inContext_country' in variables ? variables['inContext_country'] : 'CA';
+        sent.push(country);
+        return Response.json({ data: { product: { __typename: 'Product', id: 'p1', price: country === null ? 7 : 10 } } });
+      },
+    } as never);
+    const price = async (variables: object) =>
+      ((await api.client.query('query Price($inContext_country: String) @inContext(country: $inContext_country) { product { __typename id price } }', variables).toPromise()).data as { product: { price: number } }).product.price;
+    expect(await price({})).toBe(10);
+    expect(await price({ inContext_country: null })).toBe(7);
+    expect(await price({})).toBe(10);
+    expect(sent).toEqual(['CA', null]);
+  });
 });

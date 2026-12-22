@@ -285,7 +285,8 @@ export function changedBy(operation: { readonly directives?: DirectiveVariables 
 /**
  * What an operation's result was asked in: each `directive.argument` of the operation's own
  * directives (those the config writes on it) with the value its variables gave, sorted; `''`
- * when it was given none. Results asked in other values do not update each other: a keyed
+ * when it was given none. An explicit `null` is a value: the server may answer it otherwise than
+ * an argument that is not there, for which it takes its own default. Results asked in other values do not update each other: a keyed
  * object a mutation or an event returns in one country is not written into the other's.
  */
 export function contextOf(query: DocumentInput | undefined, sent: unknown): string {
@@ -296,7 +297,7 @@ export function contextOf(query: DocumentInput | undefined, sent: unknown): stri
   for (const directive of operation?.directives ?? []) {
     for (const argument of directive.arguments ?? []) {
       const value = argument.value.kind === 'Variable' ? variables?.[argument.value.name.value] : undefined;
-      if (value !== undefined && value !== null) given.push([`${directive.name.value}.${argument.name.value}`, value]);
+      if (value !== undefined) given.push([`${directive.name.value}.${argument.name.value}`, value]);
     }
   }
   return given.length ? JSON.stringify(given.sort(([a], [b]) => (a < b ? -1 : 1))) : '';
@@ -309,7 +310,7 @@ export function contextOf(query: DocumentInput | undefined, sent: unknown): stri
 export function contextOfValues(values: DirectiveValues | undefined): string {
   const given: [string, unknown][] = [];
   for (const [directive, each] of Object.entries(values ?? {})) {
-    for (const [argument, value] of Object.entries(each ?? {})) if (value !== undefined && value !== null) given.push([`${directive}.${argument}`, value]);
+    for (const [argument, value] of Object.entries(each ?? {})) if (value !== undefined) given.push([`${directive}.${argument}`, value]);
   }
   return given.length ? JSON.stringify(given.sort(([a], [b]) => (a < b ? -1 : 1))) : '';
 }
