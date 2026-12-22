@@ -211,6 +211,31 @@ export function $Open() {
 }
 `,
   },
+  // The same, with the value taken out of the data by a pattern.
+  K1004p: {
+    reported: ["TACTIQL1004[second-query]"],
+    reads: ["Todo.text", "User.id", "User.name"],
+    before: `import { startQuery } from './graphql';
+
+export function $Mine() {
+  const query = startQuery();
+  const { id: mine, name } = query.viewer;
+  return <p>{name}: {query.todo({ id: mine })?.text}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+function $Child({ id }: { id: string }) {
+  return <>{startQuery().todo({ id })?.text}</>;
+}
+
+export function $Mine() {
+  const query = startQuery();
+  const { id: mine, name } = query.viewer;
+  return <p>{name}: <$Child id={mine} /></p>;
+}
+`,
+  },
   // The viewer's id as the id of a todo of the same query.
   K1004e: {
     reported: ["TACTIQL1004[second-query]"],
@@ -1000,7 +1025,8 @@ export function $Chart() {
   // Analytics given a whole todo.
   K1352b: {
     reported: ["TACTIQL1352[hand-the-fields]"],
-    reads: ["Todo.status", "Todo.text"],
+    says: "{ id: todo.id, text: todo.text }",
+    reads: ["Todo.id", "Todo.text"],
     before: `import { startQuery } from './graphql';
 
 declare function track(event: string, properties: Record<string, unknown>): void;
@@ -1016,7 +1042,7 @@ declare function track(event: string, properties: Record<string, unknown>): void
 
 export function $Open() {
   const todo = startQuery().todo({ id: '1' });
-  return todo && <button onClick={() => track('open', { text: todo.text, status: todo.status })}>{todo.text}</button>;
+  return todo && <button onClick={() => track('open', { id: todo.id, text: todo.text })}>{todo.text}</button>;
 }
 `,
   },

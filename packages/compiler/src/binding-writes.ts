@@ -212,8 +212,11 @@ export abstract class BindingWrites extends Resolution {
       }
       if (node.kind === k.Identifier && depth < 3) {
         const declaration = this.declarationOf(node as Ast.Identifier);
-        const initializer = declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file
-          ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+        // (A name taken out of data, `const { name: text } = query.viewer`, is read from what it is taken out of.)
+        let from: Ast.Node | undefined = declaration;
+        while (from?.kind === k.BindingElement) from = from.parent.parent;
+        const initializer = from?.kind === k.VariableDeclaration && from.getSourceFile().fileName === this.file
+          ? (from as Ast.VariableDeclaration).initializer : undefined;
         if (initializer) found = this.queryDataIn(initializer, depth + 1);
         return;
       }

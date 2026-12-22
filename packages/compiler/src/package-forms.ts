@@ -1763,7 +1763,7 @@ export abstract class PackageForms extends ReturnSummaries {
     }
     // (And the paths the code names around the call, `get(todo, 'author.name')`, kept where they are: see `namedPaths`.)
     const named = [...new Set([...written, ...this.namedPaths(node, input.expression, carried)])];
-    const fields = named.length ? named : this.fieldsToShow(carried);
+    const fields = named.length ? named : this.fieldsToHand(carried);
     const text = this.shortText(input.expression);
     const item = carried[0]!.charAt(0).toLowerCase() + carried[0]!.slice(1);
     // Data itself, or an object holding it in a property (`{ todo }` kept in a const, a class component's props).
@@ -1782,7 +1782,7 @@ export abstract class PackageForms extends ReturnSummaries {
       const paths = this.namedPaths(node, input.expression, sourceNames);
       const at = source.getStart(this.sourceFile) - made.getStart(this.sourceFile);
       const operand = this.shortText(source);
-      const object = `{ ${this.plainFields(sourceNames, operand, paths.length ? paths : this.fieldsToShow(sourceNames)).join(', ')} }`;
+      const object = `{ ${this.plainFields(sourceNames, operand, paths.length ? paths : this.fieldsToHand(sourceNames)).join(', ')} }`;
       return `${madeText.slice(0, at)}${object}${madeText.slice(at + (source.end - source.getStart(this.sourceFile)))}`;
     })() : undefined;
     const fix = remade ?? (!itself
@@ -1950,6 +1950,15 @@ export abstract class PackageForms extends ReturnSummaries {
     const fields = type && 'getFields' in type ? Object.values((type as { getFields(): Record<string, GraphQLField<unknown, unknown>> }).getFields()) : [];
     const shown = fields.filter((field) => !field.args.length && !isCompositeType(getNamedType(field.type)) && field.name !== 'id').slice(0, 2).map((field) => field.name);
     return shown.length ? shown : ['id'];
+  }
+
+  /**
+   * The fields a message shows in an object to hand to code out of sight in place of the whole: `fieldsToShow`, with the
+   * id first where the type has one, since such code (analytics, a store) tells the objects apart by it.
+   */
+  protected fieldsToHand(typenames: readonly string[]): string[] {
+    const shown = this.fieldsToShow(typenames);
+    return shown.includes('id') || !typenames.every((typename) => this.schema.field(typename, 'id')) ? shown : ['id', ...shown.slice(0, 1)];
   }
 
   /** For `libraryKeys`: a field of the data's type, to show in a message. */
@@ -4262,7 +4271,7 @@ export abstract class PackageForms extends ReturnSummaries {
       if (!effects) continue;
       // (The data itself at the place, or held below it, `[todo, 1]` at `readonly [unknown, number]`: no fix written for that.)
       const itself = path.length === prefix.length;
-      const shown = this.fieldsToShow(typenames);
+      const shown = this.fieldsToHand(typenames);
       const inner = this.skipOuter(input.expression);
       const base = this.shortText(inner);
       const fix = !itself ? undefined : list ? `${base}.map((${item}) => ({ ${shown.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
