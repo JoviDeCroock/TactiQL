@@ -1012,7 +1012,11 @@ mutation's result finds the objects to update, with either cache.
   queries read on the members of an interface it does not narrow to. A screen that shows one
   keeps the former value; in development, an event that moves a link to an object without such
   a field says so, naming `refetch: ['User']` for the subscription. `subscriptionResults: 'own'`
-  selects only what the caller reads: right when no screen shows what the events change.
+  selects only what the caller reads: right when no screen shows what the events change. In
+  the Vite dev server a save is answered before the modules of such subscriptions (and of
+  mutations under `mutationResults: 'shared'`): what every query reads is found again after
+  it, between requests, and a module whose event selects other fields comes then, as a hot
+  update of its own.
 
 ```tsx
 // src/Retitle.tsx
