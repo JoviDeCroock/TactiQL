@@ -1198,13 +1198,15 @@ options from the schema, and keeps it current wherever the generated module is (
 it is not). Give them to the client's cache:
 
 ```ts fragment
-import { cacheExchange } from '@urql/exchange-graphcache';
+import { normalizedCache } from '@tactiql/runtime/graphcache';
 import { graphcache } from './graphql.cache';
 
-cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys }
+normalizedCache({ ...graphcache, updates }); // graphcache = { possibleTypes, keys }
 ```
 
-(A whole client with it: [Coming from urql and Graphcache](adopting.md#coming-from-urql-and-graphcache).)
+`normalizedCache()` is Graphcache's `cacheExchange()` with the same options, as TactiQL uses it
+([what it adds](costs.md#what-the-runtime-weighs)). A whole client with it: [Coming from urql and
+Graphcache](adopting.md#coming-from-urql-and-graphcache).
 
 - `possibleTypes`: each interface and union with its object types. Graphcache (8.1 and
   newer: older ones ignore it, TACTIQL1250) matches fragments by it instead of guessing, and

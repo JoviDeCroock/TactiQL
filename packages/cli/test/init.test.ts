@@ -191,6 +191,7 @@ describe('tactiql init in an app that uses urql', () => {
     ["const { cacheExchange } = await import('@urql/exchange-graphcache');", true],
     ["const { cacheExchange } = require('@urql/exchange-graphcache');", true],
     ["import { a } from 'a'; // the document cache\nimport { cacheExchange } from '@urql/exchange-graphcache';", true],
+    ["import { normalizedCache } from '@tactiql/runtime/graphcache';", true],
     ["// Consider @urql/exchange-graphcache if we need offline support.", false],
     ["// import { cacheExchange } from '@urql/exchange-graphcache';", false],
     ["/*\nimport { cacheExchange } from '@urql/exchange-graphcache';\n*/", false],

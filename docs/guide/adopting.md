@@ -101,13 +101,13 @@ export function BookDetails({ id }: { id: string }) {
 - **Shared**: the client of the `Provider` above the screen, so its exchanges (an auth
   exchange, retries, persisted queries if the app has them) and its cache. With Graphcache,
   what the urql screens fetched answers the TactiQL query without a request when it has every
-  field, and the other way round; spread the generated `graphcache` into the app's
-  `cacheExchange({ ...graphcache, ...yours })` so both key the same types, and add
-  `afterCacheExchange()` from `@tactiql/runtime` right after it, so tactiql sees what Graphcache
-  forwards ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)); without it, a
-  TactiQL screen whose query Graphcache asks again and then drops (an answer moved what it reads
-  to objects the cache lacks) shows its loading state for good in production, and the line that
-  fixes it is `exchanges: [cacheExchange({ ...graphcache, ...yours }), afterCacheExchange(), fetchExchange]`.
+  field, and the other way round. In that client, write `normalizedCache()` from
+  `@tactiql/runtime/graphcache` in place of Graphcache's `cacheExchange()`, with the generated
+  `graphcache` before your own options so both key the same types: `exchanges:
+  [normalizedCache({ ...graphcache, ...yours }), fetchExchange]`
+  ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)). Left on
+  `cacheExchange()`, a TactiQL screen whose query Graphcache asks again and then drops (an answer
+  moved what it reads to objects the cache lacks) shows its loading state for good in production.
   With urql's document
   cache each query is its own document, as two `useQuery` documents are.
 - **A mutation written with `useMutation`, and TactiQL queries**: the document cache asks again
@@ -194,9 +194,8 @@ compiles for urql's document cache.
   query reads to an object whose fields the cache lacks, Graphcache (9.0.3) asks the query
   again by itself, and in the pass of a query's answer it drops that ask when the read
   misses: nothing is sent, and urql has already handed the last result out again as stale,
-  so its readers would wait for good. tactiql sees what the cache forwards through an exchange
-  of its own right after the cache, `afterCacheExchange()` (`connect(options)` puts it there
-  by itself; a client you make takes one line, below). When the cache asks a query again,
+  so its readers would wait for good. `normalizedCache()` holds an exchange of tactiql's right
+  after the cache, which sees what the cache forwards. When the cache asks a query again,
   someone reads it, and by the end of that dispatch the ask has no result, the exchange did
   not see the cache forward it and nothing of its key is on its way, tactiql asks the query
   once, `network-only` (reason `stale`, cause `dropped`; the log marks the cache's ask
@@ -207,44 +206,30 @@ compiles for urql's document cache.
   the dispatch caused by the answer tactiql asked for, of a query whose own last answer came
   from such an ask too): development names the loop, the log marks the ask `cancelled`
   ("not asked, two queries undo each other's data"), and the readers keep what they show.
-  `context.fetchOptions` stays yours: tactiql neither reads nor replaces it. The same exchange,
-  with either cache, drops a network answer whose request was sent before the request of an
+  `context.fetchOptions` stays yours: tactiql neither reads nor replaces it. The same exchange
+  drops a network answer whose request was sent before the request of an
   answer it passed already for the same query and variables, before the cache stores it: a
   slow refresh from before a mutation that answers after the mutation's refetch did never
   replaces it, on screen or in the cache (the request log's outcome `superseded`).
+- **The document cache on a client you make** (`new Client({ exchanges })`): put
+  `afterCacheExchange()` from `@tactiql/runtime` right after urql's `cacheExchange`, for that
+  last part. `connect(options)` puts it there by itself. An exchange that holds operations (an
+  async `mapExchange`, an auth exchange refreshing a token) goes after both. Listed above the
+  cache it does nothing, and development says so once.
 
-  ```ts fragment
-  import { afterCacheExchange } from '@tactiql/runtime';
-
-  exchanges: [cacheExchange({ ...graphcache, updates }), afterCacheExchange(), fetchExchange],
-  ```
-
-  Right after the cache: an exchange between them that holds operations (an async
-  `mapExchange`, an auth exchange refreshing a token) goes after it. `connect(options)` finds
-  the cache wherever it is in your list, by what it does (urql's `cacheExchange`, or the
-  exchange that forwards a query marked as a miss of its cache, as Graphcache does), not by
-  where it is. Listed above the cache, the exchange sees its own query come back from the
-  cache: development says the line once, and tactiql leaves the exchange out on that client
-  (above the cache it would drop what the cache has stored already). Without it tactiql cannot
-  see what the cache forwards and asks nothing (the readers wait, as on urql alone), nor tell
-  which request an answer is for: the user can see data from before a mutation. In
-  development it says which line to add, once, when a reader still waits on such an ask a
-  few seconds later or when such an answer comes. `tactiql init` writes the line into a client it makes, and names the file
-  of a Graphcache client of yours that lacks it.
-
-A Graphcache client, with the options `tactiql codegen` writes and the exchange after the cache:
+A Graphcache client, with the options `tactiql codegen` writes. `tactiql init` writes this file for
+an app without a client, and names the file of a Graphcache client of yours to change:
 
 ```ts
 // src/client.ts
-import { afterCacheExchange } from '@tactiql/runtime';
-import { cacheExchange } from '@urql/exchange-graphcache';
+import { normalizedCache } from '@tactiql/runtime/graphcache';
 import { Client, fetchExchange } from 'urql';
 import { graphcache } from './graphql.cache';
 
 const updates = {}; // your Graphcache updates, as before
 export const client = new Client({
   url: '/graphql',
-  exchanges: [cacheExchange({ ...graphcache, updates }), afterCacheExchange(), fetchExchange],
+  exchanges: [normalizedCache({ ...graphcache, updates }), fetchExchange],
 });
 ```
 

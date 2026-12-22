@@ -130,22 +130,20 @@ export function QueryRoot({ children }: { children: ${preact ? 'ComponentChildre
 
 /**
  * `client.ts` for a project with Graphcache: the urql client with the generated options
- * spread into `cacheExchange()`, where the app's own `updates` go, and tactiql's
- * `afterCacheExchange()` right after it (it sees what the cache forwards).
+ * spread into `normalizedCache()`, where the app's own `updates` go.
  */
 function clientSource(cache: string): string {
   return `import { Client, fetchExchange } from '@urql/core';
-import { cacheExchange } from '@urql/exchange-graphcache';
-import { afterCacheExchange } from '@tactiql/runtime';
+import { normalizedCache } from '@tactiql/runtime/graphcache';
 import { graphcache } from './${cache}';
 
 /**
- * Pass it to urql's Provider. graphcache (generated): possibleTypes and keys; updates and the rest are yours.
- * afterCacheExchange() right after the cache: tactiql asks a query once when Graphcache drops its own ask of it.
+ * Pass it to urql's Provider. normalizedCache() is Graphcache's cacheExchange(), as tactiql uses it.
+ * graphcache (generated): possibleTypes and keys; updates and the rest are yours.
  */
 export const client = new Client({
   url: '/graphql',
-  exchanges: [cacheExchange({ ...graphcache, updates: {} }), afterCacheExchange(), fetchExchange],
+  exchanges: [normalizedCache({ ...graphcache, updates: {} }), fetchExchange],
 });
 `;
 }
@@ -262,9 +260,9 @@ interface UrqlSetup {
   provider: string[];
   /** Modules that make a urql client (`new Client(`, `createClient(`). */
   client: string[];
-  /** Modules that set up Graphcache's `cacheExchange`. */
+  /** Modules that set up Graphcache: its `cacheExchange`, or tactiql's `normalizedCache`. */
   graphcache: string[];
-  /** Of those, the ones that have tactiql's `afterCacheExchange()`. */
+  /** Of those, the ones whose cache tactiql sees: `normalizedCache()`, or `afterCacheExchange()` after the app's own. */
   observed: string[];
   /** Of those, the ones that already import the generated Graphcache options. */
   spreads: string[];
@@ -272,9 +270,9 @@ interface UrqlSetup {
 
 /** Whether a module's code imports Graphcache: not a comment that names it, nor its types alone. */
 export function importsGraphcache(text: string): boolean {
-  if (!text.includes('@urql/exchange-graphcache')) return false;
+  if (!/@urql\/exchange-graphcache|@tactiql\/runtime\/graphcache/.test(text)) return false;
   const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
-  return /(?:\b(?:import|export)\s+(?!type\s+[\w{*])[^;'"]*?\bfrom|\bimport|\b(?:import|require)\s*\()\s*['"]@urql\/exchange-graphcache(?:\/[^'"]*)?['"]/.test(code);
+  return /(?:\b(?:import|export)\s+(?!type\s+[\w{*])[^;'"]*?\bfrom|\bimport|\b(?:import|require)\s*\()\s*['"](?:@urql\/exchange-graphcache(?:\/[^'"]*)?|@tactiql\/runtime\/graphcache)['"]/.test(code);
 }
 
 /** Where the app already has urql: its Provider, its client and Graphcache. */
@@ -292,7 +290,7 @@ function findUrql(root: string, generated: readonly string[]): UrqlSetup {
     if (own && (own[1] === 'Client' ? /\bnew Client\s*\(/ : /\bcreateClient\s*\(/).test(text)) found.client.push(file);
     if (graphcache) {
       found.graphcache.push(file);
-      if (text.includes('afterCacheExchange')) found.observed.push(file);
+      if (/\b(?:normalizedCache|afterCacheExchange)\b/.test(text)) found.observed.push(file);
       if (/from\s+['"][^'"]*graphql\.cache(\.[cm]?[jt]s)?['"]/.test(text)) found.spreads.push(file);
     }
   }
@@ -646,9 +644,9 @@ export async function initProject(context: Context, options: InitOptions): Promi
     write(client, clientSource(basename(cache).replace(/\.[cm]?ts$/, '')));
     decisions.push(`urql: no client found; ${dryRun ? 'would write' : 'wrote'} ${relative(cwd, client)} with Graphcache and the generated keys.`);
   } else if (graphcache && urql.spreads.length) {
-    decisions.push(`Graphcache: ${show(urql.spreads)} already spreads the generated options (${relative(cwd, cache)}) into its cacheExchange.`);
+    decisions.push(`Graphcache: ${show(urql.spreads)} already spreads the generated options (${relative(cwd, cache)}) into its cache.`);
   } else if (graphcache && urql.graphcache.length) {
-    decisions.push(`Graphcache: spread the generated options into the app's cacheExchange in ${show(urql.graphcache)}: cacheExchange({ ...graphcache, ...yours }), graphcache from ${relative(cwd, cache)} (keys and possibleTypes for every type). Not edited: the app's options are its own.`);
+    decisions.push(`Graphcache: spread the generated options into the app's cache in ${show(urql.graphcache)}: normalizedCache({ ...graphcache, ...yours }), graphcache from ${relative(cwd, cache)} (keys and possibleTypes for every type). Not edited: the app's options are its own.`);
   }
   if (config.graphcache === undefined && urql.graphcache.length) {
     decisions.push(`Graphcache: the app sets it up in ${show(urql.graphcache)}, and the config does not say so: add graphcache: true to it, and "tactiql codegen" writes ${relative(cwd, cache)} (keys and possibleTypes from the schema).`);
@@ -656,13 +654,13 @@ export async function initProject(context: Context, options: InitOptions): Promi
   if (config.graphcache === undefined && !urql.graphcache.length && deps['@urql/exchange-graphcache']) {
     decisions.push("Cache: urql's document cache, the default. @urql/exchange-graphcache is installed and no module uses it: for a normalized cache, add graphcache: true to the config and run init again.");
   }
-  // The app's own Graphcache client: tactiql sees what the cache forwards only through its exchange right after it.
+  // The app's own Graphcache client: tactiql sees what the cache forwards only in its own entry of it.
   const unobserved = urql.graphcache.filter((file) => !urql.observed.includes(file));
   if (graphcache && unobserved.length) {
     decisions.push(
-      `Graphcache: add afterCacheExchange() from '@tactiql/runtime' right after the cacheExchange in ${show(unobserved)}: ` +
-        'exchanges: [cacheExchange({ ...graphcache, ...yours }), afterCacheExchange(), fetchExchange]. Graphcache drops its own ask of a ' +
-        "query when it misses while another query's answer passes; with it tactiql sees that and asks the query once. Not edited.",
+      `Graphcache: in ${show(unobserved)}, write normalizedCache() from '@tactiql/runtime/graphcache' in place of Graphcache's cacheExchange(), ` +
+        'with the same options: exchanges: [normalizedCache({ ...graphcache, ...yours }), fetchExchange]. Graphcache drops its own ask of a ' +
+        "query when it misses while another query's answer passes; tactiql then sees that and asks the query once. Not edited.",
     );
   }
 
