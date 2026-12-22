@@ -82,6 +82,18 @@ identifies Node.js, pnpm and the source commit. A dirty checkout or a source
 archive without Git metadata gets `commit: null`. Use a clean checkout for
 a release. Neither the command nor CI publishes packages or creates a tag.
 
+### Publishing
+
+You need to be logged in to npm (`npm login`) as a member of the `tactiql` organization.
+
+1. Set the new version in the six packages, commit, and push.
+2. In a clean checkout of that commit, run `pnpm test:release`.
+3. Run `pnpm publish:release`. It checks the archives against `SHA256SUMS` and the commit, and shows
+   what npm would publish, in dependency order. Nothing is published yet.
+4. Run `pnpm publish:release --publish`. A prerelease goes to the `next` tag, any other version to
+   `latest`. If it stops halfway, run it again: it skips the packages that are already there.
+5. Tag the commit: `git tag v<version> && git push origin v<version>`.
+
 ## Writing tests
 
 Every test runs on every merge, so each one has to catch something no other test catches.
