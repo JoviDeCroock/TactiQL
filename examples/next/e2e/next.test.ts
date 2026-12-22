@@ -4616,14 +4616,14 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await until(() => text(page, '#status') === 'DONE', 10_000);
     await untilAnswered(async () => {
       const sent = names(await log(server));
-      return ['queries_commentsOfQuery', 'queries_slowOpenTodosQuery'].every((name) => sent.includes(name));
+      return ['queries_commentsOfQuery', 'queries_slowOpenTodosQuery', 'queries_todoByIdQuery'].every((name) => sent.includes(name));
     }, 10_000);
     // The comments asked again by the tab's client: each site keeps its own size.
     expect(avatars()).toEqual(sizes);
     // The mutation from the tab, then the queries its result cannot patch in full, asked again by the tab's client: a list
-    // of todos, and the comments (a list the result lacks). The todo itself is patched: `tactiql print LiveStatus_toggleTodoMutation`.
+    // of todos, the comments (a list the result lacks), and the todo, of which the result has the id and the status: `tactiql print LiveStatus_toggleTodoMutation`.
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(names(await log(server)).sort()).toEqual(['LiveStatus_toggleTodoMutation', 'queries_commentsOfQuery', 'queries_slowOpenTodosQuery']);
+    expect(names(await log(server)).sort()).toEqual(['LiveStatus_toggleTodoMutation', 'queries_commentsOfQuery', 'queries_slowOpenTodosQuery', 'queries_todoByIdQuery']);
 
     await clear(server);
     click(page, '#toggle-server');

@@ -961,39 +961,52 @@ updates them.
 
 - **Results patch what is on screen.** A keyed object in a mutation's result or a
   subscription's event is applied at once to the same object in every mounted query and
-  feed, with any urql cache. A mutation selects the keyed objects of its payload whether
-  the caller reads them or not (`# for the cache`), and on each keyed object it returns what
-  other queries read of it where that saves asking them again (`# for other queries` in
-  `tactiql print`; nested objects get their keys):
+  feed, with any urql cache.
+- **A mutation selects what its call reads.** Its document holds the fields read from the
+  result, those its optimistic value writes, and the keys of the objects in its payload,
+  read or not (`# selected for the cache`). A read added on another screen never changes it or its
+  persisted id. A mounted query that holds the object and shows a field the result lacks is
+  asked again, and `tactiql print` names it
+  (`PageQuery: asked again when it holds the todo: reads Todo.text`).
+  - To spare that request, read what the page shows from the result
+    (`const { text } = await mutation.retitleTodo(...)`), or name the fields in `optimistic`.
+    The query is left alone when the result has every field it reads of the object.
+  - With `refetch: false`, or a list of types, the call decides what is asked. A query it
+    leaves alone keeps what the result does not have. `tactiql print` lists those fields under
+    `not in the result`: carry the ones the mutation changes.
+- **`mutationResults: 'shared'` in the config carries them for you.** Each keyed object a mutation
+  returns then also selects what other queries read of it (`# for other queries` in
+  `tactiql print`; nested objects get their keys), in exchange for documents and persisted ids
+  that change with those screens; [`tactiql diff`](costs.md#what-a-change-costs) names the read
+  behind each such change. What is carried:
   - With urql's document cache: the fields without arguments a query reads of an object it
     holds by its key (`todo(id:)`, and what that links to), and what a feed whose
     `stableUnder` can keep it shows of its items. A query asked again all the same (a list
     of the type, a link to it from an object not reached by key, a field of the object with
-    arguments) adds nothing: what its screen reads does not change the mutation's document
-    or its persisted id.
+    arguments) adds nothing.
   - With Graphcache in the project (the package depends on `@urql/exchange-graphcache`, or
-    `graphcache: true`), in a subscription's event, and for a call with its own `refetch`:
-    what any query in the project reads of the type. There the result is what updates the
-    other screens. Graphcache keeps the old value of a field the result does not carry, so a
-    mounted query that holds an object of the result and shows such a field is asked again
-    (`tactiql print`: `asked again when it holds the todo: reads Todo.text`).
-  - A subscription's event asks nothing again, so what it carries is all a screen gets: on
-    each keyed object it holds, and on the object it moves a link to (a todo's `author`), the
-    fields without arguments that any query of the project reads of that object's type, at
-    every level (the author's `name`, and its `status` where a team page reads it), and a list
-    of objects without key fields whole. What it cannot carry, `tactiql print` lists (`a
-    todoAdded event cannot bring what queries read of: User.avatar`): a field with arguments it
-    does not select itself, a list of objects with key fields, what queries read on the
-    members of an interface it does not narrow to. A screen that shows one keeps the former
-    value; in development, an event that moves a link to an object without such a field says
-    so, naming `refetch: ['User']` for the subscription.
+    `graphcache: true`), and for a call with its own `refetch`: what any query in the project
+    reads of the type.
   - At an interface or union (`pin(id:): Node`, `Todo | ValidationError`): only of the types
     the mutation's code narrows to, and of the others their keys. A query that holds the
     object the result names, of a type the code did not narrow to, is asked again, with
     either cache; `tactiql print` says which narrowing would update it instead.
   - A field two of those types return differently (`author: User` and `author: User!`)
     cannot share a name in GraphQL, so it is left out where it would be added for other
-    queries. `mutationResults: 'own'` in the config selects only what the code reads.
+    queries.
+- **With Graphcache** the old value of a field the result does not carry stays in the cache, so a
+  mounted query that holds an object of the result and shows such a field is asked again too.
+- **A subscription's event carries what screens show.** An event asks nothing again, so what it
+  has is all a screen gets. On each keyed object it holds, and on the object it moves a link
+  to (a todo's `author`), it selects the fields without arguments that any query of the project
+  reads of that object's type, at every level (the author's `name`, and its `status` where a
+  team page reads it), and a list of objects without key fields whole. What it cannot carry,
+  `tactiql print` lists (`a todoAdded event cannot bring what queries read of: User.avatar`): a
+  field with arguments it does not select itself, a list of objects with key fields, what
+  queries read on the members of an interface it does not narrow to. A screen that shows one
+  keeps the former value; in development, an event that moves a link to an object without such
+  a field says so, naming `refetch: ['User']` for the subscription. `subscriptionResults: 'own'`
+  selects only what the caller reads: right when no screen shows what the events change.
 
 ```tsx
 // src/Retitle.tsx

@@ -28,7 +28,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   let compiler: Compiler;
   let operations: readonly LinkedOperation[];
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
     operations = compiler.check().operations;
   });
   afterAll(() => compiler.close());
@@ -470,7 +470,7 @@ describe('what a mutation result carries for other queries', () => {
   let compiler: Compiler;
   let operations: readonly LinkedOperation[];
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root: scenarios, schema: 'schema.graphql', backend: 'typescript' }));
+    compiler = await Compiler.create(resolveConfig({ root: scenarios, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'shared' }));
     operations = compiler.check().operations;
   }, compileLimit(2));
   afterAll(() => compiler?.close());
@@ -520,7 +520,7 @@ describe('what is asked again after a mutation with Graphcache', () => {
   let compiler: Compiler;
   let operations: readonly LinkedOperation[];
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root: scenarios, schema: 'schema.graphql', backend: 'typescript', graphcache: true }));
+    compiler = await Compiler.create(resolveConfig({ root: scenarios, schema: 'schema.graphql', backend: 'typescript', graphcache: true, mutationResults: 'shared' }));
     operations = compiler.check().operations;
   }, compileLimit(2));
   afterAll(() => compiler?.close());
@@ -605,7 +605,7 @@ describe('a list without keys the result carries whole', () => {
   let operations: readonly LinkedOperation[];
   let schema: SchemaModel;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: false }));
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: false, mutationResults: 'shared' }));
     operations = compiler.check().operations;
     schema = SchemaModel.fromFiles([join(root, 'schema.graphql')]);
   });
@@ -655,7 +655,7 @@ describe('a list without keys the result carries whole', () => {
 describe('a null link or an empty list, with Graphcache', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'null-links');
   const lines = async (graphcache: boolean) => {
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache }));
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache, mutationResults: 'shared' }));
     try {
       const { operations } = compiler.check();
       const add = operations.find((operation) => operation.name === 'calls_add_addItemToOrderMutation')!;
@@ -666,7 +666,7 @@ describe('a null link or an empty list, with Graphcache', () => {
     }
   };
   const open = async () => {
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }));
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true, mutationResults: 'shared' }));
     try {
       return Object.fromEntries(compiler.check().operations.filter((operation) => operation.places).map((operation) => [operation.name, compactPlaces(operation.places!).open]));
     } finally {

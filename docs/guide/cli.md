@@ -212,9 +212,9 @@ importers, the modules its reads are merged into, those its functions are handed
 answer is the one the whole project gives. With `--json` they add `scope`: `callers`, or
 `project` when the question needed the whole project analysed (a module declaring
 globals on the way, a type declared outside the project's modules, a name no module's
-text makes, which `print` also says on stderr). A mutation's document under
-`mutationResults: 'shared'` selects what every query of the project selects of its
-types, so printing one analyses the whole project.
+text makes, which `print` also says on stderr). A subscription's document, and
+a mutation's under `mutationResults: 'shared'`, selects what every query of the project
+selects of its types, so printing one analyses the whole project.
 
 `why --json` returns a `kind`, the `read`, its `landings` (fragment or
 operation, type, field, response key and path) and every operation that includes it
@@ -429,11 +429,11 @@ $ tactiql usage Todo
 Fields fetched by this app's operations (1 type; other clients of the API are not seen):
 
 Todo
-  author    8 reads in 4 modules · 8 operations
+  author    8 reads in 4 modules · 7 operations
   comments  3 reads in 3 modules · 3 operations
   id        14 reads in 5 modules · 12 operations
   status    4 reads in 3 modules · 6 operations
-  text      9 reads in 6 modules · 9 operations
+  text      9 reads in 6 modules · 8 operations
 ```
 
 `--unused` lists the fields of the types the app fetches that no operation fetches, and `--deprecated` the deprecated

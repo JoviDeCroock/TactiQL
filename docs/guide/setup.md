@@ -199,7 +199,8 @@ type-check under 5.x. `backend` in the config picks one.
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@tactiql/runtime/signals` and has `live()`, see [Queries as signals](definitions.md#queries-as-signals) |
 | `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (TACTIQL1185), see [Server components](server.md#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](pagination.md#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
-| `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](mutations.md#the-cache)) |
+| `mutationResults` | `own` | `shared`: a mutation's result also selects what other queries read of the objects it returns, which spares asking them again and ties its document to those screens ([the cache](mutations.md#the-cache)) |
+| `subscriptionResults` | `shared` | `own`: an event selects only what its caller reads. No query is asked again after an event, so other screens keep their old values ([the cache](mutations.md#the-cache)) |
 | `tests` | `**/*.{test,spec}.*`, `**/__tests__/**`, `**/__mocks__/**`, `test/**`, `tests/**`, `e2e/**` (folders at the project's root: `src/app/e2e/` is a route), `**/*.stories.*` | Globs of the test modules: what they read of the app's data is checked and never fetched for the app (TACTIQL1320), see [What a test reads](testing.md#what-a-test-reads); `[]` turns that off |
 | `snapshot` | kept when `tactiql.operations.graphql` is there | The operations snapshot ([What a change costs](costs.md#what-a-change-costs)): `true`, or a path, keeps it (`tactiql check` fails when it is missing or stale); `false`: none |
 | `later` | from the schema | `'defer'`: the server answers `@defer` although its SDL leaves the directive out, so [`<Later>`](later.md#a-slow-part-of-a-page) can ask for a part (the directive counts as declared) |
@@ -395,9 +396,9 @@ of field names. So the output of a module depends on:
   its operations hold, and the files that declare globals or augment modules;
 - every module that imports one of the modules whose callers, readers, providers or
   writers its operations hold (a new caller of a hook is one);
-- with `mutationResults: 'shared'` (the default), what the project's queries select on
-  the types a mutation returns: its document holds those fields, so it changes when that
-  list does, whichever module the change is in;
+- for a subscription, and for a mutation with `mutationResults: 'shared'`, what the project's
+  queries select on the types it returns: its document holds those fields, so it changes when
+  that list does, whichever module the change is in;
 - for a call on a value whose type several modules may implement (`cell.render()`, and
   `query.todo()` on the generated types), every module writing a member of that name, and
   any module that starts writing one (a subclass, an object of that shape): a module that

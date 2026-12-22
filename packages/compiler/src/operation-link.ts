@@ -366,9 +366,9 @@ export class OperationLink {
   /**
    * What a mutation result or subscription event selects for the cache, whatever its
    * caller reads: a payload's objects with key fields (`IssuePayload { issue { id } }`),
-   * so a caller that reads only `userErrors` still updates the issue on screen; and, with
-   * `mutationResults: 'shared'`, on every object with key fields, the fields without
-   * arguments that other queries of the project select on its type (an object field with
+   * so a caller that reads only `userErrors` still updates the issue on screen; and, for a
+   * subscription's event or with `mutationResults: 'shared'`, on every object with key fields,
+   * the fields without arguments that other queries of the project select on its type (an object field with
    * its key fields only). Fields added are noted for `tactiql print`. Returns whether any was.
    *
    * An interface or union is selected per type it can be: the key fields of each where the
@@ -383,7 +383,8 @@ export class OperationLink {
   private forTheCache(root: SelectionSet, fragments: ReadonlyMap<string, FragmentIR>): boolean {
     const { schema } = this.host;
     const keysOf = (type: string) => this.host.keyFields?.(type) ?? [];
-    const shared = this.host.sharedFields;
+    const kind = this.operation.operation;
+    const shared = kind !== 'query' && this.host.sharesResult?.(kind) ? this.host.sharedFields : undefined;
     let noted = false;
     const add = (set: SelectionSet, name: string, child: string | undefined, note: string) => {
       if (set.fields.has(name)) return;

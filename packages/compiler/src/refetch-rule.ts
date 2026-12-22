@@ -1565,6 +1565,50 @@ export function mutationAsks(
   });
 }
 
+/** A query that keeps an older value after a mutation, and the fields: the result does not have them and nothing asks (see `keptAfter`). */
+export interface KeptAfter {
+  readonly query: string;
+  readonly fields: readonly string[];
+}
+
+/**
+ * After a call that says itself what is asked again (`refetch: false`, a list of types): the
+ * queries it leaves alone that show a field of an object it returns which its result does not
+ * have, and its `patch` does not write. If the mutation changed that field on the server, such
+ * a query shows the old value until it is next asked. The compiler cannot know what a mutation
+ * changes; it names the fields, and the code reads (or writes optimistically) the ones that do.
+ */
+export function keptAfter(
+  operation: PatchCall & {
+    readonly entities?: ResultEntities | undefined;
+    readonly typenames: readonly string[];
+    readonly directResultTypes?: readonly string[] | undefined;
+    readonly patch?: Readonly<Record<string, readonly string[]>> | undefined;
+  },
+  asks: readonly MutationAsk[],
+  selections: (query: string, type: string) => readonly string[] | undefined,
+): KeptAfter[] {
+  const kind = operation.refetch?.kind ?? 'none';
+  if (kind !== 'false' && kind !== 'types') return [];
+  // An object the result only names (`author { id }`) is a link: the call returned another object, not a changed one.
+  const returned = Object.entries(operation.entities ?? {}).filter(([type, entity]) => operation.typenames.includes(type) && entity.keys.length &&
+    (!operation.directResultTypes?.length || operation.directResultTypes.includes(type) || entity.fields.some((name) => !entity.keys.includes(name))));
+  return asks.flatMap(({ query, asked }) => {
+    if (asked === 'yes') return [];
+    const fields = returned.flatMap(([type, entity]) => (selections(query, type) ?? [])
+      .filter((entry) => (unpatched(entry) || !entity.fields.includes(entry)) && !operation.patch?.[type]?.includes(fieldOfEntry(entry)))
+      .map((entry) => `${type}.${entry}`));
+    return fields.length ? [{ query, fields }] : [];
+  });
+}
+
+/** `tactiql print`'s lines for `keptAfter`. */
+export function keptLines(kept: readonly KeptAfter[]): string[] {
+  if (!kept.length) return [];
+  return ['# not in the result, so if the mutation changes them these queries show the old value until they are next asked (read the field from the result, or name it in optimistic):',
+    ...kept.map(({ query, fields }) => `#   ${query}: ${fields.join(', ')}`)];
+}
+
 const refetchText = (refetch: RefetchOption) =>
   refetch.kind === 'false' ? 'false' : refetch.kind === 'types' ? typesText(refetch.types) : refetch.kind === 'unknown' ? `\`${refetch.text}\`` : 'none';
 

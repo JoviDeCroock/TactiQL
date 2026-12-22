@@ -11,6 +11,7 @@ import {
   patchAsks,
   patchLines,
   patchReaches,
+  keptLines,
   refetchLines,
   eventLines,
   afterMutationLines,
@@ -1692,6 +1693,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
     return patchReaches(compiler.schema, operation.patch, operation.entities, queries);
   };
+  const queriesOf = () => (queries ??= compiler.check().operations.filter((each) => each.kind === 'query'));
+  const asksOf = (operation: LinkedOperation) => mutationAsks(operation, queriesOf(), patchOf(operation) ?? [], compiler.afterMutation(operation, queriesOf()));
+  // A call with its own `refetch`: what queries it leaves alone show that its result does not have.
+  const keptOf = (operation: LinkedOperation) => (operation.kind === 'mutation' && operation.refetch ? compiler.keptAfter(operation, queriesOf(), asksOf(operation)) : []);
   // A mutation: what makes a cached result from before it older, per type and per field of `patch`.
   const laterOf = (operation: LinkedOperation) => (operation.kind === 'mutation' ? laterMount(operation.entities, operation, patchOf(operation) ?? []) : undefined);
   // With --fields, the answer is about the operations asked for: it holds when they compiled,
@@ -1723,7 +1728,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           // A subscription: what queries read of the objects its event holds that the event cannot bring.
           ...(operation.unbrought ? { unbrought: operation.unbrought } : {}),
           // A mutation: per query of the project, whether it is asked again once the call succeeds (the project's cache).
-          ...(operation.kind === 'mutation' ? { asks: mutationAsks(operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), patchOf(operation) ?? [], compiler.afterMutation(operation, queries)) } : {}),
+          ...(operation.kind === 'mutation' ? { asks: asksOf(operation) } : {}),
+          // A call with its own `refetch`: per query it leaves alone, the fields it shows that the result does not have.
+          ...(operation.kind === 'mutation' && keptOf(operation).length ? { kept: keptOf(operation) } : {}),
           ...(operation.patch ? { patch: patchOf(operation)!.map((reach) => ({ ...reach, asks: patchAsks(reach, operation, typenamesOf) })) } : {}),
           // A mutation: what makes a cached result from before it older (a query that mounts later with one asks once).
           ...(laterOf(operation) ? { laterMount: laterOf(operation) } : {}),
@@ -1792,7 +1799,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const events = operation.kind === 'subscription' ? eventLines(mutationField, operation) : [];
     // A query with parts: what a `<Later>`'s retry of each asks.
     const retries = (operation.retries ?? []).map((way) => `# ${retryLine(way)}\n`).join('');
-    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${[...afterMutationLines(mutationField, after.rows, after.others, after.cache), ...askFewer(after.rows)].join('\n')}\n` : '') + removed +
+    const asked = (refetched ? `${[...refetched, ...keptLines(keptOf(operation))].join('\n')}\n` : after ? `${[...afterMutationLines(mutationField, after.rows, after.others, after.cache), ...askFewer(after.rows)].join('\n')}\n` : '') + removed +
       events.map((line) => `${line}\n`).join('') +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: tactiql print ${operation.name} --json --fields\n${asked}`);

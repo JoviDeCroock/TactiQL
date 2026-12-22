@@ -29,7 +29,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     copyFileSync(join(fixture, 'src/runtime.d.ts'), path('runtime.d.ts'));
     for (const [file, text] of Object.entries(files)) write(file, text);
     write('write.ts', "import { startMutation } from './graphql'; export function Write() { const m = startMutation(); const add = async () => { const todo = await m.addTodo({ text: 'new' }); return todo.id; }; return add; }");
-    session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, graphcache } });
+    session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, graphcache, mutationResults: 'shared' } });
     await session.start(root, { serve: true, production: false });
   };
   afterEach(() => {
@@ -108,7 +108,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     compiler.update({ changed: [path('impl.ts')] });
     expect(compiler.sharedFields('Todo')).toContain('done');
     expect(analyze.mock.calls.flat()).toContain(path('site.ts'));
-    const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
     try {
       expect(compiler.check().manifest).toEqual(fresh.check().manifest);
     } finally {
@@ -164,7 +164,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     ] as const) {
       write(file, text);
       for (const id of [path(file), ...changed(file)]) session.transform(id, readFileSync(id, 'utf8'));
-      const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
       try {
         expect(session.compiler!.sharedFields('Todo')).toEqual(fresh.sharedFields('Todo'));
         expect(JSON.parse(session.manifest())).toEqual(fresh.check().manifest);
@@ -192,7 +192,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     write('b.ts', "export const key = 'done' as const;");
     write('ambient.d.ts', "type Column = 'text';");
     compiler.update({ changed: [path('b.ts'), path('ambient.d.ts')] });
-    const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
     try {
       expect(compiler.sharedFields('Todo')).toEqual(['done', 'text']);
       expect(compiler.sharedFields('Todo')).toEqual(fresh.sharedFields('Todo'));

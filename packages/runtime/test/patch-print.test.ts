@@ -50,7 +50,7 @@ async function compile(graphcache: boolean) {
   writeFileSync(join(root, 'schema.graphql'), readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
   writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
   for (const file of files) writeFileSync(join(root, 'src', file), readFileSync(join(fixture, 'src', file), 'utf8'));
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache });
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache, mutationResults: 'shared' });
   const compiler = await Compiler.create(config);
   try {
     const result = compiler.check();

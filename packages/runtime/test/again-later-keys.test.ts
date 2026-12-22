@@ -121,7 +121,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
 
   describe('a <Later> inside the component', () => {
     let built: Awaited<ReturnType<typeof build>> | undefined;
-    const project = async () => (built ??= await build('again-later', framework, deferSdl, { 'App.tsx': later }, 'App.tsx', { refetch: { Todo: 'todo' }, graphcache: true }));
+    const project = async () => (built ??= await build('again-later', framework, deferSdl, { 'App.tsx': later }, 'App.tsx', { refetch: { Todo: 'todo' }, graphcache: true, mutationResults: 'shared' }));
 
     it('compiles', async () => {
       await project();
@@ -156,7 +156,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
   describe('Graphcache, keyFields [id, slug] and the generated graphql.cache.ts', () => {
     let built: Awaited<ReturnType<typeof build>> | undefined;
     const project = async () =>
-      (built ??= await build('again-keys', framework, slugSdl, { 'App.tsx': keyed }, 'App.tsx', { keyFields: ['id', 'slug'], refetch: { Todo: 'todoBySlug' }, graphcache: true }));
+      (built ??= await build('again-keys', framework, slugSdl, { 'App.tsx': keyed }, 'App.tsx', { keyFields: ['id', 'slug'], refetch: { Todo: 'todoBySlug' }, graphcache: true, mutationResults: 'shared' }));
 
     it('generates keys for the todo by its slug', async () => {
       const { exports } = await project();

@@ -64,15 +64,15 @@ it('logs what a click sends, and why, on the mock client', async () => {
   await act(async () => (container.querySelector('#toggle') as HTMLButtonElement).click());
   const mutation = () => log.find((entry) => entry.kind === 'mutation');
   for (let i = 0; i < 50 && !mutation()?.skipped; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
-  // The mutation only: its result has every field the query reads of the todo, so urql's
-  // document cache does not ask the query again, and the mutation's entry says so.
-  expect(sent()).toEqual(['mutation toggleTodo (call)']);
+  for (let i = 0; i < 50 && sent().length < 2; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+  // The mutation selects what its call names, the id and the status. The query reads more of the
+  // todo than that, so it is asked again, once, and says which call made it.
+  expect(sent()).toEqual(['mutation toggleTodo (call)', `query queries_todoByIdQuery (mutation: toggleTodo) after ${mutation()!.id}`]);
   expect(mutation()).toMatchObject({
     operation: 'toggleTodo',
     variables: { id: 't1' },
     reason: 'call',
     outcome: 'network',
-    skipped: [{ operation: 'queries_todoByIdQuery', variables: { id: 't1' }, rule: 'patched' }],
   });
   expect(container.querySelector('#status')!.textContent).toBe('DONE');
   log.stop();

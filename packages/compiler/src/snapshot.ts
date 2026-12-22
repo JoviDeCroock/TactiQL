@@ -245,7 +245,7 @@ function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex
 
 /** The snapshot of these parts. With `sections`, a part's section is kept there, and taken from there while the part is the same (a mutation's or a subscription's never: what other queries read is in it). */
 function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap<Part, SnapshotOperation>): Snapshot {
-  // Where queries read each field of a type: what puts it in a mutation's response under `mutationResults: 'shared'`.
+  // Where queries read each field of a type: what puts it in the result of a subscription, or of a mutation under `mutationResults: 'shared'`.
   const queryReads = new Map<string, Map<string, string>>();
   for (const part of parts) {
     if (part.operation.kind !== 'query') continue;
@@ -505,7 +505,7 @@ export class SnapshotTracker {
     const near = new Set(reached);
     const touched = (part: Part) => [...part.files].some((file) => changed.has(file)) || (!!part.depends && this.compiler.changes(part.depends, changed, near));
     const stale = [...parts.values()].filter(touched);
-    // Under `mutationResults: 'shared'`, a mutation's result and a subscription's event select
+    // A subscription's event, and under `mutationResults: 'shared'` a mutation's result, select
     // what queries elsewhere do: when that changed, linked again, its reads (in modules that did
     // not change) kept.
     const relinked = [...parts.values()].filter((part) => !touched(part) && this.compiler.sharedReadsChanged(part.operation));

@@ -499,7 +499,7 @@ describe('tactiql CLI', () => {
     // The optimistic values' fixtures (packages/compiler/test/fixtures/optimistic): patch beside any mutation.
     const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
     const own = join(scratch, 'optimistic.config.json');
-    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'shared' }));
     const args = ['print', 'PatchOption_updateTodoMutation2', 'PatchOption_clearCompleted', '--config', own];
     const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
     expect(stdout).toContain(
@@ -607,7 +607,7 @@ describe('tactiql CLI', () => {
   it('print: comments why each field no read selected is there, which is never sent', async () => {
     const { stdout } = await tactiql('print', 'src/executors/lists.tsx');
     expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {  # the call\n    __typename\n    todo {  # for the cache\n');
-    expect(stdout).toContain('      tags  # for other queries\n');
+    expect(stdout).toContain('      done  # in an optimistic value\n');
     expect(stdout).toContain('}\n# why each field: pnpm exec tactiql print lists_Plain_saveTodoMutation --json --fields\n');
     const { json } = await tactiql('print', 'src/executors/lists.tsx', '--json');
     expect(JSON.stringify(json)).not.toContain('# for other queries');

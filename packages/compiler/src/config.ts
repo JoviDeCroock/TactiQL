@@ -69,13 +69,20 @@ export interface TactiqlConfig {
    */
   embedKeyless?: boolean;
   /**
-   * What a mutation result or subscription event selects on each object with key fields.
-   * `shared` (the default) also selects the fields without arguments that the project's
-   * queries select on its type, so the result updates what they show; `own` selects only
-   * what the caller reads. With `shared`, a read added to a query changes the documents
-   * (and persisted ids) of the mutations that return its type.
+   * What a mutation's result selects on each object with key fields. `own` (the default)
+   * selects what the call and its optimistic value read, and the key fields: no other screen
+   * changes the document or its persisted id, and a mounted query whose fields the result does
+   * not have is asked again. `shared` also selects the fields without arguments that the
+   * project's queries select on its type where that spares such a request; a read added to a
+   * query can then change the documents (and persisted ids) of the mutations that return its type.
    */
   mutationResults?: 'shared' | 'own';
+  /**
+   * The same for a subscription's event. `shared` is the default here: no query is asked again
+   * after an event, so a screen that shows a field the event does not have would keep the old
+   * value. `own` selects only what the caller reads.
+   */
+  subscriptionResults?: 'shared' | 'own';
   /**
    * Queries as signals: `connect(client)` also returns `live(definition, arg)`, the
    * definition's result as `@preact/signals` signals. Takes `connect` from
@@ -184,6 +191,7 @@ export interface ResolvedConfig {
   /** The config's `embedKeyless`: the keyless note names only the types without key fields that have an `ID` field. */
   embedKeyless: boolean;
   mutationResults: 'shared' | 'own';
+  subscriptionResults: 'shared' | 'own';
   signals: boolean;
   serverComponents: boolean;
   /** Globs (relative to the root) of more files the framework runs on the server. */
@@ -287,7 +295,8 @@ export function resolveConfig(config: TactiqlConfig, cwd: string = process.cwd()
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
     keys: keysOf(config.keys),
     embedKeyless: embedKeylessOf(config.embedKeyless),
-    mutationResults: config.mutationResults ?? 'shared',
+    mutationResults: config.mutationResults ?? 'own',
+    subscriptionResults: config.subscriptionResults ?? 'shared',
     signals: config.signals ?? false,
     serverComponents: !!config.serverComponents,
     serverEntries: typeof config.serverComponents === 'object' ? config.serverComponents.entries ?? [] : [],

@@ -106,7 +106,7 @@ function createServer(ran: 'as called' | 'as answered', failing: readonly string
 
 describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
   let built: ReturnType<typeof build> | undefined;
-  const project = () => (built ??= build('overlap-reversed', framework, sdl, files, 'IssuePage.tsx', { graphcache: true }));
+  const project = () => (built ??= build('overlap-reversed', framework, sdl, files, 'IssuePage.tsx', { graphcache: true, mutationResults: 'shared' }));
 
   describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
     it.each([

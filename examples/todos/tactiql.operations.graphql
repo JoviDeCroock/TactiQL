@@ -136,27 +136,20 @@ query TodoDetails_AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   }
 }
 
-# TodoItem_toggleTodoMutation · mutation · src/TodoItem.tsx › TodoItem · id 86a7456e9460
+# TodoItem_toggleTodoMutation · mutation · src/TodoItem.tsx › TodoItem · id 23b9fbaae239
 mutation TodoItem_toggleTodoMutation($id: ID!) {
   toggleTodo(id: $id) {
-    #@ for other queries (Todo.author): src/Team.tsx › Team, src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
-    author {  # for other queries
-      id  # key
-    }
     id  # key · in an optimistic value
     status  # in an optimistic value
-    #@ for other queries (Todo.text): src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos, src/TodoDetails.tsx › TodoDetails and 4 more
-    text  # for other queries
   }
 }
-# after this mutation: SearchQuery: asked again: list of Todo, list of User
-# after this mutation: TeamQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Todo
+# after this mutation: SearchQuery: asked again: list of Todo
+# after this mutation: TeamQuery: asked again: list of Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Comment, Query, Todo
+# after this mutation: TodoListQuery: asked again: list of Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
-# after this mutation: feeds_allTodosPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo, when the result names another User than it holds: link to User from Todo
+# after this mutation: feeds_allTodosPagesQuery: asked again: unless its stableUnder names status: list of Todo
 # after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
-# after this mutation: useViewerQuery: asked again: when the result names another User than it holds: link to User from Query
 
 # TodoListQuery · query · src/TodoList.tsx › TodoList · id f2ae7f8a8ff8
 query TodoListQuery($limit: Int, $showComments: Boolean!) {

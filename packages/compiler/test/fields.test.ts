@@ -68,7 +68,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
   let compiler: Compiler;
   let operations: readonly LinkedOperation[];
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend }));
+    compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
     operations = compiler.check().operations;
   }, compileLimit(30));
   afterAll(() => compiler.close());

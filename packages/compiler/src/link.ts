@@ -71,11 +71,12 @@ export interface LinkHost {
   keyFragments?(type: string): readonly KeyFragment[];
   /**
    * The fields without arguments that queries, feeds, definitions and fragments of the
-   * project select on a type: what a mutation result or subscription event also selects
-   * on each object of that type with key fields (`mutationResults: 'shared'`). Absent
-   * when results select only what their callers read.
+   * project select on a type: what a result that shares them (`sharesResult`) also selects
+   * on each object of that type with key fields.
    */
   sharedFields?(type: string): readonly string[];
+  /** Whether results of this kind select `sharedFields` (`mutationResults`, `subscriptionResults`), or only what their callers read. */
+  sharesResult?(kind: 'mutation' | 'subscription'): boolean;
   /**
    * Every field queries and fragments of the project read on a type: by name, and those with
    * arguments as `name(args)` (`reactors(first: 0)`): what an optimistic value written whole

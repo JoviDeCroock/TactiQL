@@ -83,19 +83,19 @@ it('pages a feed, runs a mutation shown at once, and follows a live query, each 
   // The optimistic value first, while the server holds the answer.
   expect(text('#status')).toBe('DONE');
   await act(async () => release());
-  await until(() => sent().length >= 3);
+  await until(() => sent().length >= 4);
   expect(text('#status')).toBe('DONE');
   // The mutation, then what the document cache asks again because a Todo changed: each page
-  // of the feed, from its first (a list of Todo). The live query holds the todo with every
-  // field the result carries, so the result patches it and it is not asked again.
+  // of the feed, from its first (a list of Todo), and the live query, which shows more of the
+  // todo than the id and status the call's result has.
   const [mutation, ...refetched] = network();
   expect(what(mutation!)).toEqual(['mutation', 'toggleTodo', 'call', { id: 't1' }]);
   expect(refetched.map(what).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))).toEqual([
     ['page', 'queries_inboxPagesQuery', 'mutation', { after: '2' }],
     ['page', 'queries_inboxPagesQuery', 'mutation', { after: null }],
+    ['query', 'queries_todoByIdQuery', 'mutation', { id: 't1' }],
   ]);
   for (const entry of refetched) expect(entry.after).toBe(mutation!.id);
-  expect(mutation!.skipped).toEqual([{ operation: 'queries_todoByIdQuery', variables: { id: 't1' }, rule: 'patched' }]);
   log.stop();
 });
 

@@ -43,7 +43,7 @@ const documents = (compiler: Compiler) => Object.fromEntries(compiler.check().op
  */
 const editOn = (backend: BackendName) => async (files: Record<string, string>, file: string, from: string, to: string) => {
   const root = project(files);
-  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
   try {
     const before = documents(compiler);
     const path = join(root, 'src', file);
@@ -112,7 +112,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit makes fall, on 
 
   it('drops every frame for a file that is no file of the program', async () => {
     const root = project(keys);
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
     try {
       compiler.check();
       const tsconfig = join(root, 'tsconfig.json');
@@ -237,7 +237,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the edit record never stops 
       mkdirSync(dirname(join(root, name)), { recursive: true });
       writeFileSync(join(root, name), text);
     }
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
     try {
       compiler.check();
       const failures = compiler.editRecordFailures;
@@ -246,7 +246,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the edit record never stops 
       const effect = compiler.lastEdit();
       const after = documents(compiler);
       // What the update left on disk and in overlays, compiled cold.
-      const cold = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      const cold = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
       try {
         if (options?.overlay) cold.update({ overlay: options.overlay });
         expect(after).toEqual(documents(cold));

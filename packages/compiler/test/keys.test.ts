@@ -22,7 +22,7 @@ const COLD_START = compileLimit(12);
 describe('key fields and typenames', () => {
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'shared' }));
     // A mutation's transform analyzes the queries of the whole project.
     compiler.transform(file('mutations.tsx'));
   }, COLD_START);

@@ -33,7 +33,7 @@ const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
 
 /** Compiles the fixture's modules where the test can import them, on the generated module's runtime. */
 async function compile(backend: BackendName): Promise<string> {
-  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
   const out = join(scratch, backend);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });

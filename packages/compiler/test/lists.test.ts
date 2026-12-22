@@ -25,8 +25,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   let own: Compiler;
   let values: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
-    values = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
+    values = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
     own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }));
     compiler.transform(file('executors/lists.tsx'));
     own.transform(file('executors/lists.tsx'));
@@ -441,7 +441,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
 
   // The config's keys: an inserted row (an event's, a mutation's) is told from the list's rows by the key it sets.
   const withKeys = async (keys: Record<string, string[] | null>, names: readonly string[]) => {
-    const keyed = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend, keys }));
+    const keyed = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend, keys, mutationResults: 'shared' }));
     try {
       return names.map((name) => keyed.transform(join(small, 'src', name))!);
     } finally {

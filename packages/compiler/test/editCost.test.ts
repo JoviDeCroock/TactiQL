@@ -109,7 +109,7 @@ describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend
     for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(APP)) writeFileSync(path(name), text);
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend });
+    const config = resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' });
     writeSchemaModule(config);
     compiler = await Compiler.create(config);
     base = renderSnapshot(snapshotOf(compiler, compiler.check().operations));

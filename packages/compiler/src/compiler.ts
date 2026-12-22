@@ -55,7 +55,7 @@ import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
 import { fieldsReadBy, SharedFields, type Fields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { rootList, abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, selectedOn, selectionsOn, type AfterMutation, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
+import { rootList, abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, keptAfter, selectedOn, selectionsOn, type AfterMutation, type KeptAfter, type MutationAsk, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -1234,8 +1234,9 @@ export class Compiler implements AnalysisHost {
         if (!analysis || !parameter) return { cause: 'whole', why: `${fragment.name} is not part of the project` };
         return 'reason' in parameter ? { cause: parameter.cause, why: parameter.reason } : analysis.keyReadsProblem(fragment, keys);
       },
-      ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? {
+      ...(this.config.keyFields.length ? {
         sharedFields: (type: string) => this.sharedFields(type),
+        sharesResult: (kind: 'mutation' | 'subscription') => this.config[`${kind}Results`] === 'shared',
       } : {}),
       readsOn: (type: string) => this.readsOn(type),
       argumentsRead: (type: string, entry: string) => {
@@ -1369,6 +1370,15 @@ export class Compiler implements AnalysisHost {
       rows: afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes, operation.abstractResultTypes, this.itemFields(queries),
         wholeLists(this.schema, operation.document, operation.entities)),
     };
+  }
+
+  /** The queries a call with its own `refetch` leaves showing what its result does not have (see `keptAfter`). */
+  keptAfter(operation: LinkedOperation, queries: readonly LinkedOperation[], asks: readonly MutationAsk[]): KeptAfter[] {
+    const byName = new Map(queries.map((query) => [query.name, query]));
+    return keptAfter(operation, asks, (name, type) => {
+      const query = byName.get(name);
+      return query && selectionsOn(this.schema, query.document, type, (each) => this.identityOf(each));
+    });
   }
 
   /** What each of these queries selects on objects of a type, as a feed's items (see `selectedOn`), by the query's name. */
@@ -4123,9 +4133,10 @@ export class Compiler implements AnalysisHost {
    * - what the whole project does: every member the project writes under a name a call
    *   reaches through an object it cannot see, so any change can change it (`anything`).
    *
-   * With `mutationResults: 'shared'`, what any query selects on a type a mutation returns
-   * is not recorded here: the linked operation keeps the lists it read (`sharedReads`), and
-   * a build session compares them after each change (`sharedReadsChanged`).
+   * What any query selects on a type a subscription's event holds, or (with
+   * `mutationResults: 'shared'`) a mutation returns, is not recorded here: the linked operation
+   * keeps the lists it read (`sharedReads`), and a build session compares them after each change
+   * (`sharedReadsChanged`).
    *
    * What the type checker says about a module can depend on every file it reaches through
    * imports of values or types (a constant's literal type, a type alias, an overload) and on

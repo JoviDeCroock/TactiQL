@@ -171,7 +171,7 @@ const tasks = async (count = 5) => {
 describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)', (framework) => {
   let exports: Awaited<ReturnType<typeof build>>['exports'];
   beforeAll(async () => {
-    exports = (await build('again', framework, sdl, { 'App.tsx': app }, 'App.tsx')).exports;
+    exports = (await build('again', framework, sdl, { 'App.tsx': app }, 'App.tsx', { mutationResults: 'shared' })).exports;
   }, compileLimit(1));
   const mount = async (client: Client, component: string, props: Record<string, unknown> = {}) => {
     const view = await viewOf(framework, window as never);

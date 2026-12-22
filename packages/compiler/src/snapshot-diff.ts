@@ -506,7 +506,7 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
       ...(flat.part ? { part: flat.part } : {}),
       ...(provenance && kind !== 'shared' ? { provenance } : {}),
       ...(kind === 'list-field' && lists.length && from && PICKED.test(from.replace(/`$/, '').replace(/^[^`]*`/, '')) ? { everyItem: LIST_ITEM_COST } : {}),
-      ...(shared ? { because: `${shared[2]} read${shared[2]!.includes(',') ? '' : 's'} ${shared[1]} (mutationResults: 'shared')` } : {}),
+      ...(shared ? { because: `${shared[2]} read${shared[2]!.includes(',') ? '' : 's'} ${shared[1]} (${before.kind}Results: 'shared')` } : {}),
       ...(deprecated.length ? { deprecated } : {}),
     });
   }

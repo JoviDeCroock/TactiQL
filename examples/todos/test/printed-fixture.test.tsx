@@ -28,14 +28,14 @@ const fixture = {
         cursor: 'cursor',
         node: {
           id: '3',
-          author: { id: '2', avatar: 'avatar', name: 'name' },
+          author: { id: '1', avatar: 'avatar', name: 'name' },
           status: 'OPEN',
           text: 'text',
         },
       }],
       pageInfo: { endCursor: 'endCursor', hasNextPage: true },
     }),
-    viewer: { avatar: 'avatar', id: '3', name: 'name' },
+    viewer: { avatar: 'avatar', id: '2', name: 'name' },
   },
   mutation: {
     deleteTodo: false,
