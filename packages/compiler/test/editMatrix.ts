@@ -27,7 +27,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
-import { buildSchema, getNamedType, isEnumType, isLeafType, isListType, isNonNullType, isObjectType, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
+import { buildSchema, getNamedType, isEnumType, isLeafType, isListType, isNonNullType, isObjectType, isRequiredArgument, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
 import { SyntaxKind, type Node, type SourceFile } from 'typescript/ast';
 import { BuildSession, type BackendName, type CheckResult } from '../src/index.ts';
 import { closeJsxParser, withTsx } from './jsxCalls.ts';
@@ -61,7 +61,7 @@ export interface MatrixCounts {
   edits: Record<string, number>;
   /** Module outputs compared. */
   outputs: number;
-  /** Snapshots compared that held operations (a project with errors writes none). */
+  /** Snapshots compared after an edit, before undoing it (a project with errors writes none). */
   snapshots: number;
   /** Whether each group's project holds the module that reads what the whole project reads (see `anchorModule`). */
   anchored: boolean;
@@ -628,7 +628,11 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
   // A field read without arguments: the root's fields and those with arguments are calls.
   const bare = (parent: string, field: string) => {
     const type = schema.getType(parent) as GraphQLObjectType;
-    return parent === query.name || type.getFields()[field]!.args.length ? `${field}()` : field;
+    const args = type.getFields()[field]!.args;
+    // A query with an invalid argument can leave a read without it in sharedFields.
+    // Keep the error in its own group. Repeating it here would suppress every snapshot.
+    if (args.some(isRequiredArgument)) return undefined;
+    return parent === query.name || args.length ? `${field}()` : field;
   };
   let counter = 0;
   const block = (name: string, expression: string, indent: string): string[] => {
@@ -636,7 +640,7 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
     const children = [...reached].filter(([child, edge]) => edge?.parent === name && needed(child)) as [string, Edge][];
     for (const field of fieldsOf(name)) {
       const access = bare(name, field);
-      if (!children.some(([, edge]) => edge.access === access)) lines.push(`${indent}void ${expression}.${access};`);
+      if (access && !children.some(([, edge]) => edge.access === access)) lines.push(`${indent}void ${expression}.${access};`);
     }
     for (const [child, edge] of children) {
       const variable = `value${++counter}`;
@@ -771,7 +775,7 @@ function compare(where: MatrixFinding['where'], edit: string, step: MatrixFindin
       if (mine !== theirs) report({ where, edit, step, module, what: `output (${tool})`, session: mine, cold: theirs });
     }
   }
-  if (!cold.snapshot.startsWith('none')) counts.snapshots++;
+  if (step !== 0 && step !== 'undone' && !cold.snapshot.startsWith('none')) counts.snapshots++;
   if (snapshot !== cold.snapshot) report({ where, edit, step, module: '(snapshot)', what: 'operations snapshot', session: snapshot, cold: cold.snapshot });
   for (const [module, mine] of checks.scoped) {
     const theirs = cold.checks.scoped.get(module) ?? 'not in the project';
@@ -867,6 +871,24 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
       },
     });
     counts.anchored = anchor !== undefined;
+    // A diagnostic in the files every group sees can leave the entire run comparing
+    // absent snapshots. Check them alone before spending hours on the full matrix.
+    if (anchor && options.wholeProject !== false && !options.placeOnly) {
+      const root = copyFixture(fixture, shared.map(rel));
+      try {
+        for (const body of new Set([anchor, withSingles, withLeaves])) {
+          if (!body) continue;
+          writeFileSync(join(root, ANCHOR), body);
+          const cold = await coldBuild(root, backend, scratch, config, { scoped: [] });
+          if (cold.snapshot.startsWith('none')) {
+            const { diagnostics } = JSON.parse(cold.checks.whole);
+            throw new Error(`The shared files and ${ANCHOR} wrote no snapshot.\n${diagnostics.join('\n')}`);
+          }
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
     counts.groups = groups.length;
     counts.sizes = groups.map((group) => group.length).sort((a, b) => b - a);
     const groupOf = new Map<string, readonly string[]>();
