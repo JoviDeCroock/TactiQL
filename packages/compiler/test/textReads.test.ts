@@ -50,6 +50,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   manifests: "which files TactiQL's own packages publish: package.json files, read again with each snapshot; a change of one is a change of the options (`manifestFiles`)",
   manifestsInSnapshot: "the package.json files nearest the program's files: the file system, by file name",
   filesInSnapshot: "the program's file names",
+  wrapsRuntime: "whether the runtime's package is in the program: the program's file names",
   snapshotData: "plain data built from analyses and links (fieldReads' index, the modules by path why takes declarations to), no nodes; each analysis and link records its reads in its own frame",
   sourcesInSnapshot: "the program's source file names, by path",
 };
@@ -128,6 +129,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     resolutions: 'import resolutions: the `importers` dependency',
     canonical: 'paths',
     packageDependencies: 'package names from the package.json files of installed packages: a change of what is installed changes the program and empties it',
+    pathsOutside: 'paths the files of installed packages name: a change of what is installed changes the program and empties it',
     nonlocalReferences: 'a flag of a source file its asker read, recorded where it took the file',
   },
   'shared-fields.ts': Object.fromEntries(['contributors', 'argumentsBy', 'counts', 'sorted', 'entries'].map((name) =>
@@ -140,7 +142,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'server.ts': { loads: "the server graph's, read under its own frame (WHOLE_PROJECT for whoever takes the graph)" },
   'schema.ts': { possible: 'the schema' },
   'snapshot.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
-  'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'retryConfig', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'notesOf', 'behind'].map((name) =>
+  'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'retryConfig', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'notesOf', 'behind', 'taken', 'ahead'].map((name) =>
     [name, "a build session's file times, results it handed out and digests of files (`account`, under its own frame)"])),
   'why.ts': {
     ...Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts', 'schemaFieldNames', 'documents', 'files', 'structural'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),

@@ -8,6 +8,9 @@ import { lookUntil } from '../../../vitest.shared.ts';
 
 const fixture = fileURLToPath(new URL('./fixtures/app/', import.meta.url));
 
+/** What a tool with one place for its results sends: the modules it did not ask for since the save. */
+const unheld = (modules: ReadonlyMap<string, ReadonlySet<string>>) => [...modules].flatMap(([id, holders]) => (holders.has('') ? [] : [id]));
+
 describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s', (backend) => {
   let root: string;
   let session: BuildSession;
@@ -100,7 +103,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     const feed = "import { startSubscription } from './graphql'; export function Feed() { const s = startSubscription(); return s.todoAdded({})?.id; }";
     await start({ 'a.ts': reader('text'), 'b.ts': reader('text'), 'feed.ts': feed, 'app.ts': "export { read as left } from './a'; export { read as right } from './b';" });
     const sent: string[][] = [];
-    session.followUp = (ids) => sent.push(ids);
+    session.followUp = (modules) => sent.push(unheld(modules));
     transform('write.ts');
     expect(transform('feed.ts').operations[0]!.document).toMatch(/^\s*text\s*$/m);
     const analyze = vi.spyOn(session.compiler!, 'analyze');
@@ -174,7 +177,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     // The other reader reads both: a save of the label changes what the feeds ask, and nothing every query reads.
     await start({ 'label.ts': reader('text'), 'both.ts': `${reader('text')} export const done = (todo: Todo) => todo.done;`, 'one.ts': feed('One'), 'two.ts': feed('Two'), 'plain.ts': 'export const plain = 1;' });
     const sent: string[][] = [];
-    session.followUp = (ids) => sent.push(ids);
+    session.followUp = (modules) => sent.push(unheld(modules));
     const feeds = [path('one.ts'), path('two.ts')];
     for (const name of ['one.ts', 'two.ts']) transform(name);
     const settled = () => lookUntil(() => session.behindPending, (pending) => !pending, { timeout: 30_000, every: 5 });
@@ -208,7 +211,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     const pick = (field: string) => `import type { Todo } from './graphql'; export function pick(todo: Todo) { return todo.${field}; }`;
     await start({ 'pick.ts': pick('text'), 'd1.ts': detail(1), 'd2.ts': detail(2), 'd3.ts': detail(3), 'add.ts': "import { startMutation } from './graphql'; export function Add() { const m = startMutation(); return async () => (await m.addTodo({ text: 'new' })).id; }" });
     const sent: string[][] = [];
-    session.followUp = (ids) => sent.push(ids);
+    session.followUp = (modules) => sent.push(unheld(modules));
     expect(transform('write.ts').operations[0]!.document).toMatch(/^\s*text\s*$/m);
     /** Queries linked for the first time since the last change, counted as `count` runs. */
     let linked = 0;

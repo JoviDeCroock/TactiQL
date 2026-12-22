@@ -1086,8 +1086,11 @@ export class BuildSession {
       this.prepared.delete(id);
       if (prepared.code === code) return prepared.result;
     }
-    const held = this.compiler!.sourceTextOf(id);
-    const before = held !== undefined && held !== sourceText(code) ? this.compiler!.reachedFrom([id]) : undefined;
+    // The session's own question, owed by no frame.
+    const before = within(ownFrame(), () => {
+      const held = this.compiler!.sourceTextOf(id);
+      return held !== undefined && held !== sourceText(code) ? this.compiler!.reachedFrom([id]) : undefined;
+    });
     const result = this.compiler!.transform(id, code, {
       verify: this.options.verify ?? this.mode.serve,
       stripDocuments: stripsDocuments(this.config, this.mode),
