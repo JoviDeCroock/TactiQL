@@ -29,7 +29,7 @@ export const APPS: readonly SizeApp[] = [
   { name: 'query', project: 'react', entry: 'query.tsx', feature: 'Queries', turnsOn: '`startQuery()`', over: 'urql' },
   { name: 'mutation', project: 'react', entry: 'mutation.tsx', feature: 'Mutations', turnsOn: '`startMutation()`', over: 'query' },
   { name: 'optimistic', project: 'react', entry: 'optimistic.tsx', feature: 'Optimistic updates', turnsOn: '`optimistic`, `patch`, `insert` or `remove` in a call', over: 'mutation' },
-  { name: 'feed', project: 'react', entry: 'feed.tsx', feature: 'Feeds', turnsOn: '`startPages()`', over: 'query' },
+  { name: 'feed', project: 'react', entry: 'feed.tsx', feature: 'Feeds', turnsOn: '`startPages()`, `definePages()`', over: 'query' },
   { name: 'hydrate', project: 'react', entry: 'hydrate.tsx', feature: 'Server rendering', turnsOn: '`<Hydrate>`', over: 'query' },
   { name: 'preact', project: 'preact', entry: 'query.tsx', feature: 'Queries in Preact', turnsOn: "`runtime: '@tactiql/runtime/preact'`", over: 'urql' },
   { name: 'live', project: 'signals', entry: 'live.ts', feature: 'Live queries, no view library', turnsOn: '`api.live()` with `signals: true`', over: 'urql' },

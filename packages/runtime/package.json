@@ -52,6 +52,10 @@
       "types": "./dist/insert-html.d.ts",
       "default": "./dist/insert-html.js"
     },
+    "./feeds": {
+      "types": "./dist/feeds.d.ts",
+      "default": "./dist/feeds.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

@@ -61,7 +61,8 @@ import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError } from '
 import { guardData, liveMocks, markStale, sentVariables, type MockedState } from './guard.ts';
 import { toDocument, withTypenames, type OperationArtifact, type QueryErrorEntry, type RefetchOptions } from './index.ts';
 import * as optimism from './optimistic.ts';
-import { createPages, sameParam, type PagesRun, type PagesView } from './pages.ts';
+import { sameParam, type createPages, type PagesRun, type PagesView } from './pages.ts';
+import { features, notInstalled } from './features.ts';
 import { answeredSince, holdOnScreen, lastWrite } from './ledger.ts';
 import { callDirectives, changedBy, onDirectivesChange, type DirectiveValues } from './directives.ts';
 import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, readingNow, refreshing as refreshingKey } from './reasons.ts';
@@ -869,7 +870,9 @@ function outsidePages(): ReturnType<typeof createPages> {
   const rendering = (): never => {
     throw new Error('tactiql: a live feed does not render.');
   };
-  return (outside ??= createPages({
+  if (outside) return outside;
+  if (!features.pages) throw notInstalled('api.live() of a feed definition', '@tactiql/runtime/feeds', 'installFeeds()');
+  return (outside = features.pages({
     useClient: rendering,
     useState: rendering,
     useEffect: rendering,

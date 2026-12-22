@@ -5364,6 +5364,13 @@ export class Compiler implements AnalysisHost {
     if (compacted) {
       declarations = `import { compactArtifact as ${analysis.binding('$tactiqlArtifact')} } from ${JSON.stringify(core)};const ${analysis.binding('$tactiqlTypes')} = ${JSON.stringify(lists.lists)};` + declarations;
     }
+    // The runtime's features this module's operations need, installed above them (see features.ts of the runtime): an
+    // app loads a feature in the chunks of the modules that use it. An import that only runs a module would be dropped by a
+    // bundler (the runtime has no side effects), so the install is a call.
+    if (core && analysis.operations.some((operation) => analysis.isFeed(operation))) {
+      const install = analysis.binding('$tactiqlFeeds');
+      declarations = `import { installFeeds as ${install} } from ${JSON.stringify(`${core}/feeds`)};${install}();` + declarations;
+    }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));
     // `<Later>` is handed the objects its parts arrive on, as this module's compiled code reads them.

@@ -64,7 +64,8 @@ import { callDirectives, changedBy, contextOf, directivesSeen, onDirectivesChang
 import { currentRender } from '@tactiql/runtime/request';
 import * as optimism from './optimistic.ts';
 import { waitsForCache } from './isolation.ts';
-import { createPages, type PageCallback, type PagesThen, type PageVariables } from './pages.ts';
+import type { createPages, PageCallback, PagesHost, PagesThen, PageVariables } from './pages.ts';
+import { features, notInstalled } from './features.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -1020,7 +1021,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
 
   const useLayoutEffect = hooks.useLayoutEffect ?? hooks.useEffect;
 
-  const pages = createPages({
+  /** What feeds are given of these bindings; the feeds themselves are made the first time one starts (see features.ts). */
+  const pagesHost: PagesHost = {
     useClient: (entry) => {
       const client = hooks.useClient(entry);
       // Before the first page's read: what tells restored data (`restoredBySsr`) and a refresh (`isRefreshing`) apart.
@@ -1074,7 +1076,14 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       for (const { data, id } of answeredWith.get(client)?.values() ?? []) if (optimism.pathIn(data, object)) return id;
       return undefined;
     },
-  });
+  };
+  /** The feeds of these bindings, once one started: none started, none to look for in `refetch` and the others. */
+  let pages: ReturnType<typeof createPages> | undefined;
+  const startedPages = (): ReturnType<typeof createPages> => {
+    if (pages) return pages;
+    if (!features.pages) throw notInstalled('startPages()', '@tactiql/runtime/feeds', 'installFeeds()');
+    return (pages = features.pages(pagesHost));
+  };
 
   /** Refetches running, by client and request key: with the client's tick at the call (see ledger.ts). */
   const running = new WeakMap<Client, Map<number, { readonly promise: Promise<void>; readonly at: number }>>();
@@ -1770,7 +1779,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     errorsOf(target) {
       const live = targetOf(target);
       if (live) return live.errors();
-      const feed = pages.errorsOf(target);
+      const feed = pages?.errorsOf(target);
       if (feed) return feed;
       return (typeof target === 'object' && target !== null && handed.get(target)?.errors) || NO_ERRORS;
     },
@@ -1778,7 +1787,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     isStale(target) {
       const live = targetOf(target);
       if (live) return live.stale();
-      const feed = pages.isStale(target);
+      const feed = pages?.isStale(target);
       if (feed !== undefined) return feed;
       return (typeof target === 'object' && target !== null && handed.get(target)?.stale) || false;
     },
@@ -1786,7 +1795,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     isRefreshing(target) {
       const live = targetOf(target);
       if (live) return live.refreshing?.() ?? false;
-      const feed = pages.isRefreshing(target);
+      const feed = pages?.isRefreshing(target);
       if (feed !== undefined) return feed;
       return (typeof target === 'object' && target !== null && handed.get(target)?.refreshing) || false;
     },
@@ -1796,7 +1805,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (isFeedDefinition(artifact)) {
         const definition = artifact;
         const [arg, options] = (definition.arity ? [variables, rest[0]] : [undefined, variables]) as [unknown, PagesOptions | undefined];
-        return pages.startPages(
+        return startedPages().startPages(
           definition.artifact,
           (param) => definition.variables(param, arg),
           (query, param) => definition.read(query, param, arg),
@@ -1808,7 +1817,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const nested = !!artifact?.feed;
       const [page, next, options] = (nested ? rest.slice(1) : rest) as [PageCallback?, PagesThen?, PagesOptions?];
       if (!artifact || !variables || !page || !next) notCompiled('startPages');
-      return pages.startPages(artifact, variables as PageVariables, page, next, options, nested ? { value: rest[0] } : undefined);
+      return startedPages().startPages(artifact, variables as PageVariables, page, next, options, nested ? { value: rest[0] } : undefined);
     },
 
     refetch(target, options) {
@@ -1822,7 +1831,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // A live query (`api.live()`), or the data it shows.
       const outside = targetOf(target);
       if (outside) return because({ reason: 'refetch', cause: { name: 'refetch' } }, () => outside.refetch(requestPolicy));
-      const feed = pages.refetcher(target);
+      const feed = pages?.refetcher(target);
       if (feed) return because({ reason: 'refetch', cause: { name: 'refetch' } }, () => feed(requestPolicy));
       const root = typeof target === 'object' && target !== null ? roots.get(target) : undefined;
       if (!root) {

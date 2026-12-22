@@ -233,13 +233,20 @@ against the same app with the query alone.
 | Feature | What turns it on | KB gzip | On top of |
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
-| Queries | `startQuery()` | 52.2 | urql alone |
+| Queries | `startQuery()` | 42.4 | urql alone |
 | Mutations | `startMutation()` | 0.2 | Queries |
 | Optimistic updates | `optimistic`, `patch`, `insert` or `remove` in a call | 0.0 | Mutations |
-| Feeds | `startPages()` | 0.3 | Queries |
-| Server rendering | `<Hydrate>` | 11.7 | Queries |
-| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 51.3 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 58.2 | urql alone |
+| Feeds | `startPages()`, `definePages()` | 10.5 | Queries |
+| Server rendering | `<Hydrate>` | 11.5 | Queries |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 41.5 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 48.1 | urql alone |
+
+A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
+that does: the compiler adds `installFeeds()` from `@tactiql/runtime/feeds` above the operations
+of a feed. Code the compiler does not compile (a test that builds operations by hand) installs a
+feature itself, `import { installFeeds } from '@tactiql/runtime/feeds'; installFeeds();`; a call
+that needs a feature nothing installed throws an error that names this import.
+`@tactiql/runtime/testing` installs every feature.
 
 The numbers are measured again by the repository's tests, so they change with the code.
 
