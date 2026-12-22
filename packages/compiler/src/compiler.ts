@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isExternalPath, isPackagePath } from './builtins.ts';
-import { MANIFESTS } from './own-packages.ts';
+import { MANIFESTS, tactiqlPackageOf } from './own-packages.ts';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -1111,6 +1111,20 @@ export class Compiler implements AnalysisHost {
     }
   }
 
+  /**
+   * Where compiled code takes the runtime's features from (`installMutations`): the package of a runtime of the
+   * `@tactiql/runtime` family, also behind a module of the app's own that hands its exports on (`runtime: './custom'`),
+   * which the program then has files of. Undefined for a runtime made of something else.
+   */
+  private featuresFrom(): string | undefined {
+    const core = coreRuntimeOf(this.config.runtime);
+    if (core) return core;
+    this.wrapsRuntime ??= within(ownFrame(), () => this.program.getSourceFileNames().some((file) => tactiqlPackageOf(file) === CORE_RUNTIME));
+    return this.wrapsRuntime ? CORE_RUNTIME : undefined;
+  }
+
+  private wrapsRuntime: boolean | undefined;
+
   /** `schema`: already built from this config's schema files (`tactiql codegen` builds it once). */
   static async create(config: ResolvedConfig, schema?: SchemaModel, options: CompilerOptions = {}): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
@@ -1176,6 +1190,7 @@ export class Compiler implements AnalysisHost {
     forgetWalks(this);
     this.filesInSnapshot = undefined;
     this.programNames = undefined;
+    this.wrapsRuntime = undefined;
     this.onDiskLinks = undefined;
     this.snapshotData.clear();
     this.ownInSnapshot.clear();
@@ -5504,7 +5519,8 @@ export class Compiler implements AnalysisHost {
     // Live queries a hot update disposes with the module (see `TransformOptions.hot`).
     const lives = options.hot ? analysis.moduleLives() : [];
     // A module that reads `api.accept` without an operation of its own still installs the store of mutations.
-    const accepts = !!coreRuntimeOf(this.config.runtime) && analysis.readsAccept();
+    const features = this.featuresFrom();
+    const accepts = !!features && analysis.readsAccept();
     if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length && !accepts) {
       return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
@@ -5537,14 +5553,14 @@ export class Compiler implements AnalysisHost {
     // The runtime's features this module's operations need, installed above them (see features.ts of the runtime): an
     // app loads a feature in the chunks of the modules that use it. An import that only runs a module would be dropped by a
     // bundler (the runtime has no side effects), so the install is a call.
-    if (core && analysis.operations.some((operation) => analysis.isFeed(operation))) {
+    if (features && analysis.operations.some((operation) => analysis.isFeed(operation))) {
       const install = analysis.binding('$tactiqlFeeds');
-      declarations = `import { installFeeds as ${install} } from ${JSON.stringify(`${core}/feeds`)};${install}();` + declarations;
+      declarations = `import { installFeeds as ${install} } from ${JSON.stringify(`${features}/feeds`)};${install}();` + declarations;
     }
     // Mutations, subscriptions and `api.accept()` patch what is on screen: the store of mutations does.
-    if (core && (accepts || analysis.operations.some((operation) => operation.operation !== 'query'))) {
+    if (features && (accepts || analysis.operations.some((operation) => operation.operation !== 'query'))) {
       const install = analysis.binding('$tactiqlMutations');
-      declarations = `import { installMutations as ${install} } from ${JSON.stringify(`${core}/mutations`)};${install}();` + declarations;
+      declarations = `import { installMutations as ${install} } from ${JSON.stringify(`${features}/mutations`)};${install}();` + declarations;
     }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));
@@ -5858,7 +5874,13 @@ export class Compiler implements AnalysisHost {
     const unsaid = this.config.graphcache === undefined && !this.isTest(analysis.file);
     if (!strip && !unsaid) return [];
     const source = this.sourceFileOf(analysis.file);
-    const node = source?.imports.find((specifier) => /^(@urql\/exchange-graphcache|@tactiql\/runtime\/graphcache)(\/|$)/.test((specifier as Ast.StringLiteral).text));
+    // By its name, or by where a path mapping takes it. A type is no part of the app that runs.
+    const mapped = new Set(source?.imports.length
+      ? this.callerIndex().resolvedImportsOf(analysis.file).filter(({ target }) => target?.includes('/node_modules/@urql/exchange-graphcache/')).map(({ specifier }) => specifier) : []);
+    const node = source?.imports.find((specifier) => {
+      const { text } = specifier as Ast.StringLiteral;
+      return (/^(@urql\/exchange-graphcache|@tactiql\/runtime\/graphcache)(\/|$)/.test(text) || mapped.has(text)) && !this.importsTypesOnly(specifier);
+    });
     if (!node) return [];
     const at = [node.end - (node as Ast.StringLiteral).text.length - 2, node.end] as const;
     const found: Diagnostic[] = unsaid ? [analysis.diagnostic('warning', codes.graphcacheUnsaid, at[0], at[1],
@@ -5870,6 +5892,22 @@ export class Compiler implements AnalysisHost {
     return [...found, analysis.diagnostic('error', codes.stripWithGraphcache, at[0], at[1],
       `Graphcache needs the query documents to normalize results, and ${setting} leaves them out of the compiled operations${strip === 'production' ? ' of production builds' : ''}. ` +
       "Set persisted.stripDocuments to false and send ids with @urql/exchange-persisted (generateHash: persistedHash), which keeps the documents for the cache.")];
+  }
+
+  /** Whether what a module specifier is of leaves nothing in the code that runs: `import type`, `{ type A }`, `import('x').A`. */
+  private importsTypesOnly(specifier: Ast.Node): boolean {
+    const k = this.backend.ast.SyntaxKind;
+    const { parent } = specifier;
+    if (!parent) return false;
+    if (parent.kind === k.LiteralType) return true;
+    const only = (named: Ast.Node | undefined) =>
+      (named?.kind === k.NamedImports || named?.kind === k.NamedExports) && (named as Ast.NamedImports).elements.length > 0 && (named as Ast.NamedImports).elements.every((element) => element.isTypeOnly);
+    if (parent.kind === k.ImportDeclaration) {
+      const clause = (parent as Ast.ImportDeclaration).importClause;
+      return !!clause && (clause.phaseModifier === k.TypeKeyword || (!clause.name && only(clause.namedBindings)));
+    }
+    if (parent.kind === k.ExportDeclaration) return (parent as Ast.ExportDeclaration).isTypeOnly || only((parent as Ast.ExportDeclaration).exportClause);
+    return false;
   }
 
   /**

@@ -98,6 +98,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
     expect(await said({ graphcache: false })).toEqual([]);
   });
 
+  it('knows Graphcache by what an import resolves to, and takes its types alone for no use of it (TACTIQL1251)', async () => {
+    const { root, compiler } = await compilerFor({
+      '../node_modules/@urql/exchange-graphcache/package.json': JSON.stringify({ name: '@urql/exchange-graphcache', types: 'index.d.ts' }),
+      '../node_modules/@urql/exchange-graphcache/index.d.ts': 'export interface Cache { update(): void }\nexport declare function cacheExchange(options: object): unknown;\n',
+      '../tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', strict: true, noEmit: true, paths: { '@app/cache': ['./node_modules/@urql/exchange-graphcache/index.d.ts'] } }, include: ['src'],
+      }),
+      'mapped.ts': "import { cacheExchange } from '@app/cache';\nexport const exchange = cacheExchange({});\n",
+      'lazy.ts': "export const exchange = () => import('@urql/exchange-graphcache');\n",
+      'mixed.ts': "import { cacheExchange, type Cache } from '@urql/exchange-graphcache';\nexport const exchange = (cache: Cache) => [cache, cacheExchange({})];\n",
+      'types.ts': "import type { Cache } from '@urql/exchange-graphcache';\nexport interface Shared { cache?: Cache }\n",
+      'eachType.ts': "import { type Cache } from '@app/cache';\nexport interface Shared { cache?: Cache }\n",
+      'inline.ts': "export type Shared = import('@urql/exchange-graphcache').Cache;\n",
+      'handsOn.ts': "export type { Cache } from '@urql/exchange-graphcache';\n",
+    }, {});
+    const said = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1251').map((diagnostic) => diagnostic.file.slice(root.length + 5));
+    expect(said.sort()).toEqual(['lazy.ts', 'mapped.ts', 'mixed.ts']);
+  });
+
   it('names the other module of a duplicate name relative to the root (TACTIQL2001)', async () => {
     const page = `import { startQuery } from '../graphql';\nexport function Page() {\n  return startQuery().todos({ limit: 1 }).map((todo) => todo.text);\n}\n`;
     // a/list.ts and b/list.ts are a_list and b_list; a.ts's function list_Page makes a_list_PageQuery too.

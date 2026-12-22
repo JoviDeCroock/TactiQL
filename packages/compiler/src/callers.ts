@@ -274,6 +274,13 @@ export class CallerIndex {
     return targets.filter((target): target is string => !!target && this.files.has(target));
   }
 
+  /** Each import of a project file, with the file it resolves to. Empty when resolution failed. */
+  resolvedImportsOf(file: string): readonly { specifier: string; target: string | undefined }[] {
+    if (this.resolveImporters() === null) return [];
+    const resolution = this.resolutions.get(file);
+    return resolution ? resolution.specifiers.map((specifier, index) => ({ specifier, target: resolution.targets[index] })) : [];
+  }
+
   /**
    * The relative imports of a project file that resolve to no file, each with the paths a file created
    * at would make it resolve (`./prio`: prio.ts, prio.tsx, prio.d.ts, prio/index.ts, ...; `./prio.js`:
