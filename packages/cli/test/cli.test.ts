@@ -1520,11 +1520,10 @@ describe('graphql.cache.ts', () => {
     expect(readFileSync(join(dir, 'src', 'graphql.cache.ts'), 'utf8')).toContain("U: ['A', 'B'],");
     const client = readFileSync(join(dir, 'src', 'client.ts'), 'utf8');
     expect(client).toContain("import { graphcache } from './graphql.cache';");
-    expect(client).toContain('cacheExchange({ ...graphcache, updates: {} })');
-    // Right after the cache: tactiql sees what it forwards (a query Graphcache drops its own ask of is asked once).
-    expect(client).toContain('exchanges: [cacheExchange({ ...graphcache, updates: {} }), afterCacheExchange(), fetchExchange]');
-    expect(client).toContain("import { afterCacheExchange } from '@tactiql/runtime';");
-    expect(json.decisions.join('\n')).not.toContain('add afterCacheExchange()');
+    // Graphcache as tactiql uses it: tactiql sees what it forwards (a query Graphcache drops its own ask of is asked once).
+    expect(client).toContain("import { normalizedCache } from '@tactiql/runtime/graphcache';");
+    expect(client).toContain('exchanges: [normalizedCache({ ...graphcache, updates: {} }), fetchExchange]');
+    expect(json.decisions.join('\n')).not.toContain('write normalizedCache()');
     // A has no id (B has): Graphcache keeps an A inside what holds it, and the config's keys is where to say otherwise.
     expect(json.next).toContainEqual(
       'Graphcache keeps an object without a key inside the one that holds it: A has no id. When "npx --no -- tactiql check" notes one a screen ' +
@@ -1542,7 +1541,7 @@ describe('graphql.cache.ts', () => {
     const result = await tactiqlIn(dir, 'init', '--json');
     expect(result.status).toBe(0);
     const json = result.json;
-    expect(json.decisions).toContainEqual(expect.stringContaining("Graphcache: add afterCacheExchange() from '@tactiql/runtime' right after the cacheExchange in src/client.ts"));
+    expect(json.decisions).toContainEqual(expect.stringContaining("Graphcache: in src/client.ts, write normalizedCache() from '@tactiql/runtime/graphcache' in place of Graphcache's cacheExchange(), with the same options"));
     // The app runs on Graphcache: the config it writes says so.
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain('  graphcache: true,\n');
     expect(json.created).toContain('src/graphql.cache.ts');
