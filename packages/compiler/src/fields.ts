@@ -26,6 +26,7 @@
 import { relative } from 'node:path';
 import { getNamedType, getNullableType, isListType, Kind, parse, visit, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import { printInline } from './print.ts';
+import { runSteps, type Steps } from './steps.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import { conditionsOf, implied } from './later.ts';
 import { conditionsAt, formatConditions, guardedAt, structuralSites, whyFile, type WhyDroppedGuard, type WhyGuarded, type WhyOptions } from './why.ts';
@@ -111,8 +112,14 @@ export type ReadIndex = Map<string, Map<string, FieldBecause[]>>;
  * what lands in those operations only (every operation of their names, for the same index).
  */
 export function readIndex(compiler: Compiler, files: readonly string[] = compiler.sourceFiles(), options: WhyOptions = {}): ReadIndex {
+  return runSteps(readIndexSteps(compiler, files, options));
+}
+
+/** `readIndex` in steps: one module's reads a step. */
+export function* readIndexSteps(compiler: Compiler, files: readonly string[] = compiler.sourceFiles(), options: WhyOptions = {}): Steps<ReadIndex> {
   const index: ReadIndex = new Map();
   for (const file of new Set(files)) {
+    yield;
     const analysis = compiler.analyze(file);
     if (!analysis || analysis.file !== file) continue;
     for (const result of whyFile(compiler, file, options) ?? []) {

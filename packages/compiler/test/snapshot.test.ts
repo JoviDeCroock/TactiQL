@@ -36,6 +36,7 @@ import {
   type SnapshotDiff,
 } from '../src/index.ts';
 import { printInline } from '../src/print.ts';
+import { SnapshotTracker } from '../src/snapshot.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -956,9 +957,26 @@ query Q($s: String = ${quoted}) {
 // is the one its app modules make: emptying its test modules (whatever they read) changes no id.
 describe("every example's committed snapshot", () => {
   const examples = join(here, '..', '..', '..', 'examples');
-  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))('is current in the %s example, and its manifest the same without its test modules', async (name) => {
+  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))('is current in the %s example, also written a step at a time, and its manifest the same without its test modules', async (name) => {
     const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
     try {
+      // As a dev server writes it, first: a step at a time, other modules analysed between the steps as its requests
+      // would have them (last first), the file committed all the same.
+      const others = [...compiler.sourceFiles()];
+      const tracker = new SnapshotTracker(compiler);
+      const steps = (function* () {
+        return yield* tracker.resetSteps(yield* compiler.checkSteps());
+      })();
+      let stepped;
+      for (let index = 0; ; index++) {
+        const step = steps.next();
+        if (step.done) {
+          stepped = step.value;
+          break;
+        }
+        if (index % 3 === 0 && others.length) compiler.analyze(others.pop()!);
+      }
+      expect(renderSnapshot(stepped!), `examples/${name}/tactiql.operations.graphql, written a step at a time`).toBe(readFileSync(join(examples, name, 'tactiql.operations.graphql'), 'utf8'));
       const result = compiler.check();
       expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
       const state = snapshotState(compiler, result.operations)!;

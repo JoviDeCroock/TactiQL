@@ -42,6 +42,7 @@ import { TypeLists, writeArtifact } from './compact.ts';
 import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport, type RequestWatch } from './checker-failure.ts';
 import { limitsOf, startWatchdog, type Watchdog } from './checker-watchdog.ts';
 import { during } from './doing.ts';
+import type { Steps } from './steps.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
@@ -1158,7 +1159,15 @@ export class Compiler implements AnalysisHost {
     return generated;
   }
 
+  /**
+   * How many times what the compiler derived from the checker was dropped (`bind`: a change of the program, a check
+   * cancelled or an analysis that failed): work done in steps over several turns (`checkSteps`) is only right while
+   * this stays the same.
+   */
+  generation = 0;
+
   private bind(): void {
+    this.generation++;
     const { config } = this;
     const project = this.snapshot.getConfiguredProject(config.tsconfig) ?? this.snapshot.getProjects()[0];
     if (!project) throw new Error(`tactiql: could not load the TypeScript project at ${config.tsconfig}.`);
@@ -6082,6 +6091,62 @@ export class Compiler implements AnalysisHost {
     // project), in arrays of its own for a caller that changes them. A check that throws keeps nothing: one that is
     // cancelled throws before it answers. `cancelled` does not change an answer, so it is not part of the key.
     return copyCheck(this.checksInSnapshot.get(files ? JSON.stringify(files) : '', () => this.cancellable(options.cancelled, () => this.checkFiles(files))));
+  }
+
+  /**
+   * `check(files)` in steps: a step analyses one module of what it checks, finds its own diagnostics, or links one of
+   * their operations, in the order the check does (the modules the operations are made of after the module, when `files` is given); the check
+   * then finds them done. Before an operation is linked, the modules of the fragments it spreads are analysed, one a
+   * step, and so are those the index of reads by type would analyse for a subscription's event or a shared mutation
+   * result (`sharedFields`): its link analyses no module but those, in the end, it finds some other way.
+   */
+  *checkSteps(files?: readonly string[]): Steps<CheckResult> {
+    const queue = files ? [...files] : this.sourceFiles();
+    const visited = new Set<string>();
+    const spread = new Set<string>();
+    for (let index = 0; index < queue.length; index++) {
+      yield;
+      const analysis = this.analyze(queue[index]!);
+      if (!analysis || visited.has(analysis.file)) continue;
+      visited.add(analysis.file);
+      // Its own diagnostics: a check of some modules asks for each one's parse errors (the whole project's are one request).
+      if (files) {
+        yield;
+        this.ownDiagnostics(analysis, undefined, this.config.persisted?.stripDocuments ?? false);
+      }
+      for (const operation of analysis.operations) {
+        yield* this.spreadModulesSteps(operation, spread);
+        const shared = operation.operation === 'subscription' ? this.config.subscriptionResults === 'shared' : operation.operation === 'mutation' && this.config.mutationResults === 'shared';
+        if (shared) yield* this.sharedFieldsSteps();
+        yield;
+        const linked = during({ task: 'linking', operation: operation.name, file: operation.file }, () => this.link(operation));
+        if (files) queue.push(...linked.dependencies);
+      }
+    }
+    yield;
+    return this.check(files);
+  }
+
+  /** The modules of the fragments a root spreads, and of those they spread, analysed one a step (`seen`: those done). */
+  private *spreadModulesSteps(root: OperationIR | FragmentIR, seen: Set<string>): Steps<void> {
+    const spreads: SpreadNode[] = [];
+    walkSelectionSets(root.set, (set) => spreads.push(...set.spreads.values()));
+    for (const each of spreads) {
+      const key = `${each.file}\0${each.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      yield;
+      const fragment = this.analyze(each.file)?.fragments.get(each.name);
+      if (fragment) yield* this.spreadModulesSteps(fragment, seen);
+    }
+  }
+
+  /** The modules the index of reads by type analyses when it is next asked (`sharedFields`), analysed one a step. */
+  *sharedFieldsSteps(): Steps<void> {
+    for (const file of this.queryFields.pending(() => this.sourceFiles())) {
+      yield;
+      this.analyze(file);
+    }
   }
 
   /** Runs `run` with `cancelled` asked (see `CheckOptions`), as well as what an enclosing call asks. */

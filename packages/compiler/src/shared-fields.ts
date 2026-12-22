@@ -66,6 +66,11 @@ export class SharedFields {
     }
   }
 
+  /** The modules the next question analyses (every module, before the first; those changed since, after). */
+  pending(sources: () => readonly string[]): readonly string[] {
+    return this.dirty ? [...this.dirty] : sources();
+  }
+
   /** The fields without arguments read on a type. */
   fieldsOf(type: string, sources: () => readonly string[], analyze: (file: string) => ModuleAnalysis | undefined): readonly string[] {
     this.refresh(sources, analyze);
