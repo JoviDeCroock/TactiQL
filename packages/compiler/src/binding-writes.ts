@@ -33,7 +33,8 @@ interface ReducerUse {
 interface ChangeWalk {
   /** Functions whose `return` of it hands it back where it is followed: the reducer, an updater, a callback of a read. */
   returns: ReadonlySet<Ast.Node>;
-  seen: Set<Ast.Node>;
+  /** The names walked, each with whether as the value itself (`deep`) or only as a new array or object of it. */
+  seen: Map<Ast.Node, boolean>;
 }
 
 /** Functions that only read what they are handed (see `changeFrom`). */
@@ -1737,7 +1738,7 @@ export abstract class BindingWrites extends Resolution {
   private stateChanged(element: Ast.BindingElement): Ast.Node | undefined {
     const k = this.kind;
     if (element.name?.kind !== k.Identifier || !this.changeable(this.typeAt(element.name))) return undefined;
-    const walk: ChangeWalk = { returns: this.rendering(element), seen: new Set() };
+    const walk: ChangeWalk = { returns: this.rendering(element), seen: new Map() };
     const changed = this.namesChanged(element.name, walk, true, 0);
     if (changed) return changed;
     const setter = (element.parent as Ast.ArrayBindingPattern).elements[1];
@@ -1807,7 +1808,7 @@ export abstract class BindingWrites extends Resolution {
   private refChanged(variable: Ast.VariableDeclaration): Ast.Node | undefined {
     const k = this.kind;
     const name = (variable.name as Ast.Identifier).text;
-    const walk: ChangeWalk = { returns: this.rendering(variable), seen: new Set() };
+    const walk: ChangeWalk = { returns: this.rendering(variable), seen: new Map() };
     let changeable: boolean | undefined;
     let found: Ast.Node | undefined;
     const visit = (node: Ast.Node): void => {
@@ -1905,7 +1906,6 @@ export abstract class BindingWrites extends Resolution {
         case k.TypeOfExpression:
         case k.VoidExpression:
         case k.DeleteExpression:
-        case k.TemplateSpan:
         case k.ExpressionStatement:
         case k.IfStatement:
         case k.WhileStatement:
@@ -1918,6 +1918,17 @@ export abstract class BindingWrites extends Resolution {
         case k.JsxExpression:
         case k.JsxSpreadAttribute:
           return undefined;
+        case k.TemplateSpan: {
+          // In a string; a tag function (`tag\`${state.list}\``) gets the value itself.
+          const template = parent.parent;
+          if (template?.parent?.kind !== k.TaggedTemplateExpression) return undefined;
+          const tag = template.parent as Ast.TaggedTemplateExpression;
+          const fn = this.reducerFunction(tag.tag);
+          const index = (template as Ast.TemplateExpression).templateSpans.findIndex((span) => same(span, parent)) + 1;
+          const parameter = fn?.parameters[index];
+          if (!fn || !parameter || parameter.dotDotDotToken) return out(parent);
+          return this.namesChanged(parameter.name, { returns: new Set([...walk.returns, fn]), seen: walk.seen }, true, depth + 1);
+        }
         case k.SpreadElement:
           if (parent.parent?.kind === k.ArrayLiteralExpression) {
             outer = parent.parent;
@@ -1988,6 +1999,11 @@ export abstract class BindingWrites extends Resolution {
 
   /** `changeFrom` for a method called on the value (`receiver`), or on a new array or object of it (not `deep`). */
   private methodChanged(name: string, call: Ast.CallExpression, receiver: Ast.Node, walk: ChangeWalk, deep: boolean, depth: number): Ast.Node | undefined {
+    // The names below are the language's methods (of a list, a Map, a Set, a string) only where the language declares
+    // the one called: a method of the project's own object named `get` may put into it. Any other method: what it does
+    // is out of sight, unless nothing of the value can change (a field of schema data).
+    const method = this.checker.getSymbolAtLocation((this.skipOuter(call.expression) as Ast.PropertyAccessExpression).name);
+    if (!method || !this.libraryType(method)) return this.changeable(this.typeAt(receiver)) ? call : undefined;
     // What its callbacks are given: items of the value, the value itself. What they return is in what the call gives back.
     const callbacks = (): Ast.Node | undefined => {
       for (const [index, argument] of call.arguments.entries()) {
@@ -2045,16 +2061,19 @@ export abstract class BindingWrites extends Resolution {
     const callee = this.skipOuter(call.expression);
     const name = this.text(callee);
     const out = (): Ast.Node | undefined => (this.changeable(this.typeAt(value)) ? call : undefined);
+    // The functions named below are the language's only where it declares the one called (not a `JSON` of the module).
+    const symbol = callee.kind === k.Identifier || callee.kind === k.PropertyAccessExpression ? this.checker.getSymbolAtLocation(callee.kind === k.Identifier ? callee : (callee as Ast.PropertyAccessExpression).name) : undefined;
+    const language = !!symbol && this.libraryType(symbol);
     if (call.kind === k.NewExpression) {
       // A new list or collection of its items.
-      return /^(Weak)?(Map|Set)$|^Array$/.test(name) ? this.changeFrom(call, walk, false, depth + 1) : out();
+      return language && /^(Weak)?(Map|Set)$|^Array$/.test(name) ? this.changeFrom(call, walk, false, depth + 1) : out();
     }
-    if (READ_CALLS.has(name) || name.startsWith('Math.') || name.startsWith('console.')) return undefined;
+    if (language && (READ_CALLS.has(name) || name.startsWith('Math.') || name.startsWith('console.'))) return undefined;
     // A new list or object of its items or members.
-    if (name === 'Object.values' || name === 'Object.entries' || name === 'Array.from' || name === 'Object.fromEntries' || name === 'Array.of') {
+    if (language && (name === 'Object.values' || name === 'Object.entries' || name === 'Array.from' || name === 'Object.fromEntries' || name === 'Array.of')) {
       return this.changeFrom(call, walk, false, depth + 1);
     }
-    if (name === 'Object.assign') {
+    if (language && name === 'Object.assign') {
       const target = call.arguments?.[0] && this.skipOuter(call.arguments[0]);
       return target && !same(call.arguments![0], argument) && target.kind === k.ObjectLiteralExpression ? this.changeFrom(call, walk, false, depth + 1) : call;
     }
@@ -2086,8 +2105,10 @@ export abstract class BindingWrites extends Resolution {
       }
       return undefined;
     }
-    if (name.kind !== k.Identifier || walk.seen.has(name)) return undefined;
-    walk.seen.add(name);
+    // (Walked as the value itself, it was walked as a copy too; walked as a copy, it is walked again as the value.)
+    const before = walk.seen.get(name);
+    if (name.kind !== k.Identifier || before === true || (before === false && !deep)) return undefined;
+    walk.seen.set(name, deep);
     for (const reference of this.usesOfName(name as Ast.Identifier)) {
       let at: Ast.Node = reference;
       while (at.parent && this.isWrapper(at.parent)) at = at.parent;
@@ -2355,7 +2376,7 @@ export abstract class BindingWrites extends Resolution {
     for (const [index, parameter] of reducer.parameters.slice(0, 2).entries()) {
       if (changed) break;
       changed = parameter.name.kind !== k.Identifier || this.changeable(this.typeAt(parameter.name))
-        ? this.namesChanged(parameter.name, { returns: new Set([reducer]), seen: new Set() }, true, 0, index === 0) : undefined;
+        ? this.namesChanged(parameter.name, { returns: new Set([reducer]), seen: new Map() }, true, 0, index === 0) : undefined;
       if (changed && index) what = 'what dispatch is given';
     }
     if (changed) {
@@ -2372,7 +2393,7 @@ export abstract class BindingWrites extends Resolution {
     const state = pattern?.kind === k.ArrayBindingPattern ? (pattern as Ast.ArrayBindingPattern).elements[0] : undefined;
     const stateName = state?.kind === k.BindingElement ? (state as Ast.BindingElement).name : undefined;
     const changedHere = stateName?.kind === k.Identifier && this.changeable(this.typeAt(stateName))
-      ? this.namesChanged(stateName, { returns: this.rendering(made), seen: new Set() }, true, 0) : undefined;
+      ? this.namesChanged(stateName, { returns: this.rendering(made), seen: new Map() }, true, 0) : undefined;
     if (changedHere) {
       return `"${this.text(stateName!)}" may be changed in place at ${this.host.position(changedHere)} (\`${this.shortText(changedHere)}\`), which the compiler ` +
         'does not follow (change it only in its reducer, which returns a new state)';

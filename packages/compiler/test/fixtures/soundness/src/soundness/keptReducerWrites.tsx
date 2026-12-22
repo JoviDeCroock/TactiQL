@@ -109,3 +109,74 @@ export function RwActionChanged() {
   const [s, dispatch] = useReducer(rwAction, { list: [...todos] });
   return <p onClick={() => dispatch({ type: 'move', list: s.list, todo: other[0]! })}>{s.list.map((t) => t.text)}</p>;
 }
+
+// A copy in one arm, the value itself in the other: the name still names the value.
+function rwFresh(state: RwListed, action: RwPick): RwListed { const l = state.list.length > 2 ? [...state.list] : state.list; l.push(action.todo); return { ...state }; }
+export function RwFreshArm() {
+  const todos = startQuery().todos({ limit: 3 });
+  const other = startQuery().todos({ limit: 9 });
+  const [s, dispatch] = useReducer(rwFresh, { list: [...todos] });
+  return <p onClick={() => dispatch({ type: 'pick', todo: other[0]! })}>{s.list.map((t) => t.text)}</p>;
+}
+function rwFreshOr(state: RwListed, action: RwPick): RwListed { const l = (state.list.length ? null : [...state.list]) ?? state.list; l.push(action.todo); return { ...state }; }
+export function RwFreshOr() {
+  const todos = startQuery().todos({ limit: 3 });
+  const other = startQuery().todos({ limit: 9 });
+  const [s, dispatch] = useReducer(rwFreshOr, { list: [...todos] });
+  return <p onClick={() => dispatch({ type: 'pick', todo: other[0]! })}>{s.list.map((t) => t.text)}</p>;
+}
+export function RwFreshState() {
+  const todos = startQuery().todos({ limit: 3 });
+  const other = startQuery().todos({ limit: 9 });
+  const [held, setHeld] = useState<Todo[]>([...todos]);
+  return <p onClick={() => { const l = held.length > 2 ? [...held] : held; l.push(other[0]!); setHeld([...held]); }}>{held.map((t) => t.text)}</p>;
+}
+export function RwFreshRef() {
+  const todos = startQuery().todos({ limit: 3 });
+  const other = startQuery().todos({ limit: 9 });
+  const ref = useRef<Todo[]>([...todos]);
+  return <p onClick={() => { const l = ref.current.length > 2 ? [...ref.current] : ref.current; l.push(other[0]!); }}>{ref.current.map((t) => t.text)}</p>;
+}
+
+// Handed to a tag function, which gets the value itself.
+function rwTag(strings: TemplateStringsArray, list: Todo[], todo: Todo | undefined) { if (todo) list.push(todo); return strings.join(''); }
+export function RwTaggedState() {
+  const todos = startQuery().todos({ limit: 3 });
+  const other = startQuery().todos({ limit: 9 });
+  const [held] = useState<Todo[]>([...todos]);
+  return <p title={rwTag`${held}${other[0]}`}>{held.map((t) => t.text)}</p>;
+}
+
+// A method of the project's own object, named as a built-in's, that changes it.
+type RwShelf = { list: Todo[]; get(todo: Todo): Todo };
+function rwShelf(list: Todo[]): RwShelf { return { list, get(todo) { list.push(todo); return todo; } }; }
+type RwShelved = { shelf: RwShelf };
+function rwShelfGet(state: RwShelved, action: RwPick): RwShelved { state.shelf.get(action.todo); return { ...state }; }
+export function RwShelfMethod() {
+  const todos = startQuery().todos({ limit: 3 });
+  const other = startQuery().todos({ limit: 9 });
+  const [s, dispatch] = useReducer(rwShelfGet, { shelf: rwShelf([...todos]) });
+  return <p onClick={() => dispatch({ type: 'pick', todo: other[0]! })}>{s.shelf.list.map((t) => t.text)}</p>;
+}
+
+// An object of methods alone, which change the list they close over, the state's own.
+type RwBag = { keep(todo: Todo): void };
+function rwBag(list: Todo[]): RwBag { return { keep(todo) { list.push(todo); } }; }
+type RwBagged = { list: Todo[]; bag: RwBag };
+function rwBagKeep(state: RwBagged, action: RwPick): RwBagged { state.bag.keep(action.todo); return { ...state }; }
+function rwBagged(todos: readonly Todo[]): RwBagged { const list = [...todos]; return { list, bag: rwBag(list) }; }
+export function RwBagMethod() {
+  const todos = startQuery().todos({ limit: 3 });
+  const other = startQuery().todos({ limit: 9 });
+  const [s, dispatch] = useReducer(rwBagKeep, rwBagged(todos));
+  return <p onClick={() => dispatch({ type: 'pick', todo: other[0]! })}>{s.list.map((t) => t.text)}</p>;
+}
+
+// A function of the module named as the language's (`JSON.stringify`), which changes what it is given.
+const JSON = { stringify(list: Todo[], todo?: Todo) { if (todo) list.push(todo); return String(list.length); } };
+export function RwShadowedRead() {
+  const todos = startQuery().todos({ limit: 3 });
+  const other = startQuery().todos({ limit: 9 });
+  const [held] = useState<Todo[]>([...todos]);
+  return <p title={JSON.stringify(held, other[0])}>{held.map((t) => t.text)}</p>;
+}

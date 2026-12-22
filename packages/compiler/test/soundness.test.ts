@@ -1576,6 +1576,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       '61:44 TACTIQL1001 keptReducerWrites.tsx:62:30 s.list.push(other[0]!)',
       '68:30 TACTIQL1001 keptReducerWrites.tsx:69:30 (ref.current ?? []).push(other[0]!)',
       '75:32 TACTIQL1001 keptReducerWrites.tsx:76:30 ref.current.list.push(other[0]!)',
+      // A name bound to a copy in one arm and to the value in the other (here what a ref holds), and the value handed to a tag function.
+      '137:30 TACTIQL1001 keptReducerWrites.tsx:138:97 l.push(other[0]!)',
+      '146:35 TACTIQL1001 keptReducerWrites.tsx:142:97 list.push(todo)',
+      // The list the methods of an object of the state close over, filled by them (said by what fills it, too, below).
+      '171:47 TACTIQL1001',
       // The reducer's parameter destructured, renamed, destructured in its body, handed to a function of this module, assigned into, behind `??`.
       '12:47 TACTIQL1001 keptReducerWrites.tsx:8:68 list.push(action.todo)',
       '20:47 TACTIQL1001 keptReducerWrites.tsx:16:82 s.list.push(action.todo)',
@@ -1588,6 +1593,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       '101:58 TACTIQL1007',
       // What dispatch is given changed in place by the reducer: it holds a list of the state.
       '109:46 TACTIQL1001 keptReducerWrites.tsx:105:64 action.list.push(action.todo)',
+      // A copy in one arm (`? :`, `??`) and the value in the other, in the reducer and in the component: the name names the value.
+      '118:45 TACTIQL1001 keptReducerWrites.tsx:114:127 l.push(action.todo)',
+      '125:47 TACTIQL1001 keptReducerWrites.tsx:121:135 l.push(action.todo)',
+      '131:44 TACTIQL1001 keptReducerWrites.tsx:132:76 l.push(other[0]!)',
+      // A method of the project's own object named `get`, which puts into it: the reducer is not followed, so neither is dispatch.
+      '159:59 TACTIQL1007',
+      '167:106 TACTIQL1001',
+      // A function of the module named as the language's `JSON.stringify`.
+      '180:35 TACTIQL1001 keptReducerWrites.tsx:181:20 JSON.stringify(held, other[0])',
+      '171:47 TACTIQL1001',
     ]);
     // A list of the module the reducer puts into and returns is followed as any list the code fills.
     const closed = operations.find((operation) => operation.name === 'keptReducerWrites_RwClosedOverQuery2')!.document;
