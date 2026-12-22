@@ -2479,10 +2479,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         })),
         // The copies, cycle, defaults and built-ins carry the getter. The preview,
         // the array length and the promise handlers that ignore the row read no fields.
-        ...[2, 7, 16, 20, 29, 34, 40, 50, 50, 79, 83, 84, 85, 86, 87, 88, 89, 90, 100, 101, 102, 103, 104, 105].map((line) => ({
-          file: readers, line, code: 'TACTIQL1056', recipe: 'return-from-parameters',
+        // A getter forwarded into a property typed any (70, 78 and 98) is said there too, as one handed over as any is.
+        ...([
+          ...[2, 7, 16, 20, 29, 34, 40, 50, 50].map((line) => [line, 'TACTIQL1056']), [70, 'TACTIQL1160', 'remove-any'], [78, 'TACTIQL1160', 'remove-any'],
+          ...[79, 83, 84, 85, 86, 87, 88, 89, 90].map((line) => [line, 'TACTIQL1056']), [98, 'TACTIQL1160', 'remove-any'],
+          ...[100, 101, 102, 103, 104, 105].map((line) => [line, 'TACTIQL1056']), [116, 'TACTIQL1160'],
+        ] as [number, string, string?][]).map(([line, code, recipe]) => ({
+          file: readers, line, code, recipe: recipe ?? (code === 'TACTIQL1056' ? 'return-from-parameters' : 'return-read-fields'),
         })),
-        { file: readers, line: 116, code: 'TACTIQL1160', recipe: 'return-read-fields' },
       ]);
       expect(failures(compile(name).diagnostics)).toEqual(problems());
       // Reassigning the field changes the source of the read without changing the class type.
