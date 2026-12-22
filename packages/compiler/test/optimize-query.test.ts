@@ -8,7 +8,8 @@ const schema = buildSchema(`
   directive @defer on FRAGMENT_SPREAD
   type Query { viewer: User, other: User, node: Node }
   interface Node { id: ID! }
-  type User implements Node { id: ID!, name: String, avatar(size: Int!): String, friend: User }
+  type User implements Node { id: ID!, name: String, avatar(size: Int!): String, friend: User, posts(where: Where, tags: [String!]): [Node!] }
+  input Where { term: String, in: [Int!], or: [Where!] }
 `);
 const optimize = (text: string) => shorterQuery(schema, print(parse(text)));
 
@@ -35,6 +36,18 @@ it('combines children recursively, preserves response order and aliases and remo
     }));
     expect(run(sent)).toBe(run(text));
   }
+});
+
+it.each([
+  ['an object', '{term: $a}'],
+  ['an object in a list in an object', '{or: [{term: $a, in: [1, 2]}, {in: []}]}'],
+  ['an object past 80 characters, which graphql-js breaks over lines', `{term: $a, in: [${Array.from({ length: 40 }, (_, n) => n).join(', ')}]}`],
+])('shortens a query with %s written in an argument, and leaves the argument as urql prints it', (_what, where) => {
+  // As the compiler prints it (urql prints the same, see persisted-wire.test.ts): arguments on lines of their own past 80 characters.
+  const long = `posts(where: ${where})`.length > 80;
+  const posts = (indent: string) => (long ? `posts(\n${indent}  where: ${where}\n${indent})` : `posts(where: ${where})`);
+  const sent = shorterQuery(schema, `query Q($a: String) {\n  viewer {\n    ${posts('    ')} {\n      id\n    }\n    ...Row\n  }\n}\n\nfragment Row on User {\n  name\n  ${posts('  ')} {\n    id\n  }\n}`);
+  expect(sent).toBe(`query Q($a: String) {\n  viewer {\n    ${posts('    ')} {\n      id\n    }\n    name\n  }\n}`);
 });
 
 it('keeps the last use of a variable and separate guards on objects and scalars', () => {

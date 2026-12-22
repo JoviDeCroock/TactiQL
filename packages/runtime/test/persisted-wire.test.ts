@@ -17,6 +17,10 @@ const PROJECTS = {
   'the fixture app': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app'), keyFields: false, quiet: 10 },
   'the soundness fixtures': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'soundness'), keyFields: false, quiet: 30 },
   'examples/todos optimized': { root: join(here, '..', '..', '..', 'examples', 'todos'), keyFields: undefined, quiet: 10 },
+  // Objects written in arguments (`where: {name: {_ilike: $a}}`).
+  'examples/pokedex optimized': { root: join(here, '..', '..', '..', 'examples', 'pokedex'), keyFields: undefined, quiet: 10,
+    // As its config has them: the compiler writes the example's schema module.
+    scalars: { smallint: 'number', float8: 'number', jsonb: 'unknown' } },
   'examples/todos': { root: join(here, '..', '..', '..', 'examples', 'todos'), keyFields: undefined, quiet: 10 },
 } as const;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -73,15 +77,16 @@ async function send(operation: WireOperation, preferGetMethod: boolean, cache: C
   return received;
 }
 
-describe.each(Object.entries(PROJECTS))('persisted operations on the wire for %s', (project, { root, keyFields, quiet }) => {
+describe.each(Object.entries(PROJECTS))('persisted operations on the wire for %s', (project, { root, keyFields, quiet, ...config }) => {
   const operations = new Map<string, WireOperation>();
   beforeAll(async () => {
-    const compiler = await Compiler.create(resolveConfig({ root, optimizeQueries: project === 'examples/todos optimized', schema: 'schema.graphql', backend: 'typescript', ...(keyFields === undefined ? {} : { keyFields }) }));
+    const compiler = await Compiler.create(resolveConfig({ root, optimizeQueries: project.endsWith(' optimized'), schema: 'schema.graphql', backend: 'typescript', ...config, ...(keyFields === undefined ? {} : { keyFields }) }));
     try {
       const checked = compiler.check();
       const artifacts = sentOperations(checked.operations);
-      expect(artifacts.length).toBeGreaterThan(project.startsWith('examples/todos') ? 5 : 50);
-      if (project === 'examples/todos optimized') expect(artifacts.some(op => op.optimized)).toBe(true);
+      expect(artifacts.length).toBeGreaterThan(project.startsWith('examples/') ? 3 : 50);
+      if (project.endsWith(' optimized')) expect(artifacts.some((op) => op.optimized)).toBe(true);
+      if (project.startsWith('examples/pokedex')) expect(artifacts.some((op) => op.optimized && /\([^)]*\{/.test(op.sent))).toBe(true);
       for (const { kind, name, id, sent, persistedDocument, test } of artifacts) {
         // Test modules send requests too, but their operations stay out of the production manifest.
         if (!test) expect(checked.manifest[id], name).toBe(persistedDocument);

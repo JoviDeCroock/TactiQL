@@ -1,8 +1,22 @@
 import {
   Kind, parse, print, TypeInfo, validate, visit, visitWithTypeInfo,
-  type FieldNode, type GraphQLSchema, type SelectionNode, type SelectionSetNode,
+  type ASTNode, type EnumValueNode, type FieldNode, type GraphQLSchema, type ListValueNode, type ObjectValueNode,
+  type SelectionNode, type SelectionSetNode,
 } from 'graphql';
 import { asSent } from './link-functions.ts';
+
+/** A list or object value on one line, as urql prints it: `{term: $a}`, where graphql-js has `{ term: $a }` and breaks long ones. */
+function onOneLine(node: ListValueNode | ObjectValueNode): EnumValueNode {
+  const value = node.kind === Kind.LIST
+    ? `[${node.values.map((item) => print(item)).join(', ')}]`
+    : `{${node.fields.map((field) => `${field.name.value}: ${print(field.value)}`).join(', ')}}`;
+  // Only to be printed: an enum's value is printed as it is.
+  return { kind: Kind.ENUM, value };
+}
+
+/** The text urql sends for a document (see `asSent`), printed with graphql-js. */
+const wireText = (ast: ASTNode): string =>
+  asSent(print(visit(ast, { ListValue: { leave: onOneLine }, ObjectValue: { leave: onOneLine } })));
 
 /**
  * Shorten only the wire copy of a validated query. The original spreads still identify
@@ -35,10 +49,10 @@ export function shorterQuery(schema: GraphQLSchema, document: string): string | 
   for (const [name, count] of uses) if (count !== 1) inline.delete(name);
   if (unsupported || !inline.size) return;
 
-  // graphql-js and urql can format arguments differently. Only use graphql-js to
-  // move existing fields when it already prints their arguments exactly as sent.
+  // graphql-js and urql can still format a document differently (a block string). Only move
+  // fields when what is printed here is exactly what urql would send.
   const original = asSent(document);
-  if (asSent(print(ast)) !== original) return;
+  if (wireText(ast) !== original) return;
 
   function rewrite(set: SelectionSetNode, prune: boolean): SelectionSetNode {
     const selections: SelectionNode[] = [];
@@ -87,7 +101,7 @@ export function shorterQuery(schema: GraphQLSchema, document: string): string | 
       return [{ ...d, selectionSet: rewrite(d.selectionSet, prune) }];
     });
     const candidate = { ...ast, definitions };
-    const sent = asSent(print(candidate));
+    const sent = wireText(candidate);
     if (Buffer.byteLength(sent) >= Buffer.byteLength(original)) return;
     if (!validate(schema, candidate).length) return sent;
   }
