@@ -856,28 +856,29 @@ export class BuildSession {
 
   /**
    * The modules left behind, compiled again: first the modules the index of reads by type analyses, one a step, then
-   * each module, one a step. Returns those whose output changed, for the build tool to transform again.
+   * each module, one a step. Returns those whose output changed, for the build tool to transform again. These stay
+   * `behind` until the last step: a change before it drops this run, and the next one has to send them.
    */
   private *behindSteps(compiler: Compiler): Steps<string[]> {
     yield* compiler.sharedFieldsSteps();
-    const changed: string[] = [];
     for (const [id, compile] of [...this.behind]) {
       yield;
       // Compiled since (a transform): what the tool holds is current.
       if (!this.behind.has(id)) continue;
-      this.behind.delete(id);
       const last = this.handed.get(id);
-      if (!last) continue;
-      if (readText(id) !== last.code) {
-        changed.push(id);
-        continue;
+      let changed = false;
+      if (last && readText(id) !== last.code) changed = true;
+      else if (last && (compile || (this.operations.get(id) ?? []).some((operation) => compiler.sharedReadsChanged(operation)))) {
+        const result = this.compile(id, last.code);
+        this.prepared.set(id, { code: last.code, result });
+        changed = digestOf(result) !== last.output;
+        if (!changed && result) this.hand(id, last.code, result);
       }
-      if (!compile && !(this.operations.get(id) ?? []).some((operation) => compiler.sharedReadsChanged(operation))) continue;
-      const result = this.compile(id, last.code);
-      this.prepared.set(id, { code: last.code, result });
-      if (digestOf(result) !== last.output) changed.push(id);
-      else if (result) this.hand(id, last.code, result);
+      if (changed) this.behind.set(id, true);
+      else this.behind.delete(id);
     }
+    const changed = [...this.behind.keys()];
+    this.behind.clear();
     return changed;
   }
 

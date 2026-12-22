@@ -168,6 +168,39 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     expect(sent.flat()).toEqual([path('feed.ts')]);
   });
 
+  it('with a follow-up, sends a module compiled in a run that the next save ends before it is done', async () => {
+    const feed = (name: string) => "import { startQuery, startSubscription } from './graphql'; import { read } from './label'; " +
+      `export function ${name}() { const s = startSubscription(); return [s.todoAdded({})?.id, startQuery().todos({ limit: 3 }).map(read)]; }`;
+    // The other reader reads both: a save of the label changes what the feeds ask, and nothing every query reads.
+    await start({ 'label.ts': reader('text'), 'both.ts': `${reader('text')} export const done = (todo: Todo) => todo.done;`, 'one.ts': feed('One'), 'two.ts': feed('Two'), 'plain.ts': 'export const plain = 1;' });
+    const sent: string[][] = [];
+    session.followUp = (ids) => sent.push(ids);
+    const feeds = [path('one.ts'), path('two.ts')];
+    for (const name of ['one.ts', 'two.ts']) transform(name);
+    const settled = () => lookUntil(() => session.behindPending, (pending) => !pending, { timeout: 30_000, every: 5 });
+    write('label.ts', reader('done'));
+    const before = session.behindSlices;
+    changed('label.ts');
+    await settled();
+    const steps = session.behindSlices - before;
+    expect(sent.flat().sort()).toEqual(feeds);
+    for (const name of ['one.ts', 'two.ts']) transform(name);
+
+    // The same again, held one step before the end: one of the two is compiled, and a save that has nothing to do with them comes.
+    sent.length = 0;
+    write('label.ts', reader('text'));
+    const again = session.behindSlices;
+    changed('label.ts');
+    while (session.behindSlices < again + steps - 1) await new Promise((resolve) => setImmediate(resolve));
+    const release = session.hold();
+    expect(sent).toEqual([]);
+    write('plain.ts', 'export const plain = 2;');
+    const answered = changed('plain.ts');
+    release();
+    await settled();
+    expect([...answered, ...sent.flat()].sort()).toEqual(feeds);
+  });
+
   it('rechecks callers when a module starts implementing a member looked up by type', async () => {
     await start({
       'site.ts': "import { startQuery, type Todo } from './graphql'; interface Cell { render(t: Todo): unknown } " +
