@@ -223,6 +223,11 @@ interface Part {
   spreads: Map<string, Site & { path: string }>;
   at: string;
   line: string;
+  /**
+   * Whether its module asks a query again by its key (`startQuery(todo)`, `keyedQueries`), from the analysis it was made
+   * with: a part is made again whenever its module, or what its output depends on, changed.
+   */
+  keyed: boolean;
 }
 
 function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex, places: Places, depends?: (file: string) => ModuleDependencies): Part {
@@ -240,6 +245,7 @@ function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex
     spreads: spreadSites(compiler, operation, places),
     at: places.place(operation.file, start),
     line: places.line(operation.file, start),
+    keyed: !!compiler.analyze(operation.file)?.keyedQueries().length,
   };
 }
 
@@ -261,7 +267,8 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
   const queries = parts.filter((part) => part.operation.kind === 'query').map((part) => part.operation);
   // How often each `startQuery(todo)` is asked: from where every other query hands it its object. Not kept with
   // the section: it changes with the modules that render the component, not with its own.
-  const asked = askedLines(compiler, queries);
+  // Only when a module with a query asks one again by its key: finding that out again would analyze every one of them.
+  const asked = parts.some((part) => part.operation.kind === 'query' && part.keyed) ? askedLines(compiler, queries) : new Map<string, string[]>();
   const withAsked = (section: SnapshotOperation): SnapshotOperation => {
     const lines = asked.get(section.name);
     return lines?.length ? { ...section, asked: lines } : section;
@@ -306,8 +313,6 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
 /** The `# asked once per ...` lines of each `startQuery(todo)` operation, by name (none: a project without one). */
 function askedLines(compiler: Compiler, queries: readonly LinkedOperation[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  const files = [...new Set(queries.map((query) => query.file))];
-  if (!files.some((file) => compiler.analyze(file)?.keyedQueries().length)) return out;
   const sites = new Map<string, KeyedSite[]>();
   for (const query of queries) {
     const ir = compiler.analyze(query.file)?.operations.find((each) => each.name === query.name);

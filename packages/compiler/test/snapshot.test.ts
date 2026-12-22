@@ -6,7 +6,7 @@
  * places, not lines: lines added above a read change no byte of it.
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse, print, valueFromASTUntyped, type FieldNode, type OperationDefinitionNode } from 'graphql';
@@ -655,6 +655,29 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
         expect(save(edit)).toBe(whole());
         expect(save(back(edit))).toBe(whole());
       }
+      // The write after an edit of one module analyses no module the dev server did not compile for it: not every module
+      // with a query (it did, to learn that none asks a query again by its key: `# asked once per ...`).
+      const analysed = () => new Set([...(session.compiler as unknown as { analyses: Map<string, unknown> }).analyses].filter(([, analysis]) => analysis).map(([path]) => relative(join(dev, 'src'), path)));
+      const sidebar = replace('Sidebar.tsx', 'showName && viewer?.name', 'showName ? viewer?.name : null');
+      const sidebarFile = join(dev, 'src', 'Sidebar.tsx');
+      writeFileSync(sidebarFile, sidebar['Sidebar.tsx']!);
+      files = { ...files, ...sidebar };
+      handOut([sidebarFile, ...session.changed([{ file: sidebarFile, event: 'update' }])]);
+      const held = analysed();
+      session.writeSnapshot();
+      expect(held.has('Sidebar.tsx')).toBe(true);
+      expect([...analysed()].filter((path) => !held.has(path))).toEqual([]);
+      expect(readFileSync(file, 'utf8')).toBe(whole());
+      expect(save(back(sidebar))).toBe(whole());
+      // A row that asks its todo again by its key: the rows that render it say how often, also after an edit of
+      // another module, which keeps the row's operations as they were.
+      const keyed = replace('List.tsx', 'return <li>{todo.text}</li>;', "const more = startQuery(todo);\n  return <li>{todo.text}{more.done ? ' (done)' : ''}</li>;");
+      expect(save(keyed)).toBe(whole());
+      expect(readFileSync(file, 'utf8')).toContain('# asked once per item of todos that renders Row');
+      expect(save(sidebar)).toBe(whole());
+      expect(save(back(sidebar))).toBe(whole());
+      expect(save(back(keyed))).toBe(whole());
+      expect(readFileSync(file, 'utf8')).not.toContain('# asked once per');
       // A module with an error: nothing written, and the next write checks the whole project.
       const before = readFileSync(file, 'utf8');
       const broken = replace('Sidebar.tsx', 'viewer?.name', '(viewer as any).name');
