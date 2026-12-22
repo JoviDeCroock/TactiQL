@@ -80,9 +80,9 @@ added to the page is then a field added to the mutation, and a new persisted id:
 
 ```
 Add_addTodoMutation (mutation)   src/Add.tsx:5
-  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')
+  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared', or its list's stableUnder)
   persisted id  54dfb0e75906 → abb70a4d1f63
 ```
 
-By default the page is asked again instead; to spare that, read what it shows from the result. A line `~ PageQuery is
+By default the page is asked again instead; to spare that, read what it shows from the result (a list that declares `stableUnder` is carried for). A line `~ PageQuery is
 asked again after it: ... (was patched)` means a query now reads something the result lacks: `tactiql agents mutations`.

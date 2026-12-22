@@ -1,8 +1,8 @@
 # tactiql agents mutations: changing data, optimistic updates, lists
 
 `startMutation()` (while rendering) returns an executor: `await mutation.addTodo({ text })` is one operation that
-selects what is read from its result, plus what other queries read on the types it returns, so the result
-patches them. Call fields directly (`const add = mutation.addTodo` is TACTIQL1010). Run it from a handler with
+selects what the call reads from its result and its `optimistic` value writes. The result patches the queries
+on screen that show its objects. Call fields directly (`const add = mutation.addTodo` is TACTIQL1010). Run it from a handler with
 `useAction()`: `[run, pending, error]`, and a failure is `error`, not an unhandled rejection.
 
 ## What refetches after it: `tactiql print <mutation>`

@@ -12,11 +12,11 @@ PageQuery   src/Page.tsx:4
 </details>
 
 <details>
-<summary><code>Add_addTodoMutation</code>: + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')</summary>
+<summary><code>Add_addTodoMutation</code>: + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared', or its list's stableUnder)</summary>
 
 ```text
 Add_addTodoMutation (mutation)   src/Add.tsx:5
-  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')
+  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared', or its list's stableUnder)
   persisted id  54dfb0e75906 → abb70a4d1f63
 ```
 </details>

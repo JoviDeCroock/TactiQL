@@ -70,9 +70,10 @@ export interface TactiqlConfig {
   embedKeyless?: boolean;
   /**
    * What a mutation's result selects on each object with key fields. `own` (the default)
-   * selects what the call and its optimistic value read, and the key fields: no other screen
-   * changes the document or its persisted id, and a mounted query whose fields the result does
-   * not have is asked again. `shared` also selects the fields without arguments that the
+   * selects what the call and its optimistic value read, and the key fields, with what a list
+   * shows that declares `stableUnder` for the fields the mutation changes: no other screen changes
+   * the document or its persisted id, and a mounted query whose fields the result does not have
+   * is asked again. `shared` also selects the fields without arguments that the
    * project's queries select on its type where that spares such a request; a read added to a
    * query can then change the documents (and persisted ids) of the mutations that return its type.
    */

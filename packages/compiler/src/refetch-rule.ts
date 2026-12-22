@@ -892,6 +892,19 @@ export function carriedFields(
 }
 
 /**
+ * Whether a query is asked for its list alone though its author wrote a `stableUnder` that names
+ * every field this mutation's own result has of its items: carrying the rest of what the list
+ * shows leaves it alone. One that names fewer is asked whatever is carried when those change.
+ * `starts`: what the `startPages()` calls of a feed definition declare, by the query's name.
+ */
+export function declaredStable(row: AfterMutation, starts: ReadonlyMap<string, readonly (readonly string[])[]>): boolean {
+  if (row.outcome !== 'asked' || !row.feed || !('stableUnder' in row.feed)) return false;
+  const { declared, stableUnder } = row.feed;
+  const written = declared === undefined ? starts.get(row.query) ?? [] : declared === 'none' ? [] : [declared as readonly string[]];
+  return written.some((fields) => stableUnder.every((field) => fields.includes(field)));
+}
+
+/**
  * What a query selects on objects of `type`, wherever it holds one (a list's items too), key
  * fields and `__typename` aside, in the words of `reads`: `text`, `timeline(first:)` (a field with
  * arguments), `comments[]` (a list of objects), `address{}` (an object without key fields).

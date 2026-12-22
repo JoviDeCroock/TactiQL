@@ -19,7 +19,7 @@
           "kind": "shared",
           "field": "text",
           "path": "addTodo(text: \"x\")",
-          "because": "src/Details.tsx:5, src/List.tsx:5, src/Page.tsx:5 read Todo.text (mutationResults: 'shared')"
+          "because": "src/Details.tsx:5, src/List.tsx:5, src/Page.tsx:5 read Todo.text (mutationResults: 'shared', or its list's stableUnder)"
         },
         {
           "kind": "patched",

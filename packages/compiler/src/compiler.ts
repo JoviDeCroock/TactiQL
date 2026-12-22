@@ -55,7 +55,7 @@ import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
 import { fieldsReadBy, SharedFields, type Fields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { rootList, abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, keptAfter, selectedOn, selectionsOn, type AfterMutation, type KeptAfter, type MutationAsk, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
+import { rootList, abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, declaredStable, keptAfter, selectedOn, selectionsOn, type AfterMutation, type KeptAfter, type MutationAsk, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -1236,7 +1236,8 @@ export class Compiler implements AnalysisHost {
       },
       ...(this.config.keyFields.length ? {
         sharedFields: (type: string) => this.sharedFields(type),
-        sharesResult: (kind: 'mutation' | 'subscription') => this.config[`${kind}Results`] === 'shared',
+        // A mutation linked with what a list's stableUnder asks it to carry (`linkCarrying`) shares those fields alone.
+        sharesResult: (kind: 'mutation' | 'subscription') => this.config[`${kind}Results`] === 'shared' || this.carrying !== undefined,
       } : {}),
       readsOn: (type: string) => this.readsOn(type),
       argumentsRead: (type: string, entry: string) => {
@@ -1308,11 +1309,15 @@ export class Compiler implements AnalysisHost {
    * Graphcache keeps no query's copy: a field the result carries is what updates every screen
    * that shows it, so there a result carries what any query reads, as a subscription's event
    * does (it asks nothing again), and a call with its own `refetch`.
+   *
+   * With `mutationResults: 'own'` only the queries that declare `stableUnder` are looked at:
+   * "leave my list alone after a change of these fields" is asked of the mutations by the list's
+   * author, and takes a result with every field the list shows.
    */
   private linkCarrying(operation: OperationIR, link: (carrying: ReadonlyMap<string, readonly string[]> | undefined) => LinkResult): LinkResult {
     this.lastCarried = undefined;
     const refetch = operation.refetch?.kind ?? 'none';
-    if (operation.operation !== 'mutation' || this.config.mutationResults !== 'shared' || !this.config.keyFields.length ||
+    if (operation.operation !== 'mutation' || !this.config.keyFields.length ||
       (refetch !== 'none' && refetch !== 'unknown') || this.graphcache()) return link(undefined);
     const first = link(new Map());
     if (first.problems.length) return first;
@@ -1334,12 +1339,17 @@ export class Compiler implements AnalysisHost {
   /** What a mutation's first document (without fields for other queries) carries for them (see `linkCarrying`). */
   private carriedBy(first: LinkResult, entities: LinkedOperation['entities']): ReadonlyMap<string, readonly string[]> {
     if (!entities) return new Map();
-    const all = this.projectQueries();
+    const queries = this.projectQueries();
+    const shared = this.config.mutationResults === 'shared';
+    const starts = shared ? new Map<never, never>() : this.stableStarts();
+    // Without `shared`, only a list whose author wrote a `stableUnder` has a mutation carry anything for it.
+    const all = shared ? queries : queries.filter((query) => Array.isArray(query.stableUnder) || starts.has(query.name));
+    if (!all.length) return new Map();
     const itemFields = this.itemFields(all);
     const rows = afterMutation(entities, first.typenames, all, mutationResultTypes(this.schema, first.document, entities),
       namedResultTypes(this.schema, first.document, entities), abstractResultTypes(this.schema, first.document, entities), itemFields,
       wholeLists(this.schema, first.document, entities));
-    return new Map([...carriedFields(rows, itemFields)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([type, names]) => [type, [...names].sort()]));
+    return new Map([...carriedFields(shared ? rows : rows.filter((row) => declaredStable(row, starts)), itemFields)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([type, names]) => [type, [...names].sort()]));
   }
 
   /** Whether the project runs on Graphcache: the config says so, or its package depends on it. */
@@ -1398,6 +1408,8 @@ export class Compiler implements AnalysisHost {
    * does not analyze every module the project has to know what a mutation carries.
    */
   private queriesByFile: Map<string, LinkedOperation[]> | undefined;
+  /** Kept with them: the names of a module's feed definitions' operations, and the definitions it starts with a `stableUnder`. */
+  private readonly feedsByFile = new Map<string, { readonly definitions: ReadonlyMap<string, string>; readonly starts: ModuleAnalysis['stableStarts'] }>();
   private readonly staleQueries = new Set<string>();
 
   /** What a change can change of the project's queries (see `queriesByFile`): undefined, all of them. */
@@ -1427,6 +1439,9 @@ export class Compiler implements AnalysisHost {
       if (known.has(file) && !this.staleQueries.has(file)) continue;
       const out: LinkedOperation[] = [];
       const analysis = this.analyze(file);
+      const definitions = new Map(analysis?.operations.filter((operation) => operation.definition && analysis.isFeed(operation)).map((operation) => [operation.definition!, operation.name]));
+      if (analysis && (definitions.size || analysis.stableStarts.length)) this.feedsByFile.set(file, { definitions, starts: analysis.stableStarts });
+      else this.feedsByFile.delete(file);
       if (analysis && !analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
         for (const operation of analysis.operations) {
           if (operation.operation !== 'query') continue;
@@ -1437,8 +1452,23 @@ export class Compiler implements AnalysisHost {
       known.set(file, out);
     }
     this.staleQueries.clear();
-    if (known.size > sources.length) for (const file of [...known.keys()]) if (!sources.includes(file)) known.delete(file);
+    if (known.size > sources.length) for (const file of [...known.keys()]) if (!sources.includes(file)) {
+      known.delete(file);
+      this.feedsByFile.delete(file);
+    }
     return sources.flatMap((file) => known.get(file) ?? []);
+  }
+
+  /** What the `startPages()` calls of each feed definition declare as its `stableUnder`, by its operation's name (after `projectQueries`). */
+  private stableStarts(): ReadonlyMap<string, readonly (readonly string[])[]> {
+    const out = new Map<string, (readonly string[])[]>();
+    for (const { starts } of this.feedsByFile.values()) {
+      for (const { file, definition, fields } of starts) {
+        const name = this.feedsByFile.get(file)?.definitions.get(definition);
+        if (name) out.set(name, [...(out.get(name) ?? []), fields]);
+      }
+    }
+    return out;
   }
 
   /** Whether this operation's document consulted the project-wide field index, or the queries of the project. */

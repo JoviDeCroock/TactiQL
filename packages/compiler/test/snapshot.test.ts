@@ -247,7 +247,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     for (const [name, text] of Object.entries(APP)) writeFileSync(join(root, 'src', name), text);
     present = new Set(Object.keys(APP).map((name) => join(root, 'src', name)));
     // The fixture's own src/graphql.ts is generated and not committed: write the project's.
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend });
+    const config = resolveConfig({ root, schema: 'schema.graphql', mutationResults: 'shared', backend });
     writeSchemaModule(config);
     compiler = await Compiler.create(config);
   }, compileLimit(1));
@@ -672,7 +672,7 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     const result = compiler.check();
     const text = renderSnapshot(snapshotOf(compiler, result.operations));
     expect(renderSnapshot(snapshotOf(compiler, [...result.operations].reverse()))).toBe(text);
-    const again = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    const again = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', mutationResults: 'shared', backend }));
     try {
       expect(renderSnapshot(snapshotOf(again, again.check().operations))).toBe(text);
     } finally {
@@ -706,7 +706,7 @@ describe("a mutation call's patch in the snapshot", () => {
   const optimistic = join(here, 'fixtures', 'optimistic');
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+    compiler = await Compiler.create(resolveConfig({ root: optimistic, schema: 'schema.graphql', mutationResults: 'shared', backend: 'typescript' }));
   }, compileLimit(1));
   afterAll(() => compiler?.close());
 
@@ -1002,7 +1002,7 @@ describe('the words of a null link on Graphcache', () => {
     const root = realpathSync(mkdtempSync(join(scratch, 'null-links-')));
     roots.push(root);
     cpSync(join(here, 'fixtures', 'null-links'), root, { recursive: true });
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true });
+    const config = resolveConfig({ root, schema: 'schema.graphql', mutationResults: 'shared', backend: 'typescript', graphcache: true });
     writeSchemaModule(config);
     const compiler = await Compiler.create(config);
     try {
@@ -1035,7 +1035,7 @@ describe('a call that removes an object, on Graphcache', () => {
     mkdirSync(scratch, { recursive: true });
     root = realpathSync(mkdtempSync(join(scratch, 'removes-')));
     cpSync(join(here, 'fixtures', 'patch-print'), root, { recursive: true });
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true });
+    const config = resolveConfig({ root, schema: 'schema.graphql', mutationResults: 'shared', backend: 'typescript', graphcache: true });
     writeSchemaModule(config);
     const compiler = await Compiler.create(config);
     try {

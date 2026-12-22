@@ -46,6 +46,7 @@ declare module '@tactiql/runtime/react' {
     pause?: never;
   }
   export interface PagesOptions {
+    stableUnder?: readonly string[];
     partial?: boolean;
     keepPrevious?: boolean;
   }

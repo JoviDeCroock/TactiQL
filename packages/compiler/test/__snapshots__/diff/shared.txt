@@ -6,5 +6,5 @@ PageQuery   src/Page.tsx:4
   persisted id  6c18d37f5a1c → bf815d358476
 
 Add_addTodoMutation (mutation)   src/Add.tsx:5
-  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')
+  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared', or its list's stableUnder)
   persisted id  54dfb0e75906 → abb70a4d1f63

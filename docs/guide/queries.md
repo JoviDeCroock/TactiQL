@@ -636,9 +636,9 @@ export function ToggleButton({ todo }: { todo: Todo }) {
 mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
-The result patches every query that shows the todo, and the mutation selects what other
-queries read of it where that spares them a request (a page that holds the todo by its id:
-`text` would be added for it). Lists refresh because the compiler puts every type a query can
+The result patches every query that shows the todo. The mutation selects only what this call
+reads and writes, so a page that holds the todo by its id and shows its `text` is asked again,
+unless the call reads `text` from the result too. Lists refresh because the compiler puts every type a query can
 return into urql's `additionalTypenames`: after a mutation that returns a `Todo`, every query
 that can return a `Todo` refetches (`refetch: false` for none, [Lists](mutations.md#lists-remove-and-insert)). A query whose
 list's filter and order do not depend on the fields a mutation changes says so where it is written,

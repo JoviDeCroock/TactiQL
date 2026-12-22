@@ -37,7 +37,7 @@
           "kind": "shared",
           "field": "done",
           "path": "addTodo(text: \"x\")",
-          "because": "src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')"
+          "because": "src/Page.tsx:5 reads Todo.done (mutationResults: 'shared', or its list's stableUnder)"
         }
       ]
     }

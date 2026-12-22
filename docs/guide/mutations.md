@@ -45,9 +45,8 @@ mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
 }
 ```
 
-(What the code reads, and the key. Another query's fields are added where that spares it a
-request: one that holds a todo by its id; a list of todos is asked again after it all the
-same, see [the cache](#the-cache).)
+(What the code reads, and the key. Queries on screen that show the todo are updated from the
+result, and asked again where it lacks a field they show, see [the cache](#the-cache).)
 
 - The generated module has `startMutation()` / `startSubscription()` when the schema
   has those root types. They return `$Mutation` / `$Subscription` executors, and any
@@ -964,8 +963,10 @@ updates them.
   feed, with any urql cache.
 - **A mutation selects what its call reads.** Its document holds the fields read from the
   result, those its optimistic value writes, and the keys of the objects in its payload,
-  read or not (`# selected for the cache`). A read added on another screen never changes it or its
-  persisted id. A mounted query that holds the object and shows a field the result lacks is
+  read or not (`# selected for the cache`). A read added on another screen does not change it or its
+  persisted id. The one exception is asked for by name: a list that declares
+  [`stableUnder`](#a-querys-list-that-a-mutation-leaves-alone) for every field a mutation changes
+  has the mutation carry what it shows, so that it is not asked again. A mounted query that holds the object and shows a field the result lacks is
   asked again, and `tactiql print` names it
   (`PageQuery: asked again when it holds the todo: reads Todo.text`).
   - To spare that request, read what the page shows from the result
@@ -1257,8 +1258,10 @@ declaration: a list with other items, or in another order, says which field it n
 mutation changed, so a wrong declaration is found where it was made.
 
 What lets the list be left alone is a result that carries every field it shows of its items:
-with either sample in a project, every mutation that returns a todo carries its `text` too
-(`toggleTodo(id: $id) { id status text }`), as it does for a feed that declares `stableUnder`.
+a mutation whose own fields of a todo are all named in the list's `stableUnder` carries the rest
+of what the list shows too. With `stableUnder: ['status']` on a list that shows `text`, a toggle
+is `toggleTodo(id: $id) { id status text }`, as it is for a feed that declares it. A mutation that
+changes any other field asks the list again and carries nothing for it.
 
 ## Client state
 

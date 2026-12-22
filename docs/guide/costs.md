@@ -90,14 +90,14 @@ A changed limit is a change of cost in `tactiql diff`. With `todos(limit: 50)` a
 the argument reads `up to 50 → unbounded`. A new request lists each of its lists with its
 bound (`list search(text: $text): unbounded`).
 
-A mutation's document depends on its own call alone. With `mutationResults: 'shared'` in the
-config, a read on a screen the mutation's result updates (one that holds the object by its
+A mutation's document depends on its own call, and on the lists that declare `stableUnder` for
+what it changes ([the cache](mutations.md#the-cache)). With `mutationResults: 'shared'` in the config, a read on a screen the mutation's result updates (one that holds the object by its
 key) also changes the mutation's response and its persisted id, and `tactiql diff` names the
 read:
 
 ```
 Add_addTodoMutation (mutation)   src/Add.tsx:5
-  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')
+  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared', or its list's stableUnder)
   persisted id  54dfb0e75906 → abb70a4d1f63
 ```
 

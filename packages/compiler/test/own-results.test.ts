@@ -4,15 +4,18 @@
  * screens show, since nothing asks them again after it. A call that says itself what is asked again
  * is told which fields of which queries its result leaves as they were.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runtimeStub } from './projectRuntime.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, keptLines, mutationAsks, resolveConfig, type BackendName, type LinkedOperation } from '../src/index.ts';
 
+const scratch = fileURLToPath(new URL('./.scratch', import.meta.url));
 const sdl = `
-type Query { todo(id: ID!): Todo todos: [Todo!]! }
+type Query { todo(id: ID!): Todo todos: [Todo!]! page(after: String): Page! }
+type Page { items: [Todo!]! next: String }
 type Mutation { toggle(id: ID!): Todo! }
 type Subscription { toggled: Todo! }
 type Todo { id: ID! text: String! done: Boolean! comments(first: Int): [Comment!]! }
@@ -32,17 +35,24 @@ export function List() { return startQuery().todos.map((todo) => todo.text).join
 describe.each<BackendName>(['typescript', 'tsrs'])('results that select what their call reads, on %s', (backend) => {
   let root: string;
   let compiler: Compiler;
-  const operations = () => new Map(compiler.check().operations.map((operation) => [operation.name.replace(/^calls_/, ''), operation] as const));
+  const operations = () => {
+    const { operations, diagnostics } = compiler.check();
+    expect(diagnostics.filter((each) => each.severity === 'error').map((each) => each.message)).toEqual([]);
+    return new Map(operations.map((operation) => [operation.name.replace(/^calls_/, ''), operation] as const));
+  };
   const edit = (reads: string) => {
     writeFileSync(join(root, 'src/Page.tsx'), page(reads));
     compiler.update({ changed: [join(root, 'src/Page.tsx')] });
   };
 
   beforeAll(async () => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-own-')));
+    // Under packages/compiler, with the runtime's types beside it: a module with an error is no part of what a mutation carries.
+    mkdirSync(scratch, { recursive: true });
+    root = realpathSync(mkdtempSync(join(scratch, 'own-results-')));
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'schema.graphql'), sdl);
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', strict: true, noEmit: true, skipLibCheck: true, types: [] }, include: ['src'] }));
+    copyFileSync(runtimeStub, join(root, 'src/runtime.d.ts'));
     writeFileSync(join(root, 'src/calls.tsx'), calls);
     writeFileSync(join(root, 'src/Page.tsx'), page('todo.text'));
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
@@ -86,6 +96,40 @@ describe.each<BackendName>(['typescript', 'tsrs'])('results that select what the
     expect(kept('Shown_toggleMutation')).toEqual([]);
     edit('todo.text');
   }, compileLimit(3));
+
+  it('carries what a list shows for the mutations its stableUnder covers, and for no other', () => {
+    writeFileSync(join(root, 'src/Stable.tsx'), '');
+    compiler.update({ created: [join(root, 'src/Stable.tsx')] });
+    const list = (query: string, reads = 'todo.text') => {
+      writeFileSync(join(root, 'src/Stable.tsx'), query.replace('READS', reads));
+      compiler.update({ changed: [join(root, 'src/Stable.tsx')] });
+      const all = operations();
+      return ['Plain', 'Shown', 'Rename'].map((name) => all.get(`${name}_toggleMutation`)!.document.match(/\b(text|done|author)\b/g) ?? []);
+    };
+    writeFileSync(join(root, 'src/calls.tsx'), `${calls}export function Rename({ id }: { id: string }) { const m = startMutation(); return () => m.toggle({ id }, { optimistic: { id, text: 'x' } }); }\n`);
+    compiler.update({ changed: [join(root, 'src/calls.tsx')] });
+    const none = [[], ['done'], ['text']];
+    const query = (options: string) => `import { startQuery } from './graphql';\nexport function Stable() { return startQuery(${options}).todos.map((todo) => READS).join(); }\n`;
+    expect(list(query(''))).toEqual(none);
+    // `done` moves nothing in the list: the call that changes only that carries its text, the one that writes text is asked again all the same.
+    expect(list(query("{ stableUnder: ['done'] }"), 'todo.text + todo.done')).toEqual([[], ['done', 'text'], ['text']]);
+    expect(list(query('{ }'), 'todo.text + todo.done')).toEqual(none);
+    // A feed's own start, and a definition's, which another module starts.
+    const feed = (options: string) => `import { startPages } from './graphql';\nexport function Stable() { return startPages((query, after: string | null = null) => query.page({ after }), (page) => page.next, ${options}).pages.flatMap((page) => page.items.map((todo) => READS)).join(); }\n`;
+    expect(list(feed('{}'))).toEqual(none);
+    expect(list(feed("{ stableUnder: ['done'] }"))).toEqual([[], ['done', 'text'], ['text']]);
+    writeFileSync(join(root, 'src/feeds.ts'), "import { definePages } from './graphql';\nexport const every = definePages((query, after: string | null = null) => query.page({ after }), (page) => page.next);\n");
+    compiler.update({ created: [join(root, 'src/feeds.ts')] });
+    const start = (options: string) => `import { startPages } from './graphql';\nimport { every } from './feeds';\nexport function Stable() { return startPages(every${options}).pages.flatMap((page) => page.items.map((todo) => READS)).join(); }\n`;
+    expect(list(start(''))).toEqual(none);
+    expect(list(start(", { stableUnder: ['done'] }"))).toEqual([[], ['done', 'text'], ['text']]);
+    expect(list(start(", { stableUnder: ['text'] }"))).toEqual(none);
+    expect(list(start(''))).toEqual(none);
+    // As it was for the tests after this one.
+    writeFileSync(join(root, 'src/calls.tsx'), calls);
+    for (const file of ['src/feeds.ts', 'src/Stable.tsx']) rmSync(join(root, file));
+    compiler.update({ changed: [join(root, 'src/calls.tsx')], deleted: ['src/feeds.ts', 'src/Stable.tsx'].map((file) => join(root, file)) });
+  }, compileLimit(5));
 
   it('selects on a subscription\'s event what other screens show: nothing asks them again', () => {
     const event = () => operations().get('Live_toggledSubscription')!.document;

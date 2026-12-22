@@ -1081,8 +1081,8 @@ export const scenarios: Scenario[] = [
     name: 'the config changes while it runs',
     steps: [
       ['keyFields: false', (root) => replace(root, 'tactiql.config.ts', "  backend:", "  keyFields: false,\n  backend:")],
-      ["mutationResults: 'own'", (root) => replace(root, 'tactiql.config.ts', '  keyFields: false,\n', "  mutationResults: 'own',\n")],
-      ['back as it was', (root) => replace(root, 'tactiql.config.ts', "  mutationResults: 'own',\n", '')],
+      ["mutationResults: 'shared'", (root) => replace(root, 'tactiql.config.ts', '  keyFields: false,\n', "  mutationResults: 'shared',\n")],
+      ['back as it was', (root) => replace(root, 'tactiql.config.ts', "  mutationResults: 'shared',\n", '')],
     ],
   },
   {

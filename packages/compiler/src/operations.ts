@@ -1351,12 +1351,34 @@ export abstract class Operations extends Hoisting {
   }
 
   /**
+   * The feed definitions this module starts with a `stableUnder` (`startPages(todoFeed, { stableUnder: ['status'] })`),
+   * by the definition's module and name: the option is the start's, and the operation is the definition's module's.
+   */
+  readonly stableStarts: { readonly file: string; readonly definition: string; readonly fields: readonly string[] }[] = [];
+
+  private noteStableStarts(calls: readonly CallLike[]): void {
+    for (const call of calls) {
+      if (call.kind !== this.kind.CallExpression) continue;
+      const use = this.definitionUse(call as Ast.CallExpression);
+      if (use?.kind !== 'pages' || !use.feed || !use.fn) continue;
+      let holder: Ast.Node = use.fn;
+      while (holder.parent && this.isWrapper(holder.parent)) holder = holder.parent;
+      const binding = holder.parent?.kind === this.kind.CallExpression ? this.definitionBinding(holder.parent as Ast.CallExpression) : undefined;
+      if (binding?.name.kind !== this.kind.Identifier) continue;
+      // `startPages(def, options)`, or `startPages(def, arg, options)` where the page function takes an argument.
+      const fields = this.stableUnderIn((call as Ast.CallExpression).arguments.map((each) => this.skipOuter(each))[use.fn.parameters.length > 2 ? 2 : 1]);
+      if (Array.isArray(fields)) this.stableStarts.push({ file: use.fn.getSourceFile().fileName, definition: (binding.name as Ast.Identifier).text, fields });
+    }
+  }
+
+  /**
    * A definition is run by its name: the compiler links what each reader reads into its
    * operation, so it has to know which definition a call runs. A preload reads nothing,
    * so any definition will do there. A watch listener is read like a callback written
    * where the data is: inline.
    */
   protected checkDefinitionUses(calls: readonly CallLike[]): void {
+    this.noteStableStarts(calls);
     const k = this.kind;
     for (const call of calls) {
       if (call.kind !== k.CallExpression) continue;
