@@ -684,7 +684,9 @@ export function TodoPanel() {
   `refetch` says, unless an updater of the mutation's field says what changes. That is a new
   object, and also one only a subscription's event or an `insert` brought: a row
   tactiql shows in a list is not in the cache's list (the event of your own insert, come
-  before its answer, does not spare the request). A query that holds none
+  before its answer, does not spare the request). A query's answer that came while the
+  mutation ran counts only once the mutation has answered: a list asked again then, that
+  brought the object already, is asked once more. A query that holds none
   (a null link, an empty list), or shows none where the object belongs while it holds others,
   the cache does not ask: tactiql does, as [the cache](#the-cache)'s rule says.
 - A mutation called with the new row's key while the insert still runs (Delete on the row,
