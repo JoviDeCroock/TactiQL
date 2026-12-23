@@ -45,6 +45,7 @@ import { during } from './doing.ts';
 import type { Steps } from './steps.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
+import { mayImport, type ExportNames } from './import-names.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
 import { compiledEntryImports } from './compiled-entries.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
@@ -3972,12 +3973,34 @@ export class Compiler implements AnalysisHost {
   }
 
   private modulesNaming(origin: Ast.Node, name: string | undefined, anyName: boolean, denotes: (declaration: Ast.Node) => boolean): string[] {
+    return this.modulesSpelling(origin, name, anyName, denotes).files;
+  }
+
+  /**
+   * The modules that can name a variable, in a stable order: its own, and those whose imports may bring it in (see
+   * `mayImport`). `modulesNaming` finds every module that writes its name, whatever the name is there.
+   */
+  private modulesNamingVariable(variable: Ast.VariableDeclaration): string[] {
+    const k = this.backend.ast.SyntaxKind;
+    const home = variable.getSourceFile().fileName;
+    const name = variable.name.kind === k.Identifier ? (variable.name as Ast.Identifier).text : undefined;
+    const { files, exported } = this.modulesSpelling(variable, name, false, (other) => same(other, variable));
+    return files.filter((file) => {
+      const sourceFile = file === home ? undefined : this.program.getSourceFile(file);
+      return !sourceFile || mayImport(k, sourceFile, exported);
+    }).sort();
+  }
+
+  /** `modulesNaming`, with the names the declaration is exported under. */
+  private modulesSpelling(origin: Ast.Node, name: string | undefined, anyName: boolean, denotes: (declaration: Ast.Node) => boolean): { files: string[]; exported: ExportNames } {
     const index = this.callerIndex();
     const source = origin.getSourceFile();
     if (anyName || source.isDeclarationFile || !source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length || source.fileName === this.config.output || isPackagePath(source.fileName)) {
       this.projectWideLookup = true;
     }
     const names = new Set<string>();
+    const exportedAs = new Set<string>();
+    let whole = false;
     const visited = new Set<string>();
     const queue: string[] = [];
     const visit = (file: string) => {
@@ -4006,7 +4029,9 @@ export class Compiler implements AnalysisHost {
     while (queue.length) {
       const file = queue.pop()!;
       for (const entry of this.exportsOf(file)) {
+        if (entry.name === 'export=') whole = true;
         if (!denotes(entry.declaration)) continue;
+        exportedAs.add(entry.name);
         if (entry.name === 'default' || entry.name === 'export=') {
           this.projectWideLookup = true;
           // Imported without its name (`import x from`, `import x = require()`): by the modules importing this one.
@@ -4018,7 +4043,7 @@ export class Compiler implements AnalysisHost {
         }
       }
     }
-    return [...visited];
+    return { files: [...visited], exported: { names: exportedAs, whole } };
   }
 
   /**
@@ -4281,10 +4306,9 @@ export class Compiler implements AnalysisHost {
     const home = variable.getSourceFile().fileName;
     const key = `${home}:${variable.pos}:${variable.end}${elsewhere ? ':elsewhere' : ''}`;
     return this.listWriters.get(key, () => {
-      const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
       let writer: Ast.Node | undefined;
       // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
-      for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+      for (const file of this.modulesNamingVariable(variable)) {
         if (elsewhere && file === home) continue;
         // (The generated schema module has no analysis, and writes nothing of the project.)
         writer = this.analysisOf(file)?.writesList(variable);
@@ -4311,10 +4335,9 @@ export class Compiler implements AnalysisHost {
     const home = variable.getSourceFile().fileName;
     const key = `${home}:${variable.pos}:${variable.end}`;
     return this.mapUses.get(key, () => {
-      const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
       let use: { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
       // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
-      for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+      for (const file of this.modulesNamingVariable(variable)) {
         use = this.analysisOf(file)?.mapUseIn(variable);
         if (use) break;
       }
