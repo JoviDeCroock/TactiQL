@@ -1967,14 +1967,34 @@ export abstract class FragmentSpreads extends Callbacks {
   }
 
   /**
-   * Whether a list a call made holds schema data in its items' members (`todos.map((todo) => ({ row: todo }))`, or a const of
-   * one), which a
-   * package given it reaches by the members' names (see `libraryKeys`).
+   * Whether a value the code made holds schema data inside it, a few members down (`todos.map((todo) => ({ row: todo }))`,
+   * `[{ row: todo }, ...more]`, `Object.fromEntries(todos.map((t) => [t.id, { t }]))`, a const of one), handed to a call
+   * that also names a path or a key (`uniqBy(rows, 'row.text')`): a package given it reaches the data by the names on
+   * the way (see `libraryKeys`), and a path it is given is read there, or said.
    */
-  private itemsHold(expression: Ast.Node): boolean {
-    if (this.skipOuter(this.writtenValue(expression)).kind !== this.kind.CallExpression) return false;
-    const type = this.withoutNullish(this.typeAt(expression));
-    return this.facts.isList(type) && this.listItemTypes(type).some((item) => this.typeHolds(this.withoutNullish(item)));
+  private madeHolds(expression: Ast.Node, call: CallLike): boolean {
+    const k = this.kind;
+    const written = this.skipOuter(this.writtenValue(expression));
+    if (written.kind !== k.CallExpression && written.kind !== k.ArrayLiteralExpression) return false;
+    // (A list a call made whose items hold the data in their members, `todos.map((todo) => ({ row: todo }))`: whatever else is given.)
+    if (written.kind === k.CallExpression) {
+      const type = this.withoutNullish(this.typeAt(expression));
+      if (this.facts.isList(type) && this.listItemTypes(type).some((item) => this.typeHolds(this.withoutNullish(item)))) return true;
+    }
+    if (!this.isCallLike(call)) return false;
+    const others = (call as Ast.CallExpression).arguments.map((argument) => this.skipOuter(argument)).filter((value) => value !== this.skipOuter(expression));
+    const literal = others.some((value) => value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral ||
+      value.kind === k.TemplateExpression || value.kind === k.NumericLiteral || value.kind === k.ArrayLiteralExpression);
+    // (Or a path known when the program runs, `prefix + '.text'`, a parameter typed string: which it names is said there.)
+    const runTime = () => others.some((value) => (value.kind === k.Identifier || value.kind === k.BinaryExpression ||
+      value.kind === k.PropertyAccessExpression || value.kind === k.ElementAccessExpression || value.kind === k.CallExpression) &&
+      this.unionMembers([this.withoutNullish(this.typeAt(value))]).every((member) => !!(member.flags & this.host.backend.sync.TypeFlags.StringLike)));
+    if (!others.length) return false;
+    // (Not what a call given the data itself makes of it, `omitBy(todo, fn)`, `keyBy(todos, 'id')`: what is read of that is
+    // followed from the data there.)
+    if (this.madeOfData(written)) return false;
+    if (!this.heldTypenames(this.withoutNullish(this.typeAt(expression))).length) return false;
+    return literal || runTime();
   }
 
   /**
@@ -2595,7 +2615,7 @@ export abstract class FragmentSpreads extends Callbacks {
     // in a class component: see `untracedProjectionIn`.)
     const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression) ||
       this.looseData(input.expression).length > 0 || listed(input.expression) || (this.packageCode(node) && !!this.untracedProjectionIn(input.expression, 0)) ||
-      !!this.memberHandOut(input, node) || (this.itemsHold(input.expression) && this.packageCode(node));
+      !!this.memberHandOut(input, node) || (this.packageCode(node) && this.madeHolds(input.expression, node));
     // (A method of a class is whatever the receiver's class or subclass declares, not what a caller passes for a parameter.)
     const byType = !registry && node.kind === this.kind.CallExpression && this.dispatchesByType((node as Ast.CallExpression).expression);
     const slot: { param?: ParamPath; fixed: readonly number[]; tagged?: true } | undefined = invoked ??

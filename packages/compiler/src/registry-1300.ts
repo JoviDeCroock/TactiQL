@@ -556,6 +556,15 @@ export const registry1300 = {
           'declare function makeColumns<T>(): Column<T>[];\nexport function Page() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
+      {
+        id: 'read-the-path-here',
+        when: "A package is given a path (lodash's map(rows, 'todo.text')) into data the code put inside objects or lists it made, in a way the compiler does not follow (Object.fromEntries, flatMap, a Map's values)",
+        title: 'Read the path in a function written in place of the string',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return map(Object.fromEntries(todos.map((todo) => [todo.id, { todo }])), 'todo.text');",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return map(Object.fromEntries(todos.map((todo) => [todo.id, { todo }])), (item) => item.todo.text);",
+        setup: "import { map } from 'lodash';\nexport function handler() {\n  {{recipe}}\n}",
+        reads: ['Todo.text'],
+      },
     ],
   },
   TACTIQL1353: {

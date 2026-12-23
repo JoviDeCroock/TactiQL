@@ -1,4 +1,4 @@
-import _, { at, filter, find, get, has, keyBy, map, orderBy, pick, sortBy, uniqBy } from 'lodash';
+import _, { at, filter, find, get, has, keyBy, map, maxBy, orderBy, pick, sortBy, uniqBy } from 'lodash';
 import { get as getEs, groupBy as groupByEs } from 'lodash-es';
 import getOne from 'lodash/get';
 import { useReactTable, getCoreRowModel } from '@tanstack/react-table';
@@ -142,4 +142,20 @@ export function PathChartConstRows() {
   const todos = startQuery().todos({ limit: 2 });
   const rows = todos.map((todo) => ({ label: todo.id, row: todo }));
   return <BarChart data={rows}><Bar dataKey="row.done" /></BarChart>;
+}
+
+export function PathBracketsInBox() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <>{String(get({ list: todos }, 'list[0].author.name'))}</>;
+}
+
+export function PathTwoDeepRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = todos.map((todo) => ({ inner: { row: todo } }));
+  return <>{maxBy(rows, 'inner.row.text')?.inner.row.id}</>;
+}
+
+export function PathKeyedValues() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <>{map(keyBy(todos, 'id'), 'author.name').join()}</>;
 }

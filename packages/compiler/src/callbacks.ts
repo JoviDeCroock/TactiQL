@@ -24,6 +24,11 @@ import { ownPackageOf } from './own-packages.ts';
 import { PackageForms } from './package-forms.ts';
 import { framed, type Lazy } from './text-reads.ts';
 
+/** A path as lodash reads it, its brackets as segments: `list[0].text` is `list.0.text`, `row['text']` is `row.text`. */
+function pathText(text: string): string {
+  return text.replace(/\[(\d+)\]/g, '.$1').replace(/\[(['"])(.*?)\1\]/g, '.$2').replace(/^\./, '');
+}
+
 export abstract class Callbacks extends PackageForms {
   /** What `libraryCopy` found of a call, once. */
   private readonly copies = new Map<string, readonly string[] | 'unrelated' | undefined>();
@@ -5366,7 +5371,7 @@ export abstract class Callbacks extends PackageForms {
         parameters = generic.typeParameters ?? [];
       }
     }
-    if (!parameters.length) return false;
+    if (!parameters.length) return this.unroutedHolder(node, input);
     const call = this.isCallLike(node);
     const position = (index: number, name: string | undefined): Sync.Type[] => {
       const type = this.facts.parameterType(declared, index);
@@ -5382,12 +5387,25 @@ export abstract class Callbacks extends PackageForms {
       own = parameters.filter((parameter) => whole.some((type) => this.typeMentions(type, parameter, 0)));
       if (own.length) holder = [input.name];
     }
-    if (!own.length) return false;
+    // A member of an object the parameter types by an index signature, `Dictionary<T>` of lodash's `map`, where no path
+    // starts with its name: what the signature holds, `T`, which the library iterates (`map({ row: todo }, 'author.name')`).
+    if (!own.length && call && input.name !== undefined) {
+      const values = this.unionMembers(position(input.index, undefined)).flatMap((each) => each.flags & this.host.backend.sync.TypeFlags.Object
+        ? this.checker.getIndexInfosOfType(each).map((info) => info.valueType) : []);
+      own = parameters.filter((parameter) => values.some((type) => this.typeMentions(type, parameter, 0)));
+    }
+    if (!own.length) return this.unroutedHolder(node, input);
     let targets = input.held?.targets ?? this.resolve(input.expression).targets;
     let rowsInside: Ast.Node | undefined;
     const given = input.held?.type ?? this.typeAt(input.expression);
     let item = this.withoutNullish(given);
     for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
+    // (An object of the data by keys, `keyBy(todos, 'id')`, given where the library iterates its values, `Dictionary<T>`.)
+    if (!this.facts.direct(item).length && at.length && at.every((type) => this.unionMembers([type]).some((member) =>
+      member.flags & this.host.backend.sync.TypeFlags.Object && this.checker.getIndexInfosOfType(member).some((info) => own.some((parameter) => this.typeMentions(info.valueType, parameter, 0)))))) {
+      const values = item.flags & this.host.backend.sync.TypeFlags.Object ? this.checker.getIndexInfosOfType(item).map((info) => this.withoutNullish(info.valueType)) : [];
+      if (values.length && this.facts.direct(values[0]!).length) item = values[0]!;
+    }
     let typenames = this.facts.direct(item);
     // Where the data sits inside objects the code made around it (`[{ row: todo }]`, `todos.map((todo) => ({ row: todo }))`):
     // the members on the way, which a path the library is given starts with (see `toData` below).
@@ -5458,7 +5476,7 @@ export abstract class Callbacks extends PackageForms {
     // Columns the code makes (literals, a column helper's calls, `useMemo` of them) handed beside the data: they hold no
     // data, and what they name or read of it is the data's, found by the walk of the data's input in the same call.
     if (!input.held && !targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;
-    if (!typenames.length) return false;
+    if (!typenames.length) return this.unroutedHolder(node, input);
     // Schema data the compiler cannot trace (a parameter of a function nothing gives a query's data, `helper.accessor((row) =>
     // get(row, 'author.name'))`): walked all the same, and where the call names fields of it, said where it is lost
     // (below). Was: left to the place it is handed to, which a type parameter makes loose, so nothing was said (QA20a).
@@ -5704,7 +5722,8 @@ export abstract class Callbacks extends PackageForms {
       const key = keyed || type.some((each) => this.keyPosition(each, tied, 0));
       if (key) keyPlace = true;
       if (value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral) {
-        const text = (value as Ast.StringLiteral).text;
+        // (lodash's brackets, `list[0].text`, are the path's segments: `list.0.text`.)
+        const text = pathText((value as Ast.StringLiteral).text);
         // Known to be a key, not a value that may be data (the value of lodash's `[key, value]` pair): the string itself
         // at the position, not an item of a list there. One that names no field is said where a field is near (TACTIQL1019).
         const sure = (key || named) && !this.inList(value);
@@ -6519,6 +6538,9 @@ export abstract class Callbacks extends PackageForms {
     }
     // (Not one that also holds functions: said with them above, or by `registryHandedOut`, one cause, one diagnostic.)
     for (const each of listOther) if (each.single && !each.seen && !opaque.some((other) => keyOf(other.value) === keyOf(each.value))) sayKeys(each);
+    // (Through the members of what holds the data, `row` of `{ row: todo }`: the path from there, `'row.name'`.)
+    const through = routes.find((route) => route.length > 0);
+    const example = through ? `'${[...through, this.keyExample(typenames).slice(1, -1)].join('.')}'` : this.keyExample(typenames);
     for (const { value, where } of unknown) {
       if (this.reportedKeys.has(keyOf(value))) continue;
       this.reportedKeys.add(keyOf(value));
@@ -6528,7 +6550,7 @@ export abstract class Callbacks extends PackageForms {
       this.report('error', codes.computedKey, value,
         `Cannot tell which field "${callee}" reads on "${rowsText}": ${named} ` +
           'not known until the program runs, and only the fields the code names are fetched. Pass the field name written out ' +
-          `(for example ${this.keyExample(typenames)}) where the compiler can see it, or a value typed as the field names it may be.`,
+          `(for example ${example}) where the compiler can see it, or a value typed as the field names it may be.`,
         { recipe: 'type-key' });
     }
     // An element out of sight (a package's, or one declared without a body) given the data whole, where nothing beside
@@ -6693,31 +6715,123 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /**
-   * For `libraryKeys`: the ways from a value the code made to the data of `typenames` it holds, a few members down, as
-   * `heldWithin` finds the data (`[['row']]` for `{ row: todo }` and for `todos.map((todo) => ({ row: todo }))`).
+   * For `libraryKeys`: data inside a value the code made (`Object.fromEntries(todos.map((t) => [t.id, { t }]))`, `[...map.values()]`,
+   * a list a call made that a package types loosely) handed to a package call that is also given a path written out, at a
+   * position where an overload of the call takes a key of what it is given (`map(rows, 't.text')`): where the compiler does
+   * not follow the path through what holds the data, the field it reaches is not fetched, so it is said (TACTIQL1352), with
+   * the path read in a function written in its place, or read here where the call takes no function there (`get`).
    */
+  private unroutedHolder(node: CallLike, input: Input): boolean {
+    const k = this.kind;
+    if (node.kind !== k.CallExpression || input.name !== undefined || input.held || input.nested?.length) return false;
+    const written = this.skipOuter(this.writtenValue(input.expression));
+    if ((written.kind !== k.CallExpression && written.kind !== k.ArrayLiteralExpression) || this.madeOfData(written)) return false;
+    const call = node as Ast.CallExpression;
+    const callee = this.withoutNullish(this.typeAt(call.expression));
+    const overloads = this.facts.callSignaturesOf(callee);
+    const keyed = (index: number) => overloads.some((signature) => {
+      const own = new Set<number>(signature.typeParameters ?? []);
+      return own.size > 0 && index < signature.parameters.length && this.keyPosition(this.facts.parameterType(signature, index), own, 0);
+    });
+    const pathOf = (argument: Ast.Node): string | undefined => {
+      const value = this.skipOuter(argument);
+      if (value.kind === k.ArrayLiteralExpression) {
+        const texts = (value as Ast.ArrayLiteralExpression).elements.map((each) => this.literalKey(each));
+        return texts.length && texts.every((text) => text !== undefined) ? texts.join('.') : undefined;
+      }
+      return value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral ? (value as Ast.StringLiteral).text : undefined;
+    };
+    // (Or a path the program makes, a template or a string known when it runs, `prefix + '.text'`: said as written.)
+    const madePath = (argument: Ast.Node): boolean => {
+      const value = this.skipOuter(argument);
+      if (value.kind === k.TemplateExpression) return true;
+      return [k.Identifier, k.BinaryExpression, k.PropertyAccessExpression, k.ElementAccessExpression, k.CallExpression].includes(value.kind) &&
+        this.unionMembers([this.withoutNullish(this.typeAt(value))]).every((member) => !!(member.flags & this.host.backend.sync.TypeFlags.StringLike));
+    };
+    const index = call.arguments.findIndex((argument, at) => at !== input.index && (pathOf(argument) !== undefined || madePath(argument)) && keyed(at));
+    if (index < 0) return false;
+    let item = this.withoutNullish(this.typeAt(input.expression));
+    for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
+    if (this.facts.direct(item).length) return false;
+    const typenames = this.heldTypenames(this.withoutNullish(this.typeAt(input.expression)));
+    if (!typenames.length) return false;
+    const argument = call.arguments[index]!;
+    if (this.reportedKeys.has(keyOf(argument))) return true;
+    this.reportedKeys.add(keyOf(argument));
+    const pathWritten = pathOf(argument);
+    const access = pathWritten === undefined ? '.<path>' : pathText(pathWritten).split('.').map((segment) =>
+      /^\d+$/.test(segment) ? `[${segment}]` : /^[A-Za-z_$][\w$]*$/.test(segment) ? `.${segment}` : `[${JSON.stringify(segment)}]`).join('');
+    // (A function where an overload of the call takes one there, `map(rows, (item) => ...)`; else the path read here.)
+    const takesFunction = overloads.some((signature) => index < signature.parameters.length &&
+      this.unionMembers([this.withoutNullish(this.facts.parameterType(signature, index))]).some((member) => this.facts.callSignaturesOf(member).length > 0));
+    const text = this.shortText(input.expression);
+    const operand = this.skipOuter(input.expression);
+    const fix = takesFunction ? `(item) => item${access}` : `${this.isPlainOperand(operand) || operand.kind === k.ArrayLiteralExpression ? text : `(${text})`}${access}`;
+    this.report('error', codes.libraryAny, argument,
+      `Cannot tell which fields "${this.calleeText(node)}" reads on "${text}": it holds ${typenames.join(' or ')} data inside objects or lists the code made, ` +
+        `and the compiler does not follow the path ${pathWritten === undefined ? `"${this.shortText(argument)}"` : `'${pathWritten}'`} through them to it, so the field it reaches is not fetched and would be ` +
+        `missing at run time. ${takesFunction ? `Read the path in a function written in place of the string: ${fix}` : `Read the path here, in place of the call: ${fix}`}` +
+        `${pathWritten === undefined ? '. Write the path it names, a field at its end, in place of <path>' : ''}.`,
+      { recipe: 'read-the-path-here' });
+    return true;
+  }
+
   /**
-   * For `libraryKeys`: whether a call names a path written out that starts at the member `name` of an object handed to it
-   * (`get({ row: todo }, 'row.text')`, `get({ row: todo }, ['row', 'text'])`, `[{ row: todo }]` with `'0.row.text'`).
+   * Whether a value is what a call given schema data itself made of it (`omitBy(todo, fn)`, `keyBy(todos, 'id')`): what is
+   * read of it is followed from the data there, not as a holder the code made around the data.
+   */
+  protected madeOfData(written: Ast.Node): boolean {
+    return written.kind === this.kind.CallExpression && (written as Ast.CallExpression).arguments.some((argument) => {
+      let item = this.withoutNullish(this.typeAt(argument));
+      for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
+      if (this.facts.direct(item).length > 0) return true;
+      // (Or data typed with some of its fields, a prop `Pick<Todo, 'author'>`: a value the code did not make here.)
+      const value = this.skipOuter(this.writtenValue(argument));
+      return value.kind !== this.kind.CallExpression && value.kind !== this.kind.ArrayLiteralExpression && value.kind !== this.kind.ObjectLiteralExpression &&
+        value.kind !== this.kind.NewExpression && this.heldTypenames(item).length > 0;
+    });
+  }
+
+  /**
+   * For `libraryKeys`: whether a call may name a path that starts at the member `name` of an object handed to it: one
+   * written out (`get({ row: todo }, 'row.text')`, `['row', 'text']`, `'0.row.text'`, `'row[0]'`), a template whose head
+   * reaches it (`row.details.${key}`), or a string the compiler cannot read (`key + '.text'`, a parameter typed string),
+   * which may name any. Then the paths are read through the object: each selects a field, leaves the data, or is said.
    */
   private pathsThrough(call: Ast.CallExpression, name: string): boolean {
     const k = this.kind;
-    const starts = (text: string) => text.split('.').find((segment) => !/^\d+$/.test(segment)) === name;
+    const { TypeFlags } = this.host.backend.sync;
+    const starts = (text: string) => pathText(text).split('.').find((segment) => !/^\d+$/.test(segment)) === name;
     const visit = (value: Ast.Node, depth: number): boolean => {
       const node = this.skipOuter(value);
       const text = this.literalKey(node);
       if (text !== undefined) return starts(text);
+      if (node.kind === k.TemplateExpression) {
+        const head = (node as Ast.TemplateExpression).head.text;
+        const reached = pathText(head).split('.');
+        return reached.length < 2 || starts(head);
+      }
       if (depth > 2) return false;
       if (node.kind === k.ArrayLiteralExpression) return (node as Ast.ArrayLiteralExpression).elements.some((each) => visit(each, depth + 1));
       if (node.kind === k.ObjectLiteralExpression) {
         return (node as Ast.ObjectLiteralExpression).properties.some((property) =>
           property.kind === k.PropertyAssignment && visit((property as Ast.PropertyAssignment).initializer, depth + 1));
       }
-      return false;
+      if (depth > 0 || (node.kind !== k.Identifier && node.kind !== k.BinaryExpression && node.kind !== k.PropertyAccessExpression &&
+        node.kind !== k.ElementAccessExpression && node.kind !== k.CallExpression)) return false;
+      // (A string known only when the program runs, or one of literals its type names.)
+      const type = this.withoutNullish(this.typeAt(node));
+      const members = this.unionMembers([type]);
+      if (members.every((member) => member.isStringLiteralType())) return members.some((member) => starts((member as Sync.StringLiteralType).value));
+      return !!(type.flags & TypeFlags.String);
     };
     return call.arguments.some((argument) => visit(argument, 0));
   }
 
+  /**
+   * For `libraryKeys`: the ways from a value the code made to the data of `typenames` it holds, a few members down, as
+   * `heldWithin` finds the data (`[['row']]` for `{ row: todo }` and for `todos.map((todo) => ({ row: todo }))`).
+   */
   private heldRoutes(value: Value, typenames: readonly string[], at: Ast.Node, depth = 0, path: readonly string[] = []): string[][] {
     const found: string[][] = this.compatible(value.targets, typenames).length ? [[...path]] : [];
     if (depth > 3) return found;

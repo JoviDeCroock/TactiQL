@@ -844,7 +844,7 @@ export function $Page({ withAuthor }: { withAuthor: boolean }) {
 `,
   },
   // A predicate lodash makes from a path, held in a const.
-  K1055f: {
+  K1055h: {
     reported: ["TACTIQL1055[write-the-function]"],
     says: "Write the function here, reading the fields it needs by name: `(item) => item.<field>`",
     reads: ["Todo.status", "Todo.text"],
@@ -1360,6 +1360,72 @@ export function $Edit() {
   const todo = startQuery().todo({ id: '1' });
   const draft = useDraft({ defaultValues: { entry: todo && { text: todo.text } } });
   return <button onClick={() => draft.submit()}>{todo?.text}</button>;
+}
+`,
+  },
+  // A path lodash is given into objects the code put the data in, by way of Object.fromEntries: the compiler does not
+  // follow it there, and the fix reads the path in a function written in place of the string.
+  K1352h: {
+    reported: ["TACTIQL1352[read-the-path-here]"],
+    says: '(item) => item.row.author.name',
+    reads: ["Todo.author", "User.name"],
+    before: `import { map } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Names() {
+  const rows = Object.fromEntries(startQuery().todos({ limit: 10 }).map((todo) => [todo.id, { row: todo }]));
+  return <p>{map(rows, 'row.author.name').join()}</p>;
+}
+`,
+    after: `import { map } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Names() {
+  const rows = Object.fromEntries(startQuery().todos({ limit: 10 }).map((todo) => [todo.id, { row: todo }]));
+  return <p>{map(rows, (item) => item.row.author.name).join()}</p>;
+}
+`,
+  },
+  // The same through a Map's values, with get, which takes no function: the fix reads the path in place of the call.
+  K1352i: {
+    reported: ["TACTIQL1352[read-the-path-here]"],
+    says: '[...rows.values()][0].row.author.name',
+    reads: ["Todo.author", "User.name"],
+    before: `import { get } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $First() {
+  const rows = new Map(startQuery().todos({ limit: 10 }).map((todo) => [todo.id, { row: todo }]));
+  return <p>{String(get([...rows.values()], '0.row.author.name'))}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $First() {
+  const rows = new Map(startQuery().todos({ limit: 10 }).map((todo) => [todo.id, { row: todo }]));
+  return <p>{String([...rows.values()][0]?.row.author.name)}</p>;
+}
+`,
+  },
+  // A path made when the program runs: the fix holds <path>, written out as the path the program names.
+  K1352j: {
+    reported: ["TACTIQL1352[read-the-path-here]"],
+    says: 'rows.<path>',
+    applied: { '.<path>': '[id]?.row.author.name' },
+    reads: ["Todo.author", "User.name"],
+    before: `import { get } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Picked({ id }: { id: string }) {
+  const rows = Object.fromEntries(startQuery().todos({ limit: 10 }).map((todo) => [todo.id, { row: todo }]));
+  return <p>{String(get(rows, id + '.row.author.name'))}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Picked({ id }: { id: string }) {
+  const rows = Object.fromEntries(startQuery().todos({ limit: 10 }).map((todo) => [todo.id, { row: todo }]));
+  return <p>{String(rows[id]?.row.author.name)}</p>;
 }
 `,
   },

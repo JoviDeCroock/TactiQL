@@ -2692,9 +2692,38 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       PathGroupedRows: /\bdone\b/, PathUniqueRows: /\btags\b/, PathFoundRow: /\btext\b/, PathFilteredRows: /\bdone\b/,
       PathKeyedRows: /author \{ [^}]*\bname\b/, PathConstRows: /\btext\b/, PathSearchedRows: /author \{ [^}]*\bname\b/,
       PathTableRows: /\btext\b/, PathChartRows: /author \{ [^}]*\bname\b/, PathChartConstRows: /\bdone\b/,
+      PathBracketsInBox: /author \{ [^}]*\bname\b/, PathTwoDeepRows: /\btext\b/, PathKeyedValues: /author \{ [^}]*\bname\b/,
     };
     expect(Object.keys(reads).sort()).toEqual([...exported('heldPaths.tsx')].sort());
     for (const [name, read] of Object.entries(reads)) expect(flat(docs[`heldPaths_${name}Query`]!), name).toMatch(read);
+  });
+
+  it('selects or says each path into each holder the code makes around the data, by every way of writing the path', () => {
+    // Rows are holders (an object, one nested, a list of objects, a list with a spread, Object.fromEntries, a Map's
+    // values, a tuple), columns the paths (a literal, one through an index, brackets, a list of keys, a template, a
+    // string known when the program runs). A cell that neither selects the field nor says so is a hole.
+    const name = 'heldPathsMatrix.tsx';
+    const lines = readFileSync(file(name), 'utf8').split('\n');
+    const result = compile(name);
+    const documents = Object.fromEntries(result.operations.map((operation) => [operation.name, flat(operation.document)]));
+    const said = failures(result.diagnostics);
+    const outcome = (cell: string) => {
+      const start = lines.findIndex((text) => text.startsWith(`export function ${cell}(`)) + 1;
+      const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+      if (said.some((diagnostic) => diagnostic.line > start && diagnostic.line <= end)) return 'said';
+      const read = /Digits|Brackets/.test(cell) ? /author \{ [^}]*todos \{ [^}]*\btext\b/ : /author \{ [^}]*\bname\b/;
+      return read.test(documents[`heldPathsMatrix_${cell}Query`] ?? '') ? 'selects' : 'SILENT';
+    };
+    const forms = ['Literal', 'Digits', 'Brackets', 'Array', 'Template', 'Runtime', 'Iteratee'];
+    const table = (rows: Record<string, string>) => Object.fromEntries(Object.entries(rows).flatMap(([holder, cells]) =>
+      cells.split(' ').map((cell, index) => [`Held${holder}${forms[index]}`, cell === 's' ? 'selects' : 'said'])));
+    // s: selects, d: said; in the order of `forms`.
+    const expected = table({
+      Box: 's s s s s d s', Nested: 's s s s s d s', Tuple: 's s s s s d s', Rows: 's s s s s d s', Spread: 's s s s s d s',
+      Entries: 'd d d d d d d', MapValues: 'd d d d d d d',
+    });
+    expect(Object.keys(expected).sort()).toEqual([...exported(name)].sort());
+    expect(Object.fromEntries(Object.keys(expected).map((cell) => [cell, outcome(cell)]))).toEqual(expected);
   });
 
   it('reports a function a library made from a path or a pattern, wherever it is held, where it is called with schema data', () => {
