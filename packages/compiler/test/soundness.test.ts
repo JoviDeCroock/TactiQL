@@ -2693,6 +2693,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       PathKeyedRows: /author \{ [^}]*\bname\b/, PathConstRows: /\btext\b/, PathSearchedRows: /author \{ [^}]*\bname\b/,
       PathTableRows: /\btext\b/, PathChartRows: /author \{ [^}]*\bname\b/, PathChartConstRows: /\bdone\b/,
       PathBracketsInBox: /author \{ [^}]*\bname\b/, PathTwoDeepRows: /\btext\b/, PathKeyedValues: /author \{ [^}]*\bname\b/,
+      PathSearchedNameList: /author \{ [^}]*\bname\b/, PathSearchedKeyList: /\btext\b/,
     };
     expect(Object.keys(reads).sort()).toEqual([...exported('heldPaths.tsx')].sort());
     for (const [name, read] of Object.entries(reads)) expect(flat(docs[`heldPaths_${name}Query`]!), name).toMatch(read);
@@ -2708,7 +2709,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('selects or says each path into each holder the code makes around the data, by every way of writing the path', () => {
     // Rows are holders (an object, one nested, a list of objects, a list with a spread, Object.fromEntries, a Map's
-    // values, a tuple), columns the paths (a literal, one through an index, brackets, a list of keys, a template, a
+    // values, a tuple, Object.groupBy, Map.groupBy, Object.entries, a const two and three deep, what a function returns, a
+    // state, an instance's field, a list of lists, a Map's get, structuredClone, a spread copy, a reducer's result), columns the paths (a literal, one through an index, brackets, a list of keys, a template, a
     // string known when the program runs). A cell that neither selects the field nor says so is a hole.
     const name = 'heldPathsMatrix.tsx';
     const lines = readFileSync(file(name), 'utf8').split('\n');
@@ -2728,7 +2730,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // s: selects, d: said; in the order of `forms`.
     const expected = table({
       Box: 's s s s s d s', Nested: 's s s s s d s', Tuple: 's s s s s d s', Rows: 's s s s s d s', Spread: 's s s s s d s',
-      Entries: 'd d d d d d d', MapValues: 'd d d d d d d',
+      Entries: 's s s s s d s', MapValues: 's s s s s d s', GroupBy: 's s s s s d s', MapGroupBy: 's s s s s d s',
+      ObjectEntries: 's s s s s d s', Lists: 's s s s s d s', MapGet: 's s s s s d s', Clone: 's s s s s d s', Copied: 's s s s s d s',
+      Reduced: 's s s s s d s',
+      // (Five keys or more in a list: lodash's get takes them as any, said so.)
+      TwoDeep: 's s s d s d s', ThreeDeep: 's s s d s d s', Returned: 's s s d s d s',
+      // (What useState and a class's constructor are given is said where it is given.)
+      State: 'd d d d d d d', Instance: 'd d d d d d d',
     });
     expect(Object.keys(expected).sort()).toEqual([...exported(name)].sort());
     expect(Object.fromEntries(Object.keys(expected).map((cell) => [cell, outcome(cell)]))).toEqual(expected);

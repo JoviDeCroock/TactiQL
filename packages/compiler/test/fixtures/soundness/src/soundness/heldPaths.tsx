@@ -127,6 +127,18 @@ export function PathSearchedRows() {
   return <>{keyed.search('x').length}</>;
 }
 
+export function PathSearchedNameList() {
+  const todos = startQuery().todos({ limit: 2 });
+  const keyed = new Keyed(todos.map((todo) => ({ row: todo })), { keys: [{ name: ['row', 'author', 'name'], weight: 1 }] });
+  return <>{keyed.search('x').length}</>;
+}
+
+export function PathSearchedKeyList() {
+  const todos = startQuery().todos({ limit: 2 });
+  const keyed = new Keyed(todos.map((todo) => ({ row: todo })), { keys: [['row', 'text']] });
+  return <>{keyed.search('x').length}</>;
+}
+
 export function PathTableRows() {
   const todos = startQuery().todos({ limit: 2 });
   const table = useReactTable({ data: todos.map((todo) => ({ row: todo })), columns: [{ accessorKey: 'row.text' }], getCoreRowModel: getCoreRowModel() });

@@ -5401,8 +5401,9 @@ export abstract class Callbacks extends PackageForms {
     let item = this.withoutNullish(given);
     for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
     // (An object of the data by keys, `keyBy(todos, 'id')`, given where the library iterates its values, `Dictionary<T>`.)
-    if (!this.facts.direct(item).length && at.length && at.every((type) => this.unionMembers([type]).some((member) =>
-      member.flags & this.host.backend.sync.TypeFlags.Object && this.checker.getIndexInfosOfType(member).some((info) => own.some((parameter) => this.typeMentions(info.valueType, parameter, 0)))))) {
+    const iteratesValues = !this.facts.direct(item).length && at.length > 0 && at.every((type) => this.unionMembers([type]).some((member) =>
+      member.flags & this.host.backend.sync.TypeFlags.Object && this.checker.getIndexInfosOfType(member).some((info) => own.some((parameter) => this.typeMentions(info.valueType, parameter, 0)))));
+    if (iteratesValues) {
       const values = item.flags & this.host.backend.sync.TypeFlags.Object ? this.checker.getIndexInfosOfType(item).map((info) => this.withoutNullish(info.valueType)) : [];
       if (values.length && this.facts.direct(values[0]!).length) item = values[0]!;
     }
@@ -5420,7 +5421,8 @@ export abstract class Callbacks extends PackageForms {
       if (inside.length) {
         targets = inside;
         typenames = [...new Set(inside.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
-        inner = this.heldRoutes(made, typenames, input.expression);
+        // (And the ways its type gives, past what the value does not say member by member: a spread, what a function returns.)
+        inner = this.uniqueRoutes([...this.heldRoutes(made, typenames, input.expression), ...this.typeRoutes(given, typenames)]);
         // Named by the list of rows written in them (`todos`), whose items a fix maps.
         const visit = (at: Ast.Node): Ast.Node | undefined => {
           const named = at.parent?.kind === k.PropertyAssignment && same((at.parent as Ast.PropertyAssignment).name, at);
@@ -5429,6 +5431,20 @@ export abstract class Callbacks extends PackageForms {
           return at.forEachChild(visit);
         };
         rowsInside = visit(input.expression);
+      }
+    }
+    // A box a call made of the data (`Object.groupBy(todos, (todo) => todo.id)`, typed `Partial<Record<string, Todo[]>>`): the
+    // data it holds under any key, reached by a path past that key (`'a.0.text'`).
+    let boxed = false;
+    if (!input.held && targets.length && !typenames.length) {
+      const held = this.heldTypenames(given);
+      const inBox = this.compatible(targets, held);
+      const ways = inBox.length ? this.typeRoutes(given, held) : [];
+      if (ways.length) {
+        targets = [...inBox];
+        typenames = held.filter((typename) => inBox.some((target) => this.schema.possibleTypes(target.set.type).includes(typename)));
+        inner = this.uniqueRoutes(ways);
+        boxed = true;
       }
     }
     // The rows as the messages name them: a spread's member by its way (`props.rows`).
@@ -5440,8 +5456,10 @@ export abstract class Callbacks extends PackageForms {
     // a schema is named by digits. Undefined for a path that does not reach the data (another member of the holder).
     // (Rows inside objects the code made for a package that reaches them itself, react-select's groups, chart.js's datasets:
     // a key beside them names a field of the rows, so a path from the data itself is one too.)
+    // (Where the library iterates the values of what it is given, `map({ ui, data: { list } }, 'list.0.text')`: a path starts
+    // past the first member on each way, at a value.)
     const routes = holder.length ? inner.map((route) => [...holder, ...route])
-      : [[], ...inner.filter((route) => route.length > 0)];
+      : this.uniqueRoutes([[], ...inner.filter((route) => route.length > 0), ...(iteratesValues ? inner.filter((route) => route.length > 1).map((route) => route.slice(1)) : [])]);
     const routed = routes.some((route) => route.length > 0);
     const index = (segment: string) => /^\d+$/.test(segment);
     const fielded = (data: string) => typenames.some((typename) => !!this.schema.field(typename, data.split('.')[0]!));
@@ -5454,7 +5472,8 @@ export abstract class Callbacks extends PackageForms {
         const rest: string[] = [];
         for (const segment of segments) {
           if (reached < route.length) {
-            if (segment === route[reached]) reached++;
+            // (`*`: a key of an index signature, any name; see `typeRoutes`.)
+            if (segment === route[reached] || route[reached] === '*') reached++;
             else if (!index(segment)) {
               off = true;
               break;
@@ -5472,7 +5491,7 @@ export abstract class Callbacks extends PackageForms {
       return data !== undefined && fielded(data);
     };
     // (A path through a member of a holder, `row` of `{ row: todo }`, that ends before the data or leaves it.)
-    const throughHolder = (text: string) => routes.some((route) => route.length > 0 && text.split('.').find((segment) => !index(segment)) === route[0]);
+    const throughHolder = (text: string) => routes.some((route) => route.length > 0 && (route[0] === '*' || text.split('.').find((segment) => !index(segment)) === route[0]));
     // Columns the code makes (literals, a column helper's calls, `useMemo` of them) handed beside the data: they hold no
     // data, and what they name or read of it is the data's, found by the walk of the data's input in the same call.
     if (!input.held && !targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;
@@ -5843,7 +5862,7 @@ export abstract class Callbacks extends PackageForms {
             // 'name']`): each that names a field, and the path they make where each step is one. At worst fetched and not read.
             const texts = text === undefined && inner.kind === k.ArrayLiteralExpression && declaredType.some((each) => this.keyOrKeyList(each))
               ? (inner as Ast.ArrayLiteralExpression).elements.map((element) => this.literalKey(element)) : undefined;
-            if (text !== undefined && typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) {
+            if (text !== undefined && startsField(text)) {
               plainNamed.add(name);
               const named = [...path, text].join('.');
               if (!names.has(named)) names.set(named, inner);
@@ -5855,7 +5874,10 @@ export abstract class Callbacks extends PackageForms {
                 const named = [...path, each].join('.');
                 if (!names.has(named)) names.set(named, element);
               });
-              if (texts.length > 1 && this.fieldPath(typenames, texts as string[])) {
+              // (A path through what the code made around the data, `['row', 'author', 'name']` of `{ row: todo }`: from
+              // the data on, see `toData`.)
+              const data = texts.length > 1 ? toData(texts.join('.')) : undefined;
+              if (data !== undefined && this.fieldPath(typenames, data.split('.'))) {
                 const named = [...path, ...texts].join('.');
                 if (!names.has(named)) names.set(named, inner);
               }
@@ -6558,8 +6580,11 @@ export abstract class Callbacks extends PackageForms {
     }
     // (Not one that also holds functions: said with them above, or by `registryHandedOut`, one cause, one diagnostic.)
     for (const each of listOther) if (each.single && !each.seen && !opaque.some((other) => keyOf(other.value) === keyOf(each.value))) sayKeys(each);
+    // (A box of the data under keys where nothing named reaches the data, a path known only at run time among them: no plain
+    // rows fit it, and no key can be typed; said with the path read in place, as for any holder, see `unroutedHolder`.)
+    if (boxed && !names.size && this.diagnostics.length === saidBefore) return this.unroutedHolder(node, input);
     // (Through the members of what holds the data, `row` of `{ row: todo }`: the path from there, `'row.name'`.)
-    const through = routes.find((route) => route.length > 0);
+    const through = routes.find((route) => route.length > 0 && !route.includes('*'));
     const example = through ? `'${[...through, this.keyExample(typenames).slice(1, -1)].join('.')}'` : this.keyExample(typenames);
     for (const { value, where } of unknown) {
       if (this.reportedKeys.has(keyOf(value))) continue;
@@ -6745,7 +6770,9 @@ export abstract class Callbacks extends PackageForms {
     const k = this.kind;
     if (node.kind !== k.CallExpression || input.name !== undefined || input.held || input.nested?.length) return false;
     const written = this.skipOuter(this.writtenValue(input.expression));
-    if ((written.kind !== k.CallExpression && written.kind !== k.ArrayLiteralExpression) || this.madeOfData(written)) return false;
+    if (written.kind !== k.CallExpression && written.kind !== k.ArrayLiteralExpression) return false;
+    // (Not what a call given the data made of it, `omitBy(todo, fn)`, but a box of it under keys, `Object.groupBy(todos, fn)`.)
+    if (this.madeOfData(written) && !this.keyedBox(written, this.withoutNullish(this.typeAt(input.expression)))) return false;
     const call = node as Ast.CallExpression;
     const callee = this.withoutNullish(this.typeAt(call.expression));
     const overloads = this.facts.callSignaturesOf(callee);
@@ -6794,6 +6821,26 @@ export abstract class Callbacks extends PackageForms {
         `${pathWritten === undefined ? '. Write the path it names, a field at its end, in place of <path>' : ''}.`,
       { recipe: 'read-the-path-here' });
     return true;
+  }
+
+  /**
+   * Whether what a call given schema data made of it is a box of that data under keys (`Object.groupBy(todos, fn)`, typed
+   * `Partial<Record<string, Todo[]>>`): an object, not a list, the data or a part of it, that holds the objects the call
+   * was given (not their fields' values, `omitBy(todo, fn)`) at an index signature.
+   */
+  protected keyedBox(made: Ast.Node, type: Sync.Type): boolean {
+    if (made.kind !== this.kind.CallExpression || !(type.flags & this.host.backend.sync.TypeFlags.Object) || this.facts.isList(type) ||
+      this.facts.direct(type).length || this.partOfSchemaType(type).length) return false;
+    const given = (made as Ast.CallExpression).arguments.flatMap((argument) => {
+      let item = this.withoutNullish(this.typeAt(argument));
+      for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
+      return this.facts.direct(item);
+    });
+    return this.checker.getIndexInfosOfType(type).some((info) => {
+      let item = this.withoutNullish(info.valueType);
+      for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
+      return this.facts.direct(item).some((typename) => given.includes(typename));
+    });
   }
 
   /**
@@ -6852,6 +6899,36 @@ export abstract class Callbacks extends PackageForms {
    * For `libraryKeys`: the ways from a value the code made to the data of `typenames` it holds, a few members down, as
    * `heldWithin` finds the data (`[['row']]` for `{ row: todo }` and for `todos.map((todo) => ({ row: todo }))`).
    */
+  /**
+   * For `libraryKeys`: the ways through the type of a value the code made around the data to the data of `typenames`, a
+   * few members down: a property by its name (`{ data: { list: Todo[] } }` is `[['data', 'list']]`), an index signature by
+   * any name, `*` (`Partial<Record<string, Todo[]>>`, what `Object.groupBy` returns, is `[['*']]`), and a list's or a tuple's
+   * items by nothing, as `toData` leaves digits out. Not through a function or a method: a path does not call one.
+   */
+  private typeRoutes(type: Sync.Type, typenames: readonly string[], depth = 0, path: readonly string[] = []): string[][] {
+    const { TypeFlags, SymbolFlags } = this.host.backend.sync;
+    const plain = this.withoutNullish(type);
+    if (this.facts.direct(plain).some((typename) => typenames.includes(typename))) return [[...path]];
+    if (depth > 4 || !this.heldTypenames(plain).some((typename) => typenames.includes(typename))) return [];
+    if (plain.flags & TypeFlags.Union) return (plain as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => this.typeRoutes(member, typenames, depth, path));
+    if (!(plain.flags & TypeFlags.Object) || this.facts.direct(plain).length || this.facts.callSignaturesOf(plain).length) return [];
+    if (this.facts.isList(plain)) return this.listItemTypes(plain).flatMap((item) => this.typeRoutes(item, typenames, depth + 1, path));
+    const properties = this.checker.getPropertiesOfType(plain).filter((property) => !(property.flags & SymbolFlags.Method));
+    if (properties.length > 64) return [];
+    const types = this.facts.typesOfSymbols(properties);
+    return [
+      ...properties.flatMap((property, index) => this.typeRoutes(types[index]!, typenames, depth + 1, [...path, property.name])),
+      ...this.checker.getIndexInfosOfType(plain).flatMap((info) => this.typeRoutes(info.valueType, typenames, depth + 1, [...path, '*'])),
+    ];
+  }
+
+  /** Each way once (see `typeRoutes`, `heldRoutes`). */
+  private uniqueRoutes(routes: readonly (readonly string[])[]): string[][] {
+    const seen = new Map<string, string[]>();
+    for (const route of routes) if (!seen.has(route.join('.'))) seen.set(route.join('.'), [...route]);
+    return [...seen.values()];
+  }
+
   private heldRoutes(value: Value, typenames: readonly string[], at: Ast.Node, depth = 0, path: readonly string[] = []): string[][] {
     const found: string[][] = this.compatible(value.targets, typenames).length ? [[...path]] : [];
     if (depth > 3) return found;

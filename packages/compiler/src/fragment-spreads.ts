@@ -1975,7 +1975,7 @@ export abstract class FragmentSpreads extends Callbacks {
   private madeHolds(expression: Ast.Node, call: CallLike): boolean {
     const k = this.kind;
     const written = this.skipOuter(this.writtenValue(expression));
-    if (written.kind !== k.CallExpression && written.kind !== k.ArrayLiteralExpression) return false;
+    if (written.kind !== k.CallExpression && written.kind !== k.ArrayLiteralExpression && written.kind !== k.ObjectLiteralExpression) return false;
     // (A list a call made whose items hold the data in their members, `todos.map((todo) => ({ row: todo }))`: whatever else is given.)
     if (written.kind === k.CallExpression) {
       const type = this.withoutNullish(this.typeAt(expression));
@@ -1991,9 +1991,12 @@ export abstract class FragmentSpreads extends Callbacks {
       this.unionMembers([this.withoutNullish(this.typeAt(value))]).every((member) => !!(member.flags & this.host.backend.sync.TypeFlags.StringLike)));
     if (!others.length) return false;
     // (Not what a call given the data itself makes of it, `omitBy(todo, fn)`, `keyBy(todos, 'id')`: what is read of that is
-    // followed from the data there.)
-    if (this.madeOfData(written)) return false;
-    if (!this.heldTypenames(this.withoutNullish(this.typeAt(expression))).length) return false;
+    // followed from the data there. But a function of the project, whose result is followed through its body
+    // (`holderOf(todos)`), or a box of the data under keys a call made (`Object.groupBy(todos, fn)`): a path reaches the
+    // data past the members or keys on the way, see `libraryKeys`.)
+    const type = this.withoutNullish(this.typeAt(expression));
+    if (!this.heldTypenames(type).length) return false;
+    if (this.madeOfData(written) && this.isExternalCall(written as Ast.CallExpression) && !this.keyedBox(written, type)) return false;
     return literal || runTime();
   }
 
