@@ -1432,6 +1432,50 @@ export abstract class Resolution extends ContextData {
    * binding. Each with the rewrite the compiler follows. (`UNFOLLOWED_SOURCE` matches them.)
    */
   /**
+   * Why a value made by a function of the project that makes a context inside it (`const [RowProvider, useRow] =
+   * createSafeContext<Todo>()`, `RowContext.use` of `const RowContext = createSafeContext<Todo>()`) is not followed: a
+   * context's data is followed from a `createContext()` at the top level of a module, read with `useContext()` of it.
+   * Undefined for any other value.
+   */
+  protected contextFactoryWhy(expression: Ast.Node): string | undefined {
+    const k = this.kind;
+    let value = this.skipOuter(expression);
+    for (let depth = 0; depth < 3; depth++) {
+      if (value.kind === k.PropertyAccessExpression) value = this.skipOuter((value as Ast.PropertyAccessExpression).expression);
+      if (value.kind !== k.Identifier) return undefined;
+      let declaration = this.declarationOf(value);
+      while (declaration?.kind === k.BindingElement) declaration = declaration.parent?.parent;
+      if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile() !== this.sourceFile ||
+        !(declaration as Ast.VariableDeclaration).initializer) return undefined;
+      const initializer = this.skipOuter((declaration as Ast.VariableDeclaration).initializer!);
+      if (initializer.kind !== k.CallExpression) {
+        value = initializer;
+        continue;
+      }
+      const call = initializer as Ast.CallExpression;
+      const fn = this.calleeFunction(call);
+      if (!fn?.body || fn.getSourceFile().fileName !== this.file) return undefined;
+      let makes = false;
+      const look = (inner: Ast.Node): void => {
+        if (makes) return;
+        if (inner.kind === k.CallExpression && /(^|\.)createContext$/.test(this.text(this.skipOuter((inner as Ast.CallExpression).expression)))) makes = true;
+        else inner.forEachChild(look);
+      };
+      look(fn.body);
+      if (!makes) return undefined;
+      const maker = this.text(this.skipOuter(call.expression));
+      const typed = call.typeArguments?.length === 1 ? this.text(call.typeArguments[0]!) : '<type>';
+      const named = this.text(expression).replace(/^use/, '').replace(/[^\w].*$/, '').replace(/(Provider|Context)$/, '') || 'Data';
+      const context = `${named.charAt(0).toUpperCase()}${named.slice(1)}Context`;
+      return `"${this.text(expression)}" is made by "${maker}" (\`${this.shortText(call)}\`), which makes a context inside a function, and the compiler ` +
+        'follows the data a context is given only where createContext() is called at the top level of a module and read with useContext() of it. ' +
+        `Make the context there, \`const ${context} = createContext<${typed} | null>(null)\`, provide it with <${context}.Provider value={...}>, ` +
+        `and read it with useContext(${context})`;
+    }
+    return undefined;
+  }
+
+  /**
    * Why a read from a parameter of a function written where a call of it is not followed is lost, by where it is written:
    * in a pair of a list (`[['Text', (t: Todo) => t.text]]`, called as `cell(t)` of `([, cell])`), as the default of a
    * parameter (`children = (t) => ...`), or in a list written as a prop (`cols={[(t) => t.name]}`). Each with the form the
@@ -2999,6 +3043,8 @@ export abstract class Resolution extends ContextData {
         if (results.length && results.every((result) => !!result)) return this.mergeLost(results as Value[]);
         if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) return EMPTY;
         const text = this.text(call.expression);
+        const factory = values.unknown ? this.contextFactoryWhy(call.expression) : undefined;
+        if (factory) return { targets: EMPTY.targets, why: factory };
         return {
           targets: EMPTY.targets,
           why: `"${text}" may be ${values.unknown ? 'any function of its type' : `any of ${values.fns.map((fn) => `"${this.functionName(fn) ?? this.foreignText(fn)}"`).join(', ')}`}, ` +
@@ -3048,7 +3094,7 @@ export abstract class Resolution extends ContextData {
             ? `"${callee}" is a generator, and the compiler does not follow what it yields to where it is read. Have it return a ` +
               'list made with array methods instead (`return rows.map((row) => ...)`), or read the fields where the data is'
             : body
-            ? `"${callee}" returns schema data from somewhere the compiler cannot follow`
+            ? this.contextFactoryWhy(call.expression) ?? `"${callee}" returns schema data from somewhere the compiler cannot follow`
             : member
               ? `"${callee}" is a method of a type of the project (${this.foreignText(member)}), and the compiler does not follow which object's ` +
                 'method runs to what it returns. Pass the data itself (a parameter typed with it) instead of an object whose method returns it, ' +

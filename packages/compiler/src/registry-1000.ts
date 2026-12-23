@@ -210,6 +210,15 @@ export const registry1000 = {
         reads: ['User.name'],
       },
       {
+        id: 'context-at-module-level',
+        when: 'What a context made inside a function of the project gives (`useRow()` of `createSafeContext<Todo>()`) is read',
+        title: 'Make the context with createContext() at the top level of the module, and read it with useContext()',
+        before: "function createSafeContext<V>() {\n  const Context = createContext<V | null>(null);\n  const use = () => {\n    const value = useContext(Context);\n    if (value === null) throw new Error('no provider');\n    return value;\n  };\n  return [Context.Provider, use] as const;\n}\nconst [RowProvider, useRow] = createSafeContext<Todo>();\nfunction Owner() {\n  return <p>{useRow().text}</p>;\n}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <RowProvider value={todo}><Owner /></RowProvider>;\n}",
+        after: "const RowContext = createContext<Todo | null>(null);\nfunction Owner() {\n  const row = useContext(RowContext);\n  return <p>{row?.text}</p>;\n}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <RowContext.Provider value={todo}><Owner /></RowContext.Provider>;\n}",
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'items-as-objects',
         when: 'A function is written in a pair of a list (`[\'Text\', (todo: Todo) => todo.text]`) and called by its place in the pair',
         title: 'Write each item as an object, and call the function by its name',
@@ -1331,6 +1340,15 @@ export const registry1000 = {
         after: "const Widget = lazy(() => import('../soundness/pickedLazy').then((module) => ({ default: module.LazyWidget })));",
         setup: "import { lazy } from 'react';\n{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 2 }).map((todo) => <Widget key={todo.id} todo={todo} />);\n}",
         reads: ['Todo.done'],
+      },
+      {
+        id: 'context-at-module-level',
+        when: 'A provider a function of the project made with the context inside it is given schema data',
+        title: 'Make the context with createContext() at the top level of the module, and read it with useContext()',
+        before: "function createSafeContext<V>() {\n  const Context = createContext<V | null>(null);\n  const use = () => {\n    const value = useContext(Context);\n    if (value === null) throw new Error('no provider');\n    return value;\n  };\n  return [Context.Provider, use] as const;\n}\nconst [RowProvider, useRow] = createSafeContext<Todo>();\nfunction Owner() {\n  return <p>{useRow().text}</p>;\n}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <RowProvider value={todo}><Owner /></RowProvider>;\n}",
+        after: "const RowContext = createContext<Todo | null>(null);\nfunction Owner() {\n  const row = useContext(RowContext);\n  return <p>{row?.text}</p>;\n}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <RowContext.Provider value={todo}><Owner /></RowContext.Provider>;\n}",
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}",
+        reads: ['Todo.text'],
       },
       {
         id: 'pass-function-written',

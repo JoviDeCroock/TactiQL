@@ -220,6 +220,51 @@ export function $Page() {
 }
 `,
   },
+  // A "safe context" made inside a function: the context made at the module's top level, read with useContext.
+  K1001s: {
+    reported: ["TACTIQL1001[context-at-module-level]", "TACTIQL1055[context-at-module-level]"],
+    says: '`const RowContext = createContext<Todo | null>(null)`, provide it with <RowContext.Provider value={...}>, and read it with useContext(RowContext)',
+    applied: { '`const RowContext = createContext<Todo | null>(null)`, provide it with <RowContext.Provider value={...}>, and read it with useContext(RowContext)': 'const RowContext = createContext<Todo | null>(null)' },
+    reads: ["Todo.author", "User.name"],
+    before: `import { createContext, useContext } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function createSafeContext<V>() {
+  const Context = createContext<V | null>(null);
+  const use = () => {
+    const value = useContext(Context);
+    if (value === null) throw new Error('no provider');
+    return value;
+  };
+  return [Context.Provider, use] as const;
+}
+
+const [RowProvider, useRow] = createSafeContext<Todo>();
+
+function $Owner() {
+  return <p>{useRow().author.name}</p>;
+}
+
+export function $Screen() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <RowProvider value={todo}><$Owner /></RowProvider>;
+}
+`,
+    after: `import { createContext, useContext } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+const RowContext = createContext<Todo | null>(null);
+
+function $Owner() {
+  return <p>{useContext(RowContext)?.author.name}</p>;
+}
+
+export function $Screen() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <RowContext.Provider value={todo}><$Owner /></RowContext.Provider>;
+}
+`,
+  },
   // A child picker is handed the state's setter.
   K1001c: {
     reported: ["TACTIQL1001[keep-the-id]"],

@@ -1260,6 +1260,13 @@ export abstract class Callbacks extends PackageForms {
         return { fixed: [0], tagged: true };
       }
       const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"`;
+      // (A provider a function of the project made with the context inside it: the context made at the module's top level.)
+      const factory = this.contextFactoryWhy(node.tagName);
+      if (factory) {
+        this.report('error', codes.callbackUnbound, node.tagName,
+          `Cannot see what reads the data given to "<${text}>": ${factory}.`, { recipe: 'context-at-module-level' });
+        return { fixed: [0], tagged: true };
+      }
       this.report('error', codes.callbackUnbound, node.tagName,
         `Cannot see which components "<${text}>" may render: it is given schema data, and what each component reads has to be added to the ` +
         `query, but ${made.kind === k.CallExpression ? `${what} is a component that call returns, which the compiler does not follow to every component it may return` : `${what} may be any component`}. Render each one by its name where it is ` +

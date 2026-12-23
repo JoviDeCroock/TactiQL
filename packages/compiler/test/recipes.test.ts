@@ -206,6 +206,9 @@ const alsoReported: Record<string, string[]> = {
   'TACTIQL1343/narrow-key': ['TACTIQL1096'],
   // A function without a body is given the data (TACTIQL1007) and returns data (TACTIQL1001).
   'TACTIQL1001/use-followed-code': ['TACTIQL1007'],
+  // A context made inside a function: what its hook gives (TACTIQL1001) and its provider given the data (TACTIQL1055), one fix.
+  'TACTIQL1001/context-at-module-level': ['TACTIQL1055'],
+  'TACTIQL1055/context-at-module-level': ['TACTIQL1001'],
   // Props spread from a function whose code is out of sight: the prop (TACTIQL1007) and the call's result (TACTIQL1001).
   'TACTIQL1007/pass-explicitly': ['TACTIQL1001'],
   // A higher-order component: what is passed to the wrapper (TACTIQL1018) and what is rendered (TACTIQL1007).

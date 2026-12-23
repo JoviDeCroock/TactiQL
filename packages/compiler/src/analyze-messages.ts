@@ -78,6 +78,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/the key does not name/, 'read-by-name'],
   [/gives back from a path, to where it is read/, 'whole-path-in-call'],
   [/is a parameter of the default of "/, 'call-it-by-name'],
+  [/which makes a context inside a function/, 'context-at-module-level'],
   [/is a parameter of a function in a pair of /, 'items-as-objects'],
   [/is a parameter of a function in the list written as </, 'list-in-a-const'],
   [/is a parameter of a function put in "/, 'write-in-the-list'],
@@ -92,7 +93,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
  * (a generator's yield, `for await`, an iterator, `Promise.withResolvers`, `.call()`, a function called where it is
  * written, an event's detail, what a library gives back from a path): said without "read it from startQuery() or a parameter", which would change nothing.
  */
-export const UNFOLLOWED_SOURCE = /is a generator, and the compiler does not follow what it yields|is what "for await" gets of|is spread by its iterator|is made by Promise\.withResolvers\(\)|run through \.(call|apply)\(\) hands it|is a parameter of a function called where it is written|is an event, and the compiler does not follow|gives back from a path, to where it is read|is a parameter of the default of "|is a parameter of a function in a pair of |is a parameter of a function in the list written as </;
+export const UNFOLLOWED_SOURCE = /is a generator, and the compiler does not follow what it yields|is what "for await" gets of|is spread by its iterator|is made by Promise\.withResolvers\(\)|run through \.(call|apply)\(\) hands it|is a parameter of a function called where it is written|is an event, and the compiler does not follow|gives back from a path, to where it is read|is a parameter of the default of "|is a parameter of a function in a pair of |is a parameter of a function in the list written as <|which makes a context inside a function/;
 
 export const whyRecipe = (why: string | undefined): RecipeId<'TACTIQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
