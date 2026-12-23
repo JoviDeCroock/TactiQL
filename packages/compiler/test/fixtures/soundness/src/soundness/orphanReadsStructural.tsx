@@ -37,3 +37,12 @@ export function StructPicked() {
   }, [todo]);
   return <>{structLast}</>;
 }
+
+// An object of callbacks of an index signature, the type parameter taken from the data handed alongside.
+function structFormatEach<V>(formats: { [key: string]: (value: V) => string }, value: V) {
+  return Object.values(formats).map((format) => format(value));
+}
+export function StructFormatted() {
+  const todo = startQuery().todos({ limit: 21 })[0]!;
+  return <>{structFormatEach({ s: (t: { text: string }) => t.text }, todo)}</>;
+}

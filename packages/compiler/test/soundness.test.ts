@@ -5973,7 +5973,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was nothing: `formatAll<{ text: string }>(formats, todo)` selected no field of what it names, and a function typed
     // `(t: { text: string })` given todos where the place passes them read nothing of them.
     for (const [name, value] of [['StructExplicitLiteral', 'todo 2'], ['StructExplicitInterface', 'user 2'], ['StructAlongside', 'todo 2'],
-      ['StructBound', 'user 2'], ['StructListItem', 'todo 2 true']]) {
+      ['StructBound', 'user 2'], ['StructListItem', 'todo 2 true'],
+      ['StructListNested', 'user 2'], ['StructListFilter', '1']]) {
       expect([name, (await run('structuralHanded.ts', name)).value]).toEqual([name, value]);
     }
   });
@@ -6644,7 +6645,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       'orphanReadsErrors.tsx:159:25', 'orphanReadsErrors.tsx:164:40', 'orphanReadsErrors.tsx:169:41', 'orphanReadsErrors.tsx:175:31',
       // Typed by the plain values they read, given todos by the bus: read as todos (was nothing at all).
       'orphanReadsStructural.tsx:20:22', 'orphanReadsStructural.tsx:21:22', 'orphanReadsStructural.tsx:22:22',
-      'orphanReadsStructural.tsx:24:61', 'orphanReadsStructural.tsx:26:1',
+      'orphanReadsStructural.tsx:24:61', 'orphanReadsStructural.tsx:26:1', 'orphanReadsStructural.tsx:47:35',
     ]);
     // A module compiled alone (dev, the editor) does not see every operation: it says nothing.
     expect(said(compile('orphanReadsErrors.tsx').diagnostics)).toEqual([]);

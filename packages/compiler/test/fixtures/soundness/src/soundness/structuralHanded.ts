@@ -41,3 +41,13 @@ export function StructListItem() {
   const todos = [startQuery().todo({ id: '2' })!];
   return todos.map((t: { text: string } & { done: boolean }) => t.text + ' ' + String(t.done)).join();
 }
+
+export function StructListNested() {
+  const todos = [startQuery().todo({ id: '2' })!];
+  return todos.map((t: { author: { name: string } | null }) => t.author?.name ?? '').join();
+}
+
+export function StructListFilter() {
+  const todos = [startQuery().todo({ id: '2' })!];
+  return String(todos.filter((t: { done: boolean } | null) => !!t?.done).length);
+}

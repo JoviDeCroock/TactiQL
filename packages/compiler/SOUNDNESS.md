@@ -76,6 +76,7 @@ The **Takes** column says which of three things a place uses:
 | `callbackAt` | 3 | outside, type | A callback handed to a value of several functions that calls it with schema data is refused before this: TACTIQL1055 "Call or render "each" by its name". Probed; a value of library functions is outside. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
 | `memoComparator` | 1 | outside | Recognizes a package's memo even through an alias. At the call, `followedFunctions` checks every comparator the second argument may hold, or reports an unknown one. | `soundness/src/soundness/memoIndirect.tsx` |
 | `isMemoSignature` | 1 | outside | Also checks the signatures of the function before `.call` and `.bind`. A pre-bound component is refused where it is bound. | `soundness/src/soundness/memoIndirect.tsx` |
+| `genericPlace` | 1 | type | Only whether a function handed on with a parameter typed by plain values is read as the data the place passes: a callee that is a value has no signature declaring the parameter through a type parameter, so the function keeps its own type and its reads are followed or said where it is handed (TACTIQL1020). | `soundness/src/soundness/orphanReadsStructural.tsx` |
 | `guardContext` | 2 | type | Only `tactiql why`: a type predicate around a read is the document's condition, so no dropped guard is listed. A value of a predicate and a plain function takes the checker's one. Open, tooling only. | `soundness/src/soundness/guardPredicate.ts` (tactiql why) |
 
 ### `typed-positions.ts`
@@ -220,16 +221,17 @@ none of them includes the function's fragment or selects what it reads. A functi
 place that is not a call of it by name (a hand-over it follows) is left alone there, unless that place is in the same
 function.
 
-A parameter typed by the plain values it reads (`(t: { text: string }) => ...`, an interface, a `Pick`, an
-intersection) of a function handed to a place that calls it with schema data (a listener `(v: E[K]) => void` of a
-`Bus<{ pick: Todo }>`, an element of a list of `(t: Todo) => string`, a method of an object typed so) is read as that
-data (`parameterDataType` in `fragment-owners.ts`): followed where the place gives it the data, or said here, as if it
-were typed with the generated type. Its message offers the plain values only where they select: the function handed
-straight (or in an object or list) to a function of the project that takes it at a type parameter of its own no other
-parameter names (a wrapper, a debounce, a registry it makes of the functions), so that its type comes from the
-function. And data handed to a generic function at a type the call writes (`formatAll<{ text: string }>(formats,
-todo)`) selects what that type names (`instantiatedAt`), as one the function declares does.
-`orphanReadsStructural.tsx` and `structuralHanded.ts` hold both.
+A parameter typed by the plain values it reads (`(t: { text: string }) => ...`, an interface, a `Pick`, an intersection)
+of a function handed to a place that calls it with schema data through a type parameter of a function of the project, or
+a library's (a listener `(v: E[K]) => void` of a `Bus<{ pick: Todo }>`, a member of an object of callbacks `{ [key:
+string]: (value: V) => string }`, a callback written in place for a library's list method) is read as that data
+(`parameterDataType` in `fragment-owners.ts`): followed where the place gives it the data, or said here, as if it were
+typed with the generated type. Its message offers the plain values only where they select: the function handed straight
+(or in an object or list) to a function of the project that takes it at a type parameter of its own no other parameter
+names (a wrapper, a debounce, a registry it makes of the functions), so that its type comes from the function. And data
+handed to a generic function at a type the call writes (`formatAll<{ text: string }>(formats, todo)`) selects what that
+type names (`instantiatedAt`), as one the function declares does. `orphanReadsStructural.tsx` and `structuralHanded.ts`
+hold both.
 
 A module compiled alone (a dev server, the editor) does not see every operation, and says nothing: right on a whole
 check and silent in dev, never a false alarm. `orphanReadsErrors.tsx` holds a case of each hand-over of review 7's

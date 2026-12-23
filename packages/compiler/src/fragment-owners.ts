@@ -30,6 +30,7 @@ export abstract class FragmentOwners extends Provenance {
   private dataTypes = new Map<string, Sync.Type>();
   private handed: Set<string> | undefined;
   private ownTypes: Set<string> | undefined;
+  private retyped: Set<string> | undefined;
   private boundNames: Map<string, string> | undefined;
   private propertyOrdinals: Map<string, string> | undefined;
 
@@ -931,6 +932,49 @@ export abstract class FragmentOwners extends Provenance {
     return found;
   }
 
+  /**
+   * The schema types a node's value carries; for a use of a parameter typed by the plain values it reads, those of the
+   * data the place it is handed to gives it (`readText(t)` in `(t: { text: string }) => readText(t)` on a bus of todos
+   * hands a todo on), as for the parameter itself (see `parameterDataType`).
+   */
+  protected override carriedAt(node: Ast.Node): readonly string[] {
+    const own = super.carriedAt(node);
+    if (own.length || node.kind !== this.kind.Identifier || !this.retypedNames().has((node as Ast.Identifier).text) || this.isDeclarationName(node)) return own;
+    const parameter = this.parameterNamed(node as Ast.Identifier);
+    return parameter ? this.facts.carried(this.parameterDataType(parameter.parent as FnNode, parameter)) : own;
+  }
+
+  /** The parameter a name refers to, by the syntax: one of the nearest function around it that declares it. */
+  private parameterNamed(name: Ast.Identifier): Ast.ParameterDeclaration | undefined {
+    for (let node = name.parent; node; node = node.parent) {
+      if (!this.isFnNode(node)) continue;
+      const parameter = (node as FnNode).parameters.find((each) => each.name.kind === this.kind.Identifier && (each.name as Ast.Identifier).text === name.text);
+      if (parameter) return parameter;
+    }
+    return undefined;
+  }
+
+  /**
+   * The names of parameters this module may read as the data their function is handed (see `placesHandedTo`): typed by
+   * plain values of the schema's fields, or untyped in a function a typed `const` holds. Only syntax goes into it.
+   */
+  private retypedNames(): ReadonlySet<string> {
+    if (this.retyped) return this.retyped;
+    const k = this.kind;
+    const names = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.Parameter) {
+        const parameter = node as Ast.ParameterDeclaration;
+        const holder = this.outermost(parameter.parent).parent;
+        if (parameter.name.kind === k.Identifier && (parameter.type ? this.plainTypeNode(parameter.type, 0)
+          : holder?.kind === k.VariableDeclaration && !!(holder as Ast.VariableDeclaration).type)) names.add((parameter.name as Ast.Identifier).text);
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    return this.retyped = names;
+  }
+
   private contextualData(fn: FnNode, parameter: Ast.ParameterDeclaration, own: Sync.Type): Sync.Type | undefined {
     const { TypeFlags } = this.host.backend.sync;
     if (parameter.dotDotDotToken || !(own.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return undefined;
@@ -941,12 +985,17 @@ export abstract class FragmentOwners extends Provenance {
     const index = fn.parameters.findIndex((candidate) => same(candidate, parameter));
     if (index < 0) return undefined;
     for (const place of places) {
+      if (!this.genericPlace(place.node, index)) continue;
       let context = this.checker.getContextualType(place.node as Ast.Expression);
       if (context && place.member !== undefined) context = this.facts.propertyType(this.withoutNullish(context), place.member);
       if (!context) continue;
       for (const signature of this.facts.callSignaturesOf(this.withoutNullish(context))) {
         const given = this.facts.parameterType(signature, index);
-        if (this.facts.carried(given).length || this.recordSlots(given).length) return given;
+        if (this.facts.carried(given).length) return given;
+        // Rows that hold the data in a member (`{ todo: Todo }`) at a project callee: that callee's body is followed with
+        // them (see `followThroughGeneric`), which finds the reads of the function's own type.
+        const parent = place.node.parent;
+        if (this.recordSlots(given).length && parent && this.isCallLike(parent) && this.isExternalCallLike(parent)) return given;
       }
     }
     return undefined;
@@ -989,6 +1038,68 @@ export abstract class FragmentOwners extends Provenance {
       if (this.handedPosition(use)) places.push({ node: use });
     }
     return places;
+  }
+
+  /**
+   * Whether a function is handed to a function of the project that declares the parameter it calls it with as one of
+   * its type parameters (`on<K extends keyof E>(key: K, handler: (value: E[K]) => void)`, `formatAll<V>(formats: { [key:
+   * string]: (value: V) => string }, value: V)`), through the objects and lists it is in: such a callee hands it data it
+   * was given, which no call of it there shows. Not a callee that declares the data's own type (`renderItem: (todo:
+   * Todo) => ...`): its calls of the function with data are followed, and select what the function's own type names
+   * (see `spreadEach`); nor a library's, which does that where the rows go for a function handed by name, nor a place
+   * in no call.
+   */
+  private genericPlace(node: Ast.Node, index: number): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const path: string[] = [];
+    let at = node;
+    for (let depth = 0; at.parent && depth < 12; at = at.parent, depth++) {
+      const parent = at.parent;
+      if (this.isCallLike(parent)) {
+        // A library's: one written in place as its argument gets what the library is given alongside (`todos.map((t: {
+        // text: string }) => t.text)`: was nothing read), as one written untyped does (see `callbackAt`).
+        if (this.isExternalCallLike(parent)) return !path.length && this.isFunctionLiteral(this.skipOuter(node));
+        const argument = parent.kind === k.CallExpression || parent.kind === k.NewExpression ? (parent.arguments ?? []).findIndex((each) => same(each, at)) : 0;
+        if (argument < 0) return false;
+        const context = { node: parent, fn: this.calleeFunction(parent), entry: undefined };
+        const declared = this.expectedAtPath(context, argument, path, node) ?? this.indexedAtPath(this.expectedAtPath(context, argument, [], node), path);
+        const callable = declared && this.constraintOf(this.withoutNullish(declared));
+        const signatures = callable ? this.facts.callSignaturesOf(callable) : [];
+        return signatures.length > 0 && signatures.every((signature) => {
+          const given = this.facts.parameterType(signature, index);
+          return this.isGenericData(given) || !!(given.flags & (TypeFlags.IndexedAccess | TypeFlags.Conditional)) || this.mentionsTypeParameter(given, 0);
+        });
+      }
+      if (parent.kind === k.PropertyAssignment) {
+        const name = this.nameOfProperty((parent as Ast.PropertyAssignment).name);
+        if (name === undefined) return false;
+        path.unshift(name);
+      } else if (parent.kind === k.ShorthandPropertyAssignment) {
+        path.unshift(((parent as Ast.ShorthandPropertyAssignment).name as Ast.Identifier).text);
+      } else if (parent.kind === k.ArrayLiteralExpression) {
+        path.unshift(ELEMENT);
+      } else if (parent.kind === k.JsxAttribute) {
+        const name = (parent as Ast.JsxAttribute).name;
+        if (name.kind !== k.Identifier) return false;
+        path.unshift((name as Ast.Identifier).text);
+      } else if (![k.ObjectLiteralExpression, k.ParenthesizedExpression, k.AsExpression, k.SatisfiesExpression, k.JsxExpression, k.JsxAttributes].includes(parent.kind)) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /** A path into a type that also goes through its index signatures (`{ [key: string]: (value: V) => string }`). */
+  private indexedAtPath(type: Sync.Type | undefined, path: readonly string[]): Sync.Type | undefined {
+    const { IndexKind } = this.host.backend.sync;
+    for (const segment of path) {
+      if (!type) return undefined;
+      type = this.withoutNullish(this.constraintOf(type));
+      type = segment === ELEMENT ? this.checker.getIndexTypeOfType(type, IndexKind.Number) :
+        this.facts.propertyType(type, segment) ?? this.checker.getIndexTypeOfType(type, IndexKind.String);
+    }
+    return type;
   }
 
   /** Whether an expression is handed on where it stands: an argument, an element of a list, a property's value, a prop. */
