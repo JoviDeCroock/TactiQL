@@ -368,6 +368,31 @@ export function $Owner() {
 `,
     },
   },
+  // A search package's keys held in a list of the module: the list written in the call.
+  K1013k: {
+    reported: ["TACTIQL1013[keys-in-the-call]"],
+    says: "Write the list in the call: ['author.name', 'text']",
+    applied: { "Write the list in the call: ": 'keys: ' },
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import Keyed from 'keyed-search';
+import { startQuery } from './graphql';
+
+const searchKeys = ['author.name', 'text'];
+
+export function $Search({ q }: { q: string }) {
+  const todos = startQuery().todos({ limit: 10 });
+  return <p>{new Keyed(todos, { keys: searchKeys }).search(q).length}</p>;
+}
+`,
+    after: `import Keyed from 'keyed-search';
+import { startQuery } from './graphql';
+
+export function $Search({ q }: { q: string }) {
+  const todos = startQuery().todos({ limit: 10 });
+  return <p>{new Keyed(todos, { keys: ['author.name', 'text'] }).search(q).length}</p>;
+}
+`,
+  },
   // A child picker is handed the state's setter.
   K1001c: {
     reported: ["TACTIQL1001[keep-the-id]"],

@@ -1011,6 +1011,13 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'keys-in-the-call',
+        when: 'A package is given its keys in a list the module holds in a const (`keys: searchKeys`)',
+        title: 'Write the list of keys in the call',
+        before: "const searchKeys = ['author.name', 'text'];\nconst fuse = new Fuse(todos, { keys: searchKeys });",
+        after: "const fuse = new Fuse(todos, { keys: ['author.name', 'text'] });",
+      },
+      {
         id: 'key-beside-the-data',
         when: "A composition (lodash/fp's flow) names keys of data it gets only when it runs",
         title: 'Hand each step the key and the data in one call',

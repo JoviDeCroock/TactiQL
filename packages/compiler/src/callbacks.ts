@@ -6678,6 +6678,20 @@ export abstract class Callbacks extends PackageForms {
       if (this.reportedKeys.has(keyOf(value))) continue;
       this.reportedKeys.add(keyOf(value));
       const held = [...new Set([...unknown.filter((each) => keyOf(each.value) === keyOf(value) && each.where.length).map((each) => each.where.join('.')), ...listsIn(value)])];
+      // (A list of this module written out in a const, `const keys = ['author.name', 'text']`: its strings are known, but a
+      // list held in a const may change, and keys are taken where they are written in the call.)
+      const written = this.skipOuter(value).kind === k.Identifier ? this.skipOuter(this.writtenValue(value)) : undefined;
+      const strings = written?.kind === k.ArrayLiteralExpression && (written as Ast.ArrayLiteralExpression).elements.length > 0 &&
+        (written as Ast.ArrayLiteralExpression).elements.every((element) => this.skipOuter(element).kind === k.StringLiteral)
+        ? (written as Ast.ArrayLiteralExpression).elements.map((element) => this.text(this.skipOuter(element))) : undefined;
+      if (strings) {
+        this.report('error', codes.computedKey, value,
+          `Cannot tell which fields "${callee}" reads on "${rowsText}": "${this.shortText(value)}" is a list of this module whose strings ` +
+            `name them, and the compiler takes keys where they are written in the call, not from a list held in a const, which may change. ` +
+            `Write the list in the call: [${strings.join(', ')}].`,
+          { recipe: 'keys-in-the-call' });
+        continue;
+      }
       const named = held.length > 1 ? `"${this.shortText(value)}" holds field names as strings (${held.slice(0, 3).join(', ')}${held.length > 3 ? ', ...' : ''})`
         : where.length ? `"${this.shortText(value)}" holds one (${where.join('.')}) as a string` : `"${this.shortText(value)}" names one by a string`;
       this.report('error', codes.computedKey, value,
