@@ -9,7 +9,7 @@ import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 import { now } from './ledger.ts';
 import {
-  asArray, byMember, coming, confirm, contains, entityKey, entityOf, fieldsNamed, isObject, keyOf, memberOf, memos, nameOfDocument, over,
+  asArray, byMember, coming, confirm, contains, entityKey, entityOf, fieldsNamed, isObject, keyOf, memberOf, memos, nameOfDocument,
   overlayFor, patched, rebuildTypenames, sameContext, typenamesIn, update, valueAt, valueOf,
   type Alias, type Entity, type EntityFields, type EventLists, type FeedOrigin, type FeedTarget, type FieldNode, type Inserted, type ListAt,
   type Merged, type Overlay, type Request, type Scoped, type Shapes, type Store, type ValueNode,
@@ -1107,17 +1107,36 @@ function insertsNothing(artifact: OperationArtifact, type: string, data: unknown
  * An insert once its mutation succeeded: the object it returned (the root field's, or
  * the one of that type in a payload wrapper) takes the place of the value, at the same
  * place in the list, so a list that has it already (a refetch brought it in meanwhile)
- * shows it once. Fields the result does not have keep the value's.
+ * shows it once. Fields the result does not have keep the value's. `kept`: the result lacks a field the
+ * list reads (see `keepsValue` in optimistic.ts), and the row keeps every field of the value, under the
+ * result's key, until the list answers.
  */
-function reconciled(inserted: Inserted, value: unknown, fields: EntityFields | undefined): Inserted {
+function reconciled(inserted: Inserted, value: unknown, fields: EntityFields | undefined, kept?: boolean): Inserted {
   const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
   const candidates = isObject(value) ? [value, ...Object.values(value).filter(isObject)] : [];
   for (const candidate of candidates) {
     const found = keyOf(candidate, fields);
     if (!found || found.typename !== typename) continue;
-    return { ...inserted, value: over(inserted.value, candidate), entity: found.key };
+    return { ...inserted, value: kept ? { ...inserted.value, ...found.keys } : settled(inserted.value, candidate, fields), entity: found.key };
   }
   return inserted;
+}
+
+/**
+ * The result's object over the inserted value (`over`), but an object the result names by another
+ * key than the value's (`author: viewer`, and the server set another author) keeps none of the
+ * value's fields: they are another object's. The row then takes them from data on screen, or lacks
+ * them, and its list is asked (see `keepsValue` in optimistic.ts).
+ */
+function settled(base: Record<string, unknown>, top: Record<string, unknown>, fields: EntityFields | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [name, value] of Object.entries(top)) {
+    // `in` first: the value may hold query data, whose development guard throws on fields it does not select.
+    const under = name in base ? base[name] : undefined;
+    const other = isObject(under) && isObject(value) && keyOf(under, fields)?.key !== keyOf(value, fields)?.key;
+    out[name] = isObject(under) && isObject(value) && !other ? settled(under, value, fields) : value;
+  }
+  return out;
 }
 
 /**

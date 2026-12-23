@@ -261,6 +261,8 @@ export interface Inserted {
   missing?: string;
   /** Development: the path an empty list was looked up under where the query has no shape of its items to build the object to. */
   unshaped?: string;
+  /** The result's object lacks a field a list it shows in reads (see `keepsValue`): the row keeps the value's fields under the result's key, and its list is asked. */
+  kept?: true;
 }
 
 /**
@@ -2850,6 +2852,8 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
       // every field the value writes, to take the value's place leaves the row as the value wrote it, so the list is asked.
       // An existing object (query data as the value) is the server's already: it needs no result to replace it.
       for (const inserted of overlay.inserts) if (inserted.quiet && !inserted.existing && !listsPart().carries(inserted, value, artifact.entities)) inserted.quiet = false;
+      // A row never leaves the screen because the result lacks a field its list reads: it keeps the value's, and the list is asked.
+      for (const inserted of overlay.inserts) if (!inserted.existing && keepsValue(store, overlay, inserted, listsPart().reconciled(inserted, value, artifact.entities))) Object.assign(inserted, { kept: true, quiet: false });
       if (overlay.inserts.length) listsPart().owe(overlay);
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
@@ -2972,7 +2976,7 @@ export function confirm(
   if (pending) outdate(store, overlay);
   if (pending && overlay.inserts.length) {
     overlay.inserts = overlay.inserts.map((inserted) => {
-      const next = listsPart().reconciled(inserted, value, artifact.entities);
+      const next = listsPart().reconciled(inserted, value, artifact.entities, inserted.kept);
       if (next.entity !== inserted.entity) listsPart().follow(store, overlay, inserted.entity, next, artifact.entities);
       return next;
     });
@@ -3100,6 +3104,32 @@ function replacing(store: Store, types: ReadonlySet<string>): number[] {
 
 
 
+
+/**
+ * Whether the row the result gives an insert (`next`, see `reconciled`) would leave the lists on screen
+ * the value shows in: the result lacks a field they read (a document compiled before the list read it,
+ * a server that left it out). Built as each view would build it, without showing anything.
+ */
+function keepsValue(store: Store, overlay: Overlay, inserted: Inserted, next: Inserted): boolean {
+  if (next === inserted) return false;
+  const built = (candidate: Inserted) => {
+    const probe: Inserted = { ...candidate, shown: undefined, missing: undefined };
+    const merged = merge([{ ...overlay, inserts: [probe] }]);
+    for (const view of store.views) {
+      for (const [key, data] of view.shown()) {
+        apply(data, merged, store.typenames, shapesOf(store, key, view), [], key, store.variables.get(key));
+        if (probe.shown) return probe;
+      }
+    }
+    return probe;
+  };
+  const after = built(next);
+  if (after.shown || !built(inserted).shown) return false;
+  if (process.env.NODE_ENV !== 'production') {
+    console.warn(`tactiql: the result of ${overlay.name} has no "${after.missing ?? '(a field)'}" for the object it inserts, which its list reads: the row keeps the value's fields until the list, asked again, answers.`);
+  }
+  return true;
+}
 
 /** `base` with what `top` has, nested objects merged the same way. */
 export function over(base: Record<string, unknown>, top: Record<string, unknown>): Record<string, unknown> {

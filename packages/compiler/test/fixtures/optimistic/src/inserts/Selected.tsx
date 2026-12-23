@@ -1,8 +1,8 @@
 import { startMutation, startQuery, temporaryId } from '../graphql';
 
-// What an inserted value writes is selected on the object that takes its place: addTodo's Todo,
-// saveTodo's todo. The server's values then replace the value's where the list is not asked again.
-// A field with arguments (note) no result carries: its list is asked anyway, and a warning says so.
+// What the list reads, and what an inserted value writes, is selected on the object that takes its place: addTodo's Todo,
+// saveTodo's todo (of query data, author: query.viewer, its key). The server's values then replace the value's where the
+// list is not asked again. A field with arguments (note) no result carries: its list is asked anyway, and a warning says so.
 export function SelectedInserts({ text }: { text: string }) {
   const query = startQuery();
   const mutation = startMutation();

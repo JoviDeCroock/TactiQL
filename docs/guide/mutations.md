@@ -644,8 +644,15 @@ export function TodoPanel() {
 - When the mutation succeeds, the object it returned (the root field's, or the one of the
   list's type in a payload wrapper) takes the value's place in the list, shown once even
   where a refetch brought it in meanwhile. The mutation selects on that object every field
-  the value writes, as it does for an optimistic value, so the server's text replaces the
-  value's even where nothing else reads the result. Then the list is asked again (the server may
+  the list reads of its items, and what the value writes, however the value gives an object
+  (a literal, a variable, a helper's return, `null`), so the server's values replace the
+  value's even where nothing else reads the result. Of query data (`author: viewer`) it
+  selects the key: its own query already fetches what the list reads, and those are the
+  server's values. Where the server names another object there, the row shows that one's
+  fields from data on screen. A result that still lacks a field the list reads (a server that
+  leaves it out, another author no query on screen holds) does not take the row off the
+  screen: the row keeps the value's fields, the list is asked again, and in development a
+  warning names the field. Then the list is asked again (the server may
   order it elsewhere, or leave it out), what `refetch` says or not, except with
   `refetch: false`; what it shows stays until that data is in. It is taken back when the
   mutation fails, and when its result has `null` where that object would be (a create the

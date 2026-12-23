@@ -431,6 +431,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
               author {  # selected for the inserted value
                 __typename
                 id  # selected for the inserted value
+                name  # selected for the inserted value
               }
               done  # selected for the inserted value
               id  # selected for the inserted value

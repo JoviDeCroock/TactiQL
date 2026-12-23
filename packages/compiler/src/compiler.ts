@@ -1893,6 +1893,91 @@ export class Compiler implements AnalysisHost {
     return { operation: { ...operation, set }, diagnostics };
   }
 
+  /**
+   * A mutation whose `insert` puts a value in a list: what the list's items read, merged into what it
+   * selects of the object that takes the value's place once it succeeds (what its field returns, or the
+   * one field of a payload that is of the list's type, not a list), so the row shows the server's value
+   * of each field the list reads, however the value gives it (a literal, a binding, a helper's return,
+   * null). An object with key fields given as query data gets its key alone (see `merge`). The operation
+   * with the merged selection, or the operation itself where nothing is merged.
+   */
+  private insertedSelection(operation: OperationIR): OperationIR {
+    const checks = (operation.inserts ?? []).filter((check) => !check.event && !check.removes && !check.existing);
+    const rootField = [...operation.set.fields.values()][0];
+    const returned = rootField && this.schema.mutationType ? this.schema.field(this.schema.mutationType, rootField.name) : undefined;
+    if (!checks.length || !rootField?.set || !returned || isListType(getNullableType(returned.type))) return operation;
+    const copy = (set: SelectionSet): SelectionSet => ({
+      type: set.type,
+      fields: new Map([...set.fields].map(([key, field]) => [key, { ...field, set: field.set && copy(field.set) }])),
+      inline: new Map([...set.inline].map(([type, inline]) => [type, copy(inline)])),
+      spreads: new Map(set.spreads),
+    });
+    const top = copy(rootField.set);
+    const note = 'selected for the inserted value';
+    /** `written`: the value's objects at this place, each form of it (a literal, a branch of a condition). */
+    const merge = (set: SelectionSet, sources: readonly Source[], type: string, written: readonly WrittenObject[]) => {
+      for (const [key, read] of this.sourceItemFields(sources, type)) {
+        // A field with arguments has no one value to select (TACTIQL1360 says the list is asked).
+        if (read.name.startsWith('__') || read.args) continue;
+        const definition = this.schema.field(type, read.name);
+        if (!definition) continue;
+        const named = getNamedType(definition.type);
+        let field = set.fields.get(key);
+        if (!field) set.fields.set(key, (field = { key, name: read.name, args: [], cond: null, note, set: isCompositeType(named) ? createSelectionSet(named.name) : undefined }));
+        if (!field.set || !read.nested.length || !isCompositeType(named)) continue;
+        // An object with key fields that every form of the value gives as query data (`author: viewer`):
+        // its query selects what the list reads of it (TACTIQL1129), so its fields are the server's for
+        // its key. Its key is enough: where the result names another object, the run time looks for that
+        // one's fields on screen, or keeps the row's and asks the list. Selecting them would make the
+        // result carry fields of an object other queries hold at a link, which asks those queries again.
+        const keys = this.identityOf(named.name);
+        const data = keys.length > 0 && !isListType(getNullableType(definition.type)) && written.length > 0 && written.every((object) => {
+          const given = object.data?.get(read.name);
+          return !!given?.length && given.every((data) => data.sources().length > 0) && !object.fields.get(read.name)?.length;
+        });
+        if (data) {
+          for (const name of keys) if (!field.set.fields.has(name)) field.set.fields.set(name, { key: name, name, args: [], cond: null, note, set: undefined });
+          continue;
+        }
+        within(field.set, read.nested, named.name, written.flatMap((object) => object.fields.get(read.name) ?? []));
+      }
+    };
+    // Of an interface or union: what is read of it, then what is read of each member in an inline fragment.
+    const within = (set: SelectionSet, sources: readonly Source[], type: string, written: readonly WrittenObject[]) => {
+      merge(set, sources, type, written);
+      if (!this.schema.isAbstract(type)) return;
+      for (const member of this.schema.possibleTypes(type)) {
+        if (![...this.sourceItemFields(sources, member).keys()].some((key) => !set.fields.has(key))) continue;
+        let inline = set.inline.get(member);
+        if (!inline) set.inline.set(member, (inline = createSelectionSet(member)));
+        merge(inline, sources, member, written.filter((object) => object.type === member));
+      }
+    };
+    const fits = (type: string, item: string) => this.applies(type, item) || this.applies(item, type);
+    for (const check of checks) {
+      let object: SelectionSet | undefined;
+      if (fits(top.type, check.type)) object = top;
+      else {
+        // A payload: its one field of the list's type that is not a list.
+        const payload = this.schema.schema.getType(top.type);
+        const children = isObjectType(payload)
+          ? Object.values(payload.getFields()).filter((child) => !child.args.length && !isListType(getNullableType(child.type)) && fits(getNamedType(child.type).name, check.type))
+          : [];
+        if (children.length !== 1) continue;
+        const child = children[0]!;
+        let field = top.fields.get(child.name);
+        if (!field) top.fields.set(child.name, (field = { key: child.name, name: child.name, args: [], set: createSelectionSet(getNamedType(child.type).name), cond: null, note }));
+        object = field.set;
+      }
+      if (!object) continue;
+      const sources = this.insertSources(check, new Set());
+      if (sources.length) within(object, sources, object.type === check.type || !this.schema.isAbstract(object.type) ? object.type : check.type, check.values);
+    }
+    const set = createSelectionSet(operation.set.type);
+    for (const [key, field] of operation.set.fields) set.fields.set(key, field === rootField ? { ...field, set: top } : field);
+    return { ...operation, set };
+  }
+
   private insertDiagnostics(operation: OperationIR): { diagnostics: Diagnostic[]; readers: string[]; counted: Map<InsertCheck, { what: string; reader: string }> } {
     const diagnostics: Diagnostic[] = [];
     const readers = new Set<string>();
@@ -4989,12 +5074,14 @@ export class Compiler implements AnalysisHost {
     let carried: typeof this.lastCarried;
     // A subscription whose events go into a list selects what the list's items read (see `eventSelection`).
     const events = operation.operation === 'subscription' && operation.inserts?.some((check) => check.event) ? this.eventSelection(operation, owner) : undefined;
+    // A mutation whose insert puts a value in a list selects what the list's items read of the object that replaces it (see `insertedSelection`).
+    const insertedInto = operation.operation === 'mutation' && operation.inserts?.length ? this.insertedSelection(operation) : undefined;
     try {
       const linker = test ? this.linker : this.appLinker;
       result = this.linkCarrying(operation, (carrying) => {
         this.carrying = carrying;
         try {
-          return linker.link(events?.operation ?? operation, this.config.fragmentArguments);
+          return linker.link(events?.operation ?? insertedInto ?? operation, this.config.fragmentArguments);
         } finally {
           this.carrying = undefined;
         }
