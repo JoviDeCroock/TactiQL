@@ -1369,7 +1369,7 @@ function fromList(host: OptimisticHost, value: Ast.Node, name: string): Ast.Node
   return copy && node.kind === k.PropertyAccessExpression && (node as Ast.PropertyAccessExpression).name.text === name ? node : undefined;
 }
 
-function inlineSet(set: SelectionSet, type: string): SelectionSet {
+export function inlineSet(set: SelectionSet, type: string): SelectionSet {
   let inline = set.inline.get(type);
   if (!inline) set.inline.set(type, (inline = createSelectionSet(type)));
   return inline;

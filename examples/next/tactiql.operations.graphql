@@ -11,9 +11,9 @@
 # Compose_onSubmit_addTodoMutation · mutation · src/app/inbox/Compose.tsx › Compose › onSubmit · id f5a420a2091a
 mutation Compose_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
-    id  # key
+    id  # key · in an inserted value
     #@ read at src/app/inbox/Compose.tsx › Compose › onSubmit
-    text
+    text  # in an inserted value
   }
 }
 # after this mutation: queries_allTodosQuery: asked again: list of Todo

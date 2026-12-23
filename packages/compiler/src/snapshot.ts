@@ -761,7 +761,8 @@ const REASONS: Partial<Record<FieldBecause['kind'], (entry: FieldBecause) => str
   otherQueries: () => 'for other queries',
   feed: (entry) => `first page of ${(entry as { feed: string }).feed}`,
   entity: (entry) => `how ${(entry as { feed: string }).feed} finds its entity`,
-  optimistic: () => 'in an optimistic value',
+  // A field an inserted value writes, selected on the object that takes its place (`selected for the inserted value`).
+  optimistic: (entry) => ((entry as { list?: string }).list === 'the inserted value' ? 'in an inserted value' : 'in an optimistic value'),
 };
 
 /** A field's note where a part of the response (`<Later>`, `@defer`) starts, and where the first part comes back inside one. */

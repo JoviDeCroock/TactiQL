@@ -1681,7 +1681,7 @@ export abstract class Operations extends Hoisting {
       if (read.insert) operation.insertCall = true;
       if (read.insert || read.remove) operation.changesLists = true;
       const entities: NonNullable<OperationIR['entities']> = {};
-      const { removed, fromFeed, feeds } = listOptions(this.listOptionsHost(host, operation), field, read, entities);
+      const { removed, fromFeed, feeds } = listOptions(this.listOptionsHost(host, operation), field, read, entities, undefined, executor.target);
       if (removed.length) operation.removeCall = removed;
       if (fromFeed.length) operation.removeFromFeed = fromFeed;
       if (feeds.length) operation.removeFeeds = feeds;

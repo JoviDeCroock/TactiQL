@@ -14,19 +14,25 @@ mutation AllTodos_deleteTodoMutation($id: ID!) {
 }
 # after this mutation: feeds_allTodosPagesQuery: asked again: when it holds the todo the call removes: Todo removed
 
-# AllTodos_onSubmit_addTodoMutation · mutation · src/AllTodos.tsx › AllTodos › onSubmit · id 9b912f50009a
+# AllTodos_onSubmit_addTodoMutation · mutation · src/AllTodos.tsx › AllTodos › onSubmit · id d43c5367f12b
 mutation AllTodos_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
-    id  # key
+    author {  # in an inserted value
+      id  # key · in an inserted value
+    }
+    id  # key · in an inserted value
+    status  # in an inserted value
+    text  # in an inserted value
   }
 }
-# after this mutation: SearchQuery: asked again: list of Todo
-# after this mutation: TeamQuery: asked again: list of Todo
+# after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TeamQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo
+# after this mutation: TodoListQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Comment, Query, Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
-# after this mutation: feeds_allTodosPagesQuery: asked again: list of Todo, inserts into the feed
+# after this mutation: feeds_allTodosPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo, inserts into the feed, when the result names another User than it holds: link to User from Todo
 # after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
+# after this mutation: useViewerQuery: asked again: when the result names another User than it holds: link to User from Query
 
 # LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id c81362bffae9
 subscription LatestTodo_todoAddedSubscription {
@@ -224,18 +230,19 @@ mutation TodoList_markDoneMutation($ids: [ID!]!) {
 # after this mutation: details_todoDetailsQuery: asked again: patch writes Todo.status
 # after this mutation: feeds_allTodosPagesQuery: asked again: patch writes Todo.status
 
-# TodoList_onSubmit_addTodoMutation · mutation · src/TodoList.tsx › TodoList › onSubmit · id 631803f16733
+# TodoList_onSubmit_addTodoMutation · mutation · src/TodoList.tsx › TodoList › onSubmit · id da9a1cdeb164
 mutation TodoList_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
     #@ read at src/TodoList.tsx › TodoList › onSubmit
-    author {
-      id  # key
+    author {  # in an inserted value
+      id  # key · in an inserted value
       #@ read at src/TodoList.tsx › TodoList › onSubmit
       name
     }
-    id  # key
+    id  # key · in an inserted value
+    status  # in an inserted value
     #@ read at src/TodoList.tsx › TodoList › onSubmit
-    text
+    text  # in an inserted value
   }
 }
 # after this mutation: SearchQuery: asked again: list of Todo, list of User

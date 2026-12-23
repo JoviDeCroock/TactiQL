@@ -1042,11 +1042,16 @@ function leftByRemove(store: Store, overlay: Overlay, data: unknown, shown: Read
   }
 }
 
-/** Whether the result has an object of the inserted value's type that takes its place (see `reconciled`). */
+/**
+ * Whether the result has an object of the inserted value's type that takes its place (see `reconciled`),
+ * with every field the value writes: one it lacks (a field with arguments, which no result carries under
+ * the value's name) would keep the value's.
+ */
 function carries(inserted: Inserted, value: unknown, fields: EntityFields | undefined): boolean {
   const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
   const candidates = isObject(value) ? [value, ...Object.values(value).filter(isObject)] : [];
-  return candidates.some((candidate) => keyOf(candidate, fields)?.typename === typename);
+  const candidate = candidates.find((each) => keyOf(each, fields)?.typename === typename);
+  return !!candidate && Object.keys(inserted.value).every((name) => name in candidate);
 }
 
 /** Whether the result has null at every place the artifact says an insert's object is (see `OperationArtifact.inserted`). */

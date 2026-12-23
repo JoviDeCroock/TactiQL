@@ -68,8 +68,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       }
       "
     `);
-    // `InsertNested` reads nothing of its query (it only names the list to insert into): the warning says so.
-    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual(['TACTIQL1175:67']);
+    // `InsertNested` reads nothing of its query (it only names the list to insert into): the warning says so. The insert
+    // with refetch: false writes comments and note, which take arguments and no result carries: its list is asked anyway.
+    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual(['TACTIQL1175:67', 'TACTIQL1360:79']);
   });
 
   it('selects only what the code reads with mutationResults: own, and the keyed objects of a payload', () => {
@@ -399,6 +400,58 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       ['you said refetch: false; the row is at the end until the list is next asked'],
     ]);
   });
+
+  it('selects what an inserted value writes on the object that takes its place, and asks the list where the value writes a field with arguments (TACTIQL1360)', async () => {
+    // mutationResults: 'own' (the default): the result selects only what the code reads of it, and what the value writes.
+    const ownValues = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
+    try {
+      const { operations, diagnostics } = ownValues.transform(join(small, 'src', 'inserts/Selected.tsx'))!;
+      const printed = (name: string) => operations.find((operation) => operation.name === name)!.annotated;
+      expect(printed('Selected_added_addTodoMutation')).toMatchInlineSnapshot(`
+        "mutation Selected_added_addTodoMutation($text: String!) {
+          addTodo(text: $text) {
+            __typename
+            author {  # selected for the inserted value
+              __typename
+              id  # selected for the inserted value
+            }
+            done  # selected for the inserted value
+            id  # selected for the inserted value
+            text  # selected for the inserted value
+          }
+        }
+        "
+      `);
+      expect(printed('Selected_saved_saveTodoMutation')).toMatchInlineSnapshot(`
+        "mutation Selected_saved_saveTodoMutation($text: String) {
+          saveTodo(input: {id: "n", text: $text}) {
+            __typename
+            todo {  # selected for the inserted value
+              __typename
+              author {  # selected for the inserted value
+                __typename
+                id  # selected for the inserted value
+              }
+              done  # selected for the inserted value
+              id  # selected for the inserted value
+              text  # selected for the inserted value
+            }
+          }
+        }
+        "
+      `);
+      expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity} ${diagnostic.line}`)).toEqual(['TACTIQL1360 warning 12']);
+      expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"addTodo() inserts into query.todos({ limit: 1371 }) with refetch: false, but the value writes Todo.note, which takes arguments: addTodo cannot return it for the row, which would keep the value's, so the list is asked again once the mutation succeeds, whatever refetch says. Leave refetch: false out, or leave note out of the value (the row shows the server's once the list is next asked)."`);
+      const quiet = (name: string) => operations.find((operation) => operation.name === name)!.insertsInto?.map((target) => target.quiet);
+      expect([quiet('Selected_added_addTodoMutation'), quiet('Selected_saved_saveTodoMutation'), quiet('Selected_noted_addTodoMutation')]).toEqual([
+        ['you said refetch: false; the row is at the start until the list is next asked'],
+        ['you said refetch: false; the row is at the end until the list is next asked'],
+        [undefined],
+      ]);
+    } finally {
+      ownValues.close();
+    }
+  }, COLD_START);
 
   it('puts each event of a subscription with insert into the list: the subscription selects what the rows read, and nothing is asked', () => {
     const { code, operations, diagnostics } = transform('inserts/Events.tsx', values);

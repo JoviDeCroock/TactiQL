@@ -244,7 +244,7 @@ export interface Inserted {
   quiet: boolean;
   /** The call said `refetch: false`: the developer's word that the server's list has the object at `at` (checked in development by the list's next answer, see `checkPromise`). */
   readonly promised: boolean;
-  /** At the end of a `{ previous }` feed paged by cursor: quiet whatever the result has (see `FeedInfo.appends`). */
+  /** At the end of a `{ previous }` feed paged by cursor: quiet where the result has the object (see `FeedInfo.appends`, `carries`). */
   readonly appended: boolean;
   /** The value is query data (`value: label`, the compiler says so): the server's object already, which needs none in the result to stay quiet. */
   readonly existing?: true | undefined;
@@ -2832,9 +2832,10 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
       if (overlay.inserts.length) overlay.inserts = overlay.inserts.filter((inserted) => !listsPart().insertsNothing(artifact, inserted.type, data));
       const carried = resultEntities(overlay, artifact, value, data);
       if (overlay.patched.size) writtenPart().uncarry(store, overlay, carried);
-      // `refetch: false`: a result without an object of the list's type to take the value's place leaves the row a literal, so the list is asked.
+      // A list not asked again (`refetch: false`, the end of a `{ previous }` feed): a result without an object of the list's type, with
+      // every field the value writes, to take the value's place leaves the row as the value wrote it, so the list is asked.
       // An existing object (query data as the value) is the server's already: it needs no result to replace it.
-      for (const inserted of overlay.inserts) if (inserted.promised && inserted.quiet && !inserted.appended && !inserted.existing && !listsPart().carries(inserted, value, artifact.entities)) inserted.quiet = false;
+      for (const inserted of overlay.inserts) if (inserted.quiet && !inserted.existing && !listsPart().carries(inserted, value, artifact.entities)) inserted.quiet = false;
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
         (store.dropped.size || appending ? { verdicts: appendedVerdicts(store, overlay), ops: new Set(store.buffer), why: currentReason() } : undefined);

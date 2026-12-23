@@ -7,6 +7,7 @@
 import {
   getNamedType,
   getNullableType,
+  isAbstractType,
   isCompositeType,
   isListType,
   isObjectType,
@@ -15,16 +16,18 @@ import {
 } from 'graphql';
 import type { Ast } from './backend.ts';
 import { codes } from './diagnostics.ts';
-import type {
-  Argument,
-  DataSource,
-  FeedOrigin,
-  InsertCheck,
-  WrittenObject,
+import {
+  createSelectionSet,
+  type Argument,
+  type DataSource,
+  type FeedOrigin,
+  type InsertCheck,
+  type SelectionSet,
+  type WrittenObject,
 } from './ir.ts';
 import { printValue } from './print.ts';
 import type { SchemaModel } from './schema.ts';
-import { alternatives, listItems, type ListOptionsHost, type OptimisticHost, type ReadOptions } from './optimistic.ts';
+import { alternatives, inlineSet, listItems, type ListOptionsHost, type OptimisticHost, type ReadOptions } from './optimistic.ts';
 import type { Lazy } from './text-reads.ts';
 
 /** A property of an object literal by name, the last one written. */
@@ -54,6 +57,8 @@ export function listOptions(
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
   /** A subscription's: each event's object goes into the list, or out of the lists (see `eventRemove`). */
   event?: true,
+  /** A mutation's: what it selects of its field's result, where the object that takes an inserted value's place gets the fields the value writes. */
+  result?: SelectionSet,
 ): { removed: string[]; fromFeed: string[]; feeds: Lazy<FeedOrigin>[] } {
   const where = `${field.name}()`;
   const removed: string[] = [];
@@ -61,8 +66,77 @@ export function listOptions(
   const feeds: Lazy<FeedOrigin>[] = [];
   if (options.remove && event) eventRemove(host, options.remove, field, entities, removed, fromFeed, feeds);
   else if (options.remove) removeTypes(host, options.remove, where, entities, removed, fromFeed, feeds);
-  if (options.insert) insertTarget(host, options.insert, where, entities, event && field.type);
+  if (options.insert) {
+    const written = insertTarget(host, options.insert, where, entities, event && field.type);
+    if (written && result && !event) selectInserted(host, field, result, written);
+  }
   return { removed, fromFeed, feeds };
+}
+
+/** Why a field is selected on a mutation's result for an inserted value, as `tactiql print` says it. */
+const INSERTED = 'selected for the inserted value';
+
+/**
+ * Selects on a mutation's result, on the object that takes an inserted value's place once the
+ * mutation succeeds (as the runtime finds it: what the field returns, or the one field of a payload
+ * that is of the value's type, not a list), the fields the value writes, as an optimistic value's
+ * are: the server's values then replace the value's, also where the list is not asked again
+ * (`refetch: false`, the end of a `{ previous }` feed). A field with arguments is not: no result
+ * carries it, and the list is asked (TACTIQL1360).
+ */
+function selectInserted(host: OptimisticHost, field: GraphQLField<unknown, unknown>, result: SelectionSet, written: readonly WrittenObject[]): void {
+  const returned = getNullableType(field.type);
+  if (isListType(returned)) return;
+  const named = getNamedType(returned).name;
+  const fits = (type: string, object: string) => type === object || host.schema.possibleTypes(type).includes(object);
+  for (const object of written) {
+    // Query data as the value: the server's object already, which needs nothing of the result.
+    if (object.whole) continue;
+    let set: SelectionSet | undefined;
+    if (fits(named, object.type)) set = result;
+    else {
+      const payload = host.schema.schema.getType(named);
+      if (!isObjectType(payload)) continue;
+      const children = Object.values(payload.getFields()).filter((child) => !child.args.length && !isListType(getNullableType(child.type)) && fits(getNamedType(child.type).name, object.type));
+      if (children.length !== 1) continue;
+      const child = children[0]!;
+      let node = result.fields.get(child.name);
+      if (!node) result.fields.set(child.name, (node = { key: child.name, name: child.name, args: [], set: createSelectionSet(getNamedType(child.type).name), cond: null, note: INSERTED }));
+      set = node.set;
+    }
+    if (set) selectWritten(host, set, object);
+  }
+}
+
+/** What `selectInserted` selects of one object the value writes, in `set` (its type's own fields, in an inline fragment where `set` is abstract). */
+function selectWritten(host: OptimisticHost, set: SelectionSet, object: WrittenObject): void {
+  // Key fields and __typename are selected on every keyed object anyway: no note on them.
+  const leaf = (target: SelectionSet, name: string, note: string | undefined = INSERTED) => {
+    if (!target.fields.has(name)) target.fields.set(name, { key: name, name, args: [], set: undefined, cond: null, note });
+  };
+  const abstract = isAbstractType(host.schema.schema.getType(set.type));
+  if (abstract) leaf(set, '__typename', undefined);
+  const target = set.type === object.type ? set : inlineSet(set, object.type);
+  for (const key of host.keyFieldsOf(object.type)) leaf(target, key, undefined);
+  for (const [name, nested] of object.fields) {
+    const definition = host.schema.field(object.type, name);
+    if (!definition || definition.args.length) continue;
+    const type = getNamedType(definition.type);
+    if (!isCompositeType(type)) {
+      leaf(target, name);
+      continue;
+    }
+    // An object or a list of them: what each literal in it writes; of query data (`author: viewer`), what finds it.
+    const members = host.schema.possibleTypes(type.name).length ? host.schema.possibleTypes(type.name) : [type.name];
+    const keyed = members.every((member) => host.keyFieldsOf(member).length);
+    if (!nested.length && !keyed) continue;
+    let node = target.fields.get(name);
+    if (!node) target.fields.set(name, (node = { key: name, name, args: [], set: createSelectionSet(type.name), cond: null, note: INSERTED }));
+    if (!node.set) continue;
+    if (isAbstractType(type)) leaf(node.set, '__typename', undefined);
+    if (keyed) for (const member of members) for (const key of host.keyFieldsOf(member)) leaf(member === type.name ? node.set : inlineSet(node.set, member), key, undefined);
+    for (const each of nested) selectWritten(host, node.set, each);
+  }
 }
 
 /**
@@ -319,7 +393,7 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   return element;
 }
 
-function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, event?: GraphQLOutputType): void {
+function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, event?: GraphQLOutputType): WrittenObject[] | undefined {
   const k = host.kind;
   const node = host.skipOuter(insert);
   if (node.kind !== k.ObjectLiteralExpression) {
@@ -401,8 +475,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     check = found.check;
     if (!check) {
       // Arguments the compiler cannot pair with the query's (reported): the value is checked all the same.
-      if (value) insertValue(host, value, element, where, entities);
-      return;
+      return value ? insertValue(host, value, element, where, entities) : undefined;
     }
   }
 
@@ -443,6 +516,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
   if (existing) host.edit(value.end, value.end, ', existing: true');
   // Reported where it is wrong: what it writes is checked against the list only once it is right.
   if (written && check) host.insertCheck(Object.assign(check, { values: written }, existing ? { existing: true as const } : {}, edge ? { edge } : {}));
+  return written;
 }
 
 /** What `readList` found: the type of the list's items, and the list to check the value against (none where it is reported). */

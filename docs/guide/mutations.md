@@ -635,7 +635,9 @@ export function TodoPanel() {
   type (other arguments, another field) shows the new object once the server's answer is in.
 - When the mutation succeeds, the object it returned (the root field's, or the one of the
   list's type in a payload wrapper) takes the value's place in the list, shown once even
-  where a refetch brought it in meanwhile. Then the list is asked again (the server may
+  where a refetch brought it in meanwhile. The mutation selects on that object every field
+  the value writes, as it does for an optimistic value, so the server's text replaces the
+  value's even where nothing else reads the result. Then the list is asked again (the server may
   order it elsewhere, or leave it out), what `refetch` says or not, except with
   `refetch: false`; what it shows stays until that data is in. It is taken back when the
   mutation fails, and when its result has `null` where that object would be (a create the
@@ -663,9 +665,12 @@ export function TodoPanel() {
   order): leave `refetch: false` out there. The list is asked anyway where nothing can take
   the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
   count: TACTIQL1360, a warning; an object read from a query as the value, like a label the
-  repository has, is the server's already and needs none), and where an insert `at: 'end'` goes into a list its
+  repository has, is the server's already and needs none), where the value writes a field
+  with arguments, which no result carries (`avatar(size)`: TACTIQL1360 too),
+  and where an insert `at: 'end'` goes into a list its
   `first` bounds that shows all of it (its next answer would not have the row). An insert
-  at the end of a `{ previous }` feed asks nothing again without it
+  at the end of a `{ previous }` feed asks nothing again without it, where its result has the
+  object with what the value writes
   ([pagination](pagination.md#a-list-read-from-its-end--previous-)). `tactiql print` says which
   (here with `refetch: false` beside the insert of `add` above):
 

@@ -425,7 +425,7 @@ export const registry1100 = {
     ],
   },
   TACTIQL1360: {
-    title: 'An insert with refetch: false whose result has no object to take the row\'s place asks its list anyway (warning)',
+    title: 'An insert with refetch: false whose result cannot take the row\'s place asks its list anyway (warning)',
     topic: 'mutations',
     rule: 'Insert with refetch: false where the mutation returns the new object, or leave refetch: false out',
     explanation:
@@ -434,6 +434,8 @@ export const registry1100 = {
       'or a field of it that is not a list (a payload\'s todo). A mutation that returns none of the list\'s type (a Boolean, a ' +
       'count, a list of them) leaves nothing to put there, and a row that would stay as the optimistic value wrote it, with its ' +
       'temporary id, is not shown as the server\'s: so its list is asked again whatever refetch says, and this warning says so. ' +
+      'The same holds for a value that writes a field with arguments (avatar: url, for avatar(size)): the mutation selects on its ' +
+      'object every field the value writes, but a field with arguments has no one value to select, so the row would keep the value\'s. ' +
       'A value that is query data (value: label, an object read from a query) is the server\'s object already and needs none: no warning.',
     recipes: [
       {

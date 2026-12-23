@@ -5120,19 +5120,37 @@ export class Compiler implements AnalysisHost {
     const inserted = operation.inserts || operation.removeLists || operation.values ? this.insertDiagnostics(operation) : undefined;
     if (inserted) diagnostics.push(...inserted.diagnostics);
     if (events) diagnostics.push(...events.diagnostics);
-    // `refetch: false`: an insert whose list the result has no object for is asked anyway (as the runtime does, `carries`).
-    const carriedByResult = operation.refetch?.kind === 'false' && operation.inserts?.length && !result.problems.length
+    // An insert whose list is not asked again (`refetch: false`, the end of a `{ previous }` feed) needs an object in the result
+    // to take the row's place, with every field the value writes: without, the list is asked anyway (as the runtime does, `carries`).
+    const appended = (check: InsertCheck) => !!check.feed && !!check.previous && check.place === 'end';
+    const carriedByResult = operation.operation === 'mutation' && operation.inserts?.some((check) => operation.refetch?.kind === 'false' || appended(check)) && !result.problems.length
       ? carriedTypes(this.schema, result.document, mergeEntities(result.entities, operation.entities) ?? {})
       : undefined;
     const carries = (type: string) => carriedByResult === undefined || carriedByResult.some((each) => each === type || this.schema.possibleTypes(type).includes(each));
-    if (carriedByResult) {
+    /** The fields the value writes that no result carries (a field with arguments, which it selects under no key the value has). */
+    const uncarried = (check: InsertCheck) =>
+      [...new Set(check.values.flatMap((value) => [...value.fields.keys()].filter((name) => !!this.schema.field(value.type, name)?.args.length)))].sort();
+    /** Whether the row is the server's once the mutation succeeds: query data as the value, or an object in the result with all it writes. */
+    const replaced = (check: InsertCheck) => !!check.existing || (carries(check.type) && !uncarried(check).length);
+    if (carriedByResult && operation.refetch?.kind === 'false') {
       const analysis = this.analysisOf(operation.file);
       const definition = parse(result.document).definitions.find((each) => each.kind === Kind.OPERATION_DEFINITION);
       const first = definition?.selectionSet.selections.find((each) => each.kind === Kind.FIELD);
       const field = first?.kind === Kind.FIELD ? first.name.value : undefined;
       for (const check of operation.inserts ?? []) {
         // An object the server has already (query data as the value) needs none in the result.
-        if (check.existing || carries(check.type) || !check.at || !analysis || (check.feed && check.previous && check.place === 'end')) continue;
+        if (check.existing || !check.at || !analysis || appended(check)) continue;
+        const missing = carries(check.type) ? uncarried(check) : [];
+        if (missing.length) {
+          diagnostics.push(analysis.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
+            `${check.where} inserts into ${check.into} with refetch: false, but the value writes ${missing.map((name) => `${check.type}.${name}`).join(', ')}, ` +
+            `which takes arguments: ${field ?? 'the mutation'} cannot return it for the row, which would keep the value's, so the list is asked again once ` +
+            `the mutation succeeds, whatever refetch says. Leave refetch: false out, or leave ${missing.join(', ')} out of the value (the row shows ` +
+            'the server\'s once the list is next asked).',
+            { recipe: 'leave-refetch' }));
+          continue;
+        }
+        if (carries(check.type)) continue;
         const returns = field && this.schema.mutationType ? this.schema.field(this.schema.mutationType, field)?.type : undefined;
         // A mutation that returns an object of the type, or a payload with one (a field of it that is no list).
         const returnsType = (type: GraphQLOutputType) => {
@@ -5269,7 +5287,7 @@ export class Compiler implements AnalysisHost {
       ...(operation.inserts?.length
         ? {
           insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names,
-            operation.refetch?.kind === 'false' ? (check) => !!check.existing || carries(check.type) : undefined, (check) => check.feed && this.pagesByCursor(check.feed), insertedPlaces, counted),
+            operation.refetch?.kind === 'false' ? replaced : undefined, (check) => check.feed && (replaced(check) ? this.pagesByCursor(check.feed) : false), insertedPlaces, counted),
         }
         : {}),
       ...(insertedPlaces && Object.keys(insertedPlaces).length ? { inserted: insertedPlaces } : {}),

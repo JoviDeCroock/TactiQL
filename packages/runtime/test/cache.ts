@@ -566,6 +566,45 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     expect(text()).toBe('t1:o t2:o t3:o t4:o');
   });
 
+  // The compiler selects on the result every field the value writes; a field the result still lacks (one with
+  // arguments, a hand-written artifact) would keep the value's: the list is asked, as for a result with no object.
+  it('with refetch: false, a result whose object lacks a field the value writes: the list is asked, and shows the server\'s', async () => {
+    const server = createServer();
+    const keyOnly = artifact('AddKeyOnly', 'mutation AddKeyOnly($text: String!) { addTodo(text: $text) { __typename id } }', { typenames: ['Todo'], entities: { Todo: { keys: ['id'], fields: [] } } });
+    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe(ALL));
+    const id = temporaryId();
+    await seen.mutate(keyOnly, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: true } }, refetch: false });
+    await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
+    await until(() => expect(plain(client)).toBe(true), 1000);
+    expect(text()).toBe(`t6:o ${ALL}`);
+  });
+
+  it('a result that carries every field an end insert into a feed writes takes its place, asking nothing with refetch: false; one that lacks a field asks the feed', async () => {
+    const server = createServer();
+    const keyOnly = artifact('AddKeyOnly', 'mutation AddKeyOnly($text: String!) { addTodo(text: $text) { __typename id } }', { typenames: ['Todo'], entities: { Todo: { keys: ['id'], fields: [] } } });
+    const client = start(server.client(), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe('feed t1:o t2:o'));
+    void seen.feed!.loadMore();
+    await until(() => expect(text()).toBe('feed t1:o t2:o t3:o t4:o'));
+    void seen.feed!.loadMore();
+    await until(() => expect(seen.feed!.hasMore).toBe(false));
+    await until(() => expect(text()).toBe(`feed ${ALL}`));
+    const pages = () => after(server, 'Feed_feedPagesQuery', 1);
+    // The server makes it not done: the result says so, in place of the value's done.
+    const into = { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' };
+    await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id: temporaryId(), done: true }, at: 'end' }, refetch: false });
+    await until(() => expect(text()).toBe(`feed ${ALL} t6:o`));
+    await sleep(60);
+    expect(pages()).toEqual([]);
+    // Its result has no done: the row would keep the value's, so the feed is asked.
+    await seen.mutate(keyOnly, 'addTodo', { text: 'newer' }, { insert: { into, value: { __typename: 'Todo', id: temporaryId(), done: true }, at: 'end' }, refetch: false });
+    await until(() => expect(pages().length).toBeGreaterThan(0));
+    await until(() => expect(plain(client)).toBe(true), 1000);
+    // The page it went into is the server's: no row shows the value's done.
+    await until(() => expect(text()).not.toContain(':x'));
+  });
+
   it('takes an inserted object back when the mutation fails', async () => {
     const server = createServer();
     server.fail = (request) => request.operation === 'AddMutation';

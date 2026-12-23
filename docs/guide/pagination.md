@@ -248,7 +248,8 @@ export function Chat({ channel }: { channel: string }) {
   (a message sent) shows at once, at the end of page one. With cursors, the feed asks for none
   of its pages again, whatever `stableUnder` says: an item added at the end the feed is
   anchored to moves no boundary of an earlier page, so the server's object takes the value's
-  place. The request log lists those pages under the mutation's `skipped`
+  place (the mutation selects what the value writes on it; where its result has no such
+  object, or the value writes a field with arguments, page one is asked again). The request log lists those pages under the mutation's `skipped`
   ([Why did it fetch?](testing.md#why-did-it-fetch)). With offsets counted from the end, an
   insert moves every boundary, so an offset feed's pages are asked for again, as for any
   insert, unless the call says `refetch: false`
