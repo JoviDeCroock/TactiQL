@@ -4668,6 +4668,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         // One constant, read alike, and readers that agree: the same query.
         'twins/same.ts': head + 'const size = 2;\nexport const e = defineQuery((query) => query.todos({ limit: size }).length);\n' +
           'export const f = defineQuery((query) => query.todos({ limit: size }).length);\n',
+        // One name in two files of one name (feature folders): each is named by its path from the project's root.
+        'twins/inbox/load.ts': head.replace("'../", "'../../") + 'export const open = defineQuery((query) => query.todos({ limit: 3 }).map((todo) => todo.id));\n',
+        'twins/archive/load.ts': head.replace("'../", "'../../") + 'export const open = defineQuery((query) => query.todos({ limit: 3 }).map((todo) => todo.id));\n',
       };
       const paths = Object.keys(sources).map((name) => file(name));
       try {
@@ -4675,7 +4678,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         const reported = own.check(paths).diagnostics
           .filter((diagnostic) => diagnostic.code === 'TACTIQL1094' && diagnostic.file.includes('/twins/'))
           .map((diagnostic) => `${diagnostic.file.split('/twins/')[1]}:${diagnostic.line} ${diagnostic.message.slice(0, diagnostic.message.indexOf(' asks'))}`);
-        expect(reported).toEqual(['same.ts:4 The definition "f"']);
+        expect(reported).toEqual(['inbox/load.ts:2 The definition "open" of src/twins/inbox/load.ts', 'same.ts:4 The definition "f"']);
+        const named = own.check(paths).diagnostics.find((diagnostic) => diagnostic.file.endsWith('/twins/inbox/load.ts'))!.message;
+        expect(named).toContain('Keep "open" of src/twins/archive/load.ts: run it where "open" of src/twins/inbox/load.ts runs');
       } finally {
         own.close();
       }

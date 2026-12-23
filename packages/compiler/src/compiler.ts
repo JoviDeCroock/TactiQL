@@ -6796,10 +6796,13 @@ export class Compiler implements AnalysisHost {
         seen.set(key, [...earlier, operation]);
         continue;
       }
-      // Two definitions of one name in different modules are told apart by their module.
+      // Two definitions of one name in different modules are told apart by their module: by its file name, or by its path
+      // from the project's root where the file names are the same too (features/inbox/queries.ts, features/archive/queries.ts).
       const same = operation.definition === other.definition;
-      const self = `"${operation.definition}"${same ? ` of ${basename(operation.file)}` : ''}`;
-      const kept = `"${other.definition}"${same ? ` of ${basename(other.file)}` : ''}`;
+      const apart = basename(operation.file) !== basename(other.file);
+      const moduleOf = (file: string) => (apart ? basename(file) : relative(this.config.root, file).split(sep).join('/'));
+      const self = `"${operation.definition}"${same ? ` of ${moduleOf(operation.file)}` : ''}`;
+      const kept = `"${other.definition}"${same ? ` of ${moduleOf(other.file)}` : ''}`;
       diagnostics.push(Object.assign(analysis.diagnostic('warning', codes.duplicateDefinition, operation.start, operation.end,
         `The definition ${self} asks the server for the same root fields, with the same arguments computed the same way from ` +
         `its argument, as ${kept}: one query written twice, two requests and two cache entries. Keep ${kept}: run it where ` +
