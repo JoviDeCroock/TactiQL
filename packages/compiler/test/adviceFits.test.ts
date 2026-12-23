@@ -2336,6 +2336,29 @@ export function $Cell({ k }: { k: 'id' | 'name' | 'status' }) {
 }
 `,
   },
+  // A list cast through any: its copy is a list ({ ...todos } type-checks and has no map() at run time).
+  K1001dl: {
+    reported: ["TACTIQL1001[drop-the-cast]"],
+    says: 'Use "todos" itself (or a copy, [...todos])',
+    omits: '{ ...todos }',
+    reads: ["Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+export function $Rows() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = todos as any as { text: string }[];
+  return <ul>{rows.map((row, i) => <li key={i}>{row.text}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Rows() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = [...todos];
+  return <ul>{rows.map((row, i) => <li key={i}>{row.text}</li>)}</ul>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

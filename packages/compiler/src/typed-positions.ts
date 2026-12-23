@@ -338,10 +338,14 @@ export abstract class TypedPositions extends FragmentOwners {
     }
     const input = (through.length > 0 && held(inner) ? this.skipOuter(inner) : undefined) ?? inputs.find(held);
     if (!input) return undefined;
+    // A copy keeps what the value is: a list's is a list ({ ...todos } has no map() at run time), a promise has none.
+    const given = this.withoutNullish(this.typeAt(input));
+    const copy = this.facts.isList(given) ? ` (or a copy, [...${this.text(input)}])`
+      : this.facts.propertySymbol(given, 'then') ? '' : ` (or a copy like { ...${this.text(input)} })`;
     const why =
       `"${this.text(input)}" passes through ${through.length ? through.join(' and ') : this.checker.typeToString(this.typeAt(operand))} here and comes back typed as ` +
       `${this.checker.typeToString(target)}, so the fields read from it cannot be followed back to the query. ` +
-      `Use "${this.text(input)}" itself (or a copy like { ...${this.text(input)} }) instead of a round trip through an untyped value`;
+      `Use "${this.text(input)}" itself${copy} instead of a round trip through an untyped value`;
     this.erasures.set(key, why);
     return why;
   }
