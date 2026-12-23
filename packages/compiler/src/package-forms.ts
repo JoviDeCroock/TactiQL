@@ -1695,7 +1695,11 @@ export abstract class PackageForms extends ReturnSummaries {
       // reads is in what it was made with, so the function is written here, and handed the data in the same call.
       // (Not a step of a composition, `fp.flow(fp.filter(...), fp.map(...))`: the function is not handed the data in the
       // same call there. What the composed function is typed to take says what it is handed: plain rows for `any`.)
-      const made = keys.length || this.composes(source.call) ? undefined : this.madeStep(source.call);
+      // (A step that is an iteratee made of one key, `fp.map(fp.property('text'))`: the key goes to the call that takes the
+      // step, beside the data, `fp.map('text', todos)`.)
+      const composition = this.composes(source.call);
+      const keyed = keys.length > 0 && (composition || (keys.length === 1 && keys[0]!.step.arguments.length === 1));
+      const made = keyed || composition ? undefined : this.madeStep(source.call);
       if (made) {
         const head = this.shortText(source.call.expression).replace(/<[^<>]*>$/, '');
         const fix = `${head}((item: ${typenames[0]}) => item.${this.unseenFields()[0]}, ${data})`;
@@ -1706,14 +1710,14 @@ export abstract class PackageForms extends ReturnSummaries {
           { recipe: 'write-the-function' });
         return true;
       }
-      if (!keys.length) return false;
+      if (!keyed) return false;
       const first = keys[0]!;
-      const step = this.shortText(first.step.expression).replace(/<[^<>]*>$/, '');
+      const step = this.shortText((composition ? first.step : source.call).expression).replace(/<[^<>]*>$/, '');
       const member = step.split('.').at(-1)!;
       this.report('error', codes.computedKey, input.expression,
         `Cannot tell which fields "${callee}" reads on "${data}": the keys its steps name (${keys.map((each) => `'${each.key}'`).join(', ')}) meet ` +
           'the data only when the composed function runs, where the compiler cannot tie them to it, and only the fields the code names are fetched. ' +
-          `Hand each step the key and the data in one call, ${step}('${first.key}', ${data}), or use lodash's own form, ${member}(${data}, '${first.key}').`,
+          `Hand ${composition ? 'each step' : `"${step}"`} the key and the data in one call, ${step}('${first.key}', ${data}), or use lodash's own form, ${member}(${data}, '${first.key}').`,
         { recipe: 'key-beside-the-data' });
       return true;
     }

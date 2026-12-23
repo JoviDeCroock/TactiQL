@@ -406,6 +406,28 @@ export function $Board() {
 }
 `,
   },
+  // A lodash/fp map given an iteratee made of one key, then the data: the key goes beside the data in the map.
+  K1013h: {
+    reported: ["TACTIQL1013[key-beside-the-data]"],
+    says: "fp.map('text', todos)",
+    reads: ["Todo.text"],
+    before: `import fp from 'lodash/fp';
+import { startQuery } from './graphql';
+
+export function $Texts() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <p>{fp.map(fp.property('text'))(todos).join()}</p>;
+}
+`,
+    after: `import fp from 'lodash/fp';
+import { startQuery } from './graphql';
+
+export function $Texts() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <p>{fp.map('text', todos).join()}</p>;
+}
+`,
+  },
   // A column key cast to the keys of Todo: said once, by TACTIQL1343, whose fix also ends the serialization of an object.
   K1013a: {
     reported: ["TACTIQL1343[narrow-key]"],
