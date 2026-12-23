@@ -208,6 +208,17 @@ export interface Inserted {
    */
   readonly argumentValues: Readonly<Record<string, string>> | undefined;
   /**
+   * The list as the server knows it: the field's name, and the values the read gave its arguments as one string (as
+   * urql writes variables: keys sorted, an argument left out absent, null kept, the schema's `defaults` where one is
+   * absent). Every mounted query that reads the field of the same object with the same values shows the list, however
+   * its code wrote them (a literal, a constant, a variable, a definition's argument). Undefined where the runtime cannot
+   * tell (a list a definition handed out, found in no document): then the response key and `variables` say.
+   */
+  readonly field?: string | undefined;
+  readonly values?: string | undefined;
+  /** The schema's default values of the field's arguments, by path (`limit`, `filter.status`), where it gives any. */
+  readonly defaults?: Readonly<Record<string, unknown>> | undefined;
+  /**
    * `into: feed`: what `startPages()` handed out. Where the item shows is looked up when
    * the overlay applies (see `feedTargetOf`): a page of the feed, or for page one of a
    * nested feed the list of its parent's object.
@@ -1528,7 +1539,7 @@ export function valueOf(node: ValueNode, variables: Readonly<Record<string, unkn
 
 
 /** Where a list outside a feed is: what `hasList` and `listsIn` go by. */
-export type ListAt = Pick<Inserted, 'parent' | 'place' | 'key' | 'variables' | 'argumentValues'>;
+export type ListAt = Pick<Inserted, 'parent' | 'place' | 'key' | 'variables' | 'argumentValues' | 'field' | 'values' | 'defaults'>;
 
 
 

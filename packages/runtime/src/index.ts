@@ -21,6 +21,11 @@ export interface OperationArtifact {
   /** The GraphQL document. Absent when documents are stripped for persisted operations. */
   document?: string;
   /**
+   * Set on a query compiled without its document: its fields that take arguments, as the document
+   * wrote them (`todos_35bab3b7: todos(tag: $tag)`). An insert finds the lists it goes into by them.
+   */
+  fields?: string;
+  /**
    * Every object type the response can contain. Passed to urql as
    * `additionalTypenames`, so a mutation that returns a `Todo` refetches a query whose
    * list of todos came back empty (and so had no `Todo` in it to go by).
@@ -221,9 +226,13 @@ declare const process: { env: { NODE_ENV?: string } };
 const documents = new WeakMap<OperationArtifact, DocumentInput>();
 const artifacts = new WeakMap<object, OperationArtifact>();
 
-/** The artifact a document was made of by `toDocument`. */
+/** The artifacts compiled without their document, by id: a cache copies a document (adding `__typename`), keeping its `documentId`. */
+const stripped = new Map<string, OperationArtifact>();
+
+/** The artifact a document was made of by `toDocument`; for one without its text, also a copy of it. */
 export function artifactOf(document: unknown): OperationArtifact | undefined {
-  return typeof document === 'object' && document !== null ? artifacts.get(document) : undefined;
+  if (typeof document !== 'object' || document === null) return undefined;
+  return artifacts.get(document) ?? stripped.get((document as { documentId?: string }).documentId ?? '');
 }
 
 /**
@@ -250,6 +259,7 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
       : ({ kind: 'Document', definitions: [], documentId: artifact.id } as unknown as DocumentInput);
     documents.set(artifact, document);
     artifacts.set(document as object, artifact);
+    if (!artifact.document) stripped.set(artifact.id, artifact);
   }
   return document as DocumentInput<Data, Variables>;
 }

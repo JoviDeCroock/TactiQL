@@ -81,7 +81,18 @@ export function Screen() {
   handles.add = (text: string) => mutation.addTodo({ tag: 'f', text }, { insert: { into: feed, value: { id: temporaryId(), text, done: false } }, refetch: false });
   handles.addRefetch = (text: string) => mutation.addTodo({ tag: 'f', text }, { insert: { into: feed, value: { id: temporaryId(), text, done: false } } });
   handles.remove = (id: string) => mutation.removeTodo({ id }, { remove: rows.find((todo) => todo.id === id)!, refetch: false });
+  handles.removeFrom = (id: string) => mutation.removeTodo({ id }, { remove: { from: feed, value: rows.find((todo) => todo.id === id)! }, refetch: false });
   return <p>F[{rows.map((todo) => todo.text).join(',')}]{feed.hasMore ? 'more' : 'end'}{feed.loading ? ' loading' : ''}{feed.error ? ' error ' + feed.error.message : ''}</p>;
+}
+`,
+  'FeedProp.tsx': `import { startPages } from './graphql';
+/** The feed of Feed.tsx, its tag from a prop: the same list on the server. */
+export function Screen({ tag = 'f' }: { tag?: string }) {
+  const feed = startPages(
+    (query, offset = 0) => query.feed({ tag, offset, limit: 2 }),
+    (page, offset) => (page.length === 2 ? offset + 2 : null),
+  );
+  return <p>G[{feed.pages.flat().map((todo) => todo.text).join(',')}]{feed.hasMore ? 'more' : 'end'}</p>;
 }
 `,
   'Cursor.tsx': `import { startMutation, startPages } from './graphql';
@@ -107,6 +118,7 @@ export const accept = (client: Client, result: unknown) => connect(client).accep
 export * as Outside from './Outside';
 export * as Live from './Live';
 export * as Feed from './Feed';
+export * as FeedProp from './FeedProp';
 export * as Cursor from './Cursor';
 `,
 };
@@ -248,8 +260,8 @@ export type Server = ReturnType<typeof server>;
 
 export const CACHES = ['document cache', 'Graphcache'] as const;
 export type Cache = (typeof CACHES)[number];
-export type Screen = 'List' | 'Live' | 'Feed' | 'Cursor';
-const MARKERS: Record<Screen, string> = { List: 'L', Live: 'E', Feed: 'F', Cursor: 'C' };
+export type Screen = 'List' | 'Live' | 'Feed' | 'FeedProp' | 'Cursor';
+const MARKERS: Record<Screen, string> = { List: 'L', Live: 'E', Feed: 'F', FeedProp: 'G', Cursor: 'C' };
 
 /** The project for a framework, compiled once per test file. */
 const projects = new Map<Framework, ReturnType<typeof build>>();

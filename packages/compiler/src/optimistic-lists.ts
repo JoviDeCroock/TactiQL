@@ -11,6 +11,8 @@ import {
   isCompositeType,
   isListType,
   isObjectType,
+  parseValue,
+  valueFromASTUntyped,
   type GraphQLField,
   type GraphQLOutputType,
 } from 'graphql';
@@ -19,6 +21,7 @@ import { codes } from './diagnostics.ts';
 import {
   createSelectionSet,
   type Argument,
+  type ArgValue,
   type DataSource,
   type FeedOrigin,
   type InsertCheck,
@@ -26,6 +29,7 @@ import {
   type WrittenObject,
 } from './ir.ts';
 import { printValue } from './print.ts';
+import { argumentDefaults } from './schema-defaults.ts';
 import type { SchemaModel } from './schema.ts';
 import { alternatives, inlineSet, listItems, type ListOptionsHost, type OptimisticHost, type ReadOptions } from './optimistic.ts';
 import type { Lazy } from './text-reads.ts';
@@ -686,9 +690,14 @@ function readList(
       }
     }
   }
-  const emit = (key: string, paths?: readonly string[], argumentPaths?: readonly string[]) => {
+  // The schema's defaults of the arguments: a read that leaves one out reads the same list as one that writes it.
+  const defaults = definition.args.length ? argumentDefaults(definition.args) : undefined;
+  const emit = (key: string, paths?: readonly string[], argumentPaths?: readonly string[], values?: unknown) => {
     check.key = key;
-    const fields = `, key: ${json(key)}, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''}`;
+    // The runtime finds the list by its field's name (in the key) and argument values: `args`, the code's (or the literals'
+    // values), with the `defaults`, compared with each mounted query's.
+    const fields = `, key: ${json(key)}, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''}` +
+      `${defaults ? `, defaults: ${json(defaults)}` : ''}${values !== undefined ? `, args: ${json(values)}` : ''}`;
     const argument = (paths || argumentPaths) && call?.arguments[0];
     // The runtime reads the values of the variables at `paths` from the argument, or for a
     // list a fragment reads, the values at `fields`, which it compares with the field's
@@ -731,7 +740,7 @@ function readList(
     const sortKey = (arg: Argument) => `(${arg.name}: ${printValue(arg.value)})`;
     args.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
     if (!held) host.notRead(access);
-    emit(host.responseKey(name, args));
+    emit(host.responseKey(name, args), undefined, undefined, args.length ? Object.fromEntries(args.map((arg) => [arg.name, plain(arg.value)])) : undefined);
     return { element, check };
   }
   const called = literal && host.firstCall(literal);
@@ -755,6 +764,14 @@ function readList(
     }
   });
   return { element, check };
+}
+
+/** A constant argument's value, as JSON carries it (an enum as its name). */
+function plain(value: ArgValue): unknown {
+  if (value.kind === 'constant') return valueFromASTUntyped(parseValue(value.text));
+  if (value.kind === 'list') return value.items.map(plain);
+  if (value.kind === 'object') return Object.fromEntries(value.fields.map((field) => [field.name, plain(field.value)]));
+  return undefined;
 }
 
 /**

@@ -36,6 +36,7 @@ const TODO = { Todo: { keys: ['id'], fields: ['done'] } } as const;
 
 const todosQuery = query('TodosQuery', 'query TodosQuery($limit: Int) { todos(limit: $limit) { __typename id done } }');
 const firstQuery = query('FirstQuery', 'query FirstQuery($limit: Int) { todos(limit: $limit) { __typename id done } }');
+const boundedQuery = query('BoundedQuery', 'query BoundedQuery($first: Int, $limit: Int) { todos(first: $first, limit: $limit) { __typename id done } }');
 const authorsQuery = query(
   'AuthorsQuery',
   'query AuthorsQuery($limit: Int) { todos(limit: $limit) { __typename id done author { __typename id name } } }',
@@ -211,6 +212,14 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     );
     seen.feed = feed;
     return h('p', null, `feed ${show(feed.pages.flatMap((page) => page.edges).map((edge) => edge.node))}`);
+  }
+  /**
+   * The todos read as a list bounded by `first: 5` (the test server leaves `first` out: it executes without validating, so
+   * the list shows every todo): what an insert `into: { …, args: { first: 5, limit } }` names.
+   */
+  function Bounded({ limit }: { limit: number }) {
+    const data = startQuery(boundedQuery, { first: 5, limit });
+    return h('p', null, show(data.todos));
   }
   /** A plain query of the todos, compiled with the lists (`listRuled`, or the artifact given). */
   function List({ artifact }: { artifact: OperationArtifact }) {
@@ -548,10 +557,12 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
 
   it('with refetch: false, an end insert into a list bounded by first that shows all of it is asked: the row would be past its end', async () => {
     const server = createServer();
-    start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    // start() moves run on: the limit the screen reads, the insert's too.
+    const limit = run + 1;
+    start(server.client(), h(Bounded, { key: 'todos', limit }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
-    await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo', args: { first: 5 } }, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' }, refetch: false });
-    await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
+    await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo', args: { first: 5, limit } }, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' }, refetch: false });
+    await until(() => expect(after(server, 'BoundedQuery', 1)).toHaveLength(1));
     await until(() => expect(text()).toBe(`t6:o ${ALL}`));
   });
 
@@ -848,7 +859,9 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       const server = createServer();
       const transport = events();
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }), h(Inserting, { key: 'events', at: 'end', into: { ...TODOS, args: { first: 5 } } }));
+      // start() moves run on: the limit the screen reads, the event's too.
+      const limit = run + 1;
+      start(server.client(cacheExchange, transport.exchange), h(Bounded, { key: 'todos', limit }), h(Inserting, { key: 'events', at: 'end', into: { ...TODOS, args: { first: 5, limit } } }));
       await until(() => expect(text()).toBe(ALL));
       await until(() => expect(transport.sinks).toHaveLength(1));
       const asked = server.requests.length;

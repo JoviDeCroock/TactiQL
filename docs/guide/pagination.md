@@ -132,8 +132,11 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   result (a normalized cache may still read them again after a new object of their type). A
   mutation that returns a new object without an `insert` asks the loaded pages at once, and a
   page whose cursor turns out to have changed a second time; so does an insert for another
-  `startPages()` over the same field that it was not called with (another list here, see
-  [Mutations](mutations.md)). Two renders of one feed share its pages and its requests.
+  `startPages()` over the same field with other arguments (another list, see
+  [Mutations](mutations.md)). One whose page one reads the field with the same argument values
+  (a tag from a prop beside the literal) is the same list: a row inserted at the start shows in
+  it too, and with `refetch: false` stays there until it is next asked. Two renders of one feed
+  share its pages and its requests.
 - A list never has an object twice: an object (by its key fields, an edge by its node's)
   shows once, at its first place. Pages that overlap (the server's list changed between
   their requests: a row added ahead of an offset, a row that moved) are of different

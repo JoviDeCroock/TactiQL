@@ -4172,7 +4172,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       // A const that holds a root list read from query data is followed to its read, as insert.into's is.
       const local = compiler.transform(file('executors/removeFromErrors.tsx'))!;
       expect(local.diagnostics).toEqual([]);
-      expect(local.code).toMatch(/remove: \{ from: \{ parent: null, key: "todos_\w+", type: "Todo" \}, value: todos\[index\]! \}/);
+      expect(local.code).toMatch(/remove: \{ from: \{ parent: null, key: "todos_\w+", type: "Todo", args: \{"limit":10\} \}, value: todos\[index\]! \}/);
       expect(code!.match(/remove: \{ from: \{ feed: feed, type: "Todo", edge: "TodoEdge" \}/g)).toHaveLength(2);
       // The key fields of what is removed are selected where it is read.
       for (const name of ['removeFrom_UserTodosRemove_feedPagesQuery', 'removeFrom_RootTodosRemove_feedPagesQuery']) {

@@ -199,7 +199,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const { code } = transform('executors/lists.tsx');
     expect(code!.match(/into: .*?(?=, value: )/g)).toMatchInlineSnapshot(`
       [
-        "into: { parent: null, key: "todos_de8f7383", type: "Todo" }",
+        "into: { parent: null, key: "todos_de8f7383", type: "Todo", args: {"limit":10,"status":"OPEN"} }",
         "into: { parent: viewer, key: "todos", type: "Todo" }",
         "into: { feed: feed, type: "Todo", edge: "TodoEdge" }",
         "into: { parent: null, key: "todos_10fafee0", type: "Todo", paths: ["limit","limit"], args: { limit } }",
@@ -475,7 +475,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       '# each todoDeleted event removes the Todo it names from every list on screen: asked again: nothing',
     ]);
     // `into` becomes what the runtime finds the list by, as for a mutation's insert.
-    expect(code).toContain('subscription($tactiql_Events_todoAddedSubscription, "todoAdded", undefined, { insert: { into: { parent: null, key: "todos_dee03ee7", type: "Todo" }, at: \'end\' } })');
+    expect(code).toContain('subscription($tactiql_Events_todoAddedSubscription, "todoAdded", undefined, { insert: { into: { parent: null, key: "todos_dee03ee7", type: "Todo", args: {"limit":1361} }, at: \'end\' } })');
     expect(code).toContain('{ remove: \'Todo\' }');
   });
 
@@ -484,7 +484,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(diagnostics).toEqual([]);
     expect(code).toContain(
       'connect(client).subscription($tactiql_ConnectEvents_listen_todoAddedSubscription, "todoAdded", undefined, ' +
-        '{ insert: { into: { parent: null, key: "todos_02390586", type: "Todo" }, at: \'end\' } })',
+        '{ insert: { into: { parent: null, key: "todos_02390586", type: "Todo", args: {"limit":1364} }, at: \'end\' } })',
     );
     expect(code).toContain('connect(client).subscription($tactiql_ConnectEvents_forget_todoDeletedSubscription, "todoDeleted", undefined, { remove: \'Todo\' })');
     const added = operations.find((operation) => operation.name === 'ConnectEvents_listen_todoAddedSubscription')!;

@@ -549,9 +549,11 @@ export function DeleteTodo({ id }: { id: string }) {
 - `remove: { from, value }` (`value` an object or an array of them, as above) hides them
   from one list only: a list read from query data, named as `insert.into` names one
   (`issue.labels({ first: 10 })?.nodes`, below), or a feed, what `startPages()` returned,
-  root or nested (page one in its parent's object, where the parent's query shows it).
-  Another list that shows them (a query, another feed, the same field of another object)
-  keeps them. Pending and taken back like `remove`; the feed is the list it showed when the
+  root or nested (page one in its parent's object, where the parent's query shows it). A
+  list read from query data is found as an insert's is: in every reader of the field with
+  the same argument values; a root feed, also in the pages of another feed whose page one
+  is the same list. Another list that shows them (other arguments, another feed,
+  the same field of another object) keeps them. Pending and taken back like `remove`; the feed is the list it showed when the
   mutation was called, as for `insert: { into: feed }`. A `from` the compiler cannot find,
   or a list of an object with no key fields, is TACTIQL1126.
 - `insert: { into, value, at }` shows `value` in the list `into` names, at its start
@@ -560,10 +562,15 @@ export function DeleteTodo({ id }: { id: string }) {
   (`todo.comments({ first: 20 })`), or what `startPages()` returned (`into: feed`). The
   compiler resolves it when it compiles the call, to the parent object and the field's
   response key: arguments are literals, constants, or read like the query that shows
-  the list reads them (`{ limit }` above, without function calls: TACTIQL1128). With values
-  read like that, the list is the one whose query has the same values: two mounted
-  `TodoLines` with different limits each show only their own inserts, also when a fragment
-  reads the list (`todo.comments({ first })` in a component given `todo`). The list is decided
+  the list reads them (`{ limit }` above, without function calls: TACTIQL1128). The list is
+  the field with those argument values, as the server knows it: every mounted query,
+  `api.watch` and `api.live` that reads the field of the same object with the same values
+  shows the new item, however its code writes them (a literal, a constant, a prop, a
+  definition's argument, an argument left out where the schema gives it a default, an input
+  object's fields in another order). An argument left out (without a default) and one given
+  as `null` are two lists, as GraphQL tells them apart. Two mounted `TodoLines` with
+  different limits each show only their own inserts, also when a fragment reads the list
+  (`todo.comments({ first })` in a component given `todo`). The list is decided
   when the mutation is called: `into: feed` is the list the feed shows then (its arguments,
   and the object a [list that belongs to something](pagination.md#a-list-that-belongs-to-something)
   belongs to), and the item stays there while the call site shows another list (another
@@ -639,9 +646,11 @@ export function TodoPanel() {
   read there; in development, one it is missing a field for says which. Another list of the
   type (other arguments, another field) shows the new object once the server's answer is in.
   An insert `into` a feed goes to that feed, wherever it shows (a component rendered twice
-  shares its pages); another `startPages()` over the same field is another list here: it
-  shows the new object once its pages are asked again, all of them at once, as after any
-  mutation that returns a new object.
+  shares its pages), and at its start to page one of every other `startPages()` whose page
+  one reads the field with the same argument values: the same list. A feed with other
+  arguments (another page size, another filter) is another list: it shows the new object
+  once its pages are asked again, all of them at once, as after any mutation that returns a
+  new object.
 - When the mutation succeeds, the object it returned (the root field's, or the one of the
   list's type in a payload wrapper) takes the value's place in the list, shown once even
   where a refetch brought it in meanwhile. The mutation selects on that object every field
