@@ -1408,6 +1408,24 @@ export abstract class Resolution extends ContextData {
   }
 
   /**
+   * The plain values to hand a function out of sight in place of the schema data given to it, made from the argument
+   * that holds the data: `rows.map((row) => ({ id: row.id, <field>: row.<field> }))` for a list, `{ <field>: todo.<field> }`
+   * for an object. The compiler cannot see what the function reads, so the fields are `<field>`.
+   */
+  private plainValuesExample(call: Ast.CallExpression): string {
+    const handed = call.arguments.find((arg) => this.carriedAt(arg).length > 0);
+    const text = handed && handed.kind === this.kind.Identifier ? this.text(handed) : 'data';
+    const typename = handed ? this.carriedAt(handed)[0] : undefined;
+    const keyed = !!typename && !!this.schema.field(typename, 'id');
+    if (handed && this.facts.isList(this.withoutNullish(this.typeAt(handed)))) {
+      const one = typename ? typename.charAt(0).toLowerCase() + typename.slice(1) : 'item';
+      const item = text.length > 1 && text.endsWith('s') ? text.slice(0, -1) : one === text ? 'item' : one;
+      return `${text}.map((${item}) => ({ ${keyed ? `id: ${item}.id, ` : ''}<field>: ${item}.<field> }))`;
+    }
+    return `{ ${keyed ? `id: ${text}.id, ` : ''}<field>: ${text}.<field> }`;
+  }
+
+  /**
    * Why a binding that is already a parameter, or a loop's, is not followed, where saying "read it from startQuery() or
    * a parameter" would change nothing: a parameter of a function called where it is written (`((row: Todo) => ...)(todo)`),
    * of a function handed to `.call()` or `.apply()` (`Array.prototype.map.call(todos, (t: Todo) => ...)`), a `for await`
@@ -2904,7 +2922,7 @@ export abstract class Resolution extends ContextData {
               : call.arguments.some((arg) => this.carriedAt(arg).length > 0)
                 ? `the code of "${callee}" is out of sight, so the compiler cannot tell what it returns of what it is given. Transform the data ` +
                   'with code the compiler follows instead (array methods such as toSorted, filter and map; a loop; Map.groupBy), or hand ' +
-                  `"${callee}" plain values read from it (todos.map((todo) => ({ id: todo.id, text: todo.text })))`
+                  `"${callee}" plain values read from it (${this.plainValuesExample(call)}, with each field "${callee}" reads in place of <field>)`
                 : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere. ` +
                   // (What to do first by what it returns: schema data, `loadTodo()`, is to come from a query or a parameter;
                   // anything else, `columns={makeColumns()}`, from a function whose code is in sight.)

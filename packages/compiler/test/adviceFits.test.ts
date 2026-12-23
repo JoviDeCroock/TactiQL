@@ -1259,6 +1259,29 @@ export function $Authors() {
 `,
   },
   // Data already a parameter, handed over by code the compiler does not follow: each message names that code and the
+  // A list handed to a function declared out of sight that returns schema data of its own type: the plain values to
+  // hand it are made from that list, with <field> for what it reads.
+  K1001j: {
+    reported: ["TACTIQL1001[use-followed-code]", "TACTIQL1007[type-with-fields]"],
+    says: "(rows.map((row) => ({ id: row.id, <field>: row.<field> })), with each field \"rankRows\" reads in place of <field>)",
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+declare function rankRows(rows: readonly Todo[]): Todo[];
+
+export function $Ranked() {
+  const rows = startQuery().todos({ limit: 10 });
+  return <ul>{rankRows(rows).map((row) => <li key={row.id}>{row.text} {row.status}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Ranked() {
+  const rows = startQuery().todos({ limit: 10 });
+  return <ul>{rows.toSorted((a, b) => a.text.localeCompare(b.text)).map((row) => <li key={row.id}>{row.text} {row.status}</li>)}</ul>;
+}
+`,
+  },
   // rewrite it follows, not "receive the data as a parameter". A generator's yield:
   K1001e: {
     reported: ["TACTIQL1001[use-followed-code]"],
