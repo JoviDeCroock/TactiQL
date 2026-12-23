@@ -691,7 +691,33 @@ export abstract class FragmentSpreads extends Callbacks {
     if (this.isExternalCall(call)) return undefined;
     const [fn, ...others] = this.calleeBodies(call);
     if (!fn || others.length) return undefined;
+    const back = this.handedBack(call, fn);
+    if (back) return this.propertyValues(back, name, depth + 1);
     return fn.getSourceFile().fileName === this.file ? this.returnedValues(fn, name, depth) : this.host.returnedValues(fn, name, depth);
+  }
+
+  /**
+   * The argument a call gives back: `const defineCells = <T>(cells: T) => cells`, a function that does nothing with a
+   * parameter but return it (the one place its body names it).
+   */
+  private handedBack(call: Ast.CallExpression, fn: FnNode): Ast.Node | undefined {
+    const k = this.kind;
+    if (!fn.body || (fn as Ast.FunctionDeclaration).asteriskToken || (fn as Ast.FunctionDeclaration).modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword)) return undefined;
+    const [returned, ...others] = this.returnedExpressions(fn) ?? [];
+    const name = returned && !others.length ? this.skipOuter(returned) : undefined;
+    if (name?.kind !== k.Identifier) return undefined;
+    const { text } = name as Ast.Identifier;
+    const index = fn.parameters.findIndex((parameter) => parameter.name.kind === k.Identifier && (parameter.name as Ast.Identifier).text === text);
+    const parameter = fn.parameters[index];
+    if (!parameter || parameter.initializer || parameter.dotDotDotToken) return undefined;
+    let uses = 0;
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.Identifier && (node as Ast.Identifier).text === text) uses++;
+      node.forEachChild(visit);
+    };
+    visit(fn.body);
+    const given = call.arguments.slice(0, index + 1);
+    return uses === 1 && given.length > index && !given.some((argument) => argument.kind === k.SpreadElement) ? given[index] : undefined;
   }
 
   /**

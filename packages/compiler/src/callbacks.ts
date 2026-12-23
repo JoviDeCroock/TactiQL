@@ -1083,7 +1083,8 @@ export abstract class Callbacks extends PackageForms {
     // (`const r: Renderer = make()`), what every implementation of its type does.
     let found = this.dispatchesByType(call.expression) ? this.memberImplementations(call.expression)! : this.functionsCalled(call.expression);
     // (Not past a write the receiver was followed to: what it puts there need not be an implementation of the type, `{ get: () => f }`.)
-    const patched = !!found.unknown && (found.unknown.kind === this.kind.Constructor || !!this.memberWrite(this.skipOuter(found.unknown)));
+    const patched = !!found.unknown && (found.unknown.kind === this.kind.Constructor ||
+      !!this.memberWrite(this.skipOuter(found.unknown)) || this.hiddenByAny(found.unknown));
     if (!patched && (found.unknown || (!found.fns.length && !found.params.length))) {
       // (Where both stop, the place following the receiver stopped at names what to change.)
       // (A value written onto the member, `r.render = external`, is no implementation of the type: it stays unknown.)
@@ -1117,7 +1118,7 @@ export abstract class Callbacks extends PackageForms {
     const declared = !fns.length && !found.params.length ? this.calleeFunction(node) : undefined;
     if (!fns.length && !found.params.length && !typeOnly &&
         !(declared && (this.isFunctionLiteral(declared) || declared.parent?.kind === this.kind.ObjectLiteralExpression)) && !this.changedHolder(unknown) &&
-        !this.keptLost.has(keyOf(unknown))) return undefined;
+        !this.keptLost.has(keyOf(unknown)) && !this.hiddenByAny(unknown)) return undefined;
     this.reportUnresolved(call, unknown);
     return { fixed };
   }
@@ -1636,7 +1637,7 @@ export abstract class Callbacks extends PackageForms {
         { recipe: 'declare-method-in-class' });
       return;
     }
-    if (same(this.calleeMember(calleeNode)?.receiver, unknown) && this.isLoose(this.withoutNullish(this.typeAt(unknown)))) {
+    if (this.hiddenByAny(unknown) || (same(this.calleeMember(calleeNode)?.receiver, unknown) && this.isLoose(this.withoutNullish(this.typeAt(unknown))))) {
       this.report('error', codes.callbackUnbound, calleeNode,
         `The type of ${what} does not say which method "${callee}" runs. A cast can hide a different implementation and its reads. ` +
         'Create an instance of the class that declares the method, or call the function that reads the data by name.',
@@ -1872,6 +1873,22 @@ export abstract class Callbacks extends PackageForms {
 
   /**
    * Whether a call of a member is one of every implementation of the receiver's type
+  /**
+   * Whether the place following a receiver stopped at is an object whose type was given up there: a parameter typed `any` or
+   * `object` (`function track(x: any) { log(x); return x; }`) or an object `Object.create` makes of
+   * another's prototype. What a call outside the project gives as `any` (`JSON.parse(text) as View`) is taken for what it is said to be.
+   */
+  private hiddenByAny(place: Ast.Node): boolean {
+    const node = this.skipOuter(place);
+    // (Not a type parameter: `function track<T>(x: T): T` keeps the type of what it is given.)
+    const type = this.typeAt(node);
+    if (!this.isLoose(type) || type.flags & this.host.backend.sync.TypeFlags.TypeParameter) return false;
+    // (`Object.create(Base.prototype)` says which class it is.)
+    const made = this.objectCall(node, 'create') ?? this.objectCreateOf(node, node.getSourceFile().fileName);
+    if (made) return made.arguments.length !== 1 || this.calleeMember(made.arguments[0]!)?.name !== 'prototype';
+    return node.kind === this.kind.Identifier && this.declarationOf(node)?.kind === this.kind.Parameter;
+  }
+
    * (`memberImplementations`) rather than of what callers pass for a parameter: a method or
    * field of a class, called on a parameter (`base.render(todo)`), which an exported
    * function may be given by a caller out of sight.
@@ -2082,8 +2099,8 @@ export abstract class Callbacks extends PackageForms {
     return framed(() => (answer ??= this.objectCreateOf(holder) !== undefined));
   }
 
-  /** The `Object.create(...)` a `const` of this module that `holder` names is made by. */
-  private objectCreateOf(holder: Ast.Node): Ast.CallExpression | undefined {
+  /** The `Object.create(...)` a `const` of this module (of `file`) that `holder` names is made by. */
+  private objectCreateOf(holder: Ast.Node, file = this.file): Ast.CallExpression | undefined {
     const k = this.kind;
     const node = this.skipOuter(holder);
     const declared = node.kind === k.Identifier && this.declarationOf(node);
@@ -3009,6 +3026,11 @@ export abstract class Callbacks extends PackageForms {
       const declaration = this.declarationOf(node);
       const bound = declaration && declaration.getSourceFile().fileName === this.file ? this.boundValues(declaration, depth) : undefined;
       if (bound) {
+        // (Not of an object that came as `any` from a function of the project: a cast after it may name a class it is no instance of.)
+        if (found?.unknown && this.hiddenByAny(found.unknown)) {
+          this.unseenPart(out, found.unknown);
+          return out;
+        }
         for (const value of bound.values) this.callbacksIn(value, out, depth + 1);
         out.params.push(...bound.params);
         if (bound.unknown) this.unseenPart(out, bound.unknown);
