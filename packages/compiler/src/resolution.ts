@@ -242,7 +242,10 @@ export abstract class Resolution extends ContextData {
       if (lost(value) && !this.isEmptyLiteral(present[index]!) && !value.why && this.isMockValue(present[index]!)) continue;
       // (Nor, for a branch of a `?:` (`chosen`), a list or object written in this module that nothing puts into,
       // `wide ? fullColumns : compactColumns`: as when it is given alone, see `sink`.)
-      if (chosen && lost(value) && !value.why && this.madeHere(present[index]!, 0, true)) continue;
+      // (Nor such a list beside the data where a library hands a callback what it was given, `useReactTable({ data: todos,
+      // columns })` of a module's `const columns: ColumnDef<Todo>[] = [{ accessorKey: 'text' }]`: it holds no data of a
+      // query, and the rows are the data's.)
+      if ((chosen || present.length > 1) && lost(value) && !value.why && this.madeHere(present[index]!, 0, true)) continue;
       if (lost(value) && !this.isEmptyLiteral(present[index]!) && !this.sealedHelper(present[index]!) &&
           (this.carriedAt(present[index]!).length || (!!value.why && this.heldTypenames(this.typeAt(present[index]!)).length > 0))) {
         return { targets: EMPTY.targets, why: value.why ?? this.untracedStep(present[index]!) };

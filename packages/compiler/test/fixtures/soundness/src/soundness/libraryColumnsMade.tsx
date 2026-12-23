@@ -15,6 +15,14 @@ export function FnColumn() {
   return table.getRowModel().rows.length;
 }
 
+// Columns of the module beside the data, and a callback of the table given a row (was: TACTIQL1001 "columns is declared
+// at module level", whose fix, the list made in the component, was TACTIQL1001 again; author.name not selected).
+export function ModuleColumnsRowId() {
+  const todos = startQuery().todos({ limit: 3 });
+  const table = useReactTable({ data: [...todos], columns: doneColumns, getCoreRowModel: getCoreRowModel(), getRowId: (todo) => todo.author?.name ?? '' });
+  return table.getRowModel().rows.length;
+}
+
 // Written in the call, and a path through a nested object (was: nothing selected, nothing said).
 export function InlineFnColumn() {
   const todos = startQuery().todos({ limit: 3 });

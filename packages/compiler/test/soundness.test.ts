@@ -5366,7 +5366,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const fields = (name: string) => new Set(docs[`libraryColumnsMade_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
     expect(errors('libraryColumnsMade.tsx')).toEqual([]);
     expect(Object.fromEntries(exported('libraryColumnsMade.tsx').map((name) => [name, [...fields(name)].filter((field) => field !== 'id').sort()]))).toEqual({
-      FnColumn: ['done'], InlineFnColumn: ['author', 'name'], MemoColumns: ['done', 'text'], HelperKeys: ['done', 'text'], MappedPath: ['author', 'name'],
+      FnColumn: ['done'], ModuleColumnsRowId: ['author', 'done', 'name'], InlineFnColumn: ['author', 'name'], MemoColumns: ['done', 'text'], HelperKeys: ['done', 'text'],
+      MappedPath: ['author', 'name'],
     });
     // A column's function that hands the row on whole: TACTIQL1001 at the row, with plain rows.
     expect(errors('libraryColumnsMadeErrors.tsx')).toEqual(['8:85 TACTIQL1001']);
