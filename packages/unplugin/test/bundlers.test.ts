@@ -78,7 +78,11 @@ describe('esbuild', () => {
 
     await build(true);
     const stripped = artifacts(readFileSync(join(root, 'dist', 'app.js'), 'utf8'));
-    expect(stripped.$tactiql_app_todoLinesQuery).toEqual({ ...compiled.$tactiql_app_todoLinesQuery, document: undefined });
+    expect(stripped.$tactiql_app_todoLinesQuery).toEqual({
+      ...compiled.$tactiql_app_todoLinesQuery, document: undefined,
+      // The root fields, which the client matches errors by, stay without the document.
+      fields: 'todos_10fafee0: todos(limit: $limit)',
+    });
     expect(Object.values(stripped).some((artifact) => 'document' in artifact)).toBe(false);
   });
 

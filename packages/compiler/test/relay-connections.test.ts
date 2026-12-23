@@ -28,11 +28,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
   const transform = (name: string, by = compiler) => by.transform(join(root, 'src', `${name}.tsx`))!;
   const found = (name: string, by = compiler) => transform(name, by).diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.severity} ${diagnostic.line}`);
 
+  // The list by its issue and key; its arguments and their defaults say which rows it can hold.
+  const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge", ' +
+    'defaults: {"orderBy":{"field":"CREATED_AT","direction":"ASC"}}, args: {"first":10} }';
+
   it.each(['LabelsByConnection', 'LabelsByNodes', 'LabelsByEdges'])('%s: finds the list by the issue, labels and its arguments, with no diagnostic', (name) => {
     const { diagnostics, code } = transform(name);
     expect(diagnostics).toEqual([]);
     // The insert (twice: query data, a literal) and the remove name the same list, through `?.nodes` / `?.edges`.
-    const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
     expect(code!.split(`{ insert: { into: ${list}, value: `).length - 1).toBe(2);
     // Query data as the value: the server's object already (existing), which no result has to replace.
     expect(code).toContain(`{ insert: { into: ${list}, value: label, existing: true } }`);
@@ -114,7 +117,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
   it('follows a const that holds the list, or the nodes a destructuring took of the connection, to its read', () => {
     const { diagnostics, code } = transform('LabelsLocal');
     expect(diagnostics).toEqual([]);
-    const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
     expect(code).toContain(`{ insert: { into: ${list}, value: label, existing: true } }`);
     expect(code).toContain(`{ remove: { from: ${list}, value: label } }`);
     // The declarations stay reads of the page's query.
@@ -142,7 +144,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
   it('puts each event into the list, takes each out of that list alone, and warns where a page reads the count beside the rows (TACTIQL1364)', () => {
     const live = transform('LabelsLive');
     expect(live.diagnostics).toEqual([]);
-    const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
     expect(live.code).toContain(`{ insert: { into: ${list}, at: 'end' } }`);
     expect(live.code).toContain(`{ remove: { from: ${list} } }`);
     const removes = live.operations.find((operation) => operation.name === 'LabelsLive_IssueLabelsLive_labelRemovedSubscription') as LinkedOperation;

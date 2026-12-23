@@ -49,7 +49,7 @@ export function page() { return show(${TODO} as never); }`, /typed never here/],
   untypedList: [`export function page() { const rows = []; for (const todo of ${TODOS}) rows[0] = todo; const show = () => rows[0].text; return show(); }`, /typed any here/],
   // A callback that is given the data and may read it.
   readsArguments: [`${EACH}
-export function page() { return each(${TODOS}, (todo) => todo.text, function () { return arguments[0][0].done; }); }`, /the function this call passes for "empty"/],
+export function page() { return each(${TODOS}, (todo) => todo.text, function () { return arguments[0][0].done; }); }`, /"arguments" gets schema data .*past the parameters this function names.*Name the parameter instead/],
   spreadCallbacks: [`${EACH}
 export function page(rest: [(todo: Todo) => string, (todos: readonly Todo[]) => boolean]) { return each(${TODOS}, ...rest); }`, /in a spread.* Pass the arguments one by one/],
   // The type of the object lets its key be anything; the message has the form that is followed (pickedByName).
