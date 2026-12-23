@@ -6034,6 +6034,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it('follows a method of an object literal handed to a generic function of the project as a function in a property', async () => {
+    // Was TACTIQL1020 at each (and for `McStructural`, typed by the plain values it reads, nothing read and nothing said).
+    for (const name of ['McExplicit', 'McInferred', 'McAsync', 'McGenerator', 'McAsyncGenerator', 'McComputed', 'McNested', 'McHeld',
+      'McPassedOn', 'McStructural', 'McGetter']) {
+      expect([name, (await run('methodCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
+    }
+  });
+
   it('follows overloaded functions and methods into their implementation', async () => {
     expect((await run('overloads.ts', 'Overloaded')).value).toBe('todo 1');
     expect((await run('overloads.ts', 'OverloadedMethod')).value).toBe('user 2');
@@ -6702,7 +6710,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       'orphanReadsErrors.tsx:28:28', 'orphanReadsErrors.tsx:33:22', 'orphanReadsErrors.tsx:37:42', 'orphanReadsErrors.tsx:42:25',
       'orphanReadsErrors.tsx:48:42', 'orphanReadsErrors.tsx:54:34', 'orphanReadsErrors.tsx:59:31', 'orphanReadsErrors.tsx:89:32',
       'orphanReadsErrors.tsx:95:40', 'orphanReadsErrors.tsx:122:41', 'orphanReadsErrors.tsx:122:76', 'orphanReadsErrors.tsx:126:43',
-      'orphanReadsErrors.tsx:131:36', 'orphanReadsErrors.tsx:135:47', 'orphanReadsErrors.tsx:139:29',
+      'orphanReadsErrors.tsx:131:36', 'orphanReadsErrors.tsx:135:47',
+      // (139: a method shorthand handed to a generic function, followed now: see methodCallbacks.ts.)
       // Also called by name in another component: said where they are handed on (`{ get: orphTags }` is followed).
       'orphanReadsErrors.tsx:159:25', 'orphanReadsErrors.tsx:164:40', 'orphanReadsErrors.tsx:169:41', 'orphanReadsErrors.tsx:175:31',
       // Typed by the plain values they read, given todos by the bus: read as todos (was nothing at all).

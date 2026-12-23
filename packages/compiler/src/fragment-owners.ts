@@ -23,6 +23,8 @@ import { Provenance } from './provenance.ts';
 
 /** Types made of another, which a parameter written with one of a type of the project is typed by too (`Pick<Item, 'text'>`). */
 const UTILITY_TYPES = new Set(['Pick', 'Omit', 'Partial', 'Required', 'Readonly', 'NonNullable', 'Parameters']);
+/** A function a call or element may call: one written in place (an arrow, a function expression) or a method of an object literal. */
+type CallbackFn = Ast.ArrowFunction | Ast.FunctionExpression | Ast.MethodDeclaration;
 
 export abstract class FragmentOwners extends Provenance {
   private entries = new Map<string, Entry | null>();
@@ -103,6 +105,16 @@ export abstract class FragmentOwners extends Provenance {
     let own: Ast.Node[] = [];
     let named = false;
     let uses: number | undefined;
+    // A method of an object literal (`{ get(t) { ... } }`) is where `{ get: (t) => ... }` holds its function.
+    if (this.objectMethod(fn)) {
+      const name = this.nameOfProperty(fn.name);
+      if (name === undefined) return undefined;
+      own = [...(this.objectProperties(parent) ?? [])].filter(([other]) => other !== name).map(([, value]) => value);
+      path.push(name);
+      node = parent;
+      parent = node.parent;
+      if (!parent) return undefined;
+    }
     for (let depth = 0; depth < 8; depth++) {
       if (parent.kind === k.PropertyAssignment && parent.parent?.kind === k.ObjectLiteralExpression &&
           same((parent as Ast.PropertyAssignment).initializer, node)) {
@@ -223,7 +235,7 @@ export abstract class FragmentOwners extends Provenance {
    * e.data.title`). The library is taken to call it with a row, as the app says. Undefined for a parameter left untyped,
    * typed so no row fits, or typed by nothing of the schema (`unknown`, `object`).
    */
-  protected annotatedRowsOf(fn: Ast.ArrowFunction | Ast.FunctionExpression, site: { node: CallLike; path: readonly string[] }): Ast.Node | undefined {
+  protected annotatedRowsOf(fn: CallbackFn, site: { node: CallLike; path: readonly string[] }): Ast.Node | undefined {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
     if (site.path.length !== 1 || (site.node.kind !== k.JsxOpeningElement && site.node.kind !== k.JsxSelfClosingElement)) return undefined;
@@ -286,7 +298,7 @@ export abstract class FragmentOwners extends Provenance {
    * a callback or gets no schema data.
    */
   protected callbackOf(fn: FnNode): Callback | undefined {
-    if (!this.isFunctionLiteral(fn)) return undefined;
+    if (!this.isFunctionLiteral(fn) && !this.objectMethod(fn)) return undefined;
     const key = keyOf(fn);
     const known = this.callbacks.get(key);
     if (known !== undefined) return known ?? undefined;
@@ -295,7 +307,12 @@ export abstract class FragmentOwners extends Provenance {
     return callback;
   }
 
-  private callbackOfUncached(fn: Ast.ArrowFunction | Ast.FunctionExpression): Callback | undefined {
+  /** A method of an object literal, with a body: handed on with its object as a function in a property is. */
+  private objectMethod(fn: Ast.Node): fn is Ast.MethodDeclaration {
+    return fn.kind === this.kind.MethodDeclaration && fn.parent?.kind === this.kind.ObjectLiteralExpression && !!(fn as Ast.MethodDeclaration).body;
+  }
+
+  private callbackOfUncached(fn: CallbackFn): Callback | undefined {
     // The functions of `startPages()` get their data from its operation (see `resolveParameter`).
     if (this.pagesOf(fn) || this.watchOf(fn) || this.refetchFromOf(fn)) return undefined;
     // `const [run] = useAction(fn)`: `fn` is called through `run`, as a named function is.
@@ -330,7 +347,7 @@ export abstract class FragmentOwners extends Provenance {
     return found.named && !callback?.sources ? undefined : callback;
   }
 
-  private callbackAt(fn: Ast.ArrowFunction | Ast.FunctionExpression, found: NonNullable<ReturnType<ModuleAnalysis['callbackSite']>>): Callback | undefined {
+  private callbackAt(fn: CallbackFn, found: NonNullable<ReturnType<ModuleAnalysis['callbackSite']>>): Callback | undefined {
     this.prefetchTypes([...found.siblings, ...fn.parameters]);
     // Handed to a member the project adds to a library type (`todos.mine((todo) => ...)`): what it calls it with is not seen.
     const added = found.node.kind === this.kind.CallExpression ? this.skipOuter((found.node as Ast.CallExpression).expression) : undefined;
@@ -1332,7 +1349,7 @@ export abstract class FragmentOwners extends Provenance {
     let prefix: string | undefined;
     const add = (index: number, path: readonly string[], label: string, carried: readonly string[], node: Ast.Node) => {
       if (prefix === undefined) {
-        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.actionName(fn) ?? this.propertyOrdinal(fn) ?? this.functionName(fn) ?? this.returnedName(fn) ?? this.elementName(fn) ?? this.defaultName(fn);
+        name ??= callback?.bound ? this.boundName(fn as CallbackFn, callback.bound) : this.actionName(fn) ?? this.propertyOrdinal(fn) ?? this.functionName(fn) ?? this.returnedName(fn) ?? this.elementName(fn) ?? this.defaultName(fn);
         if (!name) return;
         prefix = callback?.bound ? name : this.qualifiedName(name);
       }
@@ -1377,7 +1394,7 @@ export abstract class FragmentOwners extends Provenance {
    * `<Module>_<function>_<prop or callee>`, with an ordinal when the function hands over
    * more than one under that name. Only syntax goes into it.
    */
-  private boundName(fn: Ast.ArrowFunction | Ast.FunctionExpression, bound: BoundSite): string {
+  private boundName(fn: CallbackFn, bound: BoundSite): string {
     const bases = this.boundBases();
     return bases.get(keyOf(fn)) ?? `${this.qualifiedName(this.ownerName(fn))}_${graphqlName(bound.path[0] ?? this.calleeText(bound.node))}`;
   }
