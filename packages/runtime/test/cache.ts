@@ -1766,6 +1766,39 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       expect(after(server, 'Feed_feedPagesQuery', 1).map(({ variables }) => variables.after)).toEqual([null, 't2', 't4']);
     });
 
+    // (Into a `{ previous }` feed an insert at the start is an append, and asks nothing.)
+    it.skipIf(mirrored)(`two instances of a feed show an insert at the start, page one held after the mutation, and ask each page once (${label})`, async () => {
+      const server = createServer();
+      const pageOne = gate();
+      server.hold = ({ operation, variables, after }) => (operation === 'Feed_feedPagesQuery' && variables.after === null && after > 0 ? pageOne.promise : undefined);
+      const feeds: Record<string, Pages<Connection>> = {};
+      function Twin({ name }: { name: string }) {
+        const feed = (startPages as (...args: unknown[]) => Pages<Connection>)(
+          feedQuery,
+          (after: string | null = null) => [{ first: 2, after }, after],
+          (data: unknown) => (data as { todoPages: Connection }).todoPages,
+          (page: unknown) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined),
+        );
+        feeds[name] = feed;
+        return h('p', null, `${name} ${show(feed.pages.flatMap((page) => page.edges).map((edge) => edge.node))}`);
+      }
+      start(server.client(exchange()), h(Twin, { key: 'a', name: 'a' }), h(Twin, { key: 'b', name: 'b' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('a t1:o t2:ob t1:o t2:o'));
+      await feeds.a!.loadMore();
+      await feeds.b!.loadMore();
+      await until(() => expect(text()).toBe('a t1:o t2:o t3:o t4:ob t1:o t2:o t3:o t4:o'));
+      try {
+        await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: feeds.a, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } });
+        await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(1));
+        pageOne.release();
+        await until(() => expect(text()).toBe('a t6:o t1:o t2:o t3:ob t6:o t1:o t2:o t3:o'));
+        await sleep(80);
+        expect(after(server, 'Feed_feedPagesQuery', 1).map(({ variables }) => variables.after)).toEqual([null, 't1']);
+      } finally {
+        pageOne.release();
+      }
+    });
+
     it(`asks the network exactly once for a query that mounts again after a patch (${label})`, async () => {
       const server = createServer();
       const client = server.client(exchange());

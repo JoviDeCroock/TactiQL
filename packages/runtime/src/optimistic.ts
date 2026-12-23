@@ -867,10 +867,11 @@ function instrument(store: Store): void {
   const reexecuting = (operation: Operation) => {
     const marked = mark(store, operation);
     if (!store.filtering || marked.kind !== 'query' || marked.context.requestPolicy !== 'network-only') {
-      // A later page of a feed an insert asks page by page (see `follows`), while its result is on
-      // its way, or after (Graphcache reads it again as the answer of the page before it lands): the
-      // feed asks it with the parameter that answer gives.
-      if (marked.kind === 'query' && store.overlays.some((overlay) => overlay.inserts.length && listsPart().follows(overlay, marked.key))) {
+      // A later page of a feed an insert asks page by page (see `follows`), read again by the cache
+      // while the insert's result is on its way, or after (Graphcache, as the answer of the page before
+      // it lands): the feed asks it with the parameter that answer gives. The feed's own requests are
+      // `network-only` (urql sends one through here when another reader has the key): never held.
+      if (marked.kind === 'query' && marked.context.requestPolicy !== 'network-only' && store.overlays.some((overlay) => overlay.inserts.length && listsPart().follows(overlay, marked.key))) {
         if (store.following.push(marked) === 1) queueMicrotask(() => {
           for (const operation of store.following.splice(0)) if (!store.overlays.some((overlay) => overlay.confirmed && overlay.inserts.length && listsPart().follows(overlay, operation.key))) reexecute.call(client, operation);
         });

@@ -1200,6 +1200,9 @@ export function createPages(host: PagesHost) {
     if (isPageOne(feed, page)) host.release(feed.client, page.key);
     // The errors a page's parts brought are its rows' `<Later>`'s to show (see parts.ts), not the page's.
     const error = feed.parts ? pageError(result.error) : result.error;
+    // The answer an insert waited for (see `Feed.owed`): the pages after it are older than it. Stamped
+    // on the data, as `moved` stamps it, so another feed with the same pages counts it the same.
+    const owing = !error && result.data != null && owedBy(feed, page, tagOf(result.operation)?.id);
     // Through a derived route: the path may lead to no entity now, or to another one.
     const astray = result.data != null && (!error || feed.partial) ? strayed(feed, page, result.data) : undefined;
     if (astray) {
@@ -1221,16 +1224,15 @@ export function createPages(host: PagesHost) {
     } else if (page.good && result.data === page.good.data) {
       // The same result again, from the cache (a partially failed first page included).
       page.failed = undefined;
+      if (owing) sentAt.set(result.data as object, (page.sent = Math.max(page.sent, clock)));
     } else if (result.data != null) {
       // Page one as it was, for `reconcile`: a `refetch(feed)` asks for every page anyway.
       const before = page.good && isPageOne(feed, page) && hasLaterPages(feed) && !feed.refresh ? { ...page, memo: undefined, plain: undefined } : undefined;
       page.good = result;
       page.given = false;
-      page.sent = stamp(result.data, moved(feed, before, page, sent));
+      page.sent = stamp(result.data, owing ? Math.max(sent, clock) : moved(feed, before, page, sent));
       page.failed = undefined;
     }
-    // The answer an insert waited for (see `Feed.owed`): the pages after it are older than it.
-    if (!error && result.data != null && owedBy(feed, page, tagOf(result.operation)?.id)) page.sent = Math.max(page.sent, clock);
     // Optimistic overlays let go by which request a result answers, so they see each one; once
     // the page has it, so that they stay over the list on screen while that holds it back.
     optimism.received(feed.client, page.key, result);
