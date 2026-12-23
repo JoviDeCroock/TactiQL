@@ -86,8 +86,12 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         // `t1`'s text, and on Graphcache the lists an insert's row goes into (an insert's list is asked there).
         const differ = event !== 'remove' && (mutation === 'optimistic' || mutation === 'patch') && outcome === 'ok' && (when === 'while it runs' || when === 'after the server ran it');
         const asked = differ ? ['Q:List_ScreenQuery'] : cache === 'Graphcache' && mutation === 'insert' && outcome === 'ok' ? ['Q:List_ScreenQuery', 'Q:Live_ScreenQuery'] : [];
-        const queries = api.requests.slice(api.requests.findIndex((request) => request.startsWith('M:')) + 1).filter((request) => request.startsWith('Q:'));
-        expect(queries.sort(), run.trail()).toEqual(asked);
+        const queries = () => api.requests.slice(api.requests.findIndex((request) => request.startsWith('M:')) + 1).filter((request) => request.startsWith('Q:')).sort();
+        // The screen shows the server's list before the list is asked (the event's value stays meanwhile): what is
+        // asked is waited for; that nothing more is, is checked once things are quiet.
+        if (asked.length) await until(() => expect(queries(), run.trail()).toEqual(asked));
+        await quiet();
+        expect(queries(), run.trail()).toEqual(asked);
         // The request log says why: the mutation's answer, and the field the event said otherwise of.
         if (differ) expect(log.filter((entry) => entry.kind === 'query' && entry.reason === 'mutation' && entry.outcome === 'network').map((entry) => entry.cause?.rule)).toEqual(['an event said otherwise of Todo.text']);
       } finally {
