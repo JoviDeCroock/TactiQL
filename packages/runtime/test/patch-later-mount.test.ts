@@ -77,6 +77,27 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       expect(lines()).toContain('query OpenCountQuery (stale: patch)');
     });
 
+    it('a query a patch asked again whose request failed keeps the patched value, and asks once on its next mount', async () => {
+      const { view, h, server, seen, show, OpenCount, Ticket } = setup();
+      const asked = () => server.requests.filter((request) => request.operation === 'OpenCountQuery').length;
+      show(h(OpenCount, { key: 'o' }));
+      await until(() => expect(view.text()).toBe('open: 2;'));
+      server.fail = (request) => request.operation === 'OpenCountQuery';
+      await seen.mutate(patched(setStatus), 'setStatus', { id: 't1', status: 'CLOSED' }, { patch: { __typename: 'Query', openCount: 1 } });
+      await until(() => expect(asked()).toBe(2));
+      await sleep(60);
+      expect(view.text()).toBe('open: 1;');
+      show(h(Ticket, { key: 't' }));
+      await until(() => expect(view.text()).toBe('status: CLOSED;'));
+      // The other ticket closed on the server meanwhile.
+      server.fail = () => false;
+      for (const ticket of server.tickets) ticket.status = 'CLOSED';
+      show(h(OpenCount, { key: 'o' }));
+      await until(() => expect(view.text()).toBe('open: 0;'));
+      await sleep(80);
+      expect(asked()).toBe(3);
+    });
+
     it("the same for an object's field (Ticket.commentCount)", async () => {
       const { view, h, server, seen, show, lines, CommentCount, Ticket } = setup();
       show(h(CommentCount, { key: 'c' }));

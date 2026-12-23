@@ -311,6 +311,8 @@ export function setFeedLookup(lookup: typeof feedOf, showing: typeof feedsShowin
 export interface MutationStore {
   /** A view mounted (it is registered already): checks what the staleness rule asks of it. */
   mounted(client: Client): void;
+  /** Whether a mutation asked the key again and no answer from after it is in. */
+  owes(client: Client, key: number): boolean;
   /** A view left (it is unregistered and retired already): lets go of what no view shows any more. */
   left(client: Client): void;
   received(client: Client, key: number, result: Received): void;
@@ -362,7 +364,8 @@ export function watch(client: Client, view: View): () => void {
   else if (screen.retired.size) checkSoon(screen);
   return () => {
     const shown = [...view.shown()].filter(([key]) => !view.holds?.(key) && !view.loading(key));
-    const decided = screen.decided.get(view) ?? new Set();
+    // (Not a key a mutation asked again whose request failed: what it showed is as old as it was, and the next mount asks.)
+    const decided = new Set([...(screen.decided.get(view) ?? [])].filter((key) => !features.store?.owes(client, key)));
     screen.views.delete(view);
     screen.decided.delete(view);
     retire(screen, view, shown, decided);

@@ -2459,6 +2459,11 @@ function moved(client: Client): void {
   if (store?.overlays.length) setTimeout(() => sweep(store), 0);
 }
 
+/** Whether a mutation asked the key again and no answer from after it is in (the request failed): the key's next mount asks. */
+function owes(client: Client, key: number): boolean {
+  return !!stores.get(client)?.overlays.some((overlay) => overlay.confirmed && overlay.held.has(key) && overlay.asked.has(key));
+}
+
 /** Rule 3, and cleanup: keys no view shows are released; overlays that hold no key are dropped. */
 function sweep(store: Store): void {
   const live = new Set<number>();
@@ -3237,6 +3242,7 @@ function warnUnmatched(store: Store, overlay: Overlay): void {
 /** The store, as `installMutations()` puts it in the runtime's slot (see views.ts, which hands over to it). */
 export const store: Omit<MutationStore, 'accept'> = {
   mounted,
+  owes,
   left,
   received,
   answered,
