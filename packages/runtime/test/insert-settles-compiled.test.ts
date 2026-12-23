@@ -23,13 +23,16 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = `
-type Query { todos(tag: String!): [Todo!]! viewer: User! owner: User! }
+type Query { todos(tag: String!): [Todo!]! page(tag: String!): TodoConnection! viewer: User! owner: User! }
+type TodoConnection { edges: [TodoEdge!]! }
+type TodoEdge { rank: Int! node: Todo! }
+type Two { before: Todo! after: Todo! }
 type Todo { id: ID! text: String! author: User! watchers: [User] details: Details! }
 type User { id: ID! email: String! avatar(size: Int!): String! }
 type Details { summary: String! labels: [Label!]! }
 type Label { title: String! }
 type Payload { todo: Todo errors: [String!]! }
-type Mutation { addTodo(text: String!): Todo! saveTodo(text: String!): Payload! }
+type Mutation { addTodo(text: String!): Todo! saveTodo(text: String!): Payload! both(text: String!): Two! }
 `;
 
 /**
@@ -43,7 +46,12 @@ interface Case {
   readonly show: string;
   readonly draft: string;
   readonly server: string;
-  readonly method?: 'addTodo' | 'saveTodo';
+  readonly method?: 'addTodo' | 'saveTodo' | 'both';
+  /** The list, and its rows, where it is not `query.todos` (`TAG` is the case's tag); `key` the row's key, `edge` what insert.edge gives. */
+  readonly into?: string;
+  readonly rows?: string;
+  readonly key?: string;
+  readonly edge?: string;
   readonly setup?: string;
   readonly top?: string;
   readonly asks?: string;
@@ -78,6 +86,9 @@ const cases: Record<string, Case> = {
   // Finding 10: a field with arguments the list reads below the item: no result carries it, so the list is asked.
   AuthorAvatar: { value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'd@test', avatar: 'draft.png' } }", show: "todo.text + '/' + todo.author.avatar({ size: 2 })", draft: 'draft/draft.png', server: 'server/server2.png', asks: 'TACTIQL1360' },
   WatcherAvatarNull: { value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'd@test' }, watchers: null }", show: "todo.text + '/' + (todo.watchers?.map((watcher) => watcher?.avatar({ size: 3 })).join(',') ?? 'none')", draft: 'draft/none', server: 'server/w3.png', asks: 'TACTIQL1360' },
+  // Finding 11: an edge's own field insert.edge gives, which no result carries; a result with two objects of the list's type.
+  EdgeRank: { into: "query.page({ tag: 'TAG' })", rows: "query.page({ tag: 'TAG' }).edges", key: 'todo.node.id', edge: '{ rank: 1 }', value: "{ id: temporaryId(), text: 'draft' }", show: "todo.node.text + '/' + todo.rank", draft: 'draft/1', server: 'server/10', asks: 'TACTIQL1363' },
+  TwoObjects: { method: 'both', value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'draft@test' } }", show: authorEmail, draft: 'draft/draft@test', server: 'server/server@test', asks: 'TACTIQL1360' },
 };
 
 /** The server's object for the row, and a row the list may have already. */
@@ -94,8 +105,8 @@ export function Screen() {
   const query = startQuery();
   const mutation = startMutation();
   ${each.setup ?? ''}
-  handles.add = () => mutation.${each.method ?? 'addTodo'}({ text: 'draft' }, { refetch: false, insert: { into: query.todos({ tag: '${id}' }), value: ${each.value} } });
-  return <ul>{query.todos({ tag: '${id}' }).map((todo) => <li key={todo.id}>{${each.show}};</li>)}</ul>;
+  handles.add = () => mutation.${each.method ?? 'addTodo'}({ text: 'draft' }, { refetch: false, insert: { into: ${each.into?.replace('TAG', id) ?? `query.todos({ tag: '${id}' })`}, value: ${each.value}${each.edge ? `, edge: ${each.edge}` : ''} } });
+  return <ul>{${each.rows?.replace('TAG', id) ?? `query.todos({ tag: '${id}' })`}.map((todo) => <li key={${each.key ?? 'todo.id'}}>{${each.show}};</li>)}</ul>;
 }
 `;
 }
@@ -132,10 +143,13 @@ function server(initial: readonly object[]) {
   };
   const rootValue = {
     todos: () => list,
+    page: () => ({ edges: list.map((node, index) => ({ rank: 10 + index, node })) }),
     viewer: () => ({ id: 'u2', email: 'server@test' }),
     owner: () => ({ id: 'u9', email: 'other@test' }),
     addTodo: created,
     saveTodo: async () => ({ todo: await created(), errors: [] }),
+    // Two objects of the list's type: the one it created, and another.
+    both: async () => ({ after: await created(), before: { ...existing, id: 'b0', text: 'before' } }),
   };
   const fetch = async (_url: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown> };

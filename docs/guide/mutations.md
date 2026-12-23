@@ -679,7 +679,8 @@ export function TodoPanel() {
   says where the server's list has the object when it is elsewhere (a filter, another
   order): leave `refetch: false` out there. The list is asked anyway where nothing can take
   the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
-  count: TACTIQL1360, a warning; an object read from a query as the value, like a label the
+  count: TACTIQL1360, a warning) or two (`{ before, after }`: TACTIQL1360 too, as which
+  one is the new row cannot be told; an object read from a query as the value, like a label the
   repository has, is the server's already and needs none), where the value writes a field
   with arguments, which no result carries, or the list reads one below the row (its
   author's `avatar(size)`: TACTIQL1360 too),
@@ -793,7 +794,9 @@ export function IssueLabels({ number }: { number: number }) {
   `edge` is an object literal with every field of the edge's own that a page reads on the
   list's edges (one it lacks is TACTIQL1129, naming it and where it is read); `node` is the
   value and `cursor` the neighbour's, so neither goes in it. Without `edge`, such a field is
-  refused (TACTIQL1129): give it, or leave `insert` out and the list is asked again.
+  refused (TACTIQL1129): give it, or leave `insert` out and the list is asked again. No
+  result carries an edge's own field, so where a page reads one the list is asked again
+  once the mutation succeeds, as for the cursor (with `refetch: false`, TACTIQL1363).
 
 ```tsx
 // src/Stargazers.tsx

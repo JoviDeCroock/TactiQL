@@ -1987,10 +1987,10 @@ export class Compiler implements AnalysisHost {
     return { operation: { ...operation, set }, unselected };
   }
 
-  private insertDiagnostics(operation: OperationIR): { diagnostics: Diagnostic[]; readers: string[]; counted: Map<InsertCheck, { what: string; reader: string }> } {
+  private insertDiagnostics(operation: OperationIR): { diagnostics: Diagnostic[]; readers: string[]; counted: Map<InsertCheck, { what: string; reader: string; given?: true }> } {
     const diagnostics: Diagnostic[] = [];
     const readers = new Set<string>();
-    const counted = new Map<InsertCheck, { what: string; reader: string }>();
+    const counted = new Map<InsertCheck, { what: string; reader: string; given?: true }>();
     const analysis = this.analysisOf(operation.file);
     if (!analysis || !(operation.inserts || operation.removeLists || operation.values)) return { diagnostics, readers: [], counted };
     const itemFields = (sources: readonly Source[], type: string) => this.sourceItemFields(sources, type);
@@ -2093,6 +2093,10 @@ export class Compiler implements AnalysisHost {
         diagnostics.push(diagnostic);
         continue;
       }
+      // What insert.edge gives is the client's: no result carries an edge's own field, so the list is asked for the server's,
+      // as for the cursor (an event's row asks nothing: its edge stays as given until the list is next asked).
+      const given = connection.edge[0];
+      if (given && !counted.has(check) && operation.operation === 'mutation') counted.set(check, { what: given.what, reader: describe(given.reader).text, given: true });
       if (check.feed) {
         const feeds = this.feedsOf(check.feed());
         if (feeds.lost !== undefined && check.at) {
@@ -5231,8 +5235,22 @@ export class Compiler implements AnalysisHost {
       ...check.values.flatMap((value) => [...value.fields.keys()].filter((name) => !!this.schema.field(value.type, name)?.args.length)),
       ...insertedInto?.unselected.get(check) ?? [],
     ])].sort();
+    /**
+     * The fields of the mutation's payload with an object of the insert's type, where it returns none itself and has more
+     * than one (`both { before after }`): the run time cannot tell which takes the row's place.
+     */
+    const choices = (check: InsertCheck): string[] => {
+      const root = [...operation.set.fields.values()][0];
+      const returned = root && this.schema.mutationType ? this.schema.field(this.schema.mutationType, root.name) : undefined;
+      if (!returned || isListType(getNullableType(returned.type))) return [];
+      const named = getNamedType(returned.type);
+      const fits = (type: string) => this.applies(type, check.type) || this.applies(check.type, type);
+      if (fits(named.name) || !isObjectType(named)) return [];
+      const children = Object.values(named.getFields()).filter((child) => !child.args.length && !isListType(getNullableType(child.type)) && fits(getNamedType(child.type).name));
+      return children.length > 1 ? children.map((child) => child.name) : [];
+    };
     /** Whether the row is the server's once the mutation succeeds: query data as the value, or an object in the result with all it writes. */
-    const replaced = (check: InsertCheck) => !!check.existing || (carries(check.type) && !uncarried(check).length);
+    const replaced = (check: InsertCheck) => !!check.existing || (carries(check.type) && !uncarried(check).length && !choices(check).length);
     if (carriedByResult && operation.refetch?.kind === 'false') {
       const analysis = this.analysisOf(operation.file);
       const definition = parse(result.document).definitions.find((each) => each.kind === Kind.OPERATION_DEFINITION);
@@ -5241,6 +5259,15 @@ export class Compiler implements AnalysisHost {
       for (const check of operation.inserts ?? []) {
         // An object the server has already (query data as the value) needs none in the result.
         if (check.existing || !check.at || !analysis || appended(check)) continue;
+        const two = choices(check);
+        if (two.length) {
+          diagnostics.push(analysis.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
+            `${check.where} inserts into ${check.into} with refetch: false, but ${field ?? 'the mutation'} returns ${two.length} objects of ${check.type} ` +
+            `(${two.join(', ')}), and which takes the row's place cannot be told: the row would stay as the value wrote it, so the list is asked again ` +
+            `once the mutation succeeds, whatever refetch says. Return the new ${check.type} in one field, or leave refetch: false out.`,
+            { recipe: 'leave-refetch' }));
+          continue;
+        }
         const missing = carries(check.type) ? uncarried(check) : [];
         if (missing.length) {
           diagnostics.push(analysis.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
@@ -5285,7 +5312,7 @@ export class Compiler implements AnalysisHost {
         diagnostics.push(analysis.diagnostic('warning', codes.insertCounted, check.at.start, check.at.end,
           `${check.where} ${check.removes ? `removes ${check.removes.join(', ') || 'an object'} from` : 'inserts into'} ${check.into} with refetch: false, but ` +
           `${read.reader} reads ${read.what} beside its rows, which the ${check.removes ? 'removed' : 'inserted'} row changes and the client cannot write ` +
-          (what === 'cursor' ? '(an inserted edge has its neighbour\'s cursor until the server answers)' : `(it shows the server's ${what} until the server answers)`) +
+          (what === 'cursor' ? '(an inserted edge has its neighbour\'s cursor until the server answers)' : read.given ? `(an inserted edge has the ${what} insert.edge gives until the server answers)` : `(it shows the server's ${what} until the server answers)`) +
           ': the list is asked again once the mutation succeeds, whatever refetch says. Leave refetch: false out (it asks the same), ' +
           `or read ${what} where no list ${check.removes ? 'a remove takes from' : 'an insert goes into'} shows it.`,
           { recipe: 'leave-refetch' }));

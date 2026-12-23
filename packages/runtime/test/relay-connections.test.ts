@@ -301,7 +301,10 @@ describe('an insert into a Relay connection, as GitHub declares one', () => {
     expect(warnings.filter((warning) => warning.includes('TACTIQL1363'))).toEqual(['LabelsCounted.tsx TACTIQL1363', 'LabelsCounted.tsx TACTIQL1363']);
     expect(warnings.filter((warning) => warning.includes('TACTIQL1364'))).toEqual(['LabelsLiveCounted.tsx TACTIQL1364', 'LabelsLiveCounted.tsx TACTIQL1364']);
     const counted = Object.fromEntries(operations.filter((operation) => (operation as LinkedOperation).counted).map((operation) => [operation.name, (operation as LinkedOperation).counted]));
-    expect(counted).toEqual({ LabelsCounted_addLabelsToLabelableMutation: { insert: true }, LabelsCounted_removeLabelsFromLabelableMutation: { remove: true } });
+    // An edge's own field a page reads (starredAt, given with insert.edge) is counted as the cursor is: no result carries it.
+    expect(counted).toEqual({
+      LabelsCounted_addLabelsToLabelableMutation: { insert: true }, LabelsCounted_removeLabelsFromLabelableMutation: { remove: true }, StargazersEdge_star_addStarMutation: { insert: true },
+    });
   });
 
   for (const [cacheName, exchanges] of caches) {

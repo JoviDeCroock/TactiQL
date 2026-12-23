@@ -336,7 +336,7 @@ function pass({ data, merged, typenames, shapes, used, key, variables, visit, at
     const nodeTyped = `${node}|${typename}`;
     const edgeNode = isObject(sample) ? sample.node : undefined;
     const itemForm = edges
-      ? isObject(edgeNode) ? edgeNode : shapes?.[nodeTyped] ?? (isObject(form.node) && (form.node.__typename === undefined || form.node.__typename === typename) ? form.node : shapes?.[node])
+      ? isObject(edgeNode) ? edgeNode : shapes?.[nodeTyped] ?? (isObject(form.node) && (typeof form.node.__typename !== 'string' || form.node.__typename === typename) ? form.node : shapes?.[node])
       : form;
     const itemPath = edges ? (!isObject(edgeNode) && shapes?.[nodeTyped] ? nodeTyped : node) : !isObject(sample) && shapes?.[typed] ? typed : shaped;
     const itemShape = edges ? shapes?.[nodeTyped] ?? shapes?.[node] : shapes?.[typed] ?? shapes?.[shaped];
