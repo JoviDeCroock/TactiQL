@@ -6029,7 +6029,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // `(t: { text: string })` given todos where the place passes them read nothing of them.
     for (const [name, value] of [['StructExplicitLiteral', 'todo 2'], ['StructExplicitInterface', 'user 2'], ['StructAlongside', 'todo 2'],
       ['StructBound', 'user 2'], ['StructListItem', 'todo 2 true'],
-      ['StructListNested', 'user 2'], ['StructListFilter', '1']]) {
+      ['StructListNested', 'user 2'], ['StructListFilter', '1']] as const) {
       expect([name, (await run('structuralHanded.ts', name)).value]).toEqual([name, value]);
     }
   });
