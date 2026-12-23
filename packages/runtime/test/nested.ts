@@ -1168,9 +1168,10 @@ export function nestedScenarios(view: View, forward: Bindings, direction: 'next'
       // What the server says now: the new comment first, 1c3 gone; no item twice.
       // The server's comment took the temporary one's place (page one came with the parent's
       // refetch, which let the insert go); 1c3 is gone; no render showed an item twice.
-      await until(() => expect(view.text()).toBe('new,1c1,1c2,1c4 +'));
-      const ids = (seen.feed!.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.id);
-      expect(ids).toEqual(['1c7', '1c1', '1c2', '1c4']);
+      // The text reads the same before and after that, so it is the ids that are waited for.
+      const ids = () => (seen.feed!.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.id);
+      await until(() => expect(ids()).toEqual(['1c7', '1c1', '1c2', '1c4']));
+      expect(view.text()).toBe('new,1c1,1c2,1c4 +');
       for (const shown of seen.renders) expect(new Set(shown).size).toBe(shown.length);
     });
 
