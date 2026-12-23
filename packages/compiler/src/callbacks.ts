@@ -13,7 +13,7 @@ import type { CalleeTarget, CallLike, FnNode, GetterReader, Input, ParamPath, Pr
 import { mergeFeedOrigins, readableWithout } from './analyze-functions.ts';
 import { ANY_MEMBER, ASSERTION_PACKAGES, BUILTIN_WRITES, CALLS_DEEP, CYCLE, DEFAULT_KEY_NAMES, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING, MAX_CALLBACK_HOPS, PROTOTYPE, RENDER_HOOKS, REPORTED } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
-import { isExternalPath } from './builtins.ts';
+import { isExternalPath, isLanguageLibPath } from './builtins.ts';
 import { childColumns } from './children-columns.ts';
 import { START_PAGES } from './codegen.ts';
 import { codes, type Diagnostic, type RecipeId } from './diagnostics.ts';
@@ -6395,13 +6395,14 @@ export abstract class Callbacks extends PackageForms {
       }
       // `_(todos).sortBy('text').value()`, `chain(todos).orderBy(['done'])`: a wrapper of the data whose methods are declared on
       // an interface over it (lodash's `Collection<T>`): what each method of the chain names of the interface's `T` is the
-      // data's too. Up to a method that gives anything but such a wrapper (`.value()`).
+      // data's too. Up to a method that gives anything but such a wrapper (`.value()`). (Not the language's own collections:
+      // `new Map(pairs).get('t1')` takes a key of the map, which names no field.)
       const wrapper = (at: Ast.Node): boolean => {
         const type = this.withoutNullish(this.typeAt(at));
         const symbol = type.getSymbol();
         return !!(type.flags & TypeFlags.Object) && !this.facts.isList(type) && !this.facts.direct(type).length &&
           !this.facts.callSignaturesOf(type).length && !!symbol?.declarations.length &&
-          symbol.declarations.every((handle) => isExternalPath(handle.path)) && this.heldTypenames(type).length > 0;
+          symbol.declarations.every((handle) => isExternalPath(handle.path) && !isLanguageLibPath(handle.path)) && this.heldTypenames(type).length > 0;
       };
       // Where the walk stops following a wrapper it was on (QA20a): the wrapper, and why. A method it does not follow reads
       // what it names of data no document selects for it, so the data is said below, never left out.
