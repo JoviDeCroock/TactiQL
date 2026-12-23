@@ -1218,7 +1218,7 @@ export function $Count() {
 `,
   },
   // A lodash/fp composition whose steps read the rows: the composed function is handed plain rows, its steps typed by them.
-  K1055h: {
+  K1055i: {
     reported: ["TACTIQL1001[plain-rows]", "TACTIQL1001[plain-rows]", "TACTIQL1352[map-to-fields]"],
     says: 'todos.map((todo) => ({ id: todo.id, <field>: todo.<field> }))',
     applied: { '<field>: todo.<field>': 'status: todo.status, author: { name: todo.author.name }' },
