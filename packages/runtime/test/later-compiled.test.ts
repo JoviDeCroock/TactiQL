@@ -93,6 +93,8 @@ describe.each<Framework>(['react', 'preact'])("the guide's <Later> example, comp
     const { TodoPage, compiled } = await build(framework);
     // What the compiler handed <Later>: the part's label and the paths its children read.
     expect(compiled).toContain('$parts={[{ label: "TodoPage_Comments", of: todo, has: [["comments_eff763b6","*","body"],["comments_eff763b6","*","id"]] }]}');
+    // Its query has a part: the module loads what follows a response in parts (`installLater()`, parts.ts).
+    expect(compiled).toMatch(/import \{ installLater as (\$\w+) \} from "@tactiql\/runtime\/later";\1\(\);/);
 
     const server = createDeferServer();
     const comments = gate();

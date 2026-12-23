@@ -5572,6 +5572,11 @@ export class Compiler implements AnalysisHost {
       const install = analysis.binding('$tactiqlPatches');
       declarations = `import { installPatches as ${install} } from ${JSON.stringify(`${features}/patches`)};${install}();` + declarations;
     }
+    // A query with parts (a deferred fragment spread, for `<Later>`) is answered in parts: what follows them does.
+    if (features && [...linkedOf.values()].some((linked) => linked.parts?.length)) {
+      const install = analysis.binding('$tactiqlLater');
+      declarations = `import { installLater as ${install} } from ${JSON.stringify(`${features}/later`)};${install}();` + declarations;
+    }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));
     // `<Later>` is handed the objects its parts arrive on, as this module's compiled code reads them.

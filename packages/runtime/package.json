@@ -71,6 +71,10 @@
       "types": "./dist/patches.d.ts",
       "default": "./dist/patches.js"
     },
+    "./later": {
+      "types": "./dist/later.d.ts",
+      "default": "./dist/later.js"
+    },
     "./graphcache": {
       "types": "./dist/graphcache.d.ts",
       "default": "./dist/graphcache.js"

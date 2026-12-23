@@ -765,3 +765,7 @@ if (process.env.NODE_ENV !== 'production') notePartKeys((object, path, artifact,
   }
   return undefined;
 });
+
+/** What the core calls of parts (parts-slot.ts), filled by `installLater()`. */
+export const parts = { followParts, partsEnded, place, askedAgain, partGiven, partsMissing };
+export type Parts = typeof parts;

@@ -157,6 +157,37 @@ describe('features', () => {
     }
   }, compileLimit(1));
 
+  it('says which import is missing when a query with parts starts with later not installed, in a render', async () => {
+    const { bindings } = await freshRuntime();
+    const page: OperationArtifact = {
+      kind: 'query',
+      name: 'LatePartsQuery',
+      id: 'late-parts',
+      document: 'query LatePartsQuery { issue { __typename id title ...Comments_issue @defer(label: "Page_Comments") } } fragment Comments_issue on Issue { comments { __typename rows { __typename id text } } }',
+      typenames: ['Issue', 'Comment'],
+      parts: [{ label: 'Page_Comments', fragment: 'Comments_issue', path: ['issue'] }],
+    };
+    const requested: (string | null)[] = [];
+    function Page() {
+      return (bindings.startQuery(page) as { issue: Issue }).issue.title;
+    }
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = reactDOM.createRoot(container);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      root.render(h(bindings.Provider, { value: serve(requested) }, h(bindings.QueryBoundary, { fallback: (error: Error) => error.message }, h(Page))));
+      await until(() => expect(container.textContent).toContain('needs @tactiql/runtime/later, which is not loaded'));
+      expect(container.textContent).toContain("import { installLater } from '@tactiql/runtime/later'; installLater();");
+      // Nothing is sent without it.
+      expect(requested).toEqual([]);
+    } finally {
+      logged.mockRestore();
+      root.unmount();
+      container.remove();
+    }
+  }, compileLimit(1));
+
   it('says which import is missing when a mutation or an event inserts or removes with lists not installed', async () => {
     vi.resetModules();
     const { installMutations } = await import('../src/mutations.ts');

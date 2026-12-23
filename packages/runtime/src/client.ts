@@ -20,7 +20,8 @@ import { filter, map, onEnd, pipe, subscribe as wonkaSubscribe, take, toPromise 
 import type { AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
 import { createClient, isClient, isSharedClient, refuseInSharedCache, streams, trackDefinition, type ConnectOptions } from './hydration.ts';
-import { followParts, pageError, place } from './parts.ts';
+import { pageError } from './parts.ts';
+import { followParts, place } from './parts-slot.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry, type SubscriptionOptions } from './index.ts';
 import { now } from './clock.ts';
 import { callDirectives, changeDirectives, contextOf, directiveValuesOf, noteAskedIn, onDirectivesChange, sameDirectives, sentWith, setDirectiveValues, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';

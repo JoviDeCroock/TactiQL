@@ -1,3 +1,8 @@
+// What a query with parts needs, installed above it as the compiler writes it (features.ts).
+import { installLater } from '@tactiql/runtime/later';
+
+installLater();
+
 // `defineQuery((query, limit: number) => query.todos({ limit }))` as the compiler emits it,
 // read by `Status` (a fragment on the todo) and by `Count`.
 export const todosOf = {

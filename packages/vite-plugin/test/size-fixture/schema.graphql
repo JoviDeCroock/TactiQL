@@ -77,3 +77,6 @@ type Subscription {
   """Every todo that is added, as it is added."""
   todoAdded: Todo!
 }
+
+"""A part of the response that may come after the rest (`<Later>`)."""
+directive @defer(label: String, if: Boolean! = true) on FRAGMENT_SPREAD | INLINE_FRAGMENT

@@ -12,6 +12,7 @@
  */
 import type { createPages } from './pages.ts';
 import type { Lists } from './list-overlays.ts';
+import type { Parts } from './parts.ts';
 import type { MutationStore } from './views.ts';
 import type { Values } from './written-values.ts';
 
@@ -38,6 +39,8 @@ export interface Features {
    * apart): filled by `normalizedCache()` of `@tactiql/runtime/graphcache`.
    */
   normalized?: NormalizedCache;
+  /** `<Later>`'s parts: what follows a response in parts (parts.ts). Filled by `installLater()` of `@tactiql/runtime/later`. */
+  parts?: Parts;
   /**
    * What a client made by `connect(options)` (createClient in hydration.ts) holds of a server's
    * answers: filled as createClient makes its first client. Any other client holds none, so a

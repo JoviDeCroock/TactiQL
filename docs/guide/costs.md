@@ -237,24 +237,26 @@ against the same app with the query alone.
 | Feature | What turns it on | KB gzip | On top of |
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
-| Queries | `startQuery()` | 19.7 | urql alone |
-| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 14.9 | Queries |
+| Queries | `startQuery()` | 18.6 | urql alone |
+| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 15.0 | Queries |
 | Optimistic updates | `optimistic` or `patch` in a call | 2.3 | Mutations and events |
 | Lists | `insert` or `remove` in a call | 6.6 | Mutations and events |
+| Parts that come later | `<Later>` (`@defer`) | 4.1 | Queries |
 | Feeds | `startPages()`, `definePages()` | 10.4 | Queries |
-| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 24.4 | Queries |
+| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 24.5 | Queries |
 | Server rendering | `<Hydrate>` | 12.5 | Queries |
-| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 18.8 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 26.3 | urql alone |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 17.7 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 25.3 | urql alone |
 
 A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
 that does: the compiler adds `installFeeds()` from `@tactiql/runtime/feeds` above the operations
 of a feed, `installMutations()` from `@tactiql/runtime/mutations` in a module with a
 mutation, a subscription or a read of `api.accept`, `installLists()` from
-`@tactiql/runtime/lists` in a module with a call that has `insert` or `remove`, and
+`@tactiql/runtime/lists` in a module with a call that has `insert` or `remove`,
 `installPatches()` from `@tactiql/runtime/patches` in one with a call that has `optimistic` or
-`patch`. A feature loaded after a screen's queries mounted (a lazy route's chunk) does what it
-does when it was there from the start, with the same requests. Code the compiler does not
+`patch`, and `installLater()` from `@tactiql/runtime/later` above a query with a part that comes
+later (`<Later>`). A feature loaded after a screen's queries mounted (a lazy route's chunk) does
+what it does when it was there from the start, with the same requests. Code the compiler does not
 compile (a test that builds operations by hand) installs a feature itself,
 `import { installFeeds } from '@tactiql/runtime/feeds'; installFeeds();`; a call that needs a feature nothing installed throws an error that names this import.
 `@tactiql/runtime/testing` installs every feature.

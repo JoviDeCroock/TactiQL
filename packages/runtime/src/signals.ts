@@ -66,7 +66,8 @@ import { features, notInstalled } from './features.ts';
 import { answeredSince, holdOnScreen, lastWrite } from './ledger.ts';
 import { callDirectives, changedBy, onDirectivesChange, type DirectiveValues } from './directives.ts';
 import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, readingNow, refreshing as refreshingKey } from './reasons.ts';
-import { followParts, pageError, partsMissing, place } from './parts.ts';
+import { pageError } from './parts.ts';
+import { followParts, partsMissing, place } from './parts-slot.ts';
 
 export { defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
 

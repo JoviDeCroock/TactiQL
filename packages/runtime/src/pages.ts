@@ -9,7 +9,8 @@
  */
 import { CombinedError, createRequest, stringifyVariables, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, readCache, requestPolicyOf } from './client.ts';
-import { followParts, pageError, partsMissing, place } from './parts.ts';
+import { pageError } from './parts.ts';
+import { followParts, partsMissing, place } from './parts-slot.ts';
 import { because, currentReason, sentWhenShown, refreshing as refreshingKey, requestOnItsWay, tagOf, watchRefreshing, type RequestTag } from './reasons.ts';
 import { answeredSince, holdOnScreen, lastWrite, shownAgain } from './ledger.ts';
 import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
