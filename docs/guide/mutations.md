@@ -680,8 +680,11 @@ export function TodoPanel() {
 
   (`refetch: ['User']` asks the list and the queries that can hold a `User`.) With
   Graphcache, the cache itself also asks again the queries that hold other objects of a type
-  when the mutation's field returns an object of it that it has not seen, whatever `refetch`
-  says, unless an updater of the mutation's field says what changes. A query that holds none
+  when the mutation's field returns an object of it that no query in the cache holds, whatever
+  `refetch` says, unless an updater of the mutation's field says what changes. That is a new
+  object, and also one only a subscription's event or an `insert` brought: a row
+  tactiql shows in a list is not in the cache's list (the event of your own insert, come
+  before its answer, does not spare the request). A query that holds none
   (a null link, an empty list), or shows none where the object belongs while it holds others,
   the cache does not ask: tactiql does, as [the cache](#the-cache)'s rule says.
 - A mutation called with the new row's key while the insert still runs (Delete on the row,
@@ -1142,7 +1145,7 @@ export function Retitle({ id }: { id: string }) {
   | has a root field that takes the key and another argument | once: it can stop matching | `openTicket(status:) may stop matching` |
   | is a feed (`startPages`) one of whose pages holds such an object | each loaded page, as above | as above |
   | holds what `remove` hides, or the list an `insert` names | as with the document cache | `Todo removed`, `inserts into Todo.comments` |
-  | holds an object of a type the mutation's field returns, and the field returns one the cache has not seen (a new order) | Graphcache asks it itself: it lets go of the other objects of the type | `it can hold Order` |
+  | holds an object of a type the mutation's field returns, and the field returns one no query in the cache holds (a new order, or one only an event or an `insert` brought) | Graphcache asks it itself: it lets go of the other objects of the type | `it can hold Order` |
   | shows no object of a type in the result at a link to one (null: a guest's `activeOrder`, a customer's `activeOrder` beside its `lastOrder`) or in a list of them (empty), and tactiql did not see the cache send it itself after the result (above) | once (without `afterCacheExchange()` tactiql cannot see the cache's own ask: it asks all the same, and the request log's detail says `the cache may ask it too`), unless the result carries the object the link or the list hangs from, with it: the cache reads a query again only for what the result writes of objects it holds | `link to Order from Query`, `link to Order from Customer`, `list of Order` |
   | anything else | never: the cache wrote the result into it | |
 

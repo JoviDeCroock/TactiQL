@@ -272,7 +272,8 @@ export function Chat({ channel }: { channel: string }) {
   insert, unless the call says `refetch: false`
   ([Lists](mutations.md#lists-remove-and-insert)): then none is, and the row stays at the end
   until the feed is next asked. `at: 'start'` shows once `hasPrevious` is false. With Graphcache, the cache itself
-  asks again for the lists of a type when a mutation returns a new object of it, unless an
+  asks again for the lists of a type when a mutation returns an object of it no query in the
+  cache holds (a new one, or one only an event or an insert brought), unless an
   updater of the mutation's field says what changes (one that changes nothing will do: the
   insert shows the message).
 - A subscription puts each new message at the end too, and asks nothing:
