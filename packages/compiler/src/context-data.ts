@@ -900,10 +900,13 @@ export abstract class ContextData extends TypedPositions {
       this.nameOfProperty(property.name) !== name);
   }
 
-  /** An array literal with no elements. */
+  /** An array literal with no elements, or `Array<Todo>()`, `new Array<Todo>()`. */
   protected isEmptyArray(node: Ast.Node): boolean {
-    const literal = this.skipOuter(node);
-    return literal.kind === this.kind.ArrayLiteralExpression && !(literal as Ast.ArrayLiteralExpression).elements.length;
+    const k = this.kind;
+    const made = this.skipOuter(node);
+    if (made.kind === k.ArrayLiteralExpression) return !(made as Ast.ArrayLiteralExpression).elements.length;
+    return (made.kind === k.CallExpression || made.kind === k.NewExpression) && !(made as Ast.CallExpression).arguments?.length &&
+      this.isGlobalObject(this.skipOuter((made as Ast.CallExpression).expression), 'Array');
   }
 
   /** What a property of an object literal is written as, when it is written once and no spread can replace it. */

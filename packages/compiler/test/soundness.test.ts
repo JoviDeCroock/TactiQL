@@ -800,11 +800,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // package function whose type lets it read anything (React's cloneElement, its props `Partial<any>` from the element: the
     // stub's took them as a function declared without a body, TACTIQL1007; before that "User data", with TACTIQL1016); the
     // rest of an object typed with the fields it keeps, an Omit that includes a field with arguments (one TACTIQL1016 naming
-    // it: was TACTIQL1007 naming User data beside it); and a copy that also holds other schema data under a field of the
-    // data copied.
+    // it: was TACTIQL1007 naming User data beside it); and a copy that also holds, under a field of the data copied, schema
+    // data of another selection (of the same one, the field is selected there: OtherAuthor).
     expect(errors('copyProps.tsx')).toEqual([
-      '67:14 TACTIQL1001', '71:32 TACTIQL1007', '94:57 TACTIQL1352', '121:33 TACTIQL1016', '142:28 TACTIQL1007', '188:21 TACTIQL1007',
+      '67:14 TACTIQL1001', '71:32 TACTIQL1007', '94:57 TACTIQL1352', '121:33 TACTIQL1016', '188:21 TACTIQL1007', '211:28 TACTIQL1007',
     ]);
+    expect(of('OtherAuthor')).toMatch(/todos\(limit: 2\) \{ __typename author \{ __typename \} \.\.\.copyProps_ShowAuthor_todo \}/);
+    expect(of('OtherAuthor')).toMatch(/copyProps_ShowAuthor_todo on Todo \{ __typename author \{ __typename name \} text \}/);
     expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 121)!.message).toBe(
       '"rest" is passed as "todo", typed Omit<Todo, \'id\'>, which includes "note": note takes arguments, so the query cannot fetch it as a plain ' +
         'field. Type "todo" by the fields "ShowRest" reads, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'id\' | \'note\'>.',
@@ -815,8 +817,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         "todo={todo!} />, typed with the data's type.",
     );
     expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 94)!.message).toContain('is Todo data handed to "cloneElement"');
-    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 142)!.message).toBe(
-      '"{ ...todo!, author: other!.author }" is a copy of Todo data that also holds "author: other!.author", other schema data: what <ShowAuthor> reads of the ' +
+    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 211)!.message).toBe(
+      '"{ ...todo, author: other.author }" is a copy of Todo data that also holds "author: other.author", other schema data: what <ShowAuthor> reads of the ' +
         'copy is selected on the data copied, so a field it reads of "author" would be missing. Pass the data itself, and what you write over it as a prop of its own.',
     );
   });

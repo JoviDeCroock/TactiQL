@@ -132,8 +132,8 @@ export function PackageRows() {
   return <DataGrid rows={todos as readonly Row[]} columns={columns} />;
 }
 
-// A copy that also holds other schema data under a field of the data: what is read of that field is not the data
-// copied's, TACTIQL1007. Two data spread: the fragment is spread on both.
+// A copy that also holds other schema data under a field of the data: followed where both come from one selection (what
+// is read of the field is selected there). Two data spread: the fragment is spread on both.
 function ShowAuthor({ todo }: { todo: Todo }) {
   return <p>{todo.author?.name} {todo.text}</p>;
 }
@@ -202,4 +202,11 @@ export function RestCalled() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
   const { done: _done, ...rest } = todo;
   return authorName({ ...rest, done: false });
+}
+
+// The same from another selection: what "ShowAuthor" reads of the author is not the data copied's, TACTIQL1007.
+export function OtherListAuthor() {
+  const todo = startQuery().todos({ limit: 2 })[0]!;
+  const other = startQuery().todos({ limit: 3 })[1]!;
+  return <ShowAuthor todo={{ ...todo, author: other.author }} />;
 }

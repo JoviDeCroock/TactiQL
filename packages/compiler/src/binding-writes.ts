@@ -1522,6 +1522,7 @@ export abstract class BindingWrites extends Resolution {
     for (const write of writes) {
       let written: Value;
       let node: Ast.Node;
+      const { unknownYet } = this;
       switch (write.kind) {
         case 'other':
           continue;
@@ -1543,6 +1544,8 @@ export abstract class BindingWrites extends Resolution {
           written = this.resolveMember(write.at, write.source, write.name);
           break;
       }
+      // Made of a binding nothing is known of yet (`rows = rows.map((row) => ({ ...row, text }))`): known in the next round.
+      if (this.unknownYet !== unknownYet && !written.targets.length) written = CYCLE;
       if (written !== CYCLE && !written.targets.length && (this.carriedAt(node).length || this.isLooseWhy(written.why))) {
         return {
           targets: EMPTY.targets,
@@ -1604,8 +1607,8 @@ export abstract class BindingWrites extends Resolution {
     if (known) return known;
     const cycles = this.cycles;
     const value = this.resolveBindingElementUncached(element);
-    // (Not while a state it depends on is worked out: what it found is incomplete, see `resolve`.)
-    if (this.cycles === cycles || !this.statesResolving.size) this.values.set(key, value);
+    // (Not while a state or a binding it depends on is worked out: what it found is incomplete, see `resolve`.)
+    if (this.cycles === cycles || (!this.statesResolving.size && !this.inRounds)) this.values.set(key, value);
     return value;
   }
 
@@ -1745,8 +1748,9 @@ export abstract class BindingWrites extends Resolution {
     const targets: Target[] = [];
     for (const value of values) {
       if (this.isNullish(value) || this.isEmptyArray(value)) continue;
+      const { unknownYet } = this;
       const found = this.resolve(value);
-      if (found === CYCLE) continue;
+      if (found === CYCLE || (this.unknownYet !== unknownYet && !found.targets.length)) continue;
       if (!found.targets.length || found.why) {
         // Given in useState(...) itself, or to the setter (in a call or an update).
         const setter = pattern.elements[1];
@@ -1904,8 +1908,9 @@ export abstract class BindingWrites extends Resolution {
     const targets: Target[] = [];
     for (const value of bound.values) {
       if (this.isNullish(value) || this.isEmptyArray(value)) continue;
+      const { unknownYet } = this;
       const found = this.resolve(value);
-      if (found === CYCLE) continue;
+      if (found === CYCLE || (this.unknownYet !== unknownYet && !found.targets.length)) continue;
       if (!found.targets.length || found.why) {
         const inside = value.getStart(this.sourceFile) >= made.getStart(this.sourceFile) && value.end <= made.end;
         return refuse(`${this.usedAt(inside ? 'useRef' : `${label}.current`, 'given', value)}, which is not data of a query the compiler follows here`);

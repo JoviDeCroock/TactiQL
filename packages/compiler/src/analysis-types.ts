@@ -169,7 +169,16 @@ export interface Target {
    * under the conditions of that render.
    */
   late?: true;
+  /**
+   * The object fields a copy of the data writes anew (`{ ...todo, author: other.author }`), each with what it is written as,
+   * which is data of its own: a read of the field selects there too. `ANY_FIELD` for one under a key the compiler cannot
+   * tell. Kept here, not only in the value's `members`: a list, a `Map` or a pattern passes on the targets.
+   */
+  written?: ReadonlyMap<string, readonly Lazy<Value>[]>;
 }
+
+/** See `Target.written`. */
+export const ANY_FIELD = '\0any';
 
 /** A call that hands a possible getter to a body, with its arguments after expanding the call. */
 export interface GetterReader {

@@ -8,8 +8,8 @@
 import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullType } from 'graphql';
 import { basename } from 'node:path';
 import type { Lost } from './analysis-results.ts';
-import type { CallLike, ComputedMember, FnNode, FormKey, KeptHolder, NestedMeta, PagesMeta, ParamPath, Target, Value } from './analysis-types.ts';
-import { dedupeTargets, lateTargets, lazyValue, within } from './analyze-functions.ts';
+import { ANY_FIELD, type CallLike, type ComputedMember, type FnNode, type FormKey, type KeptHolder, type NestedMeta, type PagesMeta, type ParamPath, type Target, type Value } from './analysis-types.ts';
+import { dedupeTargets, lateTargets, lazyValue, oneOfEach, within, writtenAs } from './analyze-functions.ts';
 import { KEPT_CODES, LOSS_CAUSES, LOSS_HELP, LOSS_RECIPE, UNFOLLOWED_SOURCE, whyRecipe, WRITE_IN_SIGHT } from './analyze-messages.ts';
 import { CYCLE, EMPTY, MOCK_FILE, MOCK_MODULE, RENDER_HOOKS, REPORTED, WIDE_KEY } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
@@ -23,7 +23,7 @@ import { codes, type Diagnostic, type RecipeId } from './diagnostics.ts';
 import type { FragmentIR, OperationIR } from './ir.ts';
 import { keyOf, same } from './node-keys.ts';
 import { tactiqlPackageOf } from './own-packages.ts';
-import type { Lazy } from './text-reads.ts';
+import { framed, type Lazy } from './text-reads.ts';
 
 export abstract class Resolution extends ContextData {
   /**
@@ -227,6 +227,8 @@ export abstract class Resolution extends ContextData {
     this.resolving.delete(key);
     // `t.author.todos[0]` in `t = t.author.todos[0]`, read before anything is known of `t`: not a value that cannot be traced.
     if (this.unknownYet !== unknownYet && this.saysNothingYet(value)) value = CYCLE;
+    // (One a field written anew reads itself through, worked out meanwhile: as it was found there, see `anewValue`.)
+    if (this.anewSettled.has(key)) return this.values.get(key)!;
     if (this.cycles === cycles || !this.resolving.size) this.values.set(key, value);
     return value;
   }
@@ -244,10 +246,17 @@ export abstract class Resolution extends ContextData {
    */
   protected union(nodes: readonly (Ast.Node | undefined)[], chosen = false): Value {
     const present = nodes.filter((node): node is Ast.Node => !!node);
-    const values = present.map((node) => this.resolve(node));
+    // Made of a binding nothing is known of yet (`{ ...row, text }` in `rows = rows.map(...)`): not lost, known in the next round.
+    const pending = new Set<Value>();
+    const values = present.map((node) => {
+      const { unknownYet } = this;
+      const value = this.resolve(node);
+      if (this.unknownYet !== unknownYet) pending.add(value);
+      return value;
+    });
     // An object or a list the code made (`todos.map((todo) => ({ todo }))`) is followed by its members.
     // (A feed, `[feed, remove]`, also as a function returns it, is followed by its pages.)
-    const lost = (value: Value) => value !== CYCLE && !value.targets.length && !value.param && !value.feed && !value.lazy?.has('pages') && !value.sealed;
+    const lost = (value: Value) => value !== CYCLE && !pending.has(value) && !value.targets.length && !value.param && !value.feed && !value.lazy?.has('pages') && !value.sealed;
     this.prefetchTypes(present.filter((_, index) => lost(values[index]!)));
     for (let index = 0; index < present.length; index++) {
       const value = values[index]!;
@@ -361,11 +370,10 @@ export abstract class Resolution extends ContextData {
       `(by iteration, values() or a callback). Fill it with ${form}`;
   }
 
-  /** `[]` or `{}`, cast or not (`[] as Todo[]`, the seed of a `reduce`): typed to hold schema data, it holds none. */
+  /** `[]`, `Array<Todo>()` or `{}`, cast or not (`[] as Todo[]`, the seed of a `reduce`): typed to hold schema data, it holds none. */
   protected isEmptyLiteral(node: Ast.Node): boolean {
     const inner = this.skipOuter(node);
-    if (inner.kind === this.kind.ArrayLiteralExpression) return !(inner as Ast.ArrayLiteralExpression).elements.length;
-    return inner.kind === this.kind.ObjectLiteralExpression && !(inner as Ast.ObjectLiteralExpression).properties.length;
+    return this.isEmptyArray(inner) || inner.kind === this.kind.ObjectLiteralExpression && !(inner as Ast.ObjectLiteralExpression).properties.length;
   }
 
   /** `new Map()` or `new Set()` of the standard library, given nothing or an empty list. */
@@ -420,9 +428,9 @@ export abstract class Resolution extends ContextData {
     if (lazy) {
       const merged = new Map<string, Lazy<Value>>();
       for (const [name, gets] of lazy) merged.set(name, lazyValue(() => this.mergeLost(gets.map((get) => get()))));
-      return { targets: dedupeTargets(targets), lazy: merged, open, ...withComputed };
+      return { targets: this.withWritten(dedupeTargets(targets), undefined, merged, computed), lazy: merged, open, ...withComputed };
     }
-    if (members) return { targets: dedupeTargets(targets), members, open, ...withComputed };
+    if (members) return { targets: this.withWritten(dedupeTargets(targets), members, undefined, computed), members, open, ...withComputed };
     return targets.length ? { targets: dedupeTargets(targets) } : EMPTY;
   }
 
@@ -483,10 +491,15 @@ export abstract class Resolution extends ContextData {
       lazy.delete(name);
       if (property.kind === k.PropertyAssignment) members.set(name, [(property as Ast.PropertyAssignment).initializer]);
       else if (property.kind === k.ShorthandPropertyAssignment) members.set(name, [(property as Ast.ShorthandPropertyAssignment).name]);
-      else members.delete(name); // a method or accessor: code, not data
+      else {
+        // A getter gives what it returns (`{ ...todo, get author() { return other.author; } }`); a method is code, not data.
+        const returned = property.kind === k.GetAccessor ? this.returnedExpressions(property as Ast.GetAccessorDeclaration) : undefined;
+        if (returned) members.set(name, returned);
+        else members.delete(name);
+      }
     }
     return {
-      targets: dedupeTargets(targets), members, param, open, lazy: lazy.size ? lazy : undefined,
+      targets: this.withWritten(dedupeTargets(targets), members, lazy, computed), members, param, open, lazy: lazy.size ? lazy : undefined,
       computed: computed.length ? computed : undefined,
     };
   }
@@ -745,7 +758,11 @@ export abstract class Resolution extends ContextData {
           if (keys) return this.mergeValues(keys.map((key) => this.resolveMember(access, access.expression, key)));
           const base = this.resolve(access.expression);
           if (base.members || base.lazy) {
+            // (Beside those written by name, data put in under a key, `by[todo.id] = todo`, also a copy, `{ ...todo, text }`,
+            // whose own members are the item's, not the record's.)
+            const held = base.targets.length ? this.heldTypenames(this.typeAt(access)) : [];
             return this.mergeValues([
+              ...(held.length && this.compatible(base.targets, held).length ? [base] : []),
               ...[...(base.members?.values() ?? [])].map((nodes) => this.union(nodes)),
               ...[...(base.lazy?.values() ?? []), ...(base.computed ?? []).map((member) => member.get)].map((member) => member()),
             ]);
@@ -1069,7 +1086,10 @@ export abstract class Resolution extends ContextData {
         if (partial) return CYCLE;
         return this.impossibleRead(base, access, receiver, name, typenames);
       }
-      return this.fieldValue(this.selectField(base.targets, typenames, name, access), access);
+      const field = this.fieldValue(this.selectField(base.targets, typenames, name, access), access);
+      // (And an object written in a copy of the data, `{ ...todo, author: { ...todo.author, todos: others } }`, by its members.)
+      const written = this.writtenAnew(base.targets, name);
+      return written?.members || written?.lazy || written?.computed ? this.mergeLost([written, field]) : field;
     }
     // A member the project adds to a library type (a getter of a patched prototype): its code is not seen.
     if (access.kind === this.kind.PropertyAccessExpression && this.reportAddedMember(access as Ast.PropertyAccessExpression)) {
@@ -1118,6 +1138,133 @@ export abstract class Resolution extends ContextData {
       }
     }
     return member;
+  }
+
+  /** What copies of schema data write a field as (`author` of `{ ...todo, author: other.author }`, see `Target.written`). */
+  protected writtenAnew(targets: readonly Target[], name: string): Value | undefined {
+    const gets = oneOfEach(targets.flatMap(({ written }) => [...(written?.get(name) ?? []), ...(written?.get(ANY_FIELD) ?? [])]));
+    if (!gets.length) return undefined;
+    const values = gets.map((get) => this.anewValue(get)).filter((value) => value !== CYCLE);
+    return values.length ? this.mergeLost(values) : undefined;
+  }
+
+  /** Says that data goes one level further down each time what is at `at` runs (in `BindingWrites`). */
+  protected abstract reportEndless(name: string, at: Ast.Node): void;
+
+  /** How often a field written anew was read before all of it was known: what is made of it is not kept as complete. */
+  protected anewPartials = 0;
+  /** Where fields written anew that read themselves are written, once worked out: `values` holds what they are. */
+  private readonly anewSettled = new Set<string>();
+  /** The fields written anew being worked out together, as a binding set from its own value is (see `resolveDeclaration`). */
+  private writing: { known: ReadonlyMap<Ast.Node | Lazy<Value>, Value>; found: Map<Ast.Node | Lazy<Value>, Value>; again: Set<Ast.Node | Lazy<Value>> } | undefined;
+
+  /**
+   * What one field is written as. One that reads itself (`todo = { ...todo, author: todo.author.todos[0].author }`) gives
+   * what the round before found, and is resolved again until a round adds nothing, or as many times as there are such
+   * fields. Written again in a loop or a handler it goes one level further down each time: an error (see `reportEndless`).
+   */
+  private anewValue(get: Lazy<Value>): Value {
+    if (this.writing) return this.writtenInRound(get, this.writing);
+    const { resolving, heldPartials } = this;
+    const size = (values: ReadonlyMap<unknown, Value>) => [...values.values()].reduce((sum, value) => sum + dedupeTargets(value.targets).length, 0);
+    let known: ReadonlyMap<Ast.Node | Lazy<Value>, Value> = new Map();
+    this.resolving = new Set(['']);
+    try {
+      for (let count = 1; ; count++) {
+        const round = this.writing = { known, found: new Map<Ast.Node | Lazy<Value>, Value>(), again: new Set<Ast.Node | Lazy<Value>>() };
+        const value = this.writtenInRound(get, round);
+        if (!round.again.size) return value;
+        const grown = size(round.found) > size(known);
+        const at = grown && count >= round.again.size && !this.inRounds ?
+          [...round.again].find((key): key is Ast.Node => typeof key !== 'function' && this.writtenAgain(key)) : undefined;
+        if (grown && (count < round.again.size || (at && count <= round.again.size + 2))) {
+          known = round.found;
+          continue;
+        }
+        if (at) this.reportEndless(this.text(at), at);
+        // Complete: what each is written as is kept, also where the expression is resolved for itself.
+        if (!this.inRounds && this.heldPartials === heldPartials) {
+          for (const [key, found] of round.found) {
+            if (typeof key === 'function' || found === CYCLE) continue;
+            this.values.set(keyOf(key), found);
+            this.anewSettled.add(keyOf(key));
+          }
+        }
+        return value;
+      }
+    } finally {
+      this.writing = undefined;
+      this.resolving = resolving;
+    }
+  }
+
+  private writtenInRound(get: Lazy<Value>, round: NonNullable<typeof this.writing>): Value {
+    const key = writtenAs.get(get) ?? get;
+    const found = round.found.get(key);
+    if (found) {
+      this.cycles++;
+      if (found !== CYCLE) {
+        if (round.again.size) this.anewPartials++;
+        return found;
+      }
+      round.again.add(key);
+      this.anewPartials++;
+      const before = round.known.get(key);
+      if (!before) this.unknownYet++;
+      return before ?? CYCLE;
+    }
+    round.found.set(key, CYCLE);
+    const value = get();
+    round.found.set(key, value);
+    return value;
+  }
+
+  /** Whether an object that writes a field may be made more than once: in a loop, or in a function other than the one that keeps it (`todo = { ... }` of a `let` there). */
+  private writtenAgain(at: Ast.Node): boolean {
+    const k = this.kind;
+    let kept: Ast.Node | undefined;
+    for (let node = at.parent; node; node = node.parent) {
+      if ([k.ForStatement, k.ForInStatement, k.ForOfStatement, k.WhileStatement, k.DoStatement].includes(node.kind)) return true;
+      if (!kept && this.isAssignment(node) && node.left.kind === k.Identifier) kept = this.declarationOf(node.left);
+      if (this.isFunctionBoundary(node)) return !kept || !(kept.pos >= node.pos && kept.end <= node.end);
+    }
+    return false;
+  }
+
+  protected writtenTargets(targets: readonly Target[], name: string, access: Ast.Node): readonly Target[] {
+    const written = this.writtenAnew(targets, name);
+    if (written?.why && !written.targets.length && !this.inRounds) this.untraceable(access, written.why, access, name, written.lost);
+    return written?.targets ?? [];
+  }
+
+  /** Targets of a value that also has members: each with those that write an object field of its type anew (see `Target.written`). */
+  private withWritten(targets: readonly Target[], members: Value['members'], lazy?: Value['lazy'], computed?: Value['computed']): readonly Target[] {
+    if (!targets.length || !(members?.size || lazy?.size || computed?.length)) return targets;
+    const byType = new Map<string, NonNullable<Target['written']> | undefined>();
+    const writtenOn = (type: string) => {
+      const objects = (name: string) => this.schema.possibleTypes(type).some((typename) => {
+        const field = this.schema.field(typename, name);
+        return !!field && !!this.schema.compositeFieldType(field);
+      });
+      const written = new Map<string, readonly Lazy<Value>[]>();
+      for (const [name, nodes] of members ?? []) if (objects(name)) {
+        const get = framed(() => this.union(nodes));
+        if (nodes[0]) writtenAs.set(get, nodes[0]);
+        written.set(name, [get]);
+      }
+      for (const [name, get] of lazy ?? []) if (objects(name)) written.set(name, [...(written.get(name) ?? []), get]);
+      for (const { key, get } of computed ?? []) {
+        const names = key && this.keysOf(key, key, false);
+        for (const name of names ?? [ANY_FIELD]) if (name === ANY_FIELD || objects(name)) written.set(name, [...(written.get(name) ?? []), get]);
+      }
+      return written.size ? written : undefined;
+    };
+    return targets.map((target) => {
+      const { type } = target.set;
+      if (!byType.has(type)) byType.set(type, writtenOn(type));
+      const written = byType.get(type);
+      return written ? dedupeTargets([target, { ...target, written }])[0]! : target;
+    });
   }
 
   /**

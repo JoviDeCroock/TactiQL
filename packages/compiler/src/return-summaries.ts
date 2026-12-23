@@ -1161,7 +1161,7 @@ export abstract class ReturnSummaries extends BindingWrites {
     if (this.round) return this.resolveInRound(declaration, key, this.round);
     const kept = this.settledBindings.get(key);
     if (kept) return kept;
-    const { cycles, heldPartials, resolving } = this;
+    const { cycles, heldPartials, anewPartials, resolving } = this;
     const size = (values: ReadonlyMap<string, Value>) => [...values.values()].reduce((sum, value) =>
       sum + dedupeTargets(value.targets).length + (value.members?.size ?? 0) + (value.lazy?.size ?? 0), 0);
     let known = new Map<string, Value>();
@@ -1172,7 +1172,9 @@ export abstract class ReturnSummaries extends BindingWrites {
     try {
       for (let count = 0; ; count++) {
         const round = this.round = { known, found: new Map<string, Value>(), running: new Set<string>(), sources: new Map() };
-        const value = this.resolveInRound(declaration, key, round);
+        const found = this.resolveInRound(declaration, key, round);
+        // (Set only from itself: nothing is known of it, where it is read too.)
+        const value = found === CYCLE ? EMPTY : found;
         const rounds = [...round.sources.values()].reduce((sum, each) => sum + each.count, 0);
         const endless = count >= rounds && size(round.found) > size(known) ? this.endlessBinding(round) : undefined;
         if (endless && count >= rounds + 2) this.reportEndless(this.text(endless.name), endless.at);
@@ -1185,8 +1187,8 @@ export abstract class ReturnSummaries extends BindingWrites {
           continue;
         }
         // Complete: kept, and so is what is made of it.
-        // (Not where it read a state still being worked out.)
-        if (this.heldPartials === heldPartials) {
+        // (Not where it read a state, or a field written anew, still being worked out.)
+        if (this.heldPartials === heldPartials && this.anewPartials === anewPartials) {
           this.settledBindings.set(key, value);
           this.cycles = cycles;
         }

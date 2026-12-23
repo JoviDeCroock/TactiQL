@@ -30,6 +30,9 @@ export abstract class Selections extends Operations {
   /** Records where a read lands for `tactiql why`, and a structural read with its declarations (in `Provenance`). */
   protected abstract recordRead(read: Ast.Node, land: ReadProvenance['lands'][number], structural?: Sync.Symbol): void;
 
+  /** The data copies write a field as (see `Target.written`); what cannot be traced is reported (in `Resolution`). */
+  protected abstract writtenTargets(targets: readonly Target[], name: string, access: Ast.Node): readonly Target[];
+
   // ---------------------------------------------------------------------------
   // Selections
   // ---------------------------------------------------------------------------
@@ -154,6 +157,7 @@ export abstract class Selections extends Operations {
         }
       }
     }
+    if (targets.some((target) => target.written)) out.push(...this.writtenTargets(targets, fieldName, access));
     return dedupeTargets(out);
   }
 

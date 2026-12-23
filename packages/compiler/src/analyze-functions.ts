@@ -12,6 +12,7 @@ import type { ArgValue, Argument, FeedOrigin, PassedValues, SelectionSet } from 
 import { graphqlName } from './module-names.ts';
 import { isRequiredInput } from './schema-defaults.ts';
 import type { CheckedRead, Target } from './analyze.ts';
+import type { Value } from './analysis-types.ts';
 import { framed, type Lazy } from './text-reads.ts';
 
 /** The key of a read, renamed when the keys its site passes say so. */
@@ -142,11 +143,38 @@ export function passedKey(passed: PassedValues): string {
   return JSON.stringify([values, [...passed.open].sort(), passed.restFrom ?? null]);
 }
 
+type Written = NonNullable<Target['written']>;
+
+/** Where a field written anew is written, for what gives its value (see `Resolution.anewValue`): that is made again each time the copy is resolved. */
+export const writtenAs = new WeakMap<Lazy<Value>, Ast.Node>();
+
+/** Of what gives the values of fields written anew, one for each place that writes one. */
+export function oneOfEach(gets: readonly Lazy<Value>[]): readonly Lazy<Value>[] {
+  if (gets.length < 2) return gets;
+  return [...new Map(gets.map((get) => [writtenAs.get(get) ?? get, get])).values()];
+}
+
+function mergeWritten(a: Written, b: Written): Written {
+  const merged = new Map(a);
+  for (const [name, gets] of b) merged.set(name, oneOfEach([...(merged.get(name) ?? []), ...gets]));
+  return merged;
+}
+
+/** One of two targets on the same selection, with the fields written anew in either. */
+function withWrittenOf(kept: Target, a: Target | undefined, b: Target): Target {
+  const written = a?.written ?? b.written;
+  return written && kept.written !== written ? { ...kept, written } : kept;
+}
+
 export function dedupeTargets(targets: readonly Target[]): readonly Target[] {
   if (targets.length < 2) return targets;
   // A late target wins over another one on the same selection: it drops conditions.
   const seen = new Map<SelectionSet, Target>();
-  for (const target of targets) if (!seen.get(target.set)?.late) seen.set(target.set, target);
+  for (const target of targets) {
+    const other = seen.get(target.set);
+    const kept = other?.late || !other ? other ?? target : target;
+    seen.set(target.set, !other?.written || !target.written || other === target ? withWrittenOf(kept, other, target) : { ...kept, written: mergeWritten(other.written, target.written) });
+  }
   return seen.size === targets.length ? targets : [...seen.values()];
 }
 

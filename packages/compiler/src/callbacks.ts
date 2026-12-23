@@ -9,6 +9,7 @@
 import { getNamedType, getNullableType, isCompositeType, isListType, type GraphQLField } from 'graphql';
 import { basename } from 'node:path';
 import type { Entry, FixtureSite, Member, Passed, Slot } from './analysis-results.ts';
+import { ANY_FIELD } from './analysis-types.ts';
 import type { CalleeTarget, CallLike, FnNode, GetterReader, Input, ParamPath, PropertyValues, SinkContext, Target, Value } from './analysis-types.ts';
 import { mergeFeedOrigins, readableWithout } from './analyze-functions.ts';
 import { ANY_MEMBER, ASSERTION_PACKAGES, BUILTIN_WRITES, CALLS_DEEP, CYCLE, DEFAULT_KEY_NAMES, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING, MAX_CALLBACK_HOPS, PROTOTYPE, RENDER_HOOKS, REPORTED } from './analyze-tables.ts';
@@ -27,6 +28,16 @@ import { framed, type Lazy } from './text-reads.ts';
 /** A path as lodash reads it, its brackets as segments: `list[0].text` is `list.0.text`, `row['text']` is `row.text`. */
 function pathText(text: string): string {
   return text.replace(/\[(\d+)\]/g, '.$1').replace(/\[(['"])(.*?)\1\]/g, '.$2').replace(/^\./, '');
+}
+
+/**
+ * Whether what a copy of schema data writes as a field may be other data than that field of the data copied: not for a copy
+ * of the field itself (`{ ...todo, author: { ...todo.author, name } }`), which holds what is read of it.
+ */
+function holdsOther(value: Value, copied: Target, name: string): boolean {
+  if (value.why || value.param) return true;
+  const own = [...copied.set.fields.values()].filter((field) => field.name === name).map((field) => field.set);
+  return value.targets.some((target) => target.written || !own.includes(target.set));
 }
 
 export abstract class Callbacks extends PackageForms {
@@ -1862,17 +1873,6 @@ export abstract class Callbacks extends PackageForms {
     return dispatched(known);
   }
 
-  /** Object.create returns a new object, never the named class itself. */
-  private classReceiver(receiver: Ast.Node): boolean {
-    const k = this.kind;
-    if (receiver.kind !== k.Identifier) return false;
-    const declaration = this.declarationOf(receiver);
-    return declaration?.kind === k.ClassDeclaration && !isExternalPath(declaration.getSourceFile().fileName) &&
-      !(declaration as Ast.ClassDeclaration).modifiers?.some((m) => m.kind === k.Decorator || m.kind === k.DeclareKeyword);
-  }
-
-  /**
-   * Whether a call of a member is one of every implementation of the receiver's type
   /**
    * Whether the place following a receiver stopped at is an object whose type was given up there: a parameter typed `any` or
    * `object` (`function track(x: any) { log(x); return x; }`) or an object `Object.create` makes of
@@ -1889,6 +1889,17 @@ export abstract class Callbacks extends PackageForms {
     return node.kind === this.kind.Identifier && this.declarationOf(node)?.kind === this.kind.Parameter;
   }
 
+  /** Object.create returns a new object, never the named class itself. */
+  private classReceiver(receiver: Ast.Node): boolean {
+    const k = this.kind;
+    if (receiver.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(receiver);
+    return declaration?.kind === k.ClassDeclaration && !isExternalPath(declaration.getSourceFile().fileName) &&
+      !(declaration as Ast.ClassDeclaration).modifiers?.some((m) => m.kind === k.Decorator || m.kind === k.DeclareKeyword);
+  }
+
+  /**
+   * Whether a call of a member is one of every implementation of the receiver's type
    * (`memberImplementations`) rather than of what callers pass for a parameter: a method or
    * field of a class, called on a parameter (`base.render(todo)`), which an exported
    * function may be given by a caller out of sight.
@@ -2104,7 +2115,7 @@ export abstract class Callbacks extends PackageForms {
     const k = this.kind;
     const node = this.skipOuter(holder);
     const declared = node.kind === k.Identifier && this.declarationOf(node);
-    if (!declared || declared.kind !== k.VariableDeclaration || declared.getSourceFile().fileName !== this.file) return undefined;
+    if (!declared || declared.kind !== k.VariableDeclaration || declared.getSourceFile().fileName !== file) return undefined;
     const { name, initializer } = declared as Ast.VariableDeclaration;
     return initializer && name.kind === k.Identifier && this.isConstName(name) ? this.objectCall(initializer, 'create') : undefined;
   }
@@ -3015,6 +3026,11 @@ export abstract class Callbacks extends PackageForms {
     if (member?.name !== undefined) {
       const implemented = this.memberImplementations(node);
       if (implemented) {
+        // (Not of an object that came as `any` from a function of the project: a cast after it may name a class it is no instance of.)
+        if (found?.unknown && this.hiddenByAny(found.unknown)) {
+          this.unseenPart(out, found.unknown);
+          return out;
+        }
         out.fns.push(...implemented.fns);
         out.params.push(...implemented.params);
         if (implemented.unknown) this.unseenPart(out, implemented.unknown);
@@ -3026,11 +3042,6 @@ export abstract class Callbacks extends PackageForms {
       const declaration = this.declarationOf(node);
       const bound = declaration && declaration.getSourceFile().fileName === this.file ? this.boundValues(declaration, depth) : undefined;
       if (bound) {
-        // (Not of an object that came as `any` from a function of the project: a cast after it may name a class it is no instance of.)
-        if (found?.unknown && this.hiddenByAny(found.unknown)) {
-          this.unseenPart(out, found.unknown);
-          return out;
-        }
         for (const value of bound.values) this.callbacksIn(value, out, depth + 1);
         out.params.push(...bound.params);
         if (bound.unknown) this.unseenPart(out, bound.unknown);
@@ -3785,7 +3796,7 @@ export abstract class Callbacks extends PackageForms {
   protected spreadOn(expression: Ast.Node, slot: Slot, entry: Entry, call: CallLike | undefined): void {
     if (!this.carriedAt(expression).length) return; // null, undefined, ...
     let value = this.resolve(expression);
-    if (value.targets.length && this.copyOf(this.typeAt(expression)).length && this.copyAlsoHolds(expression, value, entry, call)) return;
+    if (value.targets.length && this.copyAlsoHolds(expression, value, entry, call)) return;
     // A feed (what `startPages()` returned, or a hook returned of it) handed to a prop typed as one: what the
     // component reads of its pages is read from each page (`insert: { into: feed }` reads nothing).
     if (!value.targets.length && value.lazy?.has('pages')) {
@@ -3814,14 +3825,25 @@ export abstract class Callbacks extends PackageForms {
    */
   private copyAlsoHolds(expression: Ast.Node, value: Value, entry: Entry, call: CallLike | undefined): boolean {
     const typenames = this.copyOf(this.typeAt(expression));
-    for (const [name, nodes] of value.members ?? []) {
+    const held = new Map<string, string>();
+    for (const [name, nodes] of typenames.length ? value.members ?? [] : []) {
       if (!typenames.some((typename) => !!this.schema.field(typename, name))) continue;
-      const other = nodes.find((node) => this.carriedAt(node).length > 0 || this.resolve(node).targets.length > 0);
-      if (!other) continue;
+      const other = nodes.find((node) => {
+        const written = this.resolve(node);
+        return (this.carriedAt(node).length > 0 || written.targets.length > 0) && !(written.targets.length && value.targets.every((target) => !holdsOther(written, target, name)));
+      });
+      if (other) held.set(name, `${name}: ${this.shortText(other)}`);
+    }
+    // (One taken out of a list, a Map or a pattern the copy was put into.)
+    for (const target of value.targets) {
+      for (const [name, gets] of target.written ?? []) if (!held.has(name) && gets.some((get) => holdsOther(get(), target, name))) held.set(name, name === ANY_FIELD ? 'a field' : name);
+    }
+    for (const other of held.values()) {
+      const copied = typenames.length ? typenames : [...new Set(value.targets.map((target) => target.set.type))];
       const callee = call ? (this.isCallLike(call) ? this.text(call.expression) : `<${this.text(call.tagName)}>`) : `"${entry.name}"`;
       this.report('error', codes.slotNotTraceable, expression,
-        `"${this.shortText(expression)}" is a copy of ${typenames.join(' | ')} data that also holds "${name}: ${this.shortText(other)}", other schema data: ` +
-          `what ${callee} reads of the copy is selected on the data copied, so a field it reads of "${name}" would be missing. ` +
+        `"${this.shortText(expression)}" is a copy of ${copied.join(' | ')} data that also holds "${other}", other schema data: ` +
+          `what ${callee} reads of the copy is selected on the data copied, so a field it reads of "${other.replace(/:.*$/, '')}" would be missing. ` +
           `Pass the data itself, and what you write over it as a ${call && !this.isCallLike(call) ? 'prop' : 'parameter'} of its own.`,
         { recipe: 'pass-data-itself' });
       return true;
