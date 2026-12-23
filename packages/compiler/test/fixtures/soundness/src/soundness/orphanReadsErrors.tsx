@@ -172,3 +172,8 @@ export function OrphMethodAlso() {
   const todo = startQuery().todos({ limit: 24 })[0]!;
   return <>{orphRun<Todo>({ get: orphTags }, todo)}</>;
 }
+const orphTextHeld = orphWrap(orphText);
+export function OrphWrapHeldAlso() {
+  const todo = startQuery().todos({ limit: 25 })[0]!;
+  return <>{orphTextHeld(todo)}</>;
+}

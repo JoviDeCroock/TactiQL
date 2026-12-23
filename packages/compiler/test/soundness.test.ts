@@ -6624,6 +6624,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   // hand-overs are followed or refused by a code of their own.
   it('says where the reads of a function handed on land in no operation, on a whole check only', () => {
     const said = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1020')
+      .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column)
       .map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column}`);
     expect(said(wholeCheck().diagnostics)).toEqual([
       'orphanReadsErrors.tsx:28:28', 'orphanReadsErrors.tsx:33:22', 'orphanReadsErrors.tsx:37:42', 'orphanReadsErrors.tsx:42:25',
@@ -6631,7 +6632,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       'orphanReadsErrors.tsx:95:40', 'orphanReadsErrors.tsx:122:41', 'orphanReadsErrors.tsx:122:76', 'orphanReadsErrors.tsx:126:43',
       'orphanReadsErrors.tsx:131:36', 'orphanReadsErrors.tsx:135:47', 'orphanReadsErrors.tsx:139:29',
       // Also called by name in another component: said where they are handed on (`{ get: orphTags }` is followed).
-      'orphanReadsErrors.tsx:159:25', 'orphanReadsErrors.tsx:164:40', 'orphanReadsErrors.tsx:169:41',
+      'orphanReadsErrors.tsx:159:25', 'orphanReadsErrors.tsx:164:40', 'orphanReadsErrors.tsx:169:41', 'orphanReadsErrors.tsx:175:31',
     ]);
     // A module compiled alone (dev, the editor) does not see every operation: it says nothing.
     expect(said(compile('orphanReadsErrors.tsx').diagnostics)).toEqual([]);

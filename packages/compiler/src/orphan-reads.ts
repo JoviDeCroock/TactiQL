@@ -37,6 +37,8 @@ interface HandedOn {
    * that returns it, the function's own name.
    */
   readonly names: readonly string[];
+  /** The const it is held in, once handed on (`text` of `const text = wrap(format)`). */
+  readonly holder?: Ast.Identifier | undefined;
 }
 
 export function orphanReads(
@@ -189,13 +191,20 @@ export function orphanReads(
       const useFile = use.getSourceFile();
       const useAnalysis = byFile.get(useFile.fileName);
       if (!useAnalysis) continue;
-      // The queries and fragments of the functions the hand-over is in.
+      // The queries and fragments of the functions the hand-over is in; for a hand-over held in a const of the module
+      // (`const text = wrap(format)` at the top), of the functions that use the const.
       const roots: RootIR[] = [];
       const fragmentsOfFns = fragmentsAt(useAnalysis);
-      for (let node: Ast.Node | undefined = use.parent; node; node = node.parent) {
-        if (!isFunction(compiler, node)) continue;
-        roots.push(...fragmentsOfFns.get(node) ?? []);
-        for (const operation of useAnalysis.operations) if (operation.start >= node.pos && operation.start < node.end && !roots.includes(operation)) roots.push(operation);
+      const around = (at: Ast.Node) => {
+        for (let node: Ast.Node | undefined = at.parent; node; node = node.parent) {
+          if (!isFunction(compiler, node)) continue;
+          for (const root of fragmentsOfFns.get(node) ?? []) if (!roots.includes(root)) roots.push(root);
+          for (const operation of useAnalysis.operations) if (operation.start >= node.pos && operation.start < node.end && !roots.includes(operation)) roots.push(operation);
+        }
+      };
+      around(use);
+      if (!roots.length && handed.holder && topStatement(compiler, handed.holder) === topStatement(compiler, use) && !exported(compiler, handed.holder)) {
+        for (const each of identifiersNamed(compiler, useFile, handed.holder.text)) if (each !== handed.holder) around(each);
       }
       if (!roots.length) continue;
       if (followedElsewhere.some((root) => !roots.includes(root))) continue;
@@ -431,7 +440,7 @@ function walkUp(compiler: Compiler, start: Ast.Node): HandedOn | undefined {
       if (!callee && patchesOnly(compiler, sourceFile, name as Ast.Identifier)) return undefined;
       // A member of an object held here that every use reads another member of (`formats.summary(todo)` beside `mail`).
       if (!callee && node.kind === k.ObjectLiteralExpression && memberName && !memberUsed(compiler, sourceFile, name as Ast.Identifier, memberName)) return undefined;
-      return { to: to ?? (via ? `${via} held in ${held}` : held), top: node, callee, names: [...names, (name as Ast.Identifier).text] };
+      return { to: to ?? (via ? `${via} held in ${held}` : held), top: node, callee, names: [...names, (name as Ast.Identifier).text], holder: name as Ast.Identifier };
     }
     if (parent.kind === k.ReturnStatement || (parent.kind === k.ArrowFunction && (parent as Ast.ArrowFunction).body === node)) {
       // What a function returns is handed to who calls it: a function nobody refers to hands it to no one.
