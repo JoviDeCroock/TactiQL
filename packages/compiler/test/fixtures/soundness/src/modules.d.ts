@@ -450,6 +450,9 @@ declare module 'form-defaults' {
   type DeepPartial<T> = { [K in keyof T]?: Objects<T[K]> extends never ? T[K] : DeepPartial<T[K]> };
   export function useDefaults<T>(options: { defaultValues?: DeepPartial<T> }): { register(name: string): object };
   export function sortMatches<T>(items: readonly T[], query: string, options: { keys: ReadonlyArray<string | ((item: T) => string)> }): T[];
+  // match-sorter 8's keys written as objects: `key` takes a path or a function of the item.
+  export type KeyObject<T> = { key?: string | ((item: T) => string | string[]); threshold?: number; minRanking?: number };
+  export function sortByKeys<T>(items: readonly T[], query: string, options: { keys?: ReadonlyArray<KeyObject<T> | ((item: T) => string) | string> }): T[];
 }
 // A package's functions whose rows are typed by a type parameter with a constraint: what the constraint names is read.
 declare module 'constrained-package' {

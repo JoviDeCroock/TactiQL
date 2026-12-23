@@ -2698,6 +2698,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [name, read] of Object.entries(reads)) expect(flat(docs[`heldPaths_${name}Query`]!), name).toMatch(read);
   });
 
+  it('selects a path written in a key object where the library takes a path or a function of the item, and says one known only at run time', () => {
+    const result = compile('keyObjects.tsx');
+    expect(failures(result.diagnostics).map((d) => `${d.line}:${d.column} ${d.code}`)).toEqual(['21:54 TACTIQL1013', '26:54 TACTIQL1013']);
+    const doc = (name: string) => flat(result.operations.find((operation) => operation.name === `keyObjects_${name}Query`)!.document);
+    expect(doc('KeyObjectPath')).toMatch(/author \{ [^}]*\bname\b[^}]*\} [^}]*\btags\b/);
+    expect(doc('KeyObjectConst')).toMatch(/\btext\b/);
+  });
+
   it('selects or says each path into each holder the code makes around the data, by every way of writing the path', () => {
     // Rows are holders (an object, one nested, a list of objects, a list with a spread, Object.fromEntries, a Map's
     // values, a tuple), columns the paths (a literal, one through an index, brackets, a list of keys, a template, a

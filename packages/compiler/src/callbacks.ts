@@ -5708,7 +5708,27 @@ export abstract class Callbacks extends PackageForms {
       // A map of names to keys given beside the rows as a prop or an argument of its own.
       if (depth === 0 && recordKeys(value, type, path, depth)) return;
       // A string or an element written there, in place or in a const, is what it shows: no key, no function it calls. (A
-      // value that may hold a function is walked as any other.)
+      // value that may hold a function is walked as any other.) But where the library also takes a function of the item
+      // there, in what a call is given beside the data (match-sorter's `{ key: 'author.email' }`, typed `string |
+      // ((item: T) => string)` as a label beside a function is), a string that is a path of the data is read as that path,
+      // at worst fetched and not read, never dropped. (Not every string: `id: 'author'` of a column names the column.)
+      if (depth > 0 && call && (value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral) && renderedSlot(type) && besideIteratee(type)) {
+        const text = [...path, pathText((value as Ast.StringLiteral).text)].join('.');
+        if (startsField(text)) addName(text);
+        return;
+      }
+      // (And one known only when the program runs, where the library also takes a function of the item there: TACTIQL1013,
+      // as at a name position; a union of string literals names each that is a path of the data.)
+      if (depth > 0 && call && [k.TemplateExpression, k.Identifier, k.BinaryExpression, k.PropertyAccessExpression, k.ElementAccessExpression,
+        k.CallExpression].includes(value.kind) && renderedSlot(type) && besideIteratee(type)) {
+        const members = this.unionMembers([this.typeAt(value)]);
+        if (members.length && members.every((member) => member.flags & TypeFlags.StringLike)) {
+          if (members.every((member) => member.isStringLiteralType())) {
+            for (const member of members) if (startsField([...path, (member as Sync.StringLiteralType).value].join('.'))) addName([...path, (member as Sync.StringLiteralType).value].join('.'));
+          } else unknown.push({ value, where: [] });
+          return;
+        }
+      }
       if ((value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral || value.kind === k.TemplateExpression ||
         value.kind === k.JsxElement || value.kind === k.JsxSelfClosingElement || value.kind === k.JsxFragment) && renderedSlot(type)) return;
       if (this.isFunctionLiteral(value)) {

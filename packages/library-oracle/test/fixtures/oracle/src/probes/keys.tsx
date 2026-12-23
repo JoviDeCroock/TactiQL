@@ -1,7 +1,7 @@
 import _ from 'lodash';
 import { get as getEs, sortBy as sortByEs, map as mapEs, groupBy as groupByEs } from 'lodash-es';
 import Fuse from 'fuse.js';
-import { matchSorter } from 'match-sorter';
+import { matchSorter, rankings } from 'match-sorter';
 import { Bar, BarChart, Line, LineChart, XAxis, YAxis, Tooltip } from 'recharts';
 import { startQuery } from '../graphql';
 export { __React, __ReactDOM } from './_rt';
@@ -98,6 +98,18 @@ export function MatchSorterKeys() {
 export function MatchSorterFn() {
   const todos = startQuery().todos({ limit: 2 });
   return <ul>{matchSorter(todos, 'a', { keys: [(todo) => todo.tags.join(' ')] }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+
+// match-sorter: keys written as objects, with a threshold or ranking bounds, and a list of them in a module const.
+const keyObjects = [{ key: 'text', threshold: rankings.CONTAINS }];
+export function MatchSorterKeyObjects() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <ul>{matchSorter(todos, 'a', { keys: [{ key: 'author.name', threshold: rankings.CONTAINS }, { key: 'tags', minRanking: rankings.CONTAINS, maxRanking: rankings.EQUAL }] })
+    .map((todo) => <li key={todo.id}>{todo.done ? 'x' : ''}</li>)}</ul>;
+}
+export function MatchSorterKeyConst() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <ul>{matchSorter(todos, 't', { keys: keyObjects }).map((todo) => <li key={todo.id}>{todo.done ? 'x' : ''}</li>)}</ul>;
 }
 
 // recharts: dataKey by name and as a function.
