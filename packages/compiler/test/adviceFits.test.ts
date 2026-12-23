@@ -265,6 +265,30 @@ export function $Screen() {
 }
 `,
   },
+  // Two functions written in place, named alike by where they are and their parameter: one parameter renamed.
+  K2001a: {
+    reported: ["TACTIQL2001[rename-parameter]"],
+    says: 'Rename the parameter of one of them, and its reads',
+    reads: ["Todo.author", "User.name"],
+    before: `import { memoize } from 'lodash';
+import { startQuery, type Todo } from './graphql';
+
+export function $Label() {
+  const todo = startQuery().todo({ id: '1' });
+  const label = memoize((t: Todo) => t.author.name, (t: Todo) => t.id);
+  return todo && <p>{label(todo)}</p>;
+}
+`,
+    after: `import { memoize } from 'lodash';
+import { startQuery, type Todo } from './graphql';
+
+export function $Label() {
+  const todo = startQuery().todo({ id: '1' });
+  const label = memoize((t: Todo) => t.author.name, (row: Todo) => row.id);
+  return todo && <p>{label(todo)}</p>;
+}
+`,
+  },
   // A child picker is handed the state's setter.
   K1001c: {
     reported: ["TACTIQL1001[keep-the-id]"],

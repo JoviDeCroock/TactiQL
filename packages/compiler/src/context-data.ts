@@ -447,7 +447,7 @@ export abstract class ContextData extends TypedPositions {
     let fragment = this.fragments.get(name);
     if (fragment && this.contextReaders.get(fragment) !== context.name) {
       this.report('error', codes.duplicateName, node,
-        `The fragment for what this reads from ${context.name} is named "${name}", like another fragment of this module. Rename the function.`);
+        `The fragment for what this reads from ${context.name} is named "${name}", like another fragment of this module. Rename the function.`, { recipe: 'rename' });
       return undefined;
     }
     if (!fragment) {

@@ -25,6 +25,15 @@ export const registry2000 = {
         before: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function list_Page()',
         after: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function ListPage()',
       },
+      {
+        id: 'rename-parameter',
+        when: 'The two are functions written in place, each named by where it is and by its parameter',
+        title: 'Rename the parameter of one of them',
+        before: 'const label = memoize((todo: Todo) => todo.text, (todo: Todo) => todo.id);',
+        after: 'const label = memoize((todo: Todo) => todo.text, (row: Todo) => row.id);',
+        setup: "import { memoize } from 'lodash';\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  {{recipe}}\n  return todo && <p>{label(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
     ],
   },
   TACTIQL2002: {

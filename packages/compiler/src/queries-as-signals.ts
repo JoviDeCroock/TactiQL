@@ -428,7 +428,7 @@ export abstract class QueriesAsSignals extends FragmentArguments {
     let fragment = this.fragments.get(name);
     if (fragment && this.liveReaders.get(fragment) !== live.name) {
       this.report('error', codes.duplicateName, site.node,
-        `The fragment for what this reads from ${live.name} is named "${name}", like another fragment of this module. Rename the function.`);
+        `The fragment for what this reads from ${live.name} is named "${name}", like another fragment of this module. Rename the function.`, { recipe: 'rename' });
       return undefined;
     }
     if (!fragment) {
@@ -545,7 +545,7 @@ export abstract class QueriesAsSignals extends FragmentArguments {
     let fragment = this.fragments.get(name);
     if (fragment && !this.signalReaders.has(fragment)) {
       this.report('error', codes.duplicateName, site.node,
-        `The fragment for what this reads from ${site.node.text} is named "${name}", like another fragment of this module. Rename the function.`);
+        `The fragment for what this reads from ${site.node.text} is named "${name}", like another fragment of this module. Rename the function.`, { recipe: 'rename' });
       return undefined;
     }
     if (!fragment) {

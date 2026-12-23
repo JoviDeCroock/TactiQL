@@ -5175,7 +5175,7 @@ export class Compiler implements AnalysisHost {
               const others = sites.filter((_, other) => other !== index).map((other) => relative(this.config.root, other.site.file));
               diagnostics.push(analysis.diagnostic('error', codes.duplicateName, site.element.start, site.element.end,
                 `The part "${part.label}" of ${operation.name} is also deferred by ${[...new Set(others)].join(', ')}: a response's parts are told apart by their labels. ` +
-                'The label is the function and component inside <Later>, after the module as fragment names have it: rename one of the functions or modules.'));
+                'The label is the function and component inside <Later>, after the module as fragment names have it: rename one of the functions or modules.', { recipe: 'rename' }));
             }
           }
           seen.add(part.label);
@@ -6663,7 +6663,7 @@ export class Compiler implements AnalysisHost {
         // A fragment made twice by one module is one fragment (its places); of operations, each counts.
         if (kind === 'Fragment' && root.file === first!.root.file) continue;
         out.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, root.start, root.end,
-          `${kind} "${root.name}" is also produced by ${relative(this.config.root, first!.root.file)}. Rename one of the functions or modules.`), elsewhere(first!.root)));
+          `${kind} "${root.name}" is also produced by ${relative(this.config.root, first!.root.file)}. Rename one of the functions or modules.`, { recipe: 'rename' }), elsewhere(first!.root)));
       }
     }
     return out;

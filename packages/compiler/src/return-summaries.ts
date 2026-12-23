@@ -782,7 +782,7 @@ export abstract class ReturnSummaries extends BindingWrites {
     let fragment = this.fragments.get(name);
     if (fragment && !this.consumers.has(fragment)) {
       this.report('error', codes.duplicateName, call,
-        `The fragment for what this call returns is named "${name}", like another fragment of this module. Rename one of the functions.`);
+        `The fragment for what this call returns is named "${name}", like another fragment of this module. Rename one of the functions.`, { recipe: 'rename' });
       return undefined;
     }
     if (!fragment) {
