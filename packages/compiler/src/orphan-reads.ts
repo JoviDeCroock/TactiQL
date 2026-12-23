@@ -127,8 +127,12 @@ export function orphanReads(
       const declared = new Set(statement.getSourceFile().statements.flatMap((each) => each === statement ? [] : declaredNames(compiler, each)));
       return namesIn(compiler, statement).filter((name) => declared.has(name));
     });
+    // A name its own statement binds (`const names = useStore(...)`) is no other statement's, where it is not also a
+    // member's: a `const names` or a `page.names` beside another error is something else.
+    const local = new Set(own.flatMap((statement) => [...boundWithin(compiler, statement)]));
+    const meant = new Set(own.flatMap((statement) => namesIn(compiler, statement, local)));
     const names = [...handed.names, handed.callee && leftmost(compiler, handed.callee), ...own.flatMap((statement) => declaredNames(compiler, statement)), ...keptIn]
-      .filter((name): name is string => !!name);
+      .filter((name): name is string => !!name && !(local.has(name) && !meant.has(name)));
     if (own.some((statement) => at.statements.has(statement)) || names.some((name) => at.names.has(name)) ||
       own.some((statement) => namesIn(compiler, statement).some((name) => at.declared.has(name)))) return true;
     // An error in a connected module that names what it is handed to (`"chooseSecond(depth - 1)"`: TACTIQL1055).
@@ -830,7 +834,7 @@ function topStatement(compiler: Compiler, node: Ast.Node): Ast.Node {
   return top;
 }
 
-/** The names a node refers to; without those of `bound`, but where one is a member's name (`column.cell`, `{ cell: f }`). */
+/** The names a node refers to; without those of `bound`, but where one is a member's name (`column.cell`, `{ cell: f }`, `{ cell }`). */
 function namesIn(compiler: Compiler, node: Ast.Node, bound?: ReadonlySet<string>): string[] {
   const k = compiler.backend.ast.SyntaxKind;
   const out: string[] = [];
@@ -838,7 +842,8 @@ function namesIn(compiler: Compiler, node: Ast.Node, bound?: ReadonlySet<string>
     if (each.kind === k.Identifier && (!bound?.has((each as Ast.Identifier).text) || isMemberName(each))) out.push((each as Ast.Identifier).text);
     each.forEachChild(visit);
   };
-  const isMemberName = (each: Ast.Node): boolean => (each.parent?.kind === k.PropertyAccessExpression || each.parent?.kind === k.PropertyAssignment) &&
+  const isMemberName = (each: Ast.Node): boolean => (each.parent?.kind === k.PropertyAccessExpression || each.parent?.kind === k.PropertyAssignment ||
+    each.parent?.kind === k.ShorthandPropertyAssignment) &&
     (each.parent as Ast.PropertyAccessExpression).name === each;
   visit(node);
   return out;

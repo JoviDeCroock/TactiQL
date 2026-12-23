@@ -51,6 +51,12 @@ const MEMOIZED: Record<string, string> = {
   'useMemo, in a block': 'function useLine() { return useMemo(() => { return (t: Todo) => t.text + t.author?.name; }, []); }',
   'one of two': 'function useLine() { const long = useLong(); return useCallback(long ? (t: Todo) => t.text : (t: Todo) => t.author?.name, [long]); }\ndeclare function useLong(): boolean;',
 };
+/** What another component with an error (data typed any) calls its own names: nothing to do with a `const names` elsewhere. */
+const NAMES: Record<string, string> = {
+  'a const of the same name': 'const names = todos.map((todo) => String((todo as any)[column])); return <p>{names.join(sep)}</p>;',
+  'a member of the same name': 'const list = todos.map((todo) => String((todo as any)[column])); return <p>{list.join(sep)}{page.names.length}</p>;',
+  'taken out of an object': 'const { names } = useMemo(() => ({ names: todos.map((todo) => String((todo as any)[column])) }), [todos, column]); return <p>{names.join(sep)}</p>;',
+};
 /** The same, in ways the compiler does not follow: said. */
 const PICKED_UNSEEN: typeof PICKED = {
   'by an assignment': ['let format: typeof Short = Short; if (long) format = Long;', '{format.line(first)}'],
@@ -94,6 +100,7 @@ function project(sources: Record<string, string>): string {
 describe.each<BackendName>(['typescript', 'tsrs'])('data handed over by no call of the project, on %s', (backend) => {
   let root: string;
   let registry: string;
+  let stores: string;
   let checked: ReturnType<Compiler['check']>;
   const said: Record<string, string[]> = {};
   beforeAll(async () => {
@@ -144,8 +151,46 @@ export function Page() { const first = startQuery().todo({ id: 'x' })!; return <
     } finally {
       second.close();
     }
+    // Names kept by a selector that is handed on, and an error in another component that has names of its own.
+    stores = project({
+      'stores.d.ts': `declare module 'stores' {
+  export interface Store<T> { get(): T }
+  export function createStore<T>(make: () => T): Store<T>;
+  export function useStore<T, U>(store: Store<T>, pick: (state: T) => U): U;
+  export function useShallow<S, U>(pick: (state: S) => U): (state: S) => U;
+}`,
+      'format.ts': `export const sep = ', ';`,
+      'Authors.tsx': `import { useMemo } from 'react';
+import { createStore, useStore, useShallow } from 'stores';
+import { startQuery, type Todo } from './graphql';
+import { sep } from './format';
+export function Authors() {
+  const todos = startQuery().todos({ limit: 2 });
+  const store = useMemo(() => createStore<{ rows: readonly Todo[] }>(() => ({ rows: todos })), [todos]);
+  const names = useStore(store, useShallow((state) => state.rows.map((row) => row.author?.name ?? '')));
+  return <p>{names.join(sep)}</p>;
+}`,
+      'Tags.tsx': '',
+    });
+    const third = await Compiler.create(resolveConfig({ root: stores, schema: 'schema.graphql', backend }));
+    try {
+      const tags = join(stores, 'src', 'Tags.tsx');
+      for (const [name, body] of Object.entries(NAMES)) {
+        writeFileSync(tags, `import { useMemo } from 'react';
+import { startQuery } from './graphql';
+import { sep } from './format';
+export function Tags({ column, page }: { column: string; page: { names: string[] } }) {
+  const todos = startQuery().todos({ limit: 3 });
+  ${body}
+}`);
+        third.update({ changed: [tags] });
+        said[name] = third.check().diagnostics.map((diagnostic) => `${diagnostic.file.split('/').at(-1)} ${diagnostic.code}`).sort();
+      }
+    } finally {
+      third.close();
+    }
   }, compileLimit(6));
-  afterAll(() => { for (const each of [root, registry]) if (each) rmSync(each, { recursive: true, force: true }); });
+  afterAll(() => { for (const each of [root, registry, stores]) if (each) rmSync(each, { recursive: true, force: true }); });
   const errors = (name: string) => checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/${fileOf(name)}`));
   const documents = (name: string) => checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ').replace(/\s+/g, ' ');
 
@@ -184,5 +229,9 @@ export function Page() { const first = startQuery().todo({ id: 'x' })!; return <
   it('says a read that lands in no query, whatever another module calls its parameters', () => {
     expect(said.alone).toEqual(['plugin.ts TACTIQL1020']);
     expect(said.beside).toEqual(['plugin.ts TACTIQL1020', 'rows.ts TACTIQL1007']);
+  });
+
+  it.each(Object.keys(NAMES))('says a read that lands in no query beside an error in another component: %s', (name) => {
+    expect(said[name]).toEqual(['Authors.tsx TACTIQL1020', 'Tags.tsx TACTIQL1160']);
   });
 });
