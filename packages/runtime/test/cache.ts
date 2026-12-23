@@ -228,7 +228,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
   }
   function Detail({ id }: { id: string }) {
     const data = startQuery(todoQuery, { id }) as unknown as { todo: Todo };
-    return h('p', null, `detail ${show([data.todo])}`);
+    return h('p', null, `detail ${data.todo ? show([data.todo]) : 'gone'}`);
   }
   function Events({ refetch }: { refetch?: string[] }) {
     const event = startSubscription()(changed, 'todoChanged', {}, undefined, refetch ? { refetch } : undefined) as Todo | undefined;
@@ -1609,6 +1609,26 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
         expect(after(server, 'FirstQuery', 1)).toHaveLength(2);
       });
     }
+
+    it(`asks a detail screen of the object a mutation removes again, once (${label})`, async () => {
+      const server = createServer();
+      const client = start(server.client(exchange()), h(Detail, { key: 'detail', id: 't1' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('detail t1:o'));
+      await seen.mutate(deleteTodo, 'deleteTodo', { id: 't1' }, { remove: { __typename: 'Todo', id: 't1' } });
+      await until(() => expect(text()).toBe('detail gone'));
+      await until(() => expect(plain(client)).toBe(true));
+      await sleep(60);
+      expect(after(server, 'TodoQuery', 1)).toHaveLength(1);
+    });
+
+    it(`leaves a detail screen of the removed object alone with refetch: false (${label})`, async () => {
+      const server = createServer();
+      start(server.client(exchange()), h(Detail, { key: 'detail', id: 't1' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('detail t1:o'));
+      await seen.mutate(deleteTodo, 'deleteTodo', { id: 't1' }, { remove: { __typename: 'Todo', id: 't1' }, refetch: false });
+      await sleep(60);
+      expect(after(server, 'TodoQuery', 1)).toEqual([]);
+    });
 
     it(`asks the network exactly once for a query that mounts again after a patch (${label})`, async () => {
       const server = createServer();

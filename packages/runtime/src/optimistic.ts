@@ -303,7 +303,7 @@ export interface Overlay {
   /** Objects shown in a list while the overlay applies (`insert`): the server's object in place of the value once it returned one. */
   inserts: Inserted[];
   /**
-   * Keys that show a list the overlay inserts into: an insert refetches its list, so data
+   * Keys that show a list the overlay inserts into, or an object it removes: they are asked again, so data
    * that agrees with the overlay does not let it go there, only data from after it settled.
    */
   readonly lists: Set<number>;
@@ -2992,6 +2992,9 @@ export function confirm(
     overlay.held.add(key);
     // The list an insert names is refetched, whatever it shows now.
     if (overlay.inserts.some((inserted) => listsPart().hasList(store, inserted, key, data))) overlay.lists.add(key);
+    // One that shows what `remove` takes out other than in a list (a detail screen, a link) shows the same with the
+    // overlay as without: the server says what it shows now (`Todo removed`).
+    else if (overlay.removed.size && overlay.asks(key) && contains(data, overlay.removed, store.typenames)) overlay.lists.add(key);
     // An event's row waits on a response still coming in parts (`<Later>`) for the part with its list.
     else if (!waiting.includes(key) && !before(keyState(store, key), overlay) && agreesFor(store, overlay, key, data)) overlay.held.delete(key);
   }
