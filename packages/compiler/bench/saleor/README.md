@@ -38,7 +38,7 @@ checker request counts first. Wall time includes other work on the machine, and 
 time excludes the checker process. For controlled changes in project size, use `pnpm bench`.
 
 On the pinned checkout with TypeScript 7.1.1-rc and with tsrs, the first check of 4,905 modules makes
-57,835 checker requests: it analyses the 114 modules schema data can be in (`Compiler.schemaModules`),
+58,077 checker requests: it analyses the 114 modules schema data can be in (`Compiler.schemaModules`),
 the ported ones and what the dashboard's helpers import among them. Analysing every module took 489,510
 and reported eight TACTIQL1055 errors in code that never uses TactiQL. Starting with `--scoped` takes 738.
-The edit and undo each take 683 in both runs. The nine queries match 38 field paths.
+The edit and undo each take 686 in both runs. The nine queries match 38 field paths.
