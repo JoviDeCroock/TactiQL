@@ -2168,6 +2168,7 @@ export abstract class FragmentSpreads extends Callbacks {
    * handed over by reference) nothing is known about them.
    */
   protected addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false, component?: string): void {
+    if (this.writtenElsewhere(targets, site, entry, call)) return;
     const possible = this.schema.possibleTypes(slot.on);
     // (A component loaded lazily: the call it is loaded through, for `tactiql why`.)
     const through = call && !this.isCallLike(call) ? this.lazyThrough(call.tagName, entry) : undefined;

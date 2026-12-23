@@ -7,7 +7,7 @@
  */
 import { getNamedType, getNullableType, isEnumType, isInputObjectType, isListType, type GraphQLField, type GraphQLInputType } from 'graphql';
 import type { DataContext, Passed, Returned } from './analysis-results.ts';
-import type { ArgumentSide, CallLike, FnNode, PagesMeta, Value } from './analysis-types.ts';
+import type { ArgumentSide, CallLike, FnNode, PagesMeta, Target, Value } from './analysis-types.ts';
 import { constant, consumerName, lazyValue, memo } from './analyze-functions.ts';
 import { EMPTY, NOTHING_PASSED, RENDER_HOOKS, REPORTED } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
@@ -50,6 +50,8 @@ export abstract class ContextData extends TypedPositions {
   protected abstract pagesAround(node: Ast.Node): PagesMeta | undefined;
   /** The node a parenthesized or asserted expression is in, past the wrappers (in `BindingWrites`). */
   protected abstract skipOuterUp(node: Ast.Node | undefined): Ast.Node;
+  /** Whether data read from targets a copy wrote a field of anew is other data than theirs, reported at `site` (in `Callbacks`). */
+  protected abstract writtenElsewhere(targets: readonly Target[], site: Ast.Node, entry: { name: string }, call: CallLike | undefined): boolean;
 
   // ---------------------------------------------------------------------------
   // Schema data through context
@@ -582,6 +584,8 @@ export abstract class ContextData extends TypedPositions {
               this.untracedProvider(syntax ?? source, context, value.why);
               continue;
             }
+            // (`<C value={{ ...todo, author: other.author }}>`: what the readers read of the author is the other's.)
+            if (this.writtenElsewhere(value.targets, syntax ?? source, { name: this.text(named) }, undefined)) continue;
             for (const target of value.targets) {
               // What a reader read of this context, provided again at the same place (`<C value={{ ...c, extra }}>`):
               // the same data on the way down, which every provider above already selects all readers' fields on.
