@@ -1173,7 +1173,8 @@ export const registry1000 = {
       },
       {
         id: 'plain-parameter',
-        when: 'The function has to be handed on (a debounce, a wrapper the code needs)',
+        when: 'The function has to be handed on to a wrapper whose type comes from the function (a debounce, a memo). Not to a bus, ' +
+          'registry or object of callbacks that names the data\'s type: there it is read as that data, whatever its parameter says',
         title: 'Type its parameter as the plain values it reads',
         before: 'const summary = wrap((t: Todo) => t.text);',
         after: 'const summary = wrap((t: { text: string }) => t.text);',

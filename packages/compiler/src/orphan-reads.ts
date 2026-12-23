@@ -133,7 +133,7 @@ export function orphanReads(
   };
   const advice = (name: string | undefined, plain: string | undefined) =>
     (name ? `Call "${name}" by its name where the data is, or write its reads there` : 'Hold it in a const and call that by its name where the data is, or write its reads there') +
-    `; or type its parameter as the plain values it reads${plain ? ` (${plain})` : ''}, which selects them where the data is handed to it`;
+    (plain ? `; or type its parameter as the plain values it reads (${plain}), which selects them where the data is handed to it` : '');
 
   for (const { key, handed, fn } of origins) {
     const { fragment, analysis } = byKey.get(key)!;
@@ -142,7 +142,7 @@ export function orphanReads(
     if (!read) continue;
     if (said(fragment.file, fn, handed, [topStatement(compiler, fn)])) continue;
     const name = functionLabel(compiler, fn);
-    const plain = read.own ? plainType(compiler, analysis.sourceText, read.reads) : undefined;
+    const plain = read.own && plainSelects(compiler, fn) ? plainType(compiler, analysis.sourceText, read.reads) : undefined;
     const subject = name ? `"${name}"` : 'This function';
     const it = name ? `"${name}"` : 'it';
     out.push(analysis.diagnostic('error', codes.orphanReads, fn.getStart(compiler.sourceFileOf(fragment.file)!), fn.end,
@@ -232,7 +232,7 @@ export function orphanReads(
       out.push(useAnalysis.diagnostic('error', codes.orphanReads, use.getStart(useFile), use.end,
         `"${name}" is handed to ${handed.to} here, and the compiler does not follow that to the data it is called with: what "${name}" reads ` +
         `(${text}) is selected where it is called by its name, not here, so ${text} would be undefined. ` +
-        advice(name, plainType(compiler, analysis.sourceText, lost)), { recipe: 'call-by-name' }));
+        advice(name, plainSelects(compiler, use) ? plainType(compiler, analysis.sourceText, lost) : undefined), { recipe: 'call-by-name' }));
     }
   }
   return out;
@@ -290,6 +290,64 @@ function functionLabel(compiler: Compiler, fn: Ast.Node): string | undefined {
     if (property.kind === k.Identifier || property.kind === k.StringLiteral) return (property as Ast.Identifier).text;
   }
   return undefined;
+}
+
+/**
+ * Whether typing a function's parameter with the plain values it reads would select them: it is handed straight to a
+ * function of the project that takes it at a type made of a type parameter of its own that no other parameter names
+ * (`wrap<A extends unknown[]>(f: (...args: A) => R)`, `debounce<F>(f: F, ms: number)`), so that type comes from the
+ * function, and the data meets it where what the wrapper returns is called. Not where the place gives the parameter a
+ * type of its own (a bus of `{ pick: Todo }`, a registry or an object of `(t: Todo) => string`): there what it reads is
+ * read of that data again, whatever the function says.
+ */
+function plainSelects(compiler: Compiler, handed: Ast.Node): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  // (Through the objects and lists it is in, to the argument: `registry({ text: (t: Todo) => t.text })`.)
+  let outer = handed;
+  for (let parent = outer.parent; parent; parent = outer.parent) {
+    if (parent.kind === k.PropertyAssignment && (parent as Ast.PropertyAssignment).initializer === outer) outer = parent.parent!;
+    else if (parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression ||
+      parent.kind === k.ArrayLiteralExpression) outer = parent;
+    else break;
+  }
+  const call = outer.parent;
+  if (call?.kind !== k.CallExpression || (call as Ast.CallExpression).expression.kind !== k.Identifier) return false;
+  const index = (call as Ast.CallExpression).arguments.indexOf(outer as Ast.Expression);
+  const callee = (call as Ast.CallExpression).expression as Ast.Identifier;
+  let declared: Ast.FunctionDeclaration | Ast.ArrowFunction | Ast.FunctionExpression | undefined;
+  for (const statement of calleeDeclarations(compiler, callee)) {
+    if (statement.kind === k.FunctionDeclaration && (statement as Ast.FunctionDeclaration).name?.text === callee.text) declared = statement as Ast.FunctionDeclaration;
+    if (statement.kind !== k.VariableStatement) continue;
+    for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
+      const initializer = declaration.initializer;
+      if (declaration.name.kind === k.Identifier && (declaration.name as Ast.Identifier).text === callee.text && initializer &&
+        (initializer.kind === k.ArrowFunction || initializer.kind === k.FunctionExpression)) declared = initializer as Ast.ArrowFunction;
+    }
+  }
+  const parameter = index >= 0 ? declared?.parameters[index] : undefined;
+  if (!declared || !parameter?.type) return false;
+  const names = new Set((declared.typeParameters ?? []).map((each) => each.name.text));
+  const own = (type: Ast.TypeNode | undefined) => type?.kind === k.TypeReference && (type as Ast.TypeReferenceNode).typeName.kind === k.Identifier &&
+    names.has(((type as Ast.TypeReferenceNode).typeName as Ast.Identifier).text) ? ((type as Ast.TypeReferenceNode).typeName as Ast.Identifier).text : undefined;
+  // The type parameters it takes the function's parameters at: the whole function's (`f: F`), or a parameter's of a
+  // function type in it (`f: (...args: A) => R`, `m: { [k: string]: (v: V) => string }`).
+  const taken = new Set<string>();
+  const bare = own(parameter.type);
+  if (bare) taken.add(bare);
+  const visit = (node: Ast.Node): void => {
+    if (node.kind === k.FunctionType || node.kind === k.MethodSignature || node.kind === k.CallSignature) {
+      for (const each of (node as Ast.FunctionTypeNode).parameters) {
+        const name = own(each.type);
+        if (name) taken.add(name);
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(parameter.type);
+  if (!taken.size) return false;
+  const sourceFile = declared.getSourceFile();
+  return [...taken].every((named) =>
+    declared.parameters.every((other, at) => at === index || !other.type || !new RegExp(`\\b${named}\\b`).test(other.type.getText(sourceFile))));
 }
 
 /**

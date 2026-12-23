@@ -32,6 +32,8 @@ interface Case {
   reported: string[];
   /** Text the before's message holds: the change the after makes. */
   says?: string;
+  /** Text the before's message must not hold: advice that would not fix this program. */
+  omits?: string;
   /**
    * The after applies `says` as it is written: `says`, with each of these replaced, is in the after. A fix that holds
    * `<field>` (the compiler cannot see which fields are read) is applied by writing the fields the program reads there.
@@ -746,6 +748,120 @@ const $save = $debounce((t: { text: string }) => localStorage.setItem('draft', t
 export function $Editor() {
   const todo = startQuery().todo({ id: '1' })!;
   return <button onClick={() => $save(todo)}>Save</button>;
+}
+`,
+  },
+  // A handler of a bus whose events carry the data, typed with the plain values it reads: the bus gives it the data
+  // whatever it says, so plain values select nothing there and are not offered.
+  K1020c: {
+    reported: ["TACTIQL1020[call-by-name]"],
+    says: 'or write its reads there',
+    omits: 'plain values',
+    reads: ["Todo.text"],
+    before: `import { useEffect } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+class $Bus<E> {
+  private handlers = new Map<keyof E, Set<unknown>>();
+  on<K extends keyof E>(key: K, handler: (value: E[K]) => void) {
+    if (!this.handlers.has(key)) this.handlers.set(key, new Set());
+    this.handlers.get(key)!.add(handler);
+  }
+  emit<K extends keyof E>(key: K, value: E[K]) {
+    this.handlers.get(key)?.forEach((handler) => (handler as (value: E[K]) => void)(value));
+  }
+}
+const $bus = new $Bus<{ pick: Todo }>();
+let $last = '';
+$bus.on('pick', (t: { text: string }) => { $last = t.text; });
+
+export function $Picker() {
+  const todo = startQuery().todo({ id: '1' })!;
+  useEffect(() => $bus.emit('pick', todo), [todo]);
+  return <p>{$last}</p>;
+}
+`,
+    after: `import { useEffect } from 'react';
+import { startQuery } from './graphql';
+
+class $Bus<E> {
+  private handlers = new Map<keyof E, Set<unknown>>();
+  on<K extends keyof E>(key: K, handler: (value: E[K]) => void) {
+    if (!this.handlers.has(key)) this.handlers.set(key, new Set());
+    this.handlers.get(key)!.add(handler);
+  }
+  emit<K extends keyof E>(key: K, value: E[K]) {
+    this.handlers.get(key)?.forEach((handler) => (handler as (value: E[K]) => void)(value));
+  }
+}
+const $bus = new $Bus<{ pick: { text: string } }>();
+let $last = '';
+$bus.on('pick', (t) => { $last = t.text; });
+
+export function $Picker() {
+  const todo = startQuery().todo({ id: '1' })!;
+  useEffect(() => $bus.emit('pick', { text: todo.text }), [todo]);
+  return <p>{$last}</p>;
+}
+`,
+  },
+  // A registry of formats by key that a function of the project makes, called later with the data: its type comes from
+  // the formats, so typed with the plain values they read they select them where the data is handed to it.
+  K1020d: {
+    reported: ["TACTIQL1020[call-by-name]"],
+    says: '(t: { text: string })',
+    applied: {},
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $registry<V>(formats: { [key: string]: (value: V) => string }) {
+  return (key: string, value: V) => formats[key]?.(value) ?? '';
+}
+const $format = $registry({ text: (t: Todo) => t.text });
+
+export function $Label() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <p>{$format('text', todo)}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+function $registry<V>(formats: { [key: string]: (value: V) => string }) {
+  return (key: string, value: V) => formats[key]?.(value) ?? '';
+}
+const $format = $registry({ text: (t: { text: string }) => t.text });
+
+export function $Label() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <p>{$format('text', todo)}</p>;
+}
+`,
+  },
+  // An object of callbacks handed with the data to a function generic in both: the data's type wins, so plain values
+  // select nothing and are not offered.
+  K1020e: {
+    reported: ["TACTIQL1020[call-by-name]"],
+    says: 'Call "text" by its name where the data is',
+    omits: 'plain values',
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $formatAll<V>(formats: { [key: string]: (value: V) => string }, value: V) {
+  return Object.values(formats).map((format) => format(value));
+}
+
+export function $Labels() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <p>{$formatAll({ text: (t: Todo) => t.text }, todo)}</p>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+const text = (t: Todo) => t.text;
+
+export function $Labels() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <p>{text(todo)}</p>;
 }
 `,
   },
@@ -1841,10 +1957,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('advice applied as written, o
   };
 
   it.each(Object.keys(CASES))('%s', (key) => {
-    const { reported, says, applied, kept, reads } = CASES[key]!;
+    const { reported, says, omits, applied, kept, reads } = CASES[key]!;
     const before = of(key, 'B');
     expect(shown(before.diagnostics)).toEqual([...reported].sort());
     if (says) expect(before.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toContain(says.replaceAll('$', `${key}B`));
+    if (omits) expect(before.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).not.toContain(omits);
     // Applied as written: the fix is in the after, with the fields the program reads where it holds <field>.
     if (says && applied) {
       const written = Object.entries(applied).reduce((text, [from, to]) => text.replaceAll(from, to), says);
