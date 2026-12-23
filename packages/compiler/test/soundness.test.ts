@@ -6392,6 +6392,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(messages[5]).toContain('the declared return type of "lie" (User)');
   });
 
+  it('names a context made inside a function of the project where what it gives or is given is not followed', () => {
+    expect(errors('contextFactoryErrors.tsx')).toEqual(['19:14 TACTIQL1001', '24:11 TACTIQL1055']);
+    for (const diagnostic of compile('contextFactoryErrors.tsx').diagnostics) {
+      expect(diagnostic.message).toContain('is made by "createSafeContext" (`createSafeContext<Todo>()`), which makes a context inside a function');
+    }
+  });
+
   it('follows a binding declared again with var', async () => {
     expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
     expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');

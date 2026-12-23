@@ -97,6 +97,7 @@ The **Takes** column says which of three things a place uses:
 | `impossibleCause` | 2 | code | Wording of TACTIQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
 | `resolveCall` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
+| `contextFactoryWhy` | 1 | code | Wording of TACTIQL1001 and TACTIQL1055 only: whether the function a const is made by makes a context inside it. A value of functions is not one: the message falls back to its own. | `soundness/src/soundness/contextFactoryErrors.tsx` |
 
 ### `binding-writes.ts`
 
@@ -855,6 +856,7 @@ analysis.
 | `parameterMemberWhy` | 2 | mixed | this module's own declarations; whether an event type is the standard library's (`lib.*.d.ts`, path), for what it says of `detail` (a message only) |
 | `unfollowedSourceWhy` | 1 | own | the declaration of the binding a read starts from, checked to be in this module: a `for await` binding, a parameter of a function called in place or handed to `.call()` (a message only) |
 | `callbackPlaceWhy` | 2 | own | the parameter a read starts from, checked to be in this module, and the binding a call in that function's owner names (a message only) |
+| `contextFactoryWhy` | 2 | own | the declaration of the value a call or element names, checked to be in this module, through a const or a destructured binding (a message only) |
 | `restParameterWhy` | 1 | identity |  |
 | `lossInner` | 1 | own |  |
 | `checkPages` | 1 | identity |  |
