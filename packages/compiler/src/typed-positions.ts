@@ -1323,8 +1323,22 @@ export abstract class TypedPositions extends FragmentOwners {
     const callee = this.isCallLike(node) ? this.functionName(fn) ?? this.shortText(node.expression) : '<' + this.shortText(node.tagName) + '>';
     const where = prop ?? (parameter.name.kind === this.kind.Identifier ? this.foreignText(parameter.name) : 'props');
     const returned = lost.includes('()');
-    const action = returned ? 'Read the needed fields in the callback and return those, or pass the data as a typed prop.' :
+    let action = returned ? 'Read the needed fields in the callback and return those, or pass the data as a typed prop.' :
       'Use the generated type for the data, or pass only the fields needed.';
+    // A rest parameter's items typed with the generated type are not followed either (TACTIQL1001): the list as one parameter is.
+    const call = this.isCallLike(node) && node.kind === this.kind.CallExpression ? node as Ast.CallExpression : undefined;
+    if (!returned && prop === undefined && parameter.dotDotDotToken && parameter.name.kind === this.kind.Identifier && call && fn.getSourceFile() === this.sourceFile) {
+      const items = call.arguments.slice(last);
+      if (items.length && !items.some((item) => item.kind === this.kind.SpreadElement)) {
+        const types = [...new Set(items.map((item) => this.checker.typeToString(this.typeAt(item))))];
+        const list = `readonly ${types.length > 1 ? `(${types.join(' | ')})` : types[0]}[]`;
+        const name = this.text(parameter.name);
+        const head = call.arguments.slice(0, last).map((argument) => this.text(argument));
+        action = `Take the list as one parameter typed with the generated type, (${name}: ${list}) in place of (${this.text(parameter)}), and pass a list where ` +
+          `it is called: ${this.text(call.expression)}(${[...head, `[${items.map((item) => this.text(item)).join(', ')}]`].join(', ')}) in place of ${this.text(call)}` +
+          `${this.importNote(types.join(' | '), this.file)}.`;
+      }
+    }
     this.report('error', codes.typedAny, expression,
       `"${callee}" receives query data at "${where}${lost}" typed any. Reads there cannot be followed back to the query. ${action}`,
       { recipe: returned ? 'return-read-fields' : 'type-parameter' });

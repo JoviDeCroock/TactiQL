@@ -1037,6 +1037,34 @@ export function $Page() {
 }
 `,
   },
+  // A rest parameter typed any[]: typed with the generated type its items are not followed either (TACTIQL1001), the list as one parameter is.
+  K1160f: {
+    reported: ["TACTIQL1160[type-parameter]"],
+    says: 'Take the list as one parameter typed with the generated type, (rows: readonly Todo[]) in place of (...rows: any[]), and pass a list where it is called: $show([todo]) in place of $show(todo)',
+    reads: ["Todo.text", "User.name"],
+    before: `import { startQuery } from './graphql';
+
+function $show(...rows: any[]) {
+  return rows[0].text + rows[0].author.name;
+}
+
+export function $Screen() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{$show(todo)}</>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $show(rows: readonly Todo[]) {
+  return rows[0].text + rows[0].author.name;
+}
+
+export function $Screen() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{$show([todo])}</>;
+}
+`,
+  },
   // A todo's fields listed with Object.entries.
   K1351b: {
     reported: ["TACTIQL1351[read-fields-by-name]"],
