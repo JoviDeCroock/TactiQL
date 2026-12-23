@@ -52,6 +52,7 @@ import { TypeFacts } from './facts.ts';
 import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
 import type { Called, Effects } from './generic-effects.ts';
 import { forgetWalks } from './scope.ts';
+import { orphanReads } from './orphan-reads.ts';
 import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
 import { fieldsReadBy, SharedFields, type Fields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
@@ -6559,6 +6560,11 @@ export class Compiler implements AnalysisHost {
 
     diagnostics.push(...this.duplicateNames(named, elsewhere));
     diagnostics.push(...this.duplicateDefinitions(operations));
+    // Reads that land in no operation of the project, of a function handed on as a value (see orphan-reads.ts).
+    if (whole) {
+      const checked = [...visited].flatMap((file) => this.analyses.get(file) ?? []);
+      diagnostics.push(...orphanReads(this, checked, [...operations, ...stubs], diagnostics));
+    }
     const graphcache = this.graphcacheDiagnostic();
     if (graphcache) diagnostics.push(enrich(graphcache));
 

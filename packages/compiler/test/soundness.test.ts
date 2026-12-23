@@ -6614,8 +6614,29 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('pages-review-StructuredRest.ts', 'StructuredRest')).value).toEqual(['todo 3']);
   });
 
+  /** A whole check of the soundness project, once: it is what reports what only the whole project shows. */
+  let whole: ReturnType<Compiler['check']> | undefined;
+  const wholeCheck = () => whole ??= ownCompiler.check();
+
+  // The backstop of a whole check: reads of a function handed on in a way the compiler does not follow land in no
+  // operation, and are said at the function (TACTIQL1020). A function nothing uses yet, a member replaced or never
+  // read, a component nobody renders, a class method: nothing (orphanReadsQuiet.tsx); nor any other fixture, whose
+  // hand-overs are followed or refused by a code of their own.
+  it('says where the reads of a function handed on land in no operation, on a whole check only', () => {
+    const said = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1020')
+      .map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column}`);
+    expect(said(wholeCheck().diagnostics)).toEqual([
+      'orphanReadsErrors.tsx:28:28', 'orphanReadsErrors.tsx:33:22', 'orphanReadsErrors.tsx:37:42', 'orphanReadsErrors.tsx:42:25',
+      'orphanReadsErrors.tsx:48:42', 'orphanReadsErrors.tsx:54:34', 'orphanReadsErrors.tsx:59:31', 'orphanReadsErrors.tsx:89:32',
+      'orphanReadsErrors.tsx:95:40', 'orphanReadsErrors.tsx:122:41', 'orphanReadsErrors.tsx:122:76', 'orphanReadsErrors.tsx:126:43',
+      'orphanReadsErrors.tsx:131:36', 'orphanReadsErrors.tsx:135:47', 'orphanReadsErrors.tsx:139:29',
+    ]);
+    // A module compiled alone (dev, the editor) does not see every operation: it says nothing.
+    expect(said(compile('orphanReadsErrors.tsx').diagnostics)).toEqual([]);
+  }, compileLimit(15));
+
   it('includes every soundness operation in the persisted manifest', () => {
-    const { operations, manifest } = ownCompiler.check();
+    const { operations, manifest } = wholeCheck();
     expect(operations.length).toBeGreaterThan(1000);
     for (const operation of operations) {
       expect(manifest[operation.id]).toBe(operation.sent);

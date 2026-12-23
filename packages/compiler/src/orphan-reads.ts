@@ -1,0 +1,752 @@
+/**
+ * The backstop of a whole check: reads of schema data that land in no operation although the code uses the function
+ * they are in (TACTIQL1020).
+ *
+ * Every read of schema data lands in the selection of an operation, or in a fragment of the function it is in, which
+ * the places that hand the function data spread. A function handed on in a way the compiler does not follow back to
+ * the data (a wrapper whose rest parameter spreads into the call, a registry of handlers, an object of callbacks
+ * called by key) gets a fragment nothing spreads: its reads are in no document, and nothing said so. The analysis
+ * says most such hand-overs where they happen; this finds the rest from the other end, once every operation is
+ * linked: a fragment no operation includes and no fragment spreads, of a function the code hands on as a value.
+ *
+ * What only is not used yet stays quiet: a function nobody refers to, an exported component or helper nobody renders
+ * or calls, and whatever is spread only inside such code (a followed hand-over exists; its owner is merely not
+ * rendered). So does a test's code, and a function where another error is already said.
+ */
+import type { Ast } from './backend.ts';
+import type { Compiler, LinkedOperation } from './compiler.ts';
+import type { ModuleAnalysis } from './analyze.ts';
+import type { ReadProvenance } from './analysis-results.ts';
+import { codes, type Diagnostic } from './diagnostics.ts';
+import type { FragmentIR } from './ir.ts';
+import { walkSelectionSets } from './ir.ts';
+
+const keyOf = (fragment: { file: string; name: string }) => `${fragment.file}\0${fragment.name}`;
+
+/** How a function is handed on: the words of the message, and the expression that holds it at the top. */
+interface HandedOn {
+  /** `wrap(...)`, `an object handed to formatAll(...)`, `the prop onPick of <Row>`. */
+  readonly to: string;
+  /** The outermost expression the function is part of (what is held, returned or passed). */
+  readonly top: Ast.Node;
+  /** The function it is handed to, as the call names it (`bus.on`, `useTodoStore`). */
+  readonly callee?: Ast.Node | undefined;
+  /**
+   * The names on the way, which a refused call or read of the same thing names: what holds it (`inLoop` of
+   * `const inLoop = [{ cell: (t) => ... }]`), the member it is (`cell`, also of `column.cell = f`), the function
+   * that returns it, the function's own name.
+   */
+  readonly names: readonly string[];
+}
+
+export function orphanReads(
+  compiler: Compiler,
+  analyses: readonly ModuleAnalysis[],
+  operations: readonly LinkedOperation[],
+  diagnostics: readonly Diagnostic[],
+): Diagnostic[] {
+  const byKey = new Map<string, { fragment: FragmentIR; analysis: ModuleAnalysis }>();
+  for (const analysis of analyses) for (const fragment of analysis.fragments.values()) byKey.set(keyOf(fragment), { fragment, analysis });
+  const byFile = new Map(analyses.map((analysis) => [analysis.file, analysis]));
+
+  // What each fragment spreads, and who spreads it.
+  const spreadsOf = new Map<string, Set<string>>();
+  const spreadBy = new Map<string, Set<string>>();
+  for (const [key, { fragment }] of byKey) {
+    const out = new Set<string>();
+    walkSelectionSets(fragment.set, (set) => { for (const spread of set.spreads.values()) out.add(keyOf(spread)); });
+    spreadsOf.set(key, out);
+    for (const child of out) {
+      let by = spreadBy.get(child);
+      if (!by) spreadBy.set(child, by = new Set());
+      by.add(key);
+    }
+  }
+  // What the operations include, merged or spread, and what those spread in turn.
+  const reached = new Set<string>();
+  const reach = (key: string) => {
+    if (reached.has(key)) return;
+    reached.add(key);
+    for (const child of spreadsOf.get(key) ?? []) reach(child);
+  };
+  for (const operation of operations) for (const fragment of operation.fragments) reach(keyOf(fragment));
+  for (const analysis of analyses) {
+    for (const operation of analysis.operations) {
+      walkSelectionSets(operation.set, (set) => { for (const spread of set.spreads.values()) reach(keyOf(spread)); });
+    }
+  }
+
+  // A fragment no one spreads is a root of its own: code not used yet, unless its function is handed on as a value.
+  // What such a root spreads is reached; what is reached from none is lost, and said at the root it is lost from.
+  const origins: { key: string; handed: HandedOn; fn: Ast.Node }[] = [];
+  for (const [key, { fragment, analysis }] of byKey) {
+    if (reached.has(key) || spreadBy.get(key)?.size) continue;
+    if (fragment.consumer || compiler.testOnly(fragment.file)) { reach(key); continue; }
+    const fn = analysis.fragmentFunction(fragment);
+    const owner = analysis.ownerOf(fragment);
+    if (!fn || owner.readsFrom || !compiler.spreadable(fragment)) { reach(key); continue; }
+    const handed = handedOn(compiler, analysis, fn);
+    if (!handed) { reach(key); continue; }
+    origins.push({ key, handed, fn });
+  }
+
+  const out: Diagnostic[] = [];
+  const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+  const errorsAt = new Map<string, Ast.Node[]>();
+  for (const { key, handed, fn } of origins) {
+    const { fragment, analysis } = byKey.get(key)!;
+    // The first read lost, in this fragment or in what it spreads that nothing else reaches.
+    const read = firstRead(compiler, byKey, spreadsOf, reached, key, selectedWhereImported(compiler, byFile, fragment.file, handed.names));
+    if (!read) continue;
+    const sourceFile = compiler.sourceFileOf(fragment.file)!;
+    const start = fn.getStart(sourceFile);
+    const top = handed.top;
+    const topFile = top.getSourceFile();
+    const covered = errors.some((error) => (error.file === fragment.file && error.start >= start && error.start < fn.end) ||
+      [error, ...error.related ?? []].some((at) => at.file === topFile.fileName && at.start >= top.getStart(topFile) && at.end <= top.end));
+    if (covered) continue;
+    // What it is handed to keeps the data in a way already refused (a store given query data: TACTIQL1001 at the store).
+    // So is what it is handed to when that is declared in the project, in this module or one it imports (`register` of
+    // `import { register } from './registry'`), with the class of an instance it is a method of (`bus.on` of
+    // `const bus = new Bus()`).
+    const kept = handed.callee ? calleeDeclarations(compiler, handed.callee) : [];
+    if (kept.some((statement) => errors.some((error) => [error, ...error.related ?? []].some((at) => at.file === statement.getSourceFile().fileName && at.start >= statement.pos && at.start < statement.end)))) continue;
+    // An error in code this function's statement of the module is connected to by a name, either way: a call refused
+    // where the data is handed to what holds it (`inLoop.map((column) => column.cell(todo))`: TACTIQL1055), a call of
+    // the component it is written in refused, a value refused that the function's component hands on.
+    const at = ErrorStatements.of(compiler, errors, connectedFiles(compiler, fragment.file), errorsAt);
+    const own = topStatement(compiler, fn);
+    // What it is handed to keeps it in a name of its module (`renderers.push(f)` of `register`): a refused call of what
+    // that name holds names it.
+    const keptIn = kept.flatMap((statement) => {
+      const declared = new Set(statement.getSourceFile().statements.flatMap((each) => each === statement ? [] : declaredNames(compiler, each)));
+      return namesIn(compiler, statement).filter((name) => declared.has(name));
+    });
+    const names = [...handed.names, handed.callee && leftmost(compiler, handed.callee), ...declaredNames(compiler, own), ...keptIn]
+      .filter((name): name is string => !!name);
+    if (at.statements.has(own) || names.some((name) => at.names.has(name)) || namesIn(compiler, own).some((name) => at.declared.has(name))) continue;
+    // An error in a connected module that names what it is handed to (`"chooseSecond(depth - 1)"`: TACTIQL1055).
+    const files = connectedFiles(compiler, fragment.file);
+    if (errors.some((error) => files.has(error.file) && names.some((name) => new RegExp(`"${name}\\b`).test(error.message)))) continue;
+    const name = functionLabel(compiler, fn);
+    const plain = read.own ? plainType(compiler, analysis.sourceText, read.reads) : undefined;
+    const subject = name ? `"${name}"` : 'This function';
+    const it = name ? `"${name}"` : 'it';
+    out.push(analysis.diagnostic('error', codes.orphanReads, start, fn.end,
+      `${subject} reads ${read.text}, which no query selects: ${it} is handed to ${handed.to}, and the compiler does not follow that to the data ` +
+      `${it} is called with, so ${read.text} would be undefined there. ` +
+      (name ? `Call "${name}" by its name where the data is, or write its reads there` : 'Hold it in a const and call that by its name where the data is, or write its reads there') +
+      `; or type its parameter as the plain values it reads${plain ? ` (${plain})` : ''}, which selects them where the data is handed to it`, { recipe: 'call-by-name' }));
+  }
+  return out;
+}
+
+/** The first read (`t.details.summary`) of a fragment, or of those it spreads that nothing reaches. */
+function firstRead(
+  compiler: Compiler,
+  byKey: ReadonlyMap<string, { fragment: FragmentIR; analysis: ModuleAnalysis }>,
+  spreadsOf: ReadonlyMap<string, ReadonlySet<string>>,
+  reached: ReadonlySet<string>,
+  key: string,
+  elsewhere: (read: ReadProvenance) => boolean,
+  seen = new Set<string>(),
+): { text: string; own: boolean; reads: ReadProvenance[] } | undefined {
+  if (seen.has(key)) return undefined;
+  seen.add(key);
+  const entry = byKey.get(key);
+  if (!entry) return undefined;
+  // The longest read at the first place one starts (`t.author.status`, not `t.author`).
+  // A read that lands somewhere reached as well (a library's callback merged into the data it is given) is not lost,
+  // nor one whose field the compiler selects where the function is followed as what is done with the data (a table's
+  // column read through its parameter: `todo` of `(todo) => todo.done` lands `done` in the query).
+  const landed = (land: { root: { kind: string; file: string; name: string } }) => land.root.kind === 'operation' || reached.has(keyOf(land.root));
+  const fn = entry.analysis.fragmentFunction(entry.fragment);
+  const otherwise = new Set(fn ? entry.analysis.readsIn(fn.pos, fn.end).flatMap((read) => read.lands.filter(landed).map((land) => land.field)) : []);
+  // Nor a field every selection of its type has (`id`, `__typename`).
+  const always = (read: { field: string | undefined; lands: readonly { set: { type: string } }[] }) => read.field === '__typename' ||
+    read.lands.every((land) => compiler.keyFieldsOf(land.set.type).includes(read.field!));
+  const reads = entry.analysis.readsOf(entry.fragment).filter((read) => read.field && !read.untraced &&
+    !read.lands.some(landed) && !otherwise.has(read.field) && !always(read) && !elsewhere(read))
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  const text = entry.analysis.sourceText;
+  if (reads[0]) return { text: `"${text.slice(reads[0].start, reads[0].end)}"`, own: seen.size === 1, reads };
+  for (const child of spreadsOf.get(key) ?? []) {
+    if (reached.has(child)) continue;
+    const found = firstRead(compiler, byKey, spreadsOf, reached, child, elsewhere, seen);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function functionLabel(compiler: Compiler, fn: Ast.Node): string | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  const named = (fn as Ast.FunctionDeclaration).name;
+  if (named && (named.kind === k.Identifier || named.kind === k.StringLiteral)) return (named as Ast.Identifier).text;
+  const parent = fn.parent;
+  if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).name.kind === k.Identifier) {
+    return ((parent as Ast.VariableDeclaration).name as Ast.Identifier).text;
+  }
+  if (parent?.kind === k.PropertyAssignment) {
+    const property = (parent as Ast.PropertyAssignment).name;
+    if (property.kind === k.Identifier || property.kind === k.StringLiteral) return (property as Ast.Identifier).text;
+  }
+  return undefined;
+}
+
+/**
+ * The plain type a function's parameter takes for its reads (`{ details: { summary: string } }` for
+ * `t.details.summary`), when each is a chain of names from one parameter ending at a scalar; undefined otherwise.
+ */
+function plainType(compiler: Compiler, text: string, reads: readonly ReadProvenance[]): string | undefined {
+  interface Node { children: Map<string, Node>; leaf?: string; nullable: boolean }
+  const root: Node = { children: new Map(), nullable: false };
+  let parameter: string | undefined;
+  for (const read of reads) {
+    const chain = /^([A-Za-z_$][\w$]*)((?:(?:\?\.|!\.|\.)[A-Za-z_$][\w$]*)+)!?$/.exec(text.slice(read.start, read.end));
+    const land = read.lands[0];
+    if (!chain || !land || !read.field) return undefined;
+    if ((parameter ??= chain[1]) !== chain[1]) return undefined;
+    const names = chain[2]!.split(/\?\.|!\.|\./).filter(Boolean);
+    const field = compiler.schema.field(land.set.type, read.field);
+    if (!field) return undefined;
+    let type = field.type as { ofType?: unknown; name?: string; toString(): string };
+    let nullable = true;
+    if (type.toString().endsWith('!')) { nullable = false; type = type.ofType as typeof type; }
+    const scalar = scalarText(compiler, type);
+    let node = root;
+    for (const [index, name] of names.entries()) {
+      let child = node.children.get(name);
+      if (!child) node.children.set(name, child = { children: new Map(), nullable: index === names.length - 1 ? nullable : false });
+      node = child;
+    }
+    if (scalar) node.leaf = scalar;
+  }
+  const print = (node: Node): string | undefined => {
+    if (!node.children.size) return node.leaf && (node.nullable ? `${node.leaf} | null` : node.leaf);
+    const members: string[] = [];
+    for (const [name, child] of node.children) {
+      const printed = print(child);
+      if (!printed) return undefined;
+      members.push(`${name}: ${printed}`);
+    }
+    const object = `{ ${members.join('; ')} }`;
+    return node.nullable ? `${object} | null` : object;
+  };
+  const printed = print(root);
+  return printed && parameter ? `${parameter}: ${printed}` : undefined;
+}
+
+/** The TypeScript of a scalar or enum type of the schema, a list of one; undefined for an object. */
+function scalarText(compiler: Compiler, type: { ofType?: unknown; name?: string; toString(): string }): string | undefined {
+  const text = type.toString();
+  if (text.startsWith('[')) return undefined;
+  const name = type.name ?? text;
+  if (name === 'String' || name === 'ID') return 'string';
+  if (name === 'Int' || name === 'Float') return 'number';
+  if (name === 'Boolean') return 'boolean';
+  const named = compiler.schema.schema.getType(name);
+  if (named && 'getValues' in named) return 'string';
+  if (named && !('getFields' in named)) return Object.hasOwn(compiler.config.scalars, name) ? compiler.config.scalars[name] : 'unknown';
+  return undefined;
+}
+
+/**
+ * How a function is handed on as a value, or undefined when it is not: a declaration or a const nobody refers to but
+ * by calling it, or what holds it (a const, an export) nobody refers to at all.
+ */
+function handedOn(compiler: Compiler, analysis: ModuleAnalysis, fn: Ast.Node): HandedOn | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  const sourceFile = compiler.sourceFileOf(analysis.file)!;
+  // A function written as a declaration, or as the value of a const: handed on where its name is used as a value.
+  const declared = fn.kind === k.FunctionDeclaration ? (fn as Ast.FunctionDeclaration).name
+    : fn.parent?.kind === k.VariableDeclaration && (fn.parent as Ast.VariableDeclaration).initializer === fn ? (fn.parent as Ast.VariableDeclaration).name : undefined;
+  if (declared) {
+    if (declared.kind !== k.Identifier) return undefined;
+    const use = valueUse(compiler, sourceFile, declared as Ast.Identifier);
+    return use && { ...use, names: [...use.names, (declared as Ast.Identifier).text] };
+  }
+  // A method of a class is a member, called by its name.
+  if (fn.kind === k.MethodDeclaration && fn.parent?.kind !== k.ObjectLiteralExpression) return undefined;
+  return walkUp(compiler, fn);
+}
+
+/**
+ * From a function, or a name of one used as a value, up to where it is handed: through the calls it is an argument
+ * of, the objects and lists it is in, to what holds, returns, renders or assigns it. Undefined where that is nothing
+ * that runs it: an object member replaced later, a const or function nobody refers to, a parameter written over.
+ */
+function walkUp(compiler: Compiler, start: Ast.Node): HandedOn | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  const sourceFile = start.getSourceFile();
+  const transparent = (node: Ast.Node) => node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression ||
+    node.kind === k.SatisfiesExpression || node.kind === k.NonNullExpression || node.kind === k.TypeAssertionExpression;
+  const fn = start;
+  let node: Ast.Node = start;
+  let to: string | undefined;
+  /** What it is a member or an item of on the way up, before any call: `an object`, `a list`. */
+  let via: string | undefined;
+  let callee: Ast.Node | undefined;
+  /** The name of the member the function is (`get` of `{ get(t) { ... } }`), once inside an object literal. */
+  let memberName: string | null | undefined;
+  const names: string[] = [];
+  for (;;) {
+    const parent: Ast.Node | undefined = node.parent;
+    if (!parent) return undefined;
+    if (transparent(parent)) { node = parent; continue; }
+    if (parent.kind === k.CallExpression || parent.kind === k.NewExpression) {
+      const call = parent as Ast.CallExpression;
+      // Called in place: the function itself is followed (an IIFE), what a call made of it is called (`wrap(f)(todo)`).
+      if (call.expression === node) return node === fn ? undefined : { to: to ?? 'a call', top: call, callee, names };
+      if (!callee && overwritten(compiler, call, node)) return undefined;
+      // Members written onto a class's prototype are run by their name, which the compiler looks up across the project.
+      if (!callee && prototypePatch(compiler, call)) return undefined;
+      to ??= `${call.expression.getText(sourceFile)}(...)${via ? ` in ${via}` : ''}`;
+      callee ??= call.expression;
+      node = parent;
+      continue;
+    }
+    if (parent.kind === k.PropertyAssignment || parent.kind === k.ShorthandPropertyAssignment || parent.kind === k.ObjectLiteralExpression) {
+      // A member a later one of the same name may replace (`{ ...{ f: a }, f: b }`) is not known to run: not said.
+      const member = parent.kind === k.ObjectLiteralExpression ? node : parent;
+      const literal = (parent.kind === k.ObjectLiteralExpression ? parent : parent.parent!) as Ast.ObjectLiteralExpression;
+      memberName = propertyName(compiler, member, sourceFile);
+      if (memberName) names.push(memberName);
+      if (replacedLater(compiler, literal, member, memberName, sourceFile)) return undefined;
+      node = literal;
+      via ??= 'an object';
+      continue;
+    }
+    if (parent.kind === k.SpreadAssignment) {
+      const literal = parent.parent as Ast.ObjectLiteralExpression;
+      if (replacedLater(compiler, literal, parent, memberName, sourceFile)) return undefined;
+      node = literal;
+      continue;
+    }
+    if (parent.kind === k.ArrayLiteralExpression || parent.kind === k.SpreadElement || parent.kind === k.ConditionalExpression) {
+      node = parent;
+      if (parent.kind !== k.ConditionalExpression) via ??= 'a list';
+      continue;
+    }
+    if (parent.kind === k.JsxExpression) {
+      const attribute = parent.parent;
+      if (attribute?.kind === k.JsxAttribute) {
+        const element = attribute.parent?.parent as Ast.JsxOpeningElement | undefined;
+        to ??= `the prop ${(attribute as Ast.JsxAttribute).name.getText(sourceFile)} of <${element?.tagName.getText(sourceFile) ?? '?'}>${via ? ` in ${via}` : ''}`;
+      }
+      return { to: to ?? 'a JSX child', top: parent, callee, names };
+    }
+    if (parent.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer === node) {
+      const name = (parent as Ast.VariableDeclaration).name;
+      if (name.kind !== k.Identifier) return { to: to ?? 'a pattern', top: node, callee, names };
+      const held = `"${(name as Ast.Identifier).text}"`;
+      if (!referenced(compiler, sourceFile, name as Ast.Identifier)) return undefined;
+      if (!callee && patchesOnly(compiler, sourceFile, name as Ast.Identifier)) return undefined;
+      // A member of an object held here that every use reads another member of (`formats.summary(todo)` beside `mail`).
+      if (!callee && node.kind === k.ObjectLiteralExpression && memberName && !memberUsed(compiler, sourceFile, name as Ast.Identifier, memberName)) return undefined;
+      return { to: to ?? (via ? `${via} held in ${held}` : held), top: node, callee, names: [...names, (name as Ast.Identifier).text] };
+    }
+    if (parent.kind === k.ReturnStatement || (parent.kind === k.ArrowFunction && (parent as Ast.ArrowFunction).body === node)) {
+      // What a function returns is handed to who calls it: a function nobody refers to hands it to no one.
+      let owner: Ast.Node | undefined = parent;
+      while (owner && owner.kind !== k.FunctionDeclaration && owner.kind !== k.ArrowFunction && owner.kind !== k.FunctionExpression && owner.kind !== k.MethodDeclaration) owner = owner.parent;
+      const ownerName = owner && declaredName(compiler, owner);
+      if (ownerName && !referenced(compiler, sourceFile, ownerName)) return undefined;
+      // Where the function that returns it is handed on in turn (`apply(flag ? makeText : makeDone, todo)`): what that
+      // is handed to names it too, a few steps deep (a ring of functions returning each other ends).
+      const further = ownerName && returnDepth < 4 ? (returnDepth++, valueUseOnce(compiler, sourceFile, ownerName)) : undefined;
+      const passed = ownerName && !further ? passedTo(compiler, sourceFile, ownerName) : undefined;
+      return {
+        to: to ?? (ownerName ? `the callers of "${ownerName.text}"` : 'the caller it is returned to'), top: node, callee: callee ?? further?.callee ?? passed,
+        names: [...names, ...ownerName ? [ownerName.text] : [], ...further?.names ?? [], ...passed ? [leftmost(compiler, passed)].filter((name): name is string => !!name) : []],
+      };
+    }
+    if (parent.kind === k.ExportAssignment) return undefined;
+    if (parent.kind === k.BinaryExpression && (parent as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken &&
+        (parent as Ast.BinaryExpression).right === node) {
+      const target = (parent as Ast.BinaryExpression).left;
+      return { to: to ?? `"${target.getText(sourceFile)}"`, top: parent, callee, names: [...names, ...[leftmost(compiler, target), memberOf(compiler, target)].filter((name): name is string => !!name)] };
+    }
+    if (parent.kind === k.ExpressionStatement || parent.kind === k.BinaryExpression) {
+      return { to: to ?? 'an assignment', top: node, callee, names };
+    }
+    if (parent.kind === k.PropertyDeclaration) return undefined;
+    return { to: to ?? 'code the compiler does not follow', top: node, callee, names };
+  }
+}
+
+/**
+ * Whether the field of a read is selected on its type by a query of a module that imports what holds the function
+ * (`columnDefs={importedColumns}`): a library's columns held in a module of their own are followed where they are
+ * handed the rows, and their reads land in that module's query, not in a fragment of this one.
+ */
+function selectedWhereImported(compiler: Compiler, byFile: ReadonlyMap<string, ModuleAnalysis>, file: string, names: readonly string[]): (read: ReadProvenance) => boolean {
+  const importers = compiler.importersOf([file]).filter((other) => other !== file &&
+    names.some((name) => new RegExp(`\\b${name}\\b`).test(compiler.sourceTextOf(other) ?? '')));
+  if (!importers.length) return () => false;
+  return (read) => read.lands.some((land) => importers.some((other) => (byFile.get(other)?.operations ?? []).some((operation) => {
+    let found = false;
+    walkSelectionSets(operation.set, (set) => {
+      if (set.type === land.set.type && [...set.fields.values()].some((field) => field.name === read.field)) found = true;
+    });
+    return found;
+  })));
+}
+
+/** `Object.assign(C.prototype, ...)`, `Object.setPrototypeOf(C.prototype, ...)`, `Object.defineProperty(C.prototype, ...)`. */
+function prototypePatch(compiler: Compiler, call: Ast.CallExpression): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  const sourceFile = call.getSourceFile();
+  if (!/^Object\.(assign|setPrototypeOf|defineProperty|defineProperties)$/.test(call.expression.getText(sourceFile))) return false;
+  const target = call.arguments[0];
+  return !!target && target.kind === k.PropertyAccessExpression && (target as Ast.PropertyAccessExpression).name.text === 'prototype';
+}
+
+/** Whether every use of a held object is as what a prototype patch copies from (`Object.assign(C.prototype, other)`). */
+function patchesOnly(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  const uses = identifiersNamed(compiler, sourceFile, name.text).filter((id) => id !== name);
+  return !exported(compiler, name) && uses.length > 0 && uses.every((id) => id.parent?.kind === k.CallExpression &&
+    (id.parent as Ast.CallExpression).expression !== id && prototypePatch(compiler, id.parent as Ast.CallExpression));
+}
+
+/** Whether a declared name is used anywhere in its module, or exported (an importer may use it). */
+function referenced(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  return identifiersNamed(compiler, sourceFile, name.text).some((id) => id !== name && id.parent?.kind !== k.VoidExpression) || exported(compiler, name) && importedAnywhere(compiler, sourceFile, name.text);
+}
+
+/** The function a name is handed to as an argument (`apply` of `apply(flag ? makeText : makeDone, todo)`), in its module. */
+function passedTo(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier): Ast.Node | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  for (const id of identifiersNamed(compiler, sourceFile, name.text)) {
+    let node: Ast.Node = id;
+    while (node.parent && (node.parent.kind === k.ConditionalExpression || node.parent.kind === k.ParenthesizedExpression ||
+        node.parent.kind === k.ArrayLiteralExpression || node.parent.kind === k.PropertyAssignment || node.parent.kind === k.ObjectLiteralExpression)) node = node.parent;
+    const call = node.parent;
+    if (call && (call.kind === k.CallExpression || call.kind === k.NewExpression) && (call as Ast.CallExpression).expression !== node) return (call as Ast.CallExpression).expression;
+  }
+  return undefined;
+}
+
+let returnDepth = 0;
+function valueUseOnce(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier): HandedOn | undefined {
+  try {
+    return valueUse(compiler, sourceFile, name);
+  } finally {
+    returnDepth--;
+  }
+}
+
+/** A use of a declared function's name as a value: not a call of it, not a JSX tag, not an export of it. */
+function valueUse(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier): HandedOn | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  const files = [sourceFile];
+  if (exported(compiler, name)) {
+    for (const file of compiler.importersOf([sourceFile.fileName])) {
+      const other = compiler.sourceFileOf(file);
+      if (other && other !== sourceFile && !compiler.testOnly(file)) files.push(other);
+    }
+  }
+  for (const file of files) {
+    for (const id of identifiersNamed(compiler, file, name.text)) {
+      if (id === name) continue;
+      const parent = id.parent;
+      if (!parent) continue;
+      if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && (parent as Ast.CallExpression).expression === id) continue;
+      if (parent.kind === k.JsxOpeningElement || parent.kind === k.JsxSelfClosingElement || parent.kind === k.JsxClosingElement) continue;
+      if (parent.kind === k.ExportSpecifier || parent.kind === k.ImportSpecifier || parent.kind === k.ImportClause || parent.kind === k.ExportAssignment) continue;
+      if (parent.kind === k.TypeQuery || parent.kind === k.QualifiedName || parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).name === id) continue;
+      if (parent.kind === k.PropertyAssignment && (parent as Ast.PropertyAssignment).name === id) continue;
+      if (parent.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).name === id) continue;
+      if (parent.kind === k.FunctionDeclaration || parent.kind === k.Parameter || parent.kind === k.BindingElement) continue;
+      // `void f` discards it.
+      if (parent.kind === k.VoidExpression) continue;
+      const handed = walkUp(compiler, id);
+      if (handed) return handed;
+    }
+  }
+  return undefined;
+}
+
+function exported(compiler: Compiler, name: Ast.Identifier): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  let declaration: Ast.Node | undefined = name.parent;
+  if (declaration?.kind === k.VariableDeclaration) declaration = declaration.parent?.parent;
+  const modifiers = (declaration as { modifiers?: readonly Ast.Node[] } | undefined)?.modifiers;
+  if (modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) return true;
+  // `export { name }` further down.
+  return identifiersNamed(compiler, name.getSourceFile(), name.text).some((id) => id.parent?.kind === k.ExportSpecifier);
+}
+
+function importedAnywhere(compiler: Compiler, sourceFile: Ast.SourceFile, name: string): boolean {
+  return compiler.importersOf([sourceFile.fileName]).some((file) => file !== sourceFile.fileName && (compiler.sourceTextOf(file) ?? '').includes(name));
+}
+
+function identifiersNamed(compiler: Compiler, sourceFile: Ast.SourceFile, name: string): Ast.Identifier[] {
+  const k = compiler.backend.ast.SyntaxKind;
+  const out: Ast.Identifier[] = [];
+  if (!sourceFile.text.includes(name)) return out;
+  const visit = (node: Ast.Node): void => {
+    if (node.kind === k.Identifier && (node as Ast.Identifier).text === name) out.push(node as Ast.Identifier);
+    node.forEachChild(visit);
+  };
+  visit(sourceFile);
+  return out;
+}
+
+/** The name a callee starts with (`bus` of `bus.on`). */
+function leftmost(compiler: Compiler, callee: Ast.Node): string | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  let node = callee;
+  while (node.kind === k.PropertyAccessExpression || node.kind === k.CallExpression || node.kind === k.ElementAccessExpression) {
+    node = (node as Ast.PropertyAccessExpression).expression;
+  }
+  return node.kind === k.Identifier ? (node as Ast.Identifier).text : undefined;
+}
+
+/**
+ * The statements (at the top level) of some modules that hold an error or a place it relates to, what names they refer
+ * to and declare. Only the modules given: a name of another module (every screen is a `Screen`) is no connection.
+ */
+class ErrorStatements {
+  readonly statements = new Set<Ast.Node>();
+  readonly names = new Set<string>();
+  readonly declared = new Set<string>();
+
+  static of(compiler: Compiler, errors: readonly Diagnostic[], files: ReadonlySet<string>, byFile: Map<string, Ast.Node[]>): ErrorStatements {
+    if (!byFile.size) {
+      for (const error of errors) {
+        if (error.code === codes.orphanReads) continue;
+        for (const place of [error, ...error.related ?? []]) {
+          const statement = compiler.sourceFileOf(place.file)?.statements.find((each) => place.start >= each.pos && place.start < each.end);
+          if (!statement) continue;
+          const list = byFile.get(place.file) ?? byFile.set(place.file, []).get(place.file)!;
+          if (!list.includes(statement)) list.push(statement);
+        }
+      }
+    }
+    const out = new ErrorStatements();
+    for (const file of files) {
+      for (const statement of byFile.get(file) ?? []) {
+        out.statements.add(statement);
+        for (const name of namesIn(compiler, statement)) out.names.add(name);
+        for (const name of declaredNames(compiler, statement)) out.declared.add(name);
+      }
+    }
+    return out;
+  }
+}
+
+/** A module, the modules it imports and those that import it. */
+function connectedFiles(compiler: Compiler, file: string): Set<string> {
+  const out = new Set([file, ...compiler.importersOf([file])]);
+  const sources = new Set(compiler.sourceFiles());
+  // The generated module and its companions (`graphql.testing.ts`), also when they are in the project's sources.
+  const output = compiler.config.output;
+  const stem = output.replace(/\.[cm]?tsx?$/, '');
+  for (const each of compiler.callerIndexOfProgram().resolvedImportsOf(file)) {
+    // A module of the project it imports, and the others that import that one (a registry changed in one module and
+    // read in another); not the generated module, which every module imports.
+    if (!each.target || !sources.has(each.target) || each.target === output || each.target.startsWith(`${stem}.`)) continue;
+    out.add(each.target);
+    for (const sibling of compiler.importersOf([each.target])) out.add(sibling);
+  }
+  return out;
+}
+
+/** The statement of its module (at the top level) a node is in. */
+function topStatement(compiler: Compiler, node: Ast.Node): Ast.Node {
+  const k = compiler.backend.ast.SyntaxKind;
+  let top = node;
+  while (top.parent && top.parent.kind !== k.SourceFile) top = top.parent;
+  return top;
+}
+
+/** The names a node refers to. */
+function namesIn(compiler: Compiler, node: Ast.Node): string[] {
+  const k = compiler.backend.ast.SyntaxKind;
+  const out: string[] = [];
+  const visit = (each: Ast.Node): void => {
+    if (each.kind === k.Identifier) out.push((each as Ast.Identifier).text);
+    each.forEachChild(visit);
+  };
+  visit(node);
+  return out;
+}
+
+/** The names a statement of a module declares: a function's, a class's, a const's (each name of its pattern). */
+function declaredNames(compiler: Compiler, statement: Ast.Node): string[] {
+  const k = compiler.backend.ast.SyntaxKind;
+  if (statement.kind === k.FunctionDeclaration || statement.kind === k.ClassDeclaration) {
+    const name = (statement as Ast.FunctionDeclaration).name;
+    return name ? [name.text] : [];
+  }
+  if (statement.kind !== k.VariableStatement) return [];
+  const out: string[] = [];
+  const bind = (name: Ast.Node): void => {
+    if (name.kind === k.Identifier) out.push((name as Ast.Identifier).text);
+    else name.forEachChild((element) => { if (element.kind === k.BindingElement) bind((element as Ast.BindingElement).name as Ast.Node); });
+  };
+  for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) bind(declaration.name);
+  return out;
+}
+
+/**
+ * The statements declaring what a callee starts with: in its module, or in the project module it imports it from; and
+ * the class of an instance held in a const (`const bus = new Bus()`).
+ */
+function calleeDeclarations(compiler: Compiler, callee: Ast.Node): Ast.Node[] {
+  const k = compiler.backend.ast.SyntaxKind;
+  const out: Ast.Node[] = [];
+  const find = (sourceFile: Ast.SourceFile, name: string, depth: number): void => {
+    if (depth > 3) return;
+    for (const id of identifiersNamed(compiler, sourceFile, name)) {
+      const parent = id.parent;
+      if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).name === id) {
+        out.push(topStatement(compiler, parent));
+        const initializer = (parent as Ast.VariableDeclaration).initializer;
+        if (initializer?.kind === k.NewExpression && (initializer as Ast.NewExpression).expression.kind === k.Identifier) {
+          find(sourceFile, ((initializer as Ast.NewExpression).expression as Ast.Identifier).text, depth + 1);
+        }
+        return;
+      }
+      if ((parent?.kind === k.FunctionDeclaration || parent?.kind === k.ClassDeclaration) && (parent as Ast.FunctionDeclaration).name === id) {
+        out.push(topStatement(compiler, parent));
+        return;
+      }
+      if (parent?.kind === k.ImportSpecifier && (parent as Ast.ImportSpecifier).name === id) {
+        const imported = (parent as Ast.ImportSpecifier).propertyName?.getText(sourceFile) ?? name;
+        let declaration: Ast.Node | undefined = parent;
+        while (declaration && declaration.kind !== k.ImportDeclaration) declaration = declaration.parent;
+        const specifier = (declaration as Ast.ImportDeclaration | undefined)?.moduleSpecifier.getText(sourceFile).slice(1, -1);
+        const target = compiler.callerIndexOfProgram().resolvedImportsOf(sourceFile.fileName).find((each) => each.specifier === specifier)?.target;
+        const other = target && compiler.sourceFiles().includes(target) ? compiler.sourceFileOf(target) : undefined;
+        if (other) find(other, imported, depth + 1);
+        return;
+      }
+    }
+  };
+  const name = leftmost(compiler, callee);
+  if (name) find(callee.getSourceFile(), name, 0);
+  return out;
+}
+
+/** The name a function is declared or held under (`function f`, `const f = () => ...`). */
+function declaredName(compiler: Compiler, fn: Ast.Node): Ast.Identifier | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  const name = fn.kind === k.FunctionDeclaration ? (fn as Ast.FunctionDeclaration).name
+    : fn.parent?.kind === k.VariableDeclaration && (fn.parent as Ast.VariableDeclaration).initializer === fn ? (fn.parent as Ast.VariableDeclaration).name : undefined;
+  return name?.kind === k.Identifier ? name as Ast.Identifier : undefined;
+}
+
+/** The name of a member of an object literal; null when it is computed. */
+function propertyName(compiler: Compiler, member: Ast.Node, sourceFile: Ast.SourceFile): string | null {
+  const k = compiler.backend.ast.SyntaxKind;
+  const name = (member as Ast.PropertyAssignment).name as Ast.Node | undefined;
+  if (!name) return null;
+  if (name.kind === k.Identifier || name.kind === k.StringLiteral || name.kind === k.NumericLiteral) return (name as Ast.Identifier).text;
+  void sourceFile;
+  return null;
+}
+
+/** Whether a member after `member` in the literal may replace the one named `name`: one of that name, a computed one, a spread. */
+function replacedLater(compiler: Compiler, literal: Ast.ObjectLiteralExpression, member: Ast.Node, name: string | null | undefined, sourceFile: Ast.SourceFile): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  const index = literal.properties.findIndex((each) => each === member);
+  if (index < 0) return false;
+  return literal.properties.slice(index + 1).some((later) => {
+    if (later.kind === k.SpreadAssignment) return true;
+    const laterName = propertyName(compiler, later, sourceFile);
+    return laterName === null || name === null || laterName === name;
+  });
+}
+
+/** The member an assignment writes (`cell` of `column.cell`, `showLoose` of `C.prototype.showLoose`). */
+function memberOf(compiler: Compiler, target: Ast.Node): string | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  if (target.kind === k.PropertyAccessExpression) return (target as Ast.PropertyAccessExpression).name.text;
+  if (target.kind === k.ElementAccessExpression) {
+    const argument = (target as Ast.ElementAccessExpression).argumentExpression;
+    if (argument.kind === k.StringLiteral) return (argument as Ast.StringLiteral).text;
+  }
+  return undefined;
+}
+
+/**
+ * Whether the function a call hands `argument` to writes over that parameter before anything reads it
+ * (`function passOnLast(value, other) { value = other; return value; }`): what is handed there never runs, and the
+ * compiler, which follows the callee, knows. Only a callee of the project the call names, found by its name in the
+ * module or the module it is imported from, and only its first statements, in order.
+ */
+function overwritten(compiler: Compiler, call: Ast.CallExpression, argument: Ast.Node): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  const index = (call.arguments ?? []).findIndex((each) => each === argument);
+  if (index < 0 || call.expression.kind !== k.Identifier) return false;
+  const name = (call.expression as Ast.Identifier).text;
+  const file = call.getSourceFile();
+  const files = [file, ...compiler.callerIndexOfProgram().resolvedImportsOf(file.fileName).flatMap((each) => each.target ? [compiler.sourceFileOf(each.target) ?? []].flat() : [])];
+  for (const each of files) {
+    for (const id of identifiersNamed(compiler, each, name)) {
+      const fn = id.parent?.kind === k.FunctionDeclaration ? id.parent as Ast.FunctionDeclaration : undefined;
+      if (!fn || fn.name !== id || !fn.body) continue;
+      const parameter = fn.parameters[index];
+      if (!parameter || parameter.dotDotDotToken || parameter.name.kind !== k.Identifier) return false;
+      const own = (parameter.name as Ast.Identifier).text;
+      const mentions = (node: Ast.Node): boolean => (node.kind === k.Identifier && (node as Ast.Identifier).text === own) || !!node.forEachChild(mentions);
+      for (const statement of fn.body.statements) {
+        const expression = statement.kind === k.ExpressionStatement ? (statement as Ast.ExpressionStatement).expression : undefined;
+        if (expression?.kind === k.BinaryExpression && (expression as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken &&
+            (expression as Ast.BinaryExpression).left.kind === k.Identifier && ((expression as Ast.BinaryExpression).left as Ast.Identifier).text === own &&
+            !mentions((expression as Ast.BinaryExpression).right)) return true;
+        if (mentions(statement)) return false;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a member of the object a const holds may be used: some use of the const is not a read of another member by
+ * its name (`formats.summary`, `formats['summary']`): it is handed on whole, spread, read by a computed key. In the
+ * module and in those importing it (by the const's name, or the name a default import gives it).
+ */
+function memberUsed(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier, member: string): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  const uses: Ast.Identifier[] = identifiersNamed(compiler, sourceFile, name.text).filter((id) => id !== name);
+  const exportedDefault = sourceFile.statements.some((statement) => statement.kind === k.ExportAssignment &&
+    (statement as Ast.ExportAssignment).expression.kind === k.Identifier && ((statement as Ast.ExportAssignment).expression as Ast.Identifier).text === name.text);
+  if (exported(compiler, name) || exportedDefault) {
+    for (const file of compiler.importersOf([sourceFile.fileName])) {
+      const other = compiler.sourceFileOf(file);
+      if (!other || other === sourceFile) continue;
+      const locals = new Set<string>([name.text]);
+      for (const statement of other.statements) {
+        const clause = statement.kind === k.ImportDeclaration ? (statement as Ast.ImportDeclaration).importClause : undefined;
+        if (!clause) continue;
+        if (exportedDefault && clause.name) locals.add(clause.name.text);
+        const bindings = clause.namedBindings;
+        if (bindings?.kind === k.NamedImports) {
+          for (const element of (bindings as Ast.NamedImports).elements) if ((element.propertyName ?? element.name).text === name.text) locals.add(element.name.text);
+        } else if (bindings?.kind === k.NamespaceImport) return true;
+      }
+      for (const local of locals) uses.push(...identifiersNamed(compiler, other, local));
+    }
+  }
+  return uses.some((id) => {
+    const parent = id.parent;
+    if (!parent) return true;
+    // An import or export of it says nothing of which member is read.
+    if (parent.kind === k.ImportSpecifier || parent.kind === k.ImportClause || parent.kind === k.ExportSpecifier || parent.kind === k.ExportAssignment) return false;
+    if (parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === id) {
+      return (parent as Ast.PropertyAccessExpression).name.text === member;
+    }
+    if (parent.kind === k.ElementAccessExpression && (parent as Ast.ElementAccessExpression).expression === id) {
+      const key = (parent as Ast.ElementAccessExpression).argumentExpression;
+      return key.kind !== k.StringLiteral || (key as Ast.StringLiteral).text === member;
+    }
+    if (parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).name === id) return false;
+    if (parent.kind === k.TypeQuery) return false;
+    return true;
+  });
+}

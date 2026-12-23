@@ -683,6 +683,72 @@ export function $Listener() {
 }
 `,
   },
+  // A function handed to a wrapper of the project that calls it through a rest parameter: its reads land in no query.
+  K1020a: {
+    reported: ["TACTIQL1020[call-by-name]"],
+    says: 'Hold it in a const and call that by its name where the data is',
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $wrap<A extends unknown[], R>(f: (...args: A) => R) {
+  return (...args: A) => f(...args);
+}
+
+export function $Card() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const describe = $wrap((t: Todo) => t.text + ' by ' + t.author.name);
+  return <p>{describe(todo)}</p>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+export function $Card() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const describe = (t: Todo) => t.text + ' by ' + t.author.name;
+  return <p>{describe(todo)}</p>;
+}
+`,
+  },
+  // A function handed to a debounce of the project, typed with the plain values it reads: the data is selected where
+  // it is handed to that type.
+  K1020b: {
+    reported: ["TACTIQL1020[call-by-name]"],
+    says: '(t: { text: string })',
+    applied: {},
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $debounce<A extends unknown[]>(f: (...args: A) => void, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return (...args: A) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => f(...args), ms);
+  };
+}
+const $save = $debounce((t: Todo) => localStorage.setItem('draft', t.text), 300);
+
+export function $Editor() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <button onClick={() => $save(todo)}>Save</button>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+function $debounce<A extends unknown[]>(f: (...args: A) => void, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return (...args: A) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => f(...args), ms);
+  };
+}
+const $save = $debounce((t: { text: string }) => localStorage.setItem('draft', t.text), 300);
+
+export function $Editor() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <button onClick={() => $save(todo)}>Save</button>;
+}
+`,
+  },
   // A handler picked from an object typed Record<string, ...>.
   K1055a: {
     reported: ["TACTIQL1055[pass-function-written]"],
