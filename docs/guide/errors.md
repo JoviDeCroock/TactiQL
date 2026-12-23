@@ -10,7 +10,7 @@ each cause; `tactiql check --json` names the one that fits (`recipe.id`).
 
 | Code | Error | Fix |
 | --- | --- | --- |
-| TACTIQL1001 | Read cannot be traced to a query | Take the data as a parameter, or read it from `startQuery()` |
+| TACTIQL1001 | Read cannot be traced to a query | Take the data as a parameter, or read it from `startQuery()`. For what a library gives back from a path, name the whole path in the call: `get(todo, 'author.name')` |
 | TACTIQL1002 | Field with arguments read without calling it | Call it: `todo.comments({ first: 2 })`, or `todo.comments()` when no argument is required. Read by a key that may name it (`user[field]`), read it by name with its arguments and only the other fields by the key |
 | TACTIQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, or pass (or spread, or pick with `?:`) a value typed with only the field's arguments (`query.todos(filter)`, `filter: { limit: number }`), or keep what a call returns in a const before the query starts and pass that (`const args = make(paging)`); spreads (`...base`, `...(big && { offset: 1 })`, `...(big ? { offset: 1 } : {})`, `...(paging ?? {})`) are computed as JavaScript builds the object, a later one winning where it holds the argument; in a fragment, an argument several of them may write is computed by the caller and passed in; the message shows the code to write |
 | TACTIQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()` (the language's conversions, `Number(x)`, `text.trim()`, may stay in the argument) and leave what it reads alone until the read (change a copy), or start a second query in a child |

@@ -150,6 +150,15 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'whole-path-in-call',
+        when: 'What a library gives back from a path into the data (`get(todo, \'author\')`) is read further',
+        title: 'Name the whole path the code reads where the library is called',
+        before: "return todo && <p>{get(todo, 'author').name}</p>;",
+        after: "return todo && <p>{get(todo, 'author.name')}</p>;",
+        setup: "import { get } from 'lodash';\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  {{recipe}}\n}",
+        reads: ['User.name'],
+      },
+      {
         id: 'call-it-by-name',
         when: 'A function is run through a value the compiler does not follow to it: a `let`, what .bind() made, a tag, or one of ' +
           'two functions chosen with ?: (then each branch calls its own by name)',

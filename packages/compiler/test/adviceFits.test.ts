@@ -109,6 +109,28 @@ export function $Shown() {
 }
 `,
   },
+  // What lodash's get gives back from a path, read further: the whole path goes in the call.
+  K1001w: {
+    reported: ["TACTIQL1001[whole-path-in-call]"],
+    says: "get(todo, 'author.name')",
+    reads: ["Todo.author", "User.name"],
+    before: `import { get } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Byline() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{get(todo, 'author').name}</p>;
+}
+`,
+    after: `import { get } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Byline() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{get(todo, 'author.name')}</p>;
+}
+`,
+  },
   // A child picker is handed the state's setter.
   K1001c: {
     reported: ["TACTIQL1001[keep-the-id]"],

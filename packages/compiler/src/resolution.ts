@@ -1431,6 +1431,39 @@ export abstract class Resolution extends ContextData {
    * of a function handed to `.call()` or `.apply()` (`Array.prototype.map.call(todos, (t: Todo) => ...)`), a `for await`
    * binding. Each with the rewrite the compiler follows. (`UNFOLLOWED_SOURCE` matches them.)
    */
+  /**
+   * Why what a call of code out of sight gives back is lost where a path into the data is written in the call
+   * (`get(todo, 'author').name`): the library reads the data at the path, and the compiler does not follow what it gives
+   * back from there. The whole path, with what the code reads after the call, goes in the call (`get(todo, 'author.name')`).
+   */
+  private libraryPathWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const call = this.skipOuter(node);
+    if (call.kind !== k.CallExpression || !this.isExternalCall(call as Ast.CallExpression)) return undefined;
+    const args = (call as Ast.CallExpression).arguments;
+    // (The data itself, whose path starts with a field, or an object or list that holds it, `{ row: todo }`.)
+    const data = args.find((argument) => this.carriedAt(argument).length > 0) ??
+      args.find((argument) => this.heldTypenames(this.withoutNullish(this.typeAt(argument))).length > 0);
+    const path = args.find((argument) => argument.kind === k.StringLiteral || argument.kind === k.NoSubstitutionTemplateLiteral);
+    if (!data || !path) return undefined;
+    const typenames = this.carriedAt(data);
+    const first = (path as Ast.StringLiteral).text.split('.')[0]!;
+    if (typenames.length && !typenames.some((typename) => !!this.schema.field(typename, first))) return undefined;
+    // What the code reads of the result, by name (`.name` of `get(todo, 'author').name`).
+    const read: string[] = [];
+    let at: Ast.Node = node;
+    while (at.parent?.kind === k.PropertyAccessExpression && same((at.parent as Ast.PropertyAccessExpression).expression, at)) {
+      read.push((at.parent as Ast.PropertyAccessExpression).name.text);
+      at = at.parent;
+    }
+    const callee = this.shortText((call as Ast.CallExpression).expression);
+    const whole = `${(path as Ast.StringLiteral).text}${read.length ? `.${read.join('.')}` : '.<field>'}`;
+    const fix = `${callee}(${args.map((argument) => same(argument, path) ? `'${whole}'` : this.shortText(argument)).join(', ')})`;
+    return `it is what "${callee}" gives back of "${this.shortText(data)}" at '${(path as Ast.StringLiteral).text}', and the compiler does not ` +
+      `follow what a library gives back from a path, to where it is read. Name the whole path the code reads where "${callee}" is called: ${fix}` +
+      (read.length ? '' : ', with each field it reads in place of <field>');
+  }
+
   private unfollowedSourceWhy(node: Ast.Node): string | undefined {
     const k = this.kind;
     const root = this.rootOf(node);
@@ -2244,7 +2277,7 @@ export abstract class Resolution extends ContextData {
 
   private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
     why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node) ??
-      this.parameterMemberWhy(node) ?? this.unfollowedSourceWhy(node);
+      this.parameterMemberWhy(node) ?? this.unfollowedSourceWhy(node) ?? this.libraryPathWhy(node);
     const reason = why ? `: ${why}.` : '.';
     // (memo's comparator is a parameter, and so are the ones `unfollowedSourceWhy` names: their reason says what to do instead.)
     const message = `Cannot tell where "${this.text(node)}" comes from${reason}` + (why && (/is memo's comparator/.test(why) || UNFOLLOWED_SOURCE.test(why)) ? '' : ` Schema data has to be read from ${START_QUERY}() or from a ` +
