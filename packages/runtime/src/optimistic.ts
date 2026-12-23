@@ -246,6 +246,8 @@ export interface Inserted {
   readonly promised: boolean;
   /** At the end of a `{ previous }` feed paged by cursor: quiet where the result has the object (see `FeedInfo.appends`, `carries`). */
   readonly appended: boolean;
+  /** The client's last tag when the call was made: requests sent after it are tagged later (see `owe` in list-overlays.ts). */
+  readonly called?: number;
   /** The value is query data (`value: label`, the compiler says so): the server's object already, which needs none in the result to stay quiet. */
   readonly existing?: true | undefined;
   /** A subscription event's object (`subscription.field(args, { insert })`): the server's, asked nothing. */
@@ -449,7 +451,7 @@ export interface Store extends Holder {
   filtering: number;
   readonly claims: Claim[];
   readonly buffer: Operation[];
-  /** Later pages of a feed Graphcache asks again as a mutation that inserts into the feed returns: held a microtask, until that result says whether the feed asks them (see `follows`). */
+  /** Later pages of a feed Graphcache asks again while an insert into the feed is on its way or after: held a microtask, until its result says whether the feed asks them (see `follows`). */
   readonly following: Operation[];
   /** While overlays exist: the run whose stamp each query operation gets (see `activate`). */
   stamping: number | undefined;
@@ -639,7 +641,7 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
       }
       if (!words) continue;
       // A feed's pages go together: each one it has loaded is asked, as the cache asks them.
-      const keys = view.stableUnder ? shown.map(([key]) => key).filter((key) => !asking.has(key) && !buffered.has(key) && !store.dropped.has(key) && rule.verdicts.get(key) !== FOLLOWS) : stale;
+      const keys = view.stableUnder ? shown.map(([key]) => key).filter((key) => !asking.has(key) && !buffered.has(key) && !store.dropped.has(key) && rule.verdicts.get(key) !== FOLLOWS && rule.verdicts.get(key) !== PRECEDES) : stale;
       const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: words }, ...(detail && !rule.why.detail ? { detail } : {}) } : rule.why;
       for (const key of keys) {
         asking.add(key);
@@ -865,7 +867,10 @@ function instrument(store: Store): void {
   const reexecuting = (operation: Operation) => {
     const marked = mark(store, operation);
     if (!store.filtering || marked.kind !== 'query' || marked.context.requestPolicy !== 'network-only') {
-      if (store.filtering && marked.kind === 'query' && store.overlays.some((overlay) => !overlay.confirmed && overlay.inserts.length && listsPart().follows(overlay, marked.key))) {
+      // A later page of a feed an insert asks page by page (see `follows`), while its result is on
+      // its way, or after (Graphcache reads it again as the answer of the page before it lands): the
+      // feed asks it with the parameter that answer gives.
+      if (marked.kind === 'query' && store.overlays.some((overlay) => overlay.inserts.length && listsPart().follows(overlay, marked.key))) {
         if (store.following.push(marked) === 1) queueMicrotask(() => {
           for (const operation of store.following.splice(0)) if (!store.overlays.some((overlay) => overlay.confirmed && overlay.inserts.length && listsPart().follows(overlay, operation.key))) reexecute.call(client, operation);
         });
@@ -2631,7 +2636,7 @@ export function overlayFor(store: Store, artifact: OperationArtifact, request: R
       // A result that patched the key in full says what the server held after it ran, but where
       // an earlier call of its fields answered after it, not in which order: only a request
       // from after them all settles that.
-      if ((overlay.skips?.has(key) && !overlay.reordered) || (overlay.inserts.length > 0 && listsPart().appendedTo(overlay, key))) return false;
+      if ((overlay.skips?.has(key) && !overlay.reordered) || (overlay.inserts.length > 0 && (listsPart().appendedTo(overlay, key) || listsPart().precedes(overlay, key)))) return false;
       if (refetch === undefined || overlay.inserts.some((inserted) => !inserted.quiet)) return true;
       // A list a remove takes the row out of, whose count a page reads: asked whatever refetch says.
       if (artifact.counted?.remove && overlay.scoped.some((each) => each.list)) return true;
@@ -2690,6 +2695,10 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
         verdicts.set(key, FOLLOWS);
         continue;
       }
+      if (overlay?.inserts.length && listsPart().precedes(overlay, key)) {
+        verdicts.set(key, PRECEDES);
+        continue;
+      }
       if (!hasPlaces(view.places)) {
         unruled.add(key);
         verdicts.delete(key);
@@ -2720,7 +2729,10 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
 /** A later page of a feed whose earlier page an insert has asked: the feed asks it, with the parameter that page's answer gives (see `follows`). */
 const FOLLOWS: Verdict = { ask: false, rule: 'asked after the page before it' };
 
-/** Without the rule's verdicts (no view has the lists): those of the pages of `{ previous }` feeds the overlay appended to, and of the pages that follow one it inserted into. */
+/** A page before the one an insert put its row at the end of (see `precedes`). */
+const PRECEDES: Verdict = { ask: false, rule: 'before the page the row went into' };
+
+/** Without the rule's verdicts (no view has the lists): those of the pages of `{ previous }` feeds the overlay appended to, and of the pages before or after one it inserted into. */
 function appendedVerdicts(store: Store, overlay: Overlay): Map<number, Verdict> {
   const verdicts = new Map<number, Verdict>();
   for (const view of store.views) {
@@ -2728,6 +2740,7 @@ function appendedVerdicts(store: Store, overlay: Overlay): Map<number, Verdict> 
       const quiet = overlay.inserts.length ? listsPart().quietRule(overlay, key) : undefined;
       if (quiet) verdicts.set(key, { ask: false, rule: quiet });
       else if (overlay.inserts.length && listsPart().follows(overlay, key)) verdicts.set(key, FOLLOWS);
+      else if (overlay.inserts.length && listsPart().precedes(overlay, key)) verdicts.set(key, PRECEDES);
     }
   }
   return verdicts;
@@ -2836,6 +2849,7 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
       // every field the value writes, to take the value's place leaves the row as the value wrote it, so the list is asked.
       // An existing object (query data as the value) is the server's already: it needs no result to replace it.
       for (const inserted of overlay.inserts) if (inserted.quiet && !inserted.existing && !listsPart().carries(inserted, value, artifact.entities)) inserted.quiet = false;
+      if (overlay.inserts.length) listsPart().owe(overlay);
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
         (store.dropped.size || appending ? { verdicts: appendedVerdicts(store, overlay), ops: new Set(store.buffer), why: currentReason() } : undefined);

@@ -125,7 +125,11 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   changed when their data did.
 - After a mutation with `insert: { into: feed }`, the page the row went into is asked again first,
   and the pages after it one after the other, each with the parameter of the page before it:
-  one request per page. A mutation that returns a new object without an `insert` asks the loaded
+  one request per page. They are asked whatever that page brings back, even the same items (the
+  server put the row further down). In a nested feed the page asked first is page one, through its
+  parent's query. The pages before the last one an insert `at: 'end'` went into are not asked: a row
+  at the end moves none of their boundaries, and what the result changed on them shows from the
+  result (a normalized cache may still read them again after a new object of their type). A mutation that returns a new object without an `insert` asks the loaded
   pages at once, and a page whose cursor turns out to have changed a second time.
 - A list never has an object twice: an object (by its key fields, an edge by its node's)
   shows once, at its first place. Pages that overlap (the server's list changed between
@@ -451,7 +455,8 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   one refreshed now: when its members or its next parameter changed, the pages after it are
   requested again with the parameters it gives, and the old list stays until they are
   consistent with it, as in any feed. A page one with the same members as before (only
-  fields of its items changed) asks for nothing.
+  fields of its items changed) asks for nothing, except the first one after an `insert` into the
+  feed: the pages after it wait for that one, and are asked then.
 - `refetch(feed)` reads every page, page one too, through the pages operation, and that
   list is shown until the parent hands over a newer page one. `refetch()` of the parent
   refreshes page one and, through it, the rest.

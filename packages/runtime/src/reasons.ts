@@ -133,6 +133,9 @@ export function currentReason(): Why | undefined {
   return ambient;
 }
 
+/** The id of the client's last tagged operation: one sent later has a higher one. */
+export const lastTag = (client: Client): number => tagging.get(client)?.next ?? 0;
+
 /** The tag an operation or a result's operation carries. */
 export function tagOf(operation: Operation | undefined): RequestTag | undefined {
   return operation?.context?.tactiql as RequestTag | undefined;

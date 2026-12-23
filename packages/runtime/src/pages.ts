@@ -256,6 +256,12 @@ interface Feed {
   nested: Nested | undefined;
   /** Its pages overlapped and were asked for again: until they stop overlapping, they are not asked again (see `checkOverlap`). */
   overlapped: boolean;
+  /**
+   * An insert went into the page with this key (see `owe` in list-overlays.ts): the pages after
+   * it are asked again once it has an answer to a request sent after the mutation was called (its
+   * tag), whatever members it brings. Nothing asked them with their old parameters meanwhile.
+   */
+  owed?: { key: number; tag: number } | undefined;
   /** Development: the merged-pages warning was given (see `warnMergedPages`). */
   warnedMerged?: boolean;
   /**
@@ -589,7 +595,8 @@ export function createPages(host: PagesHost) {
     const within = feed.nested?.path.join('.');
     const list = feed.nested && listKey(feed);
     const given = list ? givenPage(feed, list) : undefined;
-    return { keys: feed.shown.sources.map((source) => source.page.key), hasMore: feed.shown.hasMore, ...(feed.backward ? { backward: true, appends: typeof feed.pages[0]?.param !== 'number' } : {}), ...(within ? { within } : {}), ...(list ? { list } : {}), ...(given ? { given } : {}) };
+    const owe = (key: number, tag: number) => void (feed.owed = { key, tag });
+    return { owe, keys: feed.shown.sources.map((source) => source.page.key), hasMore: feed.shown.hasMore, ...(feed.backward ? { backward: true, appends: typeof feed.pages[0]?.param !== 'number' } : {}), ...(within ? { within } : {}), ...(list ? { list } : {}), ...(given ? { given } : {}) };
   };
   // The pages on screen now, which may be more than when the Pages object was handed out.
   feedLookups.push((pages) => {
@@ -1222,6 +1229,8 @@ export function createPages(host: PagesHost) {
       page.sent = stamp(result.data, moved(feed, before, page, sent));
       page.failed = undefined;
     }
+    // The answer an insert waited for (see `Feed.owed`): the pages after it are older than it.
+    if (!error && result.data != null && owedBy(feed, page, tagOf(result.operation)?.id)) page.sent = Math.max(page.sent, clock);
     // Optimistic overlays let go by which request a result answers, so they see each one; once
     // the page has it, so that they stay over the list on screen while that holds it back.
     optimism.received(feed.client, page.key, result);
@@ -1259,6 +1268,16 @@ export function createPages(host: PagesHost) {
           `be another ${nested.type}'s. ${fix}`) });
     }
     return undefined;
+  };
+
+  /**
+   * Whether this data of the page is the answer an insert into it waited for (see `Feed.owed`):
+   * from a request sent after the insert's result, or one no tag tells the time of. Lets the mark go.
+   */
+  const owedBy = (feed: Feed, page: Page, tag: number | undefined): boolean => {
+    if (feed.owed?.key !== page.key || (tag !== undefined && tag <= feed.owed.tag)) return false;
+    feed.owed = undefined;
+    return true;
   };
 
   /**
@@ -1529,7 +1548,7 @@ export function createPages(host: PagesHost) {
     // The same response data with the parent's overlays as they are now: the render showed it.
     if (page.given && page.good === fresh) return;
     const view = viewOf(feed, page, fresh);
-    const verdict = reconcile(feed, page, view, 'handed');
+    const verdict = owedBy(feed, page, givenBy(feed)) ? 'refresh' : reconcile(feed, page, view, 'handed');
     close(page);
     if (verdict === 'keep') {
       // The same members in another object (a normalized cache hands the parent what

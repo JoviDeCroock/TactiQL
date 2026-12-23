@@ -299,6 +299,11 @@ export interface FeedInfo {
   readonly within?: string;
   readonly list?: string;
   readonly given?: GivenPage;
+  /**
+   * An insert went into the page with this key: the pages after it are asked again after its next
+   * answer to a request sent after the operation tagged `since`, whatever it brings.
+   */
+  readonly owe?: (page: number, since: number) => void;
 }
 export let feedOf: (pages: unknown) => FeedInfo | undefined = () => undefined;
 export let feedsShowing: (client: Client, first: number) => FeedInfo[] = () => [];

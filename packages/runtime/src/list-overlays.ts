@@ -14,7 +14,7 @@ import {
   type Alias, type Entity, type EntityFields, type EventLists, type FeedOrigin, type FeedTarget, type FieldNode, type Inserted, type ListAt,
   type Merged, type Overlay, type Request, type Scoped, type Shapes, type Store, type ValueNode,
 } from './optimistic.ts';
-import { skippedBy } from './reasons.ts';
+import { lastTag, skippedBy } from './reasons.ts';
 import { feedOf, feedsShowing, pathTo, type Asked, type FeedInfo, type GivenPage, type Place } from './views.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -466,6 +466,7 @@ function overlayLists(store: Store, artifact: OperationArtifact, request: Reques
         // Not where a page reads what the row changes and the client cannot write (the connection's count, its cursors).
         quiet: (at === 'end' && !!shows?.appends) || (request.refetch === false && full === undefined && !artifact.counted?.insert),
         appended: at === 'end' && !!shows?.appends,
+        called: lastTag(store.client),
         ...(insert!.existing === true ? { existing: true as const } : {}),
         promised: request.refetch === false,
         full,
@@ -613,21 +614,54 @@ function refetchedPageOf(inserted: Inserted): number | undefined {
 }
 
 /**
- * Whether the key is a page of a feed after the one an insert of the overlay has asked again.
- * An item more in a page moves where it ends, so the parameter of each page after it is known
- * once that page is in: the feed asks them then, one by one (`settle` in pages.ts), and a
- * request with the old parameter would be for a page nothing shows. Not in a nested feed whose
- * page one is asked through its parent: with the same members, the feed keeps its later pages.
+ * Whether the key is a page of a feed after the one an insert of the overlay has asked again
+ * (a nested feed's page one through its parent's query). An item more in a page moves where it
+ * ends, so the parameter of each page after it is known once that page is in: the feed asks
+ * them then, one by one (`settle` in pages.ts), and a request with the old parameter would be
+ * for a page nothing shows. The feed asks them whatever that page brings (see `owe`).
  */
 function follows(overlay: Overlay, key: number): boolean {
   return overlay.inserts.some((inserted) => {
     if (inserted.quiet || inserted.feed === undefined) return false;
     const feed = destinationOf(inserted.client, inserted.feed, inserted.origin);
     const page = feed && refetchedPageOf(inserted);
-    if (page === undefined || (inserted.origin?.given && page === inserted.origin.first)) return false;
+    if (page === undefined) return false;
     const at = feed!.keys.indexOf(page);
     return at >= 0 && feed!.keys.indexOf(key) > at;
   });
+}
+
+/**
+ * Whether the key is a page of a forward feed before the loaded last page an insert of the
+ * overlay put its row at the end of: an item at the end moves none of their boundaries, so
+ * they are not asked for it (as an append to a `{ previous }` feed asks none of its pages);
+ * what else the result changed on them, it patches.
+ */
+function precedes(overlay: Overlay, key: number): boolean {
+  return overlay.inserts.some((inserted) => {
+    if (inserted.quiet || inserted.feed === undefined || inserted.at !== 'end' || inserted.origin?.backward) return false;
+    const page = pageOf(inserted);
+    const feed = page === undefined ? undefined : destinationOf(inserted.client, inserted.feed, inserted.origin);
+    const index = feed ? feed.keys.indexOf(key) : -1;
+    return index >= 0 && index < feed!.keys.indexOf(page!);
+  });
+}
+
+/**
+ * A successful insert into a feed tells each feed showing its list that the pages after the
+ * one it asks again (see `follows`) are owed a request after that page's next answer to a
+ * request sent after the call (`called`): one with the same members (the server put the row
+ * elsewhere) would leave them as they were.
+ */
+function owe(overlay: Overlay): void {
+  for (const inserted of overlay.inserts) {
+    const page = inserted.quiet || inserted.feed === undefined ? undefined : refetchedPageOf(inserted);
+    if (page === undefined) continue;
+    const named = feedOf(inserted.feed);
+    for (const feed of new Set([...(named ? [named] : []), ...feedsShowing(inserted.client, inserted.origin?.first ?? page)])) {
+      if (feed.keys.indexOf(page) >= 0 && feed.keys.indexOf(page) < feed.keys.length - 1) feed.owe?.(page, inserted.called ?? 0);
+    }
+  }
 }
 
 /** Whether a query's variables are those the insert's list was read with (by name, or where a fragment reads it, by the field's arguments). */
@@ -1122,6 +1156,8 @@ export const lists = {
   overlay: overlayLists,
   hasList,
   follows,
+  precedes,
+  owe,
   checkPromise,
   feedsMoved,
   pageOf,

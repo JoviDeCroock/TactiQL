@@ -79,6 +79,8 @@ function createServer() {
     currentId: '1' as string | null,
     /** Runs as each request comes in, before it is answered. */
     arrived: (_operation: string) => {},
+    /** Where `addComment` puts the new comment in its issue's list. */
+    addAt: 'start' as 'start' | 'end',
     release(operation?: string) {
       const index = server.held.findIndex((entry) => operation === undefined || entry.operation === operation);
       if (index < 0) throw new Error(`nothing held for ${operation}`);
@@ -137,7 +139,8 @@ function createServer() {
     rootHistory: ({ id, ...args }: { id: string; last: number; before?: string | null }) => history(server.issues.get(id)!, args),
     addComment: ({ issueId, body }: { issueId: string; body: string }) => {
       const comment = { id: `${issueId}c${server.issues.get(issueId)!.comments.length + 1}`, body };
-      server.issues.get(issueId)!.comments.unshift(comment);
+      if (server.addAt === 'end') server.issues.get(issueId)!.comments.push(comment);
+      else server.issues.get(issueId)!.comments.unshift(comment);
       return comment;
     },
     deleteComment: ({ id }: { id: string }) => {
@@ -1170,6 +1173,50 @@ export function nestedScenarios(view: View, forward: Bindings, direction: 'next'
       expect(ids).toEqual(['1c7', '1c1', '1c2', '1c4']);
       for (const shown of seen.renders) expect(new Set(shown).size).toBe(shown.length);
     });
+
+    // Where the insert puts the row, where the server puts it, and the pages asked after the parent's query (held
+    // meanwhile: nothing asks a page with the cursor the old page one gave). With the row elsewhere page one comes
+    // back with the same members, and the pages after it are asked all the same. Graphcache reads the pages before
+    // the last again itself after a new comment (it lets go of what it holds of the type); the insert does not.
+    // A `{ previous }` feed's start is the mirrored list's end, an append the feed shows from the result (see pagination).
+    const orders = [
+      ['start', 'start', ['after 1c1'], 'new,1c1,1c2,1c3 +'],
+      ['end', 'end', cacheName === 'Graphcache' ? ['after 1c2', 'after 1c4'] : ['after 1c4'], '1c1,1c2,1c3,1c4,1c5,new'],
+      ['start', 'end', ['after 1c2', 'after 1c4'], '1c1,1c2,1c3,1c4,1c5,new'],
+    ] as const;
+    for (const [at, serverAt, pages, shown] of mirrored ? [] : orders) {
+      it(`${cacheName}: an insert at the ${at} of a nested feed${serverAt !== at ? `, put at the ${serverAt} by the server,` : ''} asks the page it went into, then each page after it once, with the cursor of the page before it`, async () => {
+        const server = createServer();
+        server.addAt = serverAt;
+        // Five comments: the last page has room for one more.
+        server.issues.get('1')!.comments.pop();
+        const client = server.client(exchange());
+        let mutate!: (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+        function Screen() {
+          mutate = startMutation();
+          return h(Issue, { id: '1' });
+        }
+        view.render(app(client, h(Screen, null)));
+        await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+        await seen.feed!.loadMore();
+        if (serverAt === 'end') await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe(serverAt === 'end' ? '1c1,1c2,1c3,1c4,1c5' : '1c1,1c2,1c3,1c4 +'));
+        const sent = server.requests.length;
+        server.hold = (operation) => operation === 'IssueQuery';
+        await mutate(addComment, 'addComment', { issueId: '1', body: 'new' }, {
+          insert: { into: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: temporaryId(), body: 'new' }, ...(at === 'end' ? { at: 'end' } : {}) },
+        });
+        const asked = () => server.requests.slice(sent).map(({ operation, variables }) => (operation === 'IssueComments_feedPagesQuery' ? `after ${variables.after}` : operation));
+        await sleep(40);
+        expect(asked()).toEqual(['AddMutation', 'IssueQuery', ...(at === 'end' ? pages : [])]);
+        server.hold = () => false;
+        for (const entry of server.held.splice(0)) entry.go();
+        await until(() => expect(view.text()).toBe(shown));
+        await until(() => expect(overlayCount(client)).toBe(0), 1500);
+        await sleep(40);
+        expect(asked()).toEqual(['AddMutation', 'IssueQuery', ...pages]);
+      });
+    }
 
     for (const [where, id] of [['page one', '1c1'], ['page two', '1c3'], ['the last page', '1c5']] as const) {
       for (const [refetchOption, strict] of [[undefined, true], [false, true], [undefined, false]] as const) {

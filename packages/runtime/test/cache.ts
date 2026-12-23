@@ -1745,6 +1745,27 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       });
     }
 
+    // (Into a `{ previous }` feed an insert at the start is an append, and asks nothing.)
+    it.skipIf(mirrored)(`asks the pages after page one once after an insert at the start, when the server put the row elsewhere and page one has the same members (${label})`, async () => {
+      const server = createServer();
+      const add = gate();
+      server.hold = ({ operation }) => (operation === 'AddMutation' ? add.promise : undefined);
+      start(server.client(exchange()), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('feed t1:o t2:o'));
+      await seen.feed!.loadMore();
+      await seen.feed!.loadMore();
+      await until(() => expect(text()).toBe('feed t1:o t2:o t3:o t4:o t5:o'));
+      const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } });
+      await until(() => expect(server.todos[0]?.id).toBe('t6'));
+      // The server's list has the new row at its end: page one comes back as it was.
+      server.todos.push(server.todos.shift()!);
+      add.release();
+      await added;
+      await until(() => expect(text()).toBe('feed t1:o t2:o t3:o t4:o t5:o t6:o'));
+      await sleep(80);
+      expect(after(server, 'Feed_feedPagesQuery', 1).map(({ variables }) => variables.after)).toEqual([null, 't2', 't4']);
+    });
+
     it(`asks the network exactly once for a query that mounts again after a patch (${label})`, async () => {
       const server = createServer();
       const client = server.client(exchange());
