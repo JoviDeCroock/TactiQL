@@ -64,6 +64,7 @@ const HELD: Record<string, string> = {
 };
 /** Right code. */
 const CLEAN: Record<string, string> = {
+  'an entry of a Map no one gets': `const lines = new Map([['short', (t: Todo) => t.text], ['long', (t: Todo) => t.author?.name ?? '']]);\nexport function Page() { const first = startQuery().todo({ id: 'x' })!; return <p>{lines.get('short')?.(first)}{lines.has('long')}</p>; }`,
   'a function with a namespace beside it': 'export function Box({ todo }: { todo: Todo }) { return <p>{todo.text}</p>; }\nexport namespace Box { export const kind = 1; }\nexport const Page = () => null;',
   'a component a namespace has': `export function Card({ todo }: { todo: Todo }) { return <p>{todo.text}</p>; }\nexport namespace Card { export const Header = Short.Row; }\nexport function Page() { const first = startQuery().todo({ id: 'x' })!; return <Card.Header todo={first} />; }`,
   'a member no one uses of an object under another name': `const short = { line: (t: Todo) => t.text, Row: ({ todo }: { todo: Todo }) => <b>{todo.done}</b> };\nconst long = { line: (t: Todo) => t.author?.name, Row: ({ todo }: { todo: Todo }) => <b>{todo.text}</b> };\nexport function Page({ is }: { is: boolean }) { const first = startQuery().todo({ id: 'x' })!; const format = is ? long : short; return <p>{format.line(first)}</p>; }`,

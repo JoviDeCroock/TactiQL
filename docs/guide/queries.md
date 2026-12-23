@@ -1243,7 +1243,9 @@ query TodoTableQuery { todos_eae30699: todos(limit: 20) { id status } }
 
 A string there that is known only when the program runs (`sortBy(todos, column)` with
 `column: string`) is an error (TACTIQL1013): write the names out, or a union of them
-(`column: 'text' | 'status'`), which fetches each. Columns that arrive as a prop are the same
+(`column: 'text' | 'status'`), which fetches each. The same holds for `todo[column]`. A cast to
+several names (`value as 'text' | 'status'`) says which the key can be, and is believed; a cast to
+one name (`todo[column as 'text']`) is not, since the key may still be another. Columns that arrive as a prop are the same
 case: their `accessorKey` is typed as any string, so declare them in a `const` the call can see.
 
 **Data handed where the library's type lets it read anything** (a list of those types too): no

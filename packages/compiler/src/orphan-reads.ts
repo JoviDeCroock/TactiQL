@@ -460,6 +460,8 @@ function walkUp(compiler: Compiler, start: Ast.Node): HandedOn | undefined {
   let callee: Ast.Node | undefined;
   /** The name of the member the function is (`get` of `{ get(t) { ... } }`), once inside an object literal. */
   let memberName: string | null | undefined;
+  /** Whether it is so as the entry of a `Map` written out, under the key `memberName`. */
+  let inMap = false;
   const names: string[] = [];
   for (;;) {
     const parent: Ast.Node | undefined = node.parent;
@@ -499,6 +501,15 @@ function walkUp(compiler: Compiler, start: Ast.Node): HandedOn | undefined {
       continue;
     }
     if (parent.kind === k.ArrayLiteralExpression || parent.kind === k.SpreadElement || parent.kind === k.ConditionalExpression) {
+      // `new Map([['mail', (todo) => ...]])`: the function `get('mail')` gives.
+      const entry = !callee && !via ? mapEntry(compiler, parent, node) : undefined;
+      if (entry) {
+        memberName = entry.key;
+        node = entry.map;
+        inMap = true;
+        via = 'a Map';
+        continue;
+      }
       node = parent;
       if (parent.kind !== k.ConditionalExpression) via ??= 'a list';
       continue;
@@ -518,7 +529,7 @@ function walkUp(compiler: Compiler, start: Ast.Node): HandedOn | undefined {
       if (!referenced(compiler, sourceFile, name as Ast.Identifier)) return undefined;
       if (!callee && patchesOnly(compiler, sourceFile, name as Ast.Identifier)) return undefined;
       // A member of an object held here that every use reads another member of (`formats.summary(todo)` beside `mail`).
-      if (!callee && node.kind === k.ObjectLiteralExpression && memberName && !memberUsed(compiler, sourceFile, name as Ast.Identifier, memberName)) return undefined;
+      if (!callee && (inMap || node.kind === k.ObjectLiteralExpression) && memberName && !memberUsed(compiler, sourceFile, name as Ast.Identifier, memberName, inMap)) return undefined;
       return { to: to ?? (via ? `${via} held in ${held}` : held), top: node, callee, names: [...names, (name as Ast.Identifier).text], holder: name as Ast.Identifier };
     }
     if (parent.kind === k.ReturnStatement || (parent.kind === k.ArrowFunction && (parent as Ast.ArrowFunction).body === node)) {
@@ -575,6 +586,18 @@ function prototypePatch(compiler: Compiler, call: Ast.CallExpression): boolean {
   if (!/^Object\.(assign|setPrototypeOf|defineProperty|defineProperties)$/.test(call.expression.getText(sourceFile))) return false;
   const target = call.arguments[0];
   return !!target && target.kind === k.PropertyAccessExpression && (target as Ast.PropertyAccessExpression).name.text === 'prototype';
+}
+
+/** The `Map` written out that `value` is an entry's value in (`new Map([['mail', value]])`), and the entry's key, a string. */
+function mapEntry(compiler: Compiler, pair: Ast.Node, value: Ast.Node): { map: Ast.Node; key: string } | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  const list = pair.parent;
+  const map = list?.parent;
+  if (pair.kind !== k.ArrayLiteralExpression || list?.kind !== k.ArrayLiteralExpression || map?.kind !== k.NewExpression) return undefined;
+  const [key, held] = (pair as Ast.ArrayLiteralExpression).elements;
+  const { expression, arguments: given } = map as Ast.NewExpression;
+  if (held !== value || key?.kind !== k.StringLiteral || expression.getText(map.getSourceFile()) !== 'Map' || given?.[0] !== list) return undefined;
+  return { map, key: (key as Ast.StringLiteral).text };
 }
 
 /** Whether every use of a held object is as what a prototype patch copies from (`Object.assign(C.prototype, other)`). */
@@ -959,7 +982,7 @@ function overwritten(compiler: Compiler, call: Ast.CallExpression, argument: Ast
  * module and in those importing it (by the const's name, or the name a default import gives it). Under another name of
  * the module too (`const format = long ? longer : shorter`), by the uses of that.
  */
-function memberUsed(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier, member: string, depth = 0): boolean {
+function memberUsed(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier, member: string, inMap = false, depth = 0): boolean {
   const k = compiler.backend.ast.SyntaxKind;
   const uses: Ast.Identifier[] = identifiersNamed(compiler, sourceFile, name.text).filter((id) => id !== name);
   const exportedDefault = sourceFile.statements.some((statement) => statement.kind === k.ExportAssignment &&
@@ -996,13 +1019,19 @@ function memberUsed(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Id
       const alias = (parent as Ast.VariableDeclaration).name;
       const list = parent.parent as Ast.VariableDeclarationList;
       if (alias.kind === k.Identifier && list.flags & compiler.backend.ast.NodeFlags.Const && !exported(compiler, alias as Ast.Identifier)) {
-        return memberUsed(compiler, id.getSourceFile(), alias as Ast.Identifier, member, depth + 1);
+        return memberUsed(compiler, id.getSourceFile(), alias as Ast.Identifier, member, inMap, depth + 1);
       }
     }
     // An import or export of it says nothing of which member is read.
     if (parent.kind === k.ImportSpecifier || parent.kind === k.ImportClause || parent.kind === k.ExportSpecifier || parent.kind === k.ExportAssignment) return false;
     if (parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === id) {
-      return (parent as Ast.PropertyAccessExpression).name.text === member;
+      const method = (parent as Ast.PropertyAccessExpression).name.text;
+      if (!inMap) return method === member;
+      // `formats.get('mail')`: that entry. What asks for no entry reads none.
+      if (method === 'has' || method === 'size' || method === 'keys' || method === 'delete') return false;
+      const key = method === 'get' && parent.parent?.kind === k.CallExpression && (parent.parent as Ast.CallExpression).expression === parent
+        ? (parent.parent as Ast.CallExpression).arguments[0] : undefined;
+      return key?.kind !== k.StringLiteral || (key as Ast.StringLiteral).text === member;
     }
     if (parent.kind === k.ElementAccessExpression && (parent as Ast.ElementAccessExpression).expression === id) {
       const key = (parent as Ast.ElementAccessExpression).argumentExpression;

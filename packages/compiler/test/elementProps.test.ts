@@ -1,7 +1,7 @@
 /**
  * Data that code gets back in a way its types do not say: through the props of a JSX element, which React types `any`
  * (`tab.props.todo.author.name`), or as an item of a tagged template's rest parameter. Each read is selected, or said; it
- * was neither. And the members an app adds to its types of the data, which the development guard is told are its own.
+ * was neither. A key a cast types as one name, which it may not be. And the members an app adds to its types of the data, which the development guard is told are its own.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,6 +23,9 @@ const REPORTED: Record<string, readonly [source: string, said: RegExp]> = {
   'an element kept in state': [TAB + page('const [tab, setTab] = useState<ReactElement<any> | null>(null); const show = () => setTab(<Tab todo={first} />);', '[tab?.props.todo.author.name, show]'), /props of a JSX element/],
   'children': [`${TAB}function Bar({ children }: { children: ReactElement<any>[] }) { return <b>{children.map((each) => each.props.todo.author.name)}</b>; }\n${page('', '<Bar>{todos.map((todo) => <Tab todo={todo} />)}</Bar>')}`, /props of a JSX element/],
   'children of a component of another module': [`${TAB}${page('', '<Bar>{todos.map((todo) => <Tab todo={todo} />)}</Bar>')}`, /props of a JSX element/],
+  'a key cast to one name': [`function Cell({ row, column }: { row: Todo; column: { key: string } }) { return <td>{String(row[column.key as 'text'])}</td>; }\n${page('', "<Cell row={first} column={{ key: 'done' }} />")}`, /the key "column\.key" is not a string literal or a union of them, and the cast to "text" does not make it that name/],
+  'a key cast to one name, in a const': [`function Cell({ row, by }: { row: Todo; by: string }) { const key = by as keyof Pick<Todo, 'text'>; return <td>{row[key]}</td>; }\n${page('', '<Cell row={first} by="done" />')}`, /the key "by" is not a string literal/],
+  'a key cast to one name, in a pattern': [`function Cell({ row, by }: { row: Todo; by: string }) { const { [by as 'text']: value } = row; return <td>{value}</td>; }\n${page('', '<Cell row={first} by="done" />')}`, /the key "by" is not a string literal/],
   'a tag generic in its values': [`function line<T extends { text: string }>(parts: TemplateStringsArray, ...values: T[]) { return values.map((value, i) => parts[i] + value.text).join(''); }\n${page('', 'line`- ${first}`')}`, /what "line" reads of "first": it takes it through its rest parameter "values"/],
   'a tag that casts its values': [`const line = <T,>(parts: TemplateStringsArray, ...values: T[]) => values.map((value, i) => parts[i] + (value as { text: string }).text).join('');\n${page('', 'line`- ${first}`')}`, /rest parameter "values"/],
   'a tag of any': [`function line(parts: TemplateStringsArray, ...values: any[]) { return values.map((value, i) => parts[i] + value.text).join(''); }\n${page('', 'line`- ${first}`')}`, /rest parameter "values"/],
@@ -39,6 +42,12 @@ const CLEAN: Record<string, string> = {
   'a tag with a parameter for each value': `function line(parts: TemplateStringsArray, one: { text: string }, other: { done: boolean }) { return parts[0] + one.text + other.done; }\n${page('', 'line`- ${first} ${first}`')}`,
   'a tag given plain values': `function line(parts: TemplateStringsArray, ...values: (string | number)[]) { return values.map((value, i) => parts[i] + String(value)).join(''); }\n${page('', 'line`- ${first.text}`')}`,
 };
+/** Keys cast to one name whose own type says which names they are: every one of those is selected. */
+const KEYS: Record<string, string> = {
+  'one of two names, cast to sort by': `function Rows({ rows, by }: { rows: readonly Todo[]; by: 'text' | 'done' }) { const key = by as 'text'; return <b>{[...rows].sort((a, b) => a[key].localeCompare(b[key])).map((row) => row.id)}</b>; }\n${page('', '<Rows rows={todos} by="done" />')}`,
+  'what the calls of the function pass': `function cell(row: Todo, key: string) { return row[key as 'id']; }\n${page('', "[cell(first, 'text'), cell(first, 'done')]")}`,
+  'a cast to several names': `function Cell({ row, by }: { row: Todo; by: string }) { return <td>{String(row[by as 'text' | 'done'])}</td>; }\n${page('', '<Cell row={first} by="done" />')}`,
+};
 /** Members of the app's own read of the data: what the guard is told. */
 const OWN: Record<string, readonly [source: string, told: readonly string[]]> = {
   'on a schema type': [`function Row({ todo }: { todo: Todo & { highlight?: boolean } }) { return <b>{todo.highlight}{todo.text}</b>; }\n${page('', '<Row todo={first} />')}`, ['highlight']],
@@ -48,7 +57,7 @@ const OWN: Record<string, readonly [source: string, told: readonly string[]]> = 
   'one its type says is there': [`function Row({ todo }: { todo: Todo & { chosen: boolean } }) { return <b>{todo.chosen}{todo.text}</b>; }\n${page('', '<Row todo={first as Todo & { chosen: boolean }} />')}`, []],
   'an option that is not data': [`function Row({ todo, options }: { todo: Todo; options: { wide?: boolean } }) { return <b>{options.wide}{todo.text}</b>; }\n${page('', '<Row todo={first} options={{}} />')}`, []],
 };
-const sources: Record<string, string> = { ...Object.fromEntries(Object.entries({ ...REPORTED, ...OWN }).map(([name, [source]]) => [name, source])), ...CLEAN };
+const sources: Record<string, string> = { ...Object.fromEntries(Object.entries({ ...REPORTED, ...OWN }).map(([name, [source]]) => [name, source])), ...CLEAN, ...KEYS };
 const fileOf = (name: string) => `case${Object.keys(sources).indexOf(name)}.tsx`;
 
 describe.each<BackendName>(['typescript', 'tsrs'])('data read through types that do not say it, on %s', (backend) => {
@@ -98,6 +107,13 @@ ${source}
   it.each(Object.keys(CLEAN))('says nothing of %s', (name) => {
     expect(own(name)).toEqual([]);
     expect(checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ')).toMatch(/\btext\b/);
+  });
+
+  it.each(Object.keys(KEYS))('selects every name a cast key can be: %s', (name) => {
+    expect(own(name)).toEqual([]);
+    const documents = checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ');
+    expect(documents).toMatch(/\btext\b/);
+    expect(documents).toMatch(/\bdone\b/);
   });
 
   it.each(Object.entries(OWN))('tells the development guard the members of the app: %s', (name, [, told]) => {

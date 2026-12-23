@@ -934,10 +934,34 @@ export abstract class Resolution extends ContextData {
   protected keysOf(expression: Ast.Node, at: Ast.Node, report = true): string[] | undefined {
     const literal = this.literalKey(expression);
     if (literal !== undefined) return [literal];
-    const keys = this.keysOfType(expression, at, report);
+    // Cast to one name (`row[key as 'text']`): what the key is without the cast, which any name may be.
+    const real = this.castToOneName(expression);
+    const keys = this.keysOfType(real ?? expression, at, report, real && this.checker.typeToString(this.typeAt(expression)));
     // A key whose type names many fields, or one that brings a selection or a list: see `reportWideKey`.
     if (report && keys && !this.typeDispatchedBy.has(expression)) this.reportWideKey(expression, at, keys);
     return keys;
+  }
+
+  /**
+   * A key that is some name, cast to a single one: `column.key as 'text'`, or a `const` holding that. Whoever knows it is
+   * `'text'` writes `.text`: the cast is there to have the read typed as text (`a[key as 'text'].localeCompare(...)`), and the
+   * key may be any other. Returns what is cast. A cast to several names (`value as 'text' | 'done'` of a `<select>`) says
+   * which the key can be, and is believed.
+   */
+  private castToOneName(expression: Ast.Node, depth = 0): Ast.Node | undefined {
+    const k = this.kind;
+    let node = expression;
+    while (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression || node.kind === k.SatisfiesExpression) node = (node as Ast.ParenthesizedExpression).expression;
+    if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) {
+      const cast = this.skipOuter(node);
+      return this.typeAt(node).isStringLiteralType() && !this.typeAt(cast).isStringLiteralType() ? cast : undefined;
+    }
+    if (node.kind !== k.Identifier || depth > 2) return undefined;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile() !== this.sourceFile || (declaration as Ast.VariableDeclaration).type ||
+        !this.isConstName((declaration as Ast.VariableDeclaration).name)) return undefined;
+    const { initializer } = declaration as Ast.VariableDeclaration;
+    return initializer && this.castToOneName(initializer, depth + 1);
   }
 
   /** Where `reportWideKey` said a key names too many fields: the key, the type it suggests, the line (a value taken by it is said by `checkSerialized`). */
@@ -977,7 +1001,8 @@ export abstract class Resolution extends ContextData {
       { recipe: 'narrow-key' });
   }
 
-  private keysOfType(expression: Ast.Node, at: Ast.Node, report: boolean): string[] | undefined {
+  /** (`cast`: the one name the code casts the key to, see `castToOneName`.) */
+  private keysOfType(expression: Ast.Node, at: Ast.Node, report: boolean, cast?: string): string[] | undefined {
     const { TypeFlags } = this.host.backend.sync;
     const type = this.typeAt(expression);
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
@@ -1013,7 +1038,7 @@ export abstract class Resolution extends ContextData {
       if (allowed) keys.push(...allowed);
       else {
         if (report) this.report('error', codes.computedKey, at,
-          `Cannot tell which field "${this.text(at)}" reads: the key "${this.text(expression)}" is not a string literal or a union of them. ` +
+          `Cannot tell which field "${this.text(at)}" reads: the key "${this.text(expression)}" is not a string literal or a union of them${cast ? `, and the cast to ${cast} does not make it that name` : ''}. ` +
           `Read the field by name (x.${'name'}), or type the key as the field names it can be ('id' | 'name').`,
           { recipe: this.skipOuter(expression).kind === this.kind.Identifier && this.declarationOf(this.skipOuter(expression) as Ast.Identifier)?.kind === this.kind.Parameter
             ? 'type-key' : 'read-by-name' });
