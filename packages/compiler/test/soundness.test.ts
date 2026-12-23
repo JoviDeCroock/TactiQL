@@ -2131,12 +2131,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       ['Filtered', ['x'], ['todo 1', 'user 1']], ['Found', ['Author'], 'user 1'], ['Helper', [], ['todo 1', 'user 1']],
       ['Optional', [], ['todo 1', 'user 1']], ['DestructuredLoop', [], ['todo 1', 'user 1']], ['FirstOf', [], 'todo 1'],
       ['Conditional', [false], 'user 1'], ['Methods', [], ['todo 1', false]], ['SpreadInto', [], ['todo 1', 'user 1', false]],
-      ['Imported', ['author'], ['u1', 'todo 1', 'u1', false, 'user 1']], ['Returned', ['author'], 'user 1'],
+      ['Imported', ['author'], ['u1', 'todo 1', 'u1', false, 'user 1']], ['Returned', ['author'], 'user 1'], ['TupleIndex', [1], 'user 1'],
     ];
     expect(table.map(([fn]) => fn).sort()).toEqual(exported('registries.ts').sort());
     for (const [fn, args, value] of table) expect([fn, (await run('registries.ts', fn, ...args)).value]).toEqual([fn, value]);
     // A key computed from a prop selects what each function it may name reads.
     expect(documents('registries.ts').registries_ComputedKeyQuery).toMatch(/author \{[^}]*\bname\b[^]*\bdone\b[^]*\btext\b/);
+    // An index typed as some positions of a tuple (`i: 0 | 1`) selects what each function there reads, as a number does of a list.
+    expect(documents('registries.ts').registries_TupleIndexQuery).toMatch(/author \{[^}]*\bname\b[^]*\btext\b/);
     // `.call`, `.apply`, `.bind`, one a `Map` holds, a callback a function of the project calls.
     expect(errors('registryErrors.ts')).toEqual(['26:34 TACTIQL1055', '31:34 TACTIQL1055', '36:62 TACTIQL1007', '41:10 TACTIQL1055', '47:40 TACTIQL1055']);
     expect(exported('registryErrors.ts')).toHaveLength(5);
@@ -4097,10 +4099,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
       expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
     }
-    expect(errors('functionValueForms.ts')).toEqual(['42:10 TACTIQL1055']);
-    expect(compile('functionValueForms.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
-      expect.stringContaining('readers[index]'),
-    ]);
+    // A tuple of functions called by an index typed 0 | 1 (`readers[second ? 1 : 0]`) is followed as a list called by a
+    // number, to each function the tuple holds, also the one its spread puts in (it was TACTIQL1055 at 42:10).
+    const tuple = operations.find((operation) => operation.name === 'functionValueForms_TupleQuery')!.document;
+    expect(['Tuple', /\btext\b/.test(tuple), /\bdone\b/.test(tuple)]).toEqual(['Tuple', true, true]);
+    expect(errors('functionValueForms.ts')).toEqual([]);
     // A function typed any handed schema data: TACTIQL1160, naming why it is typed any.
     expect(errors('anyCalleeNames.ts')).toEqual(['22:22 TACTIQL1160', '10:10 TACTIQL1160', '15:10 TACTIQL1160']);
     expect(compile('anyCalleeNames.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([

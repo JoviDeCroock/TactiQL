@@ -1539,9 +1539,11 @@ export abstract class FragmentSpreads extends Callbacks {
           if (this.writtenAt(outer)) return this.writtenAt(outer);
           return plain(parent) ? undefined : next(parent);
         }
-        // `fns[0](todo)`, `fns[index]?.(todo)`: an item called, as `for (const fn of fns) fn(todo)` calls each. (Its key is a number.)
+        // `fns[0](todo)`, `fns[index]?.(todo)`: an item called, as `for (const fn of fns) fn(todo)` calls each. (Its key is a number,
+        // or a union of them: `fns[i](todo)` of a tuple, `i: 0 | 1`.)
         if (parent.kind === k.ElementAccessExpression && this.facts.isList(this.withoutNullish(this.typeAt(node))) &&
-            this.typeAt((parent as Ast.ElementAccessExpression).argumentExpression).flags & this.host.backend.sync.TypeFlags.NumberLike) return undefined;
+            this.unionMembers([this.typeAt((parent as Ast.ElementAccessExpression).argumentExpression)])
+              .every((member) => member.flags & this.host.backend.sync.TypeFlags.NumberLike)) return undefined;
         // `list.push.call(...)`, `list[key](x)`: what the method does with the list is out of sight.
         if (name === undefined && this.facts.isList(this.withoutNullish(this.typeAt(node)))) return call;
         if (name !== undefined && this.facts.isList(this.withoutNullish(this.typeAt(node)))) {

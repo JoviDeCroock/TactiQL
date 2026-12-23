@@ -145,3 +145,15 @@ function pickCell(key: keyof typeof cells) {
 export function Returned(key: keyof typeof cells) {
   return pickCell(key)(startQuery().todos({ limit: 1 })[0]!);
 }
+
+// A tuple of functions written out, called by an index typed as some of its positions: each it may be.
+function tupleText(todo: Todo) {
+  return todo.text;
+}
+function tupleAuthor(todo: Todo) {
+  return todo.author?.name;
+}
+const tupleCells = [tupleText, tupleAuthor] as const;
+export function TupleIndex(i: 0 | 1) {
+  return tupleCells[i](startQuery().todos({ limit: 1 })[0]!);
+}
