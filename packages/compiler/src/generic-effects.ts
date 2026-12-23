@@ -127,16 +127,17 @@ export interface Relations {
   /**
    * The parameter of the function a call calls, when it is one the function never assigns, and the parameter of that
    * function at `index` is typed by one of the function's own type parameters (`key: (item: T) => string`): what the
-   * caller passes there is followed at the call, with the data handed alongside.
+   * caller passes there is followed at the call, with the data handed alongside. With `list`, typed by a list of one
+   * (`show: (items: readonly T[]) => unknown`), the function given the list.
    */
-  callbackParameter(fn: GenericFn, call: Ast.CallExpression, index: number): number | undefined;
+  callbackParameter(fn: GenericFn, call: Ast.CallExpression, index: number, list?: boolean): number | undefined;
   /**
    * Whether a function the body calls (or hands to a list's method) with the data at `index` is one the caller gives it, as
    * a member of its props or a parameter, not one of the project the walk follows, and is typed to take the function's own
    * type parameter there (`renderItem: (item: T) => ReactNode`): what the caller passes there is followed at the caller,
    * where it takes the caller's data.
    */
-  typedCallback(fn: GenericFn, callee: Ast.Node, index: number): boolean;
+  typedCallback(fn: GenericFn, callee: Ast.Node, index: number, list?: boolean): boolean;
   /** Whether a value holds no object: a string, a number, a boolean, null or undefined. */
   holdsNothing(node: Ast.Node): boolean;
   /** The names a key expression can be by its type (a string literal, a union of them). */
@@ -969,9 +970,10 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       if (handed) return fail(use, `it hands it to ${handed}`, 'outside', { reader: handed });
     }
     if (call.kind !== k.CallExpression || role === 'pairs' || role === 'pair') return fail(use, 'it is handed to a function the compiler does not follow');
-    // `key(item)` with `key: (item: T) => string` a parameter: the caller's function, followed there with the data.
-    if (role === 'item' && relations.callbackParameter(fn, call as Ast.CallExpression, index) !== undefined) return;
-    if (role === 'item' && relations.typedCallback(fn, (call as Ast.CallExpression).expression, index)) return;
+    // `key(item)` with `key: (item: T) => string` a parameter: the caller's function, followed there with the data. So is
+    // `show(items)` with `show: (items: readonly T[]) => unknown`, given the list.
+    if ((role === 'item' || role === 'list') && relations.callbackParameter(fn, call as Ast.CallExpression, index, role === 'list') !== undefined) return;
+    if ((role === 'item' || role === 'list') && relations.typedCallback(fn, (call as Ast.CallExpression).expression, index, role === 'list')) return;
     const effects = role === 'box' ? undefined : relations.callee(call, index, role === 'list');
     if (!effects) return handedOff(call as Ast.CallExpression, use);
     // This function again, with the data where it takes it: what it reads there by the keys this call gives, bound when

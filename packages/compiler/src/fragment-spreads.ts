@@ -3143,19 +3143,21 @@ export abstract class FragmentSpreads extends Callbacks {
     // Reducers of subscriptions are spread on events (see `spreadReducer`).
     if (node.kind === k.CallExpression && this.operationsByCall.get(keyOf(node))) return;
     let external: boolean | undefined;
+    // A generic helper of the project that calls the function with the data handed alongside is judged as a library is.
+    const libraryLike = (input: Input) => (external ??= this.isExternalCallLike(node)) || this.helperCalls(node, input);
     for (const input of [...inputs, ...this.nestedInputs(inputs)]) {
       const expression = this.skipOuter(input.expression);
       if (input.spread) continue;
       // A list of functions a library made, written here or held in a const (`orderBy(todos, [property('text')])`): each one.
       const made = !input.nested && input.name === undefined && this.isCallLike(node) ? this.madeInList(expression) : [];
       if (made.length) {
-        if (external ??= this.isExternalCallLike(node)) for (const each of made) this.spreadPicked(node, input, each, inputs, receiver);
+        if (libraryLike(input)) for (const each of made) this.spreadPicked(node, input, each, inputs, receiver);
         continue;
       }
       if (expression.kind !== k.Identifier && expression.kind !== k.PropertyAccessExpression) {
         // `todos.map(cells[key])`, `list.sort(flag ? byText : byId)`, `list.sort(byKey('text'))`: each function it may be.
         if (!input.nested && input.name === undefined && this.isCallLike(node) && !this.isFunctionLiteral(expression) &&
-            (external ??= this.isExternalCallLike(node))) this.spreadPicked(node, input, expression, inputs, receiver);
+            libraryLike(input)) this.spreadPicked(node, input, expression, inputs, receiver);
         continue;
       }
       if (this.carriedAt(expression).length) continue;
@@ -3167,7 +3169,7 @@ export abstract class FragmentSpreads extends Callbacks {
         // (And one a library call made, held in a const, `const done = matches({ done: true })`: as the call written here.)
         if (!input.nested && input.name === undefined && this.isCallLike(node) &&
             (this.mayBeProjectFunction(expression) || this.madeByCall(expression)) &&
-            (external ??= this.isExternalCallLike(node)) && this.rowsHandedAt(node, input).length) {
+            ((external ??= this.isExternalCallLike(node)) || (!fn?.body && this.helperCalls(node, input))) && this.rowsHandedAt(node, input).length) {
           this.spreadPicked(node, input, expression, inputs, receiver, true);
         } else if (fn && !(external ??= this.isExternalCallLike(node))) {
           const others = inputs.filter((other) => other !== input && !other.spread && !this.isFunctionLiteral(other.expression)).map((other) => other.expression);

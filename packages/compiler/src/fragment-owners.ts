@@ -28,7 +28,7 @@ export abstract class FragmentOwners extends Provenance {
   protected functions: FnNode[] = [];
   private callbacks = new Map<string, Callback | null>();
   private dataTypes = new Map<string, Sync.Type>();
-  private handed: Set<string> | undefined;
+  private handed: Map<string, Ast.Identifier[]> | undefined;
   private ownTypes: Set<string> | undefined;
   private retyped: Set<string> | undefined;
   private boundNames: Map<string, string> | undefined;
@@ -980,22 +980,27 @@ export abstract class FragmentOwners extends Provenance {
     if (parameter.dotDotDotToken || !(own.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return undefined;
     // (The syntax first: most functions are handed nowhere, or take a parameter of a type of a library.)
     const places = this.placesHandedTo(fn, parameter);
-    if (!places.length || this.facts.isList(own)) return undefined;
-    if (this.facts.carried(own).length || this.recordSlots(own).length || this.heldTypenames(own).length) return undefined;
+    // (A list of them only for a function written in place: one handed by name is followed with the rows where it goes, see
+    // `followHanded`.)
+    if (!places.length || (this.facts.isList(own) && !places.every((place) => same(this.skipOuter(place.node), fn)))) return undefined;
     const index = fn.parameters.findIndex((candidate) => same(candidate, parameter));
     if (index < 0) return undefined;
+    let typed: boolean | undefined;
     for (const place of places) {
       if (!this.genericPlace(place.node, index)) continue;
+      if (place.named && !this.refersTo(place.named.declared, place.named.use)) continue;
       let context = this.checker.getContextualType(place.node as Ast.Expression);
       if (context && place.member !== undefined) context = this.facts.propertyType(this.withoutNullish(context), place.member);
       if (!context) continue;
       for (const signature of this.facts.callSignaturesOf(this.withoutNullish(context))) {
         const given = this.facts.parameterType(signature, index);
-        if (this.facts.carried(given).length) return given;
         // Rows that hold the data in a member (`{ todo: Todo }`) at a project callee: that callee's body is followed with
         // them (see `followThroughGeneric`), which finds the reads of the function's own type.
         const parent = place.node.parent;
-        if (this.recordSlots(given).length && parent && this.isCallLike(parent) && this.isExternalCallLike(parent)) return given;
+        if (!this.facts.carried(given).length && !(this.recordSlots(given).length && parent && this.isCallLike(parent) && this.isExternalCallLike(parent))) continue;
+        // (A type that holds the data already is read as it is: asked only once the place gives it the data.)
+        typed ??= this.facts.carried(own).length > 0 || this.recordSlots(own).length > 0 || this.heldTypenames(own).length > 0;
+        return typed ? undefined : given;
       }
     }
     return undefined;
@@ -1008,7 +1013,7 @@ export abstract class FragmentOwners extends Provenance {
    * plain values of the schema's fields (see `plainTypeNode`), or left to what holds the function where nothing does.
    * Only syntax goes into it until a name is handed on.
    */
-  private placesHandedTo(fn: FnNode, parameter: Ast.ParameterDeclaration): { node: Ast.Node; member?: string }[] {
+  private placesHandedTo(fn: FnNode, parameter: Ast.ParameterDeclaration): { node: Ast.Node; member?: string; named?: { declared: Ast.Identifier; use: Ast.Identifier } }[] {
     const k = this.kind;
     const plain = !!parameter.type && this.plainTypeNode(parameter.type, 0);
     if (fn.kind === k.MethodDeclaration) {
@@ -1027,17 +1032,16 @@ export abstract class FragmentOwners extends Provenance {
         return [{ node: outer }];
       }
     }
-    if (name?.kind !== k.Identifier || !this.handedNames().has((name as Ast.Identifier).text)) return [];
-    const symbol = this.symbolAt(name);
-    if (!symbol) return [];
-    const places: { node: Ast.Node }[] = [];
-    for (const handle of this.referencesTo(symbol)) {
-      const reference = handle.resolve();
-      if (!reference || same(reference, name)) continue;
-      const use = this.outermost(reference);
-      if (this.handedPosition(use)) places.push({ node: use });
-    }
-    return places;
+    if (name?.kind !== k.Identifier) return [];
+    // (Uses of the name by the syntax: `contextualData` asks which are references to this function only of one it takes.)
+    return (this.handedNames().get((name as Ast.Identifier).text) ?? []).filter((use) => !same(use, name))
+      .map((use) => ({ node: this.outermost(use), named: { declared: name as Ast.Identifier, use } }));
+  }
+
+  /** Whether `use` is a reference to the binding `declared` names, in this module. */
+  private refersTo(declared: Ast.Identifier, use: Ast.Identifier): boolean {
+    const symbol = this.symbolAt(declared);
+    return !!symbol && this.referencesTo(symbol).some((handle) => same(handle.resolve(), use));
   }
 
   /**
@@ -1059,10 +1063,20 @@ export abstract class FragmentOwners extends Provenance {
       if (this.isCallLike(parent)) {
         // A library's: one written in place as its argument gets what the library is given alongside (`todos.map((t: {
         // text: string }) => t.text)`: was nothing read), as one written untyped does (see `callbackAt`).
-        if (this.isExternalCallLike(parent)) return !path.length && this.isFunctionLiteral(this.skipOuter(node));
+        // (Only where the call is given the data, its receiver or another argument: `flags.some((e: Flag) => ...)` of plain
+        // objects asks the checker nothing more.)
+        if (this.isExternalCallLike(parent)) {
+          if (path.length || !this.isFunctionLiteral(this.skipOuter(node))) return false;
+          const receiver = parent.kind === k.CallExpression ? this.calleeMember((parent as Ast.CallExpression).expression)?.receiver : undefined;
+          return [receiver, ...(parent.arguments ?? [])].some((given) => !!given && !same(given, at) && this.carriedAt(given).length > 0);
+        }
         const argument = parent.kind === k.CallExpression || parent.kind === k.NewExpression ? (parent.arguments ?? []).findIndex((each) => same(each, at)) : 0;
         if (argument < 0) return false;
-        const context = { node: parent, fn: this.calleeFunction(parent), entry: undefined };
+        const callee = this.calleeFunction(parent);
+        // By the type written there where it says (see `writtenGeneric`), else by the checker's.
+        const written = callee?.parameters[argument]?.type ? this.writtenGeneric(callee, callee.parameters[argument]!.type!, path, index) : undefined;
+        if (written !== undefined) return written;
+        const context = { node: parent, fn: callee, entry: undefined };
         const declared = this.expectedAtPath(context, argument, path, node) ?? this.indexedAtPath(this.expectedAtPath(context, argument, [], node), path);
         const callable = declared && this.constraintOf(this.withoutNullish(declared));
         const signatures = callable ? this.facts.callSignaturesOf(callable) : [];
@@ -1090,6 +1104,120 @@ export abstract class FragmentOwners extends Provenance {
     return false;
   }
 
+  /**
+   * Whether a parameter type is one of a function's own type parameters (`item: T`), or with `list` a list of one
+   * (`items: readonly T[]`): what a generic helper hands a callback typed so is what its caller gave it.
+   */
+  protected ownTypeParameterAt(owner: { readonly typeParameters?: Ast.NodeArray<Ast.TypeParameterDeclaration> }, type: Sync.Type, list?: boolean): boolean {
+    const own = (each: Sync.Type) => each.isTypeParameter() && !!owner.typeParameters?.some((declared) => this.typeAt(declared.name).id === each.id);
+    const bare = this.withoutNullish(type);
+    if (!list) return own(bare);
+    if (!this.facts.isList(bare)) return false;
+    const items = this.listItemTypes(bare);
+    return items.length > 0 && items.every((item) => own(this.withoutNullish(item)));
+  }
+
+  /**
+   * Whether a call of a function of the project calls the function handed as `input` with the data handed alongside, as a
+   * library's list method does: its parameter there is a function whose parameters its own type parameters type
+   * (`each<T>(items: readonly T[], show: (item: T) => unknown)`, or `show: (items: readonly T[]) => unknown`). Its body
+   * calls it with what it was given (see `callbackParameter`), so what is handed there is judged at this call.
+   */
+  protected helperCalls(node: CallLike, input: { readonly index: number; readonly name: string | undefined; readonly nested?: readonly string[] }): boolean {
+    if (input.name !== undefined || input.nested || !this.isCallLike(node)) return false;
+    // (No function handed there, `useForm(initial, undefined, options)`: nothing to judge.)
+    const argument = node.kind === this.kind.CallExpression ? (node as Ast.CallExpression).arguments[input.index] : undefined;
+    const bare = argument && this.skipOuter(argument);
+    if (bare && (bare.kind === this.kind.NullKeyword || (bare.kind === this.kind.Identifier && (bare as Ast.Identifier).text === 'undefined'))) return false;
+    if (this.isExternalCallLike(node)) return false;
+    const callee = this.calleeFunction(node);
+    const parameter = callee?.typeParameters?.length ? callee.parameters[input.index] : undefined;
+    if (!callee || !parameter?.type || parameter.dotDotDotToken) return false;
+    return this.callbackTypedByOwn(callee, parameter.type, undefined);
+  }
+
+  /**
+   * By the syntax alone (asks the checker nothing): whether a type written for a parameter of `owner` is a function type,
+   * also beside `undefined` or `null`, whose parameter `at` (any, when undefined) is one of `owner`'s own type parameters,
+   * or a list of one (`(item: T) => R`, `(items: readonly T[]) => R`); with `list`, only a list of one.
+   */
+  protected callbackTypedByOwn(owner: { readonly typeParameters?: Ast.NodeArray<Ast.TypeParameterDeclaration> }, type: Ast.TypeNode, at: number | undefined, list?: boolean): boolean {
+    const k = this.kind;
+    const own = new Set((owner.typeParameters ?? []).map((declared) => declared.name.text));
+    if (!own.size) return false;
+    const named = (type: Ast.TypeNode | undefined, items: boolean): boolean => {
+      if (!type) return false;
+      if (type.kind === k.ParenthesizedType) return named((type as Ast.ParenthesizedTypeNode).type, items);
+      if (type.kind === k.TypeOperator) return items && named((type as Ast.TypeOperatorNode).type, items);
+      if (type.kind === k.ArrayType) return items && named((type as Ast.ArrayTypeNode).elementType, false);
+      if (type.kind !== k.TypeReference) return false;
+      const reference = type as Ast.TypeReferenceNode;
+      const name = reference.typeName.kind === k.Identifier ? (reference.typeName as Ast.Identifier).text : undefined;
+      if (name === 'Array' || name === 'ReadonlyArray') return items && named(reference.typeArguments?.[0], false);
+      return !items && name !== undefined && own.has(name) && !reference.typeArguments?.length;
+    };
+    const callable = (type: Ast.TypeNode): boolean => {
+      if (type.kind === k.ParenthesizedType) return callable((type as Ast.ParenthesizedTypeNode).type);
+      if (type.kind === k.UnionType) {
+        const members = (type as Ast.UnionTypeNode).types.filter((member) => member.kind !== k.UndefinedKeyword &&
+          !(member.kind === k.LiteralType && (member as Ast.LiteralTypeNode).literal.kind === k.NullKeyword));
+        return members.length === 1 && callable(members[0]!);
+      }
+      if (type.kind !== k.FunctionType) return false;
+      const parameters = (type as Ast.FunctionTypeNode).parameters;
+      return parameters.some((each, index) => (at === undefined || index === at) && !each.dotDotDotToken &&
+        (list ? named(each.type, true) : named(each.type, false) || (at === undefined && named(each.type, true))));
+    };
+    return callable(type);
+  }
+
+  /**
+   * For `genericPlace`, by the syntax alone: whether the type a function of the project writes for a parameter has, at
+   * `path` into it, a function whose parameter `index` names one of its type parameters or its class's (`handler: (value:
+   * E[K]) => void`, `formats: { [key: string]: (value: V) => string }`). Undefined where a name of a type stands on the way
+   * (an alias, an interface), which the checker answers.
+   */
+  private writtenGeneric(callee: FnNode, type: Ast.TypeNode, path: readonly string[], index: number): boolean | undefined {
+    const k = this.kind;
+    const own = new Set<string>();
+    for (let scope: Ast.Node | undefined = callee; scope; scope = scope.parent) {
+      for (const declared of (scope as { typeParameters?: Ast.NodeArray<Ast.TypeParameterDeclaration> }).typeParameters ?? []) own.add(declared.name.text);
+      if (scope.kind === k.ClassDeclaration || scope.kind === k.ClassExpression || scope.kind === k.SourceFile) break;
+    }
+    const mentions = (node: Ast.Node): boolean => (node.kind === k.TypeReference && (node as Ast.TypeReferenceNode).typeName.kind === k.Identifier &&
+      own.has(((node as Ast.TypeReferenceNode).typeName as Ast.Identifier).text)) || !!node.forEachChild((child) => mentions(child) || undefined);
+    // One type, past parentheses, `readonly` and `undefined` or `null` beside it; undefined for a union of more.
+    const one = (node: Ast.TypeNode | undefined): Ast.TypeNode | undefined => {
+      if (!node) return undefined;
+      if (node.kind === k.ParenthesizedType) return one((node as Ast.ParenthesizedTypeNode).type);
+      if (node.kind !== k.UnionType) return node;
+      const members = (node as Ast.UnionTypeNode).types.filter((member) => member.kind !== k.UndefinedKeyword &&
+        !(member.kind === k.LiteralType && (member as Ast.LiteralTypeNode).literal.kind === k.NullKeyword));
+      return members.length === 1 ? one(members[0]) : undefined;
+    };
+    let at: Ast.Node | undefined = one(type);
+    for (const segment of path) {
+      if (!at) return undefined;
+      if (at.kind === k.TypeOperator) at = one((at as Ast.TypeOperatorNode).type);
+      if (!at) return undefined;
+      if (segment === ELEMENT) {
+        if (at.kind !== k.ArrayType) return undefined;
+        at = one((at as Ast.ArrayTypeNode).elementType);
+        continue;
+      }
+      if (at.kind !== k.TypeLiteral) return undefined;
+      const members = (at as Ast.TypeLiteralNode).members;
+      const member = members.find((each) => this.nameOfProperty((each as { name?: Ast.Node }).name) === segment) ??
+        members.find((each) => each.kind === k.IndexSignature);
+      if (!member) return false;
+      at = member.kind === k.MethodSignature ? member : one((member as Ast.PropertySignatureDeclaration | Ast.IndexSignatureDeclaration).type);
+    }
+    if (!at) return undefined;
+    if (at.kind !== k.FunctionType && at.kind !== k.MethodSignature) return at.kind === k.TypeReference || at.kind === k.TypeQuery ? undefined : false;
+    const parameter = (at as Ast.FunctionTypeNode).parameters[index];
+    return !!parameter?.type && !parameter.dotDotDotToken && mentions(parameter.type);
+  }
+
   /** A path into a type that also goes through its index signatures (`{ [key: string]: (value: V) => string }`). */
   private indexedAtPath(type: Sync.Type | undefined, path: readonly string[]): Sync.Type | undefined {
     const { IndexKind } = this.host.backend.sync;
@@ -1113,13 +1241,18 @@ export abstract class FragmentOwners extends Provenance {
   }
 
   /** The names this module hands on where they stand (see `handedPosition`), by the syntax alone. */
-  private handedNames(): ReadonlySet<string> {
+  private handedNames(): ReadonlyMap<string, readonly Ast.Identifier[]> {
     if (this.handed) return this.handed;
     const k = this.kind;
-    const names = new Set<string>();
+    const names = new Map<string, Ast.Identifier[]>();
+    const add = (name: Ast.Identifier) => {
+      const uses = names.get(name.text);
+      if (uses) uses.push(name);
+      else names.set(name.text, [name]);
+    };
     const visit = (node: Ast.Node): void => {
-      if (node.kind === k.Identifier && !this.isDeclarationName(node) && this.handedPosition(this.outermost(node))) names.add((node as Ast.Identifier).text);
-      if (node.kind === k.ShorthandPropertyAssignment) names.add(((node as Ast.ShorthandPropertyAssignment).name as Ast.Identifier).text);
+      if (node.kind === k.Identifier && !this.isDeclarationName(node) && this.handedPosition(this.outermost(node))) add(node as Ast.Identifier);
+      if (node.kind === k.ShorthandPropertyAssignment) add((node as Ast.ShorthandPropertyAssignment).name as Ast.Identifier);
       node.forEachChild(visit);
     };
     this.sourceFile.forEachChild(visit);
@@ -1143,6 +1276,11 @@ export abstract class FragmentOwners extends Provenance {
         });
       case k.ParenthesizedType:
         return this.plainTypeNode((type as Ast.ParenthesizedTypeNode).type, depth + 1);
+      // A list of them (`readonly { text: string }[]`): handed a list of the data.
+      case k.ArrayType:
+        return this.plainTypeNode((type as Ast.ArrayTypeNode).elementType, depth + 1);
+      case k.TypeOperator:
+        return this.plainTypeNode((type as Ast.TypeOperatorNode).type, depth + 1);
       case k.IntersectionType:
       case k.UnionType:
         return (type as Ast.UnionTypeNode).types.some((member) => this.plainTypeNode(member, depth + 1));
@@ -1151,7 +1289,8 @@ export abstract class FragmentOwners extends Provenance {
         if (reference.typeName.kind !== k.Identifier) return false;
         const name = (reference.typeName as Ast.Identifier).text;
         if (this.ownTypeNames().has(name)) return true;
-        return UTILITY_TYPES.has(name) && !!reference.typeArguments?.length && this.plainTypeNode(reference.typeArguments[0]!, depth + 1);
+        return (UTILITY_TYPES.has(name) || name === 'Array' || name === 'ReadonlyArray') && !!reference.typeArguments?.length &&
+          this.plainTypeNode(reference.typeArguments[0]!, depth + 1);
       }
       default:
         return false;
