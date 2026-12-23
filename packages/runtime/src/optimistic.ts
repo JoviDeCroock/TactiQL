@@ -64,7 +64,7 @@ import type { Lists } from './list-overlays.ts';
 import type { Values } from './written-values.ts';
 
 import { because, currentReason, listen, sentAfterMutation, skippedBy, tagOf, type RequestTag } from './reasons.ts';
-import { dropRetired, feedOf, originals, placeOf, retiredOf, screenOf, type Asked, type Holder, type MutationStore, type Place, type View } from './views.ts';
+import { dropRetired, everMounted, feedOf, originals, placeOf, retiredOf, screenOf, type Asked, type Holder, type MutationStore, type Place, type View } from './views.ts';
 import { now, onSuperseded, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, heldStale, listOf, membersIn, nullPlace, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
@@ -505,6 +505,8 @@ export interface Store extends Holder {
    * them runs.
    */
   heard: Overlay[];
+  /** Development: overlays started before any view mounted on the client, checked against the screen once views did. */
+  unchecked?: Overlay[];
   /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
   readonly reasked: Map<number, 'waiting' | 'sent'>;
   /**
@@ -1712,6 +1714,14 @@ export function overlayCount(client: Client): number {
 function mounted(client: Client): void {
   // The registry (views.ts `watch`) holds the view, and what it decided for it.
   const store = storeOf(client);
+  if (process.env.NODE_ENV !== 'production' && store.unchecked) {
+    const waiting = store.unchecked;
+    store.unchecked = undefined;
+    // Once every view of the commit that mounted this one registered.
+    setTimeout(() => {
+      for (const overlay of waiting) if (store.overlays.includes(overlay)) warnUnmatched(store, overlay);
+    }, 0);
+  }
   if (store.patchedAt.size || store.fieldsPatchedAt.size || store.retired.size) checkSoon(store);
 }
 
@@ -2912,7 +2922,12 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
     activate(store);
     store.overlays.push(overlay);
     rebuildTypenames(store);
-    if (process.env.NODE_ENV !== 'production') warnUnmatched(store, overlay);
+    if (process.env.NODE_ENV !== 'production') {
+      // Nothing mounted on the client yet (a hydration that has not rendered, code that runs at start-up): what is on
+      // screen is known once the first views mounted.
+      if (store.views.size || everMounted(store.client)) warnUnmatched(store, overlay);
+      else (store.unchecked ??= []).push(overlay);
+    }
     update(store);
   }
   let done = false;

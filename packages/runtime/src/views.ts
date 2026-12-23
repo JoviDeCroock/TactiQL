@@ -351,9 +351,18 @@ export function storeFor(call: string): MutationStore {
  * request sent before the latest patch of one of its types asks the network for it once (see
  * the store's `watch`). Registered here; the store, when loaded, checks it.
  */
+/** The clients a view has mounted on, once. */
+const mountedOn = new WeakSet<Client>();
+
+/** Whether a view has mounted on the client yet: none before a hydration (or the first render) commits. */
+export function everMounted(client: Client): boolean {
+  return mountedOn.has(client);
+}
+
 export function watch(client: Client, view: View): () => void {
   const screen = screenOf(client) as Screen;
   screen.views.add(view);
+  mountedOn.add(client);
   // A key a view that left kept, decided, is decided for this one at once (see `refreshStale`):
   // under StrictMode a view shown again mounts, leaves and mounts at once, and the record each
   // leaves must not be swept (a key on screen) before the next one took it over.

@@ -977,6 +977,17 @@ export function createPages(host: PagesHost) {
     return sources ? listOf(feed, callbacks, sources, shown.hasMore) : shown;
   };
 
+  /**
+   * The list as the server rendered it: each page's result without the overlays over it. What a render that hydrates the
+   * server's HTML hands out (see `startPages`); the same list when no overlay changes it.
+   */
+  const asServer = (feed: Feed, shown: Shown, callbacks: Callbacks): Shown => {
+    if (shown.sources.every((source) => source.data === source.good.data)) return shown;
+    const sources = shown.sources.map((source) =>
+      source.data === source.good.data ? source : { ...source, data: source.good.data, raw: callbacks.page(input(feed, source.page, source.good.data), source.page.param) });
+    return listOf(feed, callbacks, sources, shown.hasMore);
+  };
+
   /** A list handed out, made of these sources: each object once (see `distinct`). */
   const listOf = (feed: Feed, callbacks: Callbacks, sources: Source[], hasMore: boolean): Shown =>
     ({ values: distinct(feed, callbacks, sources), hasMore, sources });
@@ -2015,7 +2026,7 @@ export function createPages(host: PagesHost) {
     // What this render made of the feed, committed with it: a render React does not commit
     // (a pending transition) must not change the callbacks `loadMore`, `refetch` and the
     // pages' subscriptions go by, nor the list they keep on screen.
-    const rendered: { callbacks: Callbacks; shown: Shown | undefined; complete?: boolean } = { callbacks, shown: undefined };
+    const rendered: { callbacks: Callbacks; shown: Shown | undefined; complete?: boolean; asServer?: boolean } = { callbacks, shown: undefined };
     host.useLayoutEffect(() => {
       const before = site.feed;
       site.feed = current;
@@ -2040,6 +2051,11 @@ export function createPages(host: PagesHost) {
       if (rendered.shown) show(current, rendered.shown);
       return () => {};
     }, [current, rendered]);
+    // A render that hydrated handed out the list as the server rendered it: what the tab has pending (a mutation called
+    // before the hydration rendered) shows in the render right after the commit.
+    host.useLayoutEffect(() => {
+      if (rendered.asServer) setVersion((version) => version + 1);
+    }, [rendered]);
     // A nested feed's page one is the parent's data of the render committed last.
     const given = source?.value;
     host.useLayoutEffect(() => {
@@ -2180,8 +2196,10 @@ export function createPages(host: PagesHost) {
     const parentStale = !!feed.nested && typeof source?.value === 'object' && source.value !== null && host.parentStale(client, unguarded(source.value) as object);
     rendered.complete = true;
     const checking = !!feed.refresh?.overlap || parentStale;
-    // Never on the server: the first client render matches its HTML.
-    return handOutPages(site, shown, loading, feed.error, false, partial, backward, checking, !checking && !hydratingHTML && typeof document !== 'undefined' && refreshingPages(feed));
+    // Hydrating: the list as the server rendered it, and nothing refreshing (the first client render matches its HTML).
+    const out = hydratingHTML ? asServer(feed, shown, callbacks) : shown;
+    rendered.asServer = out !== shown;
+    return handOutPages(site, out, loading, feed.error, false, partial, backward, checking, !checking && !hydratingHTML && typeof document !== 'undefined' && refreshingPages(feed));
   };
 
   /**

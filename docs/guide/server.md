@@ -105,7 +105,10 @@ fragment Author_todo on Todo { author { id name } id }
   `<Hydrate>` nested or inside a `Suspense` boundary that streams later sends what the ones
   before it did not, or fetched again since; `router.refresh()` and a navigation update the
   mounted readers without a request; and a result fetched before a mutation or an
-  `optimistic` value the tab already has does not overwrite it. A result `<Hydrate>` sends
+  `optimistic` value the tab already has does not overwrite it. The render that hydrates
+  shows what the server rendered, so React keeps its HTML: a value pending in the tab (a
+  mutation called before the hydration rendered, from code that runs at start-up) shows in
+  the render right after it. A result `<Hydrate>` sends
   counts as fetched when the server's request for the page started (the browser counts
   that back from when the request's HTML began to arrive, not when its own chunk did), so
   however late its part of the stream arrives it never replaces what the tab fetched,
