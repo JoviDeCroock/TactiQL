@@ -13,6 +13,7 @@ declare module 'react' {
   export function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
   export function useCallback<T>(fn: T, deps: readonly unknown[]): T;
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  export function useReducer<S, A>(reducer: (state: S, action: A) => S, initial: S): [S, (action: A) => void];
   // Class components (QA of Dec 11).
   export class Component<P = {}, S = {}> {
     constructor(props: P);

@@ -971,6 +971,72 @@ export function $App() {
 }
 `,
   },
+  // A reducer whose state is typed any: useReducer infers any for the todo it is given and gives it back so.
+  K1160d: {
+    reported: ["TACTIQL1160[type-inferred-any]"],
+    says: 'Type "state" as Todo',
+    reads: ["Todo.text", "User.name"],
+    before: `import { useReducer } from 'react';
+import { startQuery } from './graphql';
+
+function $reduce(state: any, action: 'keep') {
+  return action === 'keep' ? state : state;
+}
+
+export function $Page() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const [state] = useReducer($reduce, todo);
+  return <p>{state.text} by {state.author.name}</p>;
+}
+`,
+    after: `import { useReducer } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function $reduce(state: Todo, action: 'keep') {
+  return action === 'keep' ? state : state;
+}
+
+export function $Page() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const [state] = useReducer($reduce, todo);
+  return <p>{state.text} by {state.author.name}</p>;
+}
+`,
+  },
+  // A handle typed Ref<any> that keeps a todo: whoever holds the ref reads it typed any.
+  K1160e: {
+    reported: ["TACTIQL1160[return-read-fields]"],
+    says: 'Return the fields its readers need as a plain object',
+    reads: ["Todo.text", "User.name"],
+    before: `import { useImperativeHandle, useRef, type Ref } from 'react';
+import { startQuery } from './graphql';
+
+function $Row({ handle }: { handle: Ref<any> }) {
+  const todo = startQuery().todo({ id: '1' })!;
+  useImperativeHandle(handle, () => todo);
+  return <p>{todo.text}</p>;
+}
+
+export function $Page() {
+  const handle = useRef<any>(null);
+  return <><$Row handle={handle} /><button onClick={() => alert(handle.current?.author.name)}>who</button></>;
+}
+`,
+    after: `import { useImperativeHandle, useRef, type Ref } from 'react';
+import { startQuery } from './graphql';
+
+function $Row({ handle }: { handle: Ref<any> }) {
+  const todo = startQuery().todo({ id: '1' })!;
+  useImperativeHandle(handle, () => ({ authorName: todo.author.name }));
+  return <p>{todo.text}</p>;
+}
+
+export function $Page() {
+  const handle = useRef<any>(null);
+  return <><$Row handle={handle} /><button onClick={() => alert(handle.current?.authorName)}>who</button></>;
+}
+`,
+  },
   // A todo's fields listed with Object.entries.
   K1351b: {
     reported: ["TACTIQL1351[read-fields-by-name]"],

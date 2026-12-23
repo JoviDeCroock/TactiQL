@@ -1076,6 +1076,15 @@ export const registry1100 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-inferred-any',
+        when: 'A generic call (a hook such as useReducer, a helper) is handed schema data beside a function whose parameter is typed any, so it infers any for the data and gives it back typed so',
+        title: 'Type the parameter that made the call infer any',
+        before: 'function reduce(state: any, action: \'keep\') {\n  return state;\n}',
+        after: 'function reduce(state: Todo, action: \'keep\') {\n  return state;\n}',
+        setup: "import { useReducer } from 'react';\n{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  const [state] = useReducer(reduce, todo);\n  return <p>{state.text}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'annotate-parameter',
         when: 'A parameter with no type (implicit any) gets schema data',
         title: 'Give the parameter the type of what it is handed',

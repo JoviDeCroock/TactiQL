@@ -4600,6 +4600,9 @@ export abstract class Callbacks extends PackageForms {
       // (Said already of the call or a value around it: `JSON.parse(JSON.stringify(todo)) as Todo` is TACTIQL1001.)
       if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= call.getStart(this.sourceFile) && diagnostic.end >= call.end)) continue;
       for (const argument of handed) {
+        // (Said already to be typed any where the call infers it, TACTIQL1160: what it lists then is no schema data to it.)
+        const start = argument.getStart(this.sourceFile);
+        if (this.diagnostics.some((diagnostic) => diagnostic.code === codes.typedAny && diagnostic.start <= start && diagnostic.end >= argument.end)) continue;
         const typenames = data(argument, lists || reader === 'Object.assign()');
         const before = reader === 'Object.assign()' ? `${this.shortText(call.arguments[0]!)}, ` : '';
         if (typenames.length) report(argument.kind === k.SpreadElement ? (argument as Ast.SpreadElement).expression : argument, typenames, reader, lists, before);

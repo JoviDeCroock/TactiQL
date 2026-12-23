@@ -32,6 +32,10 @@ declare module 'preact/hooks' {
   export function useContext<T>(context: Context<T>): T;
   export function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
   export function useState<S>(initial: S | (() => S)): [S, (value: S | ((previous: S) => S)) => void];
+  // Preact's own declarations of these two (preact/hooks/src/index.d.ts).
+  export function useReducer<S, A>(reducer: (prevState: S, action: A) => S, initialState: S): [S, (action: A) => void];
+  export type Ref<T> = ((instance: T | null) => void) | { current: T | null } | null;
+  export function useImperativeHandle<T, R extends T>(ref: Ref<T> | undefined, create: () => R, inputs?: readonly unknown[]): void;
 }
 // zustand 5's API, the shapes the store fixtures use (kept*.tsx), without its mutator types.
 declare module 'zustand' {

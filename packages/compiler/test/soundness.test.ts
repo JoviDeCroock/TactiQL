@@ -2625,6 +2625,37 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  // Each was silent: a generic call inferred any for the data from a parameter typed any beside it (a reducer's state, a
+  // callback's), or kept it in a ref typed so, and the query selected only the todo's key.
+  it.each([
+    ['InferredReducer', 'type-inferred-any', 'Type "state" as Todo'],
+    ['InferredReducerInit', 'type-inferred-any', 'Type "current" as Todo, and compute the first state in place'],
+    ['InferredActionState', 'type-inferred-any', 'Keep its id instead (todo.id, in what useActionState keeps)'],
+    ['InferredHelper', 'type-inferred-any', 'Type "value" as Todo'],
+    ['InferredReduce', 'type-inferred-any', 'Type "found" as Todo | null'],
+    ['InferredRestReducer', 'type-inferred-any', 'Declare its first parameter on its own, typed Todo, before "...args"'],
+    ['InferredHandle', 'return-read-fields', 'Return the fields its readers need as a plain object: ({ id: todo.id, <field>: todo.<field> }). Write each field its readers read in place of <field>'],
+    ['InferredHandleObject', 'return-read-fields', 'Put the fields its readers need in place of "todo": { id: todo.id, <field>: todo.<field> }'],
+    ['InferredPreactReducer', 'type-inferred-any', 'Type "state" as Todo'],
+    ['InferredPreactHandle', 'return-read-fields', 'Return the fields its readers need as a plain object'],
+    ['InferredReducerImported', 'type-inferred-any', 'which types it any because "state" of "reduceImported" is typed any, so the fields read from what comes back cannot be followed back to the query and are not fetched. Type "state" as Todo where "reduceImported" is declared (import type { Todo } from \'../graphql\')'],
+  ])('reports schema data a generic call infers any for, or keeps where it is typed any: %s', (name, recipe, advice) => {
+    const lines = readFileSync(file('inferredAnyErrors.tsx'), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    const own = compile('inferredAnyErrors.tsx').diagnostics.filter((d) => d.line >= start && d.line <= end);
+    expect(own.map((d) => `${d.code}[${d.recipe}]`)).toEqual([`TACTIQL1160[${recipe}]`]);
+    expect(own[0]!.message).toContain(advice);
+  });
+
+  it('selects what is read where a generic call infers the data\'s type, or infers any and gives back none of it', () => {
+    const docs = documents('inferredAny.tsx');
+    expect(flat(docs.inferredAny_InferredReducerFixedQuery!)).toMatch(/author \{ [^}]*\bname\b/);
+    expect(flat(docs.inferredAny_InferredHelperFixedQuery!)).toMatch(/author \{ [^}]*\bname\b/);
+    expect(docs.inferredAny_InferredComparedQuery).toMatch(/\btext\b/);
+    expect(docs.inferredAny_InferredHandleFieldsQuery).toMatch(/\btext\b[\s\S]*\bdone\b|\bdone\b[\s\S]*\btext\b/);
+  });
+
   it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
     const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
     const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;
