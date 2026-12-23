@@ -612,6 +612,24 @@ function refetchedPageOf(inserted: Inserted): number | undefined {
   return pageOf(inserted) ?? inserted.origin?.first;
 }
 
+/**
+ * Whether the key is a page of a feed after the one an insert of the overlay has asked again.
+ * An item more in a page moves where it ends, so the parameter of each page after it is known
+ * once that page is in: the feed asks them then, one by one (`settle` in pages.ts), and a
+ * request with the old parameter would be for a page nothing shows. Not in a nested feed whose
+ * page one is asked through its parent: with the same members, the feed keeps its later pages.
+ */
+function follows(overlay: Overlay, key: number): boolean {
+  return overlay.inserts.some((inserted) => {
+    if (inserted.quiet || inserted.feed === undefined) return false;
+    const feed = destinationOf(inserted.client, inserted.feed, inserted.origin);
+    const page = feed && refetchedPageOf(inserted);
+    if (page === undefined || (inserted.origin?.given && page === inserted.origin.first)) return false;
+    const at = feed!.keys.indexOf(page);
+    return at >= 0 && feed!.keys.indexOf(key) > at;
+  });
+}
+
 /** Whether a query's variables are those the insert's list was read with (by name, or where a fragment reads it, by the field's arguments). */
 function sameVariables(inserted: ListAt, asked: Asked | undefined): boolean {
   const variables = asked?.variables;
@@ -1098,6 +1116,7 @@ export const lists = {
   pass,
   overlay: overlayLists,
   hasList,
+  follows,
   checkPromise,
   feedsMoved,
   pageOf,

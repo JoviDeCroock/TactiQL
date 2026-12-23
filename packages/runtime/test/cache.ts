@@ -1630,6 +1630,31 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       expect(after(server, 'TodoQuery', 1)).toEqual([]);
     });
 
+    for (const [change, run, shown, cursors] of [
+      ['a removal from page one', () => seen.mutate(deleteTodo, 'deleteTodo', { id: 't1' }, { remove: { __typename: 'Todo', id: 't1' } }), 'feed t2:o t3:o t4:o t5:o', [null, 't3']],
+      [
+        'an insert at the start',
+        () => seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } }),
+        'feed t6:o t1:o t2:o t3:o t4:o t5:o',
+        [null, 't1', 't3'],
+      ],
+    ] as const) {
+      // (Into a `{ previous }` feed the insert is an append, and asks nothing.)
+      it.skipIf(mirrored && change.startsWith('an insert'))(`asks each page of a cursor feed once after ${change}, with the cursor of the page before it (${label})`, async () => {
+        const server = createServer();
+        const client = start(server.client(exchange()), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+        await until(() => expect(text()).toBe('feed t1:o t2:o'));
+        await seen.feed!.loadMore();
+        await seen.feed!.loadMore();
+        await until(() => expect(text()).toBe('feed t1:o t2:o t3:o t4:o t5:o'));
+        await run();
+        await until(() => expect(text()).toBe(shown));
+        await until(() => expect(plain(client)).toBe(true));
+        await sleep(80);
+        expect(after(server, 'Feed_feedPagesQuery', 1).map(({ variables }) => variables.after)).toEqual(cursors);
+      });
+    }
+
     it(`asks the network exactly once for a query that mounts again after a patch (${label})`, async () => {
       const server = createServer();
       const client = server.client(exchange());

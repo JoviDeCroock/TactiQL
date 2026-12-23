@@ -449,6 +449,8 @@ export interface Store extends Holder {
   filtering: number;
   readonly claims: Claim[];
   readonly buffer: Operation[];
+  /** Later pages of a feed Graphcache asks again as a mutation that inserts into the feed returns: held a microtask, until that result says whether the feed asks them (see `follows`). */
+  readonly following: Operation[];
   /** While overlays exist: the run whose stamp each query operation gets (see `activate`). */
   stamping: number | undefined;
   /** From the first patch on: query operations carry when they went to the network (see `mark`). */
@@ -584,7 +586,7 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
   const buffered = new Set([...rule.ops].map((operation) => operation.key));
   for (const [key, verdict] of rule.verdicts) {
     // Only what urql's document cache asked, or would have asked but for an earlier skip: Graphcache asks none of them.
-    if (!verdict.ask && (buffered.has(key) || store.dropped.has(key))) {
+    if (!verdict.ask && verdict !== FOLLOWS && (buffered.has(key) || store.dropped.has(key))) {
       const asked = store.variables.get(key);
       const name = asked?.document ? nameOfDocument(asked.document) : undefined;
       if (name) skippedBy(store.client, rule.why?.after, name, asked!.variables ?? {}, verdict.rule);
@@ -637,7 +639,7 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
       }
       if (!words) continue;
       // A feed's pages go together: each one it has loaded is asked, as the cache asks them.
-      const keys = view.stableUnder ? shown.map(([key]) => key).filter((key) => !asking.has(key) && !buffered.has(key) && !store.dropped.has(key)) : stale;
+      const keys = view.stableUnder ? shown.map(([key]) => key).filter((key) => !asking.has(key) && !buffered.has(key) && !store.dropped.has(key) && rule.verdicts.get(key) !== FOLLOWS) : stale;
       const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: words }, ...(detail && !rule.why.detail ? { detail } : {}) } : rule.why;
       for (const key of keys) {
         asking.add(key);
@@ -766,6 +768,7 @@ function storeOf(client: Client): Store {
       filtering: 0,
       claims: [],
       buffer: [],
+      following: [],
       stamping: undefined,
       tracking: false,
       wrapped: undefined,
@@ -862,6 +865,12 @@ function instrument(store: Store): void {
   const reexecuting = (operation: Operation) => {
     const marked = mark(store, operation);
     if (!store.filtering || marked.kind !== 'query' || marked.context.requestPolicy !== 'network-only') {
+      if (store.filtering && marked.kind === 'query' && store.overlays.some((overlay) => !overlay.confirmed && overlay.inserts.length && listsPart().follows(overlay, marked.key))) {
+        if (store.following.push(marked) === 1) queueMicrotask(() => {
+          for (const operation of store.following.splice(0)) if (!store.overlays.some((overlay) => overlay.confirmed && overlay.inserts.length && listsPart().follows(overlay, operation.key))) reexecute.call(client, operation);
+        });
+        return;
+      }
       reexecute.call(client, marked);
       return;
     }
@@ -1845,7 +1854,7 @@ function reasking(result: Received): boolean {
 }
 
 /** The mounted views whose queries can contain one of the types: requested again from the network. */
-function refetchTypes(store: Store, types: readonly string[], why = currentReason()): void {
+function refetchTypes(store: Store, types: readonly string[], why = currentReason(), overlay?: Overlay): void {
   // A view that left and holds a type named is let go: its next mount asks.
   for (const record of [...store.retired]) if (record.typenames?.some((typename) => types.includes(typename))) store.retired.delete(record);
   if (!types.length) return;
@@ -1856,6 +1865,7 @@ function refetchTypes(store: Store, types: readonly string[], why = currentReaso
     // The request log's `cause.rule`: what `tactiql print` says of the query.
     const tagged = why?.cause ? { ...why, cause: { ...why.cause, types: named, rule: refetchNames(types, named) } } : undefined;
     for (const [key] of view.shown()) {
+      if (overlay?.inserts.length && listsPart().follows(overlay, key)) continue;
       // Asked again: the cache holds its result once more.
       store.dropped.delete(key);
       if (tagged) because(tagged, () => view.reexecute(key));
@@ -2461,7 +2471,7 @@ function moved(client: Client): void {
 
 /** Whether a mutation asked the key again and no answer from after it is in (the request failed): the key's next mount asks. */
 function owes(client: Client, key: number): boolean {
-  return !!stores.get(client)?.overlays.some((overlay) => overlay.confirmed && overlay.held.has(key) && overlay.asked.has(key));
+  return !!stores.get(client)?.overlays.some((overlay) => overlay.confirmed && (overlay.held.has(key) ? overlay.asked.has(key) : overlay.inserts.length > 0 && listsPart().follows(overlay, key)));
 }
 
 /** Rule 3, and cleanup: keys no view shows are released; overlays that hold no key are dropped. */
@@ -2664,6 +2674,10 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
         verdicts.set(key, { ask: false, rule: quiet });
         continue;
       }
+      if (overlay?.inserts.length && listsPart().follows(overlay, key)) {
+        verdicts.set(key, FOLLOWS);
+        continue;
+      }
       if (!hasPlaces(view.places)) {
         unruled.add(key);
         verdicts.delete(key);
@@ -2691,13 +2705,17 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
   return { verdicts, ops: new Set(store.buffer), why: currentReason(), result, overlay, ...(absent.size ? { absent } : {}) };
 }
 
-/** Without the rule's verdicts (no view has the lists): those of the pages of `{ previous }` feeds the overlay appended to. */
+/** A later page of a feed whose earlier page an insert has asked: the feed asks it, with the parameter that page's answer gives (see `follows`). */
+const FOLLOWS: Verdict = { ask: false, rule: 'asked after the page before it' };
+
+/** Without the rule's verdicts (no view has the lists): those of the pages of `{ previous }` feeds the overlay appended to, and of the pages that follow one it inserted into. */
 function appendedVerdicts(store: Store, overlay: Overlay): Map<number, Verdict> {
   const verdicts = new Map<number, Verdict>();
   for (const view of store.views) {
     for (const [key] of view.shown()) {
       const quiet = overlay.inserts.length ? listsPart().quietRule(overlay, key) : undefined;
       if (quiet) verdicts.set(key, { ask: false, rule: quiet });
+      else if (overlay.inserts.length && listsPart().follows(overlay, key)) verdicts.set(key, FOLLOWS);
     }
   }
   return verdicts;
@@ -2765,7 +2783,8 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
   // The rule decides what the cache asks again: for a result that can hold keyed objects, while a mounted query has the lists.
   const ruled = request.refetch === undefined && !!artifact.entities && [...deciding(store)].some((view) => hasPlaces(view.places));
   // An append to a `{ previous }` feed (see `Inserted.quiet`): the cache's refetches of its pages are left out.
-  const appending = overlay.inserts.some((inserted) => inserted.quiet);
+  // Any other insert into a feed: the pages after the one it asks are left out (see `follows`).
+  const appending = overlay.inserts.some((inserted) => inserted.quiet || inserted.feed !== undefined);
   // What the cache let go of earlier is asked by the next mutation that would have asked it: its refetches are filtered too.
   const filtering = request.refetch !== undefined || ruled || appending || store.dropped.size > 0;
   if (filtering) {
@@ -2821,7 +2840,7 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
       const last = store.history.at(-1);
       const decidable = request.refetch === undefined && last && store.tick !== from && last.tick === store.tick ? resultOf(artifact, data) : undefined;
       if (decidable) last!.rule = { result: decidable, raw: data, changed: changedOf(overlay), inserts: [...overlay.inserts] };
-      if (Array.isArray(request.refetch)) refetchTypes(store, request.refetch);
+      if (Array.isArray(request.refetch)) refetchTypes(store, request.refetch, undefined, overlay);
     },
     fail() {
       if (done) return;
