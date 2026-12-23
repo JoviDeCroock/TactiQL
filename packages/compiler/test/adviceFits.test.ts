@@ -131,6 +131,95 @@ export function $Byline() {
 }
 `,
   },
+  // Functions in pairs of a list, taken by their place: the items written as objects, the function called by its name.
+  K1001k: {
+    reported: ["TACTIQL1001[items-as-objects]", "TACTIQL1001[items-as-objects]"],
+    says: "Write each item as an object, [{ name: 'Text', cell: (t: Todo) => t.text }, ...], and call it by that name (`item.cell(t)`)",
+    applied: { 'Write each item as an object, [': '[', ', ...], and call it by that name (`item.cell(t)`)': ", { name: 'Author', cell: (t: Todo) => t.author.name }]" },
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+const columns = [['Text', (t: Todo) => t.text], ['Author', (t: Todo) => t.author.name]] as const;
+
+export function $Csv() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <pre>{todos.map((t) => columns.map(([, cell]) => cell(t)).join(',')).join('\\n')}</pre>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+const columns = [{ name: 'Text', cell: (t: Todo) => t.text }, { name: 'Author', cell: (t: Todo) => t.author.name }];
+
+export function $Csv() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <pre>{todos.map((t) => columns.map((item) => item.cell(t)).join(',')).join('\\n')}</pre>;
+}
+`,
+  },
+  // A render prop's default: declared as a function of the module and called by its name where no function is passed.
+  K1001l: {
+    reported: ["TACTIQL1001[call-it-by-name]"],
+    says: '`function childrenDefault(t: Todo) { ... }`, `children ? children(r) : childrenDefault(r)`',
+    applied: { '`function childrenDefault(t: Todo) { ... }`, `children ? children(r) : childrenDefault(r)`': 'children ? children(r) : childrenDefault(r)' },
+    reads: ["Todo.author", "User.name"],
+    before: `import type { ReactNode } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function $Rows({ rows, children = (t) => t.author.name }: { rows: readonly Todo[]; children?: (t: Todo) => ReactNode }) {
+  return <ul>{rows.map((r) => <li key={r.id}>{children(r)}</li>)}</ul>;
+}
+
+export function $List() {
+  return <$Rows rows={startQuery().todos({ limit: 10 })} />;
+}
+`,
+    after: `import type { ReactNode } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function childrenDefault(t: Todo) {
+  return t.author.name;
+}
+
+function $Rows({ rows, children }: { rows: readonly Todo[]; children?: (t: Todo) => ReactNode }) {
+  return <ul>{rows.map((r) => <li key={r.id}>{children ? children(r) : childrenDefault(r)}</li>)}</ul>;
+}
+
+export function $List() {
+  return <$Rows rows={startQuery().todos({ limit: 10 })} />;
+}
+`,
+  },
+  // Functions in a list written as a prop that the component calls with each row: the list declared in a const.
+  K1001m: {
+    reported: ["TACTIQL1001[list-in-a-const]", "TACTIQL1001[list-in-a-const]"],
+    says: '`const cols = [(t: Todo) => t.text, (t: Todo) => t.author.name]`, <$Table cols={cols} />',
+    applied: { '`const cols = [(t: Todo) => t.text, (t: Todo) => t.author.name]`, <$Table cols={cols} />': 'const cols = [(t: Todo) => t.text, (t: Todo) => t.author.name]' },
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import type { ReactNode } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function $Table({ rows, cols }: { rows: readonly Todo[]; cols: readonly ((t: Todo) => ReactNode)[] }) {
+  return <ul>{rows.map((r) => <li key={r.id}>{cols.map((c, i) => <span key={i}>{c(r)}</span>)}</li>)}</ul>;
+}
+
+export function $Page() {
+  return <$Table rows={startQuery().todos({ limit: 10 })} cols={[(t) => t.text, (t) => t.author.name]} />;
+}
+`,
+    after: `import type { ReactNode } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function $Table({ rows, cols }: { rows: readonly Todo[]; cols: readonly ((t: Todo) => ReactNode)[] }) {
+  return <ul>{rows.map((r) => <li key={r.id}>{cols.map((c, i) => <span key={i}>{c(r)}</span>)}</li>)}</ul>;
+}
+
+const cols = [(t: Todo) => t.text, (t: Todo) => t.author.name];
+
+export function $Page() {
+  return <$Table rows={startQuery().todos({ limit: 10 })} cols={cols} />;
+}
+`,
+  },
   // A child picker is handed the state's setter.
   K1001c: {
     reported: ["TACTIQL1001[keep-the-id]"],

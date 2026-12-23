@@ -77,6 +77,9 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/returns "[^"]*", which cannot be traced|returns data (the compiler cannot trace|of types no GraphQL type covers)/, 'return-what-it-is-given'],
   [/the key does not name/, 'read-by-name'],
   [/gives back from a path, to where it is read/, 'whole-path-in-call'],
+  [/is a parameter of the default of "/, 'call-it-by-name'],
+  [/is a parameter of a function in a pair of /, 'items-as-objects'],
+  [/is a parameter of a function in the list written as </, 'list-in-a-const'],
   [/is a parameter of a function put in "/, 'write-in-the-list'],
   [/holds the data inside a type of the project's own/, 'type-the-parameter'],
   // (Data that is a parameter already, or a loop's, where the compiler does not follow what hands it over: see `UNFOLLOWED_SOURCE`.)
@@ -89,7 +92,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
  * (a generator's yield, `for await`, an iterator, `Promise.withResolvers`, `.call()`, a function called where it is
  * written, an event's detail, what a library gives back from a path): said without "read it from startQuery() or a parameter", which would change nothing.
  */
-export const UNFOLLOWED_SOURCE = /is a generator, and the compiler does not follow what it yields|is what "for await" gets of|is spread by its iterator|is made by Promise\.withResolvers\(\)|run through \.(call|apply)\(\) hands it|is a parameter of a function called where it is written|is an event, and the compiler does not follow|gives back from a path, to where it is read/;
+export const UNFOLLOWED_SOURCE = /is a generator, and the compiler does not follow what it yields|is what "for await" gets of|is spread by its iterator|is made by Promise\.withResolvers\(\)|run through \.(call|apply)\(\) hands it|is a parameter of a function called where it is written|is an event, and the compiler does not follow|gives back from a path, to where it is read|is a parameter of the default of "|is a parameter of a function in a pair of |is a parameter of a function in the list written as </;
 
 export const whyRecipe = (why: string | undefined): RecipeId<'TACTIQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';

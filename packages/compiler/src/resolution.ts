@@ -1432,6 +1432,82 @@ export abstract class Resolution extends ContextData {
    * binding. Each with the rewrite the compiler follows. (`UNFOLLOWED_SOURCE` matches them.)
    */
   /**
+   * Why a read from a parameter of a function written where a call of it is not followed is lost, by where it is written:
+   * in a pair of a list (`[['Text', (t: Todo) => t.text]]`, called as `cell(t)` of `([, cell])`), as the default of a
+   * parameter (`children = (t) => ...`), or in a list written as a prop (`cols={[(t) => t.name]}`). Each with the form the
+   * compiler follows: items as objects, a function called by its name, a list in a const.
+   */
+  private callbackPlaceWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    let root = this.skipOuter(node);
+    while (root.kind === k.PropertyAccessExpression || root.kind === k.ElementAccessExpression) root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+    const parameter = (root.kind === k.Identifier ? this.declarationOf(root) : undefined) as Ast.ParameterDeclaration | undefined;
+    if (parameter?.kind !== k.Parameter || parameter.name.kind !== k.Identifier || parameter.getSourceFile() !== this.sourceFile) return undefined;
+    const fn = parameter.parent;
+    if (!fn || !this.isFunctionLiteral(fn)) return undefined;
+    const name = this.text(parameter.name);
+    let place: Ast.Node = fn;
+    while (place.parent && this.isWrapper(place.parent)) place = place.parent;
+    const parent = place.parent;
+    if (!parent) return undefined;
+    // The default of a parameter, or of a member destructured from one (`{ children = (t) => ... }`).
+    const defaulted = parent.kind === k.BindingElement || parent.kind === k.Parameter ? parent as Ast.BindingElement : undefined;
+    if (defaulted?.initializer && same(defaulted.initializer, place) && defaulted.name?.kind === k.Identifier) {
+      const holder = this.text(defaulted.name!);
+      const typed = parameter.type ? this.text(parameter) : `${name}: ${this.checker.typeToString(this.withoutNullish(this.typeAt(parameter.name)))}`;
+      // (Where the code calls it, `children(r)`: the call written with the default beside it.)
+      let called: Ast.CallExpression | undefined;
+      let owner: Ast.Node | undefined = defaulted.parent;
+      while (owner && !this.isFnNode(owner)) owner = owner.parent;
+      const look = (inner: Ast.Node): void => {
+        if (called) return;
+        if (inner.kind === k.CallExpression && this.skipOuter((inner as Ast.CallExpression).expression).kind === k.Identifier &&
+          same(this.declarationOf(this.skipOuter((inner as Ast.CallExpression).expression)), defaulted)) called = inner as Ast.CallExpression;
+        else inner.forEachChild(look);
+      };
+      if (owner && (owner as FnNode).body) look((owner as FnNode).body!);
+      const args = called ? called.arguments.map((argument) => this.shortText(argument)).join(', ') : name;
+      return `"${name}" is a parameter of the default of "${holder}", and a call of "${holder}" is followed to the functions passed for it, ` +
+        `not to its default. Declare the default as a function of this module and call it by its name where "${holder}" is not given: ` +
+        `\`function ${holder}Default(${typed}) { ... }\`, \`${holder} ? ${holder}(${args}) : ${holder}Default(${args})\``;
+    }
+    if (parent.kind !== k.ArrayLiteralExpression) return undefined;
+    let list: Ast.Node = parent;
+    while (list.parent && this.isWrapper(list.parent)) list = list.parent;
+    // A pair (or a longer tuple) in a list: the function taken by its place.
+    if (list.parent?.kind === k.ArrayLiteralExpression) {
+      const elements = (parent as Ast.ArrayLiteralExpression).elements;
+      let other = 0;
+      const object = elements.map((element) => same(element, place) || same(this.skipOuter(element), fn) ? `cell: ${this.shortText(element)}`
+        : `${other++ ? `value${other}` : 'name'}: ${this.shortText(element)}`).join(', ');
+      let outer: Ast.Node = list.parent;
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      const held = outer.parent?.kind === k.VariableDeclaration && (outer.parent as Ast.VariableDeclaration).name.kind === k.Identifier
+        ? this.text((outer.parent as Ast.VariableDeclaration).name) : undefined;
+      return `"${name}" is a parameter of a function in a pair of ${held ? `"${held}"` : 'a list'} (\`${this.shortText(parent)}\`), and a call of a ` +
+        'function a list holds is followed where each item is an object that names it, not where it is taken by its place in a pair. ' +
+        `Write each item as an object, [{ ${object} }, ...], and call it by that name (\`item.cell(${name})\`)`;
+    }
+    // A list written as a prop (`<Table cols={[(t) => t.name]} />`).
+    const expression = list.parent?.kind === k.JsxExpression ? list.parent : undefined;
+    const attribute = expression?.parent?.kind === k.JsxAttribute ? expression.parent as Ast.JsxAttribute : undefined;
+    if (!attribute) return undefined;
+    const prop = this.text(attribute.name);
+    const element = attribute.parent?.parent as Ast.JsxOpeningLikeElement | undefined;
+    const tag = element ? this.text(element.tagName) : 'the component';
+    const typed = this.typeAt(parameter.name);
+    const typeText = this.checker.typeToString(this.withoutNullish(typed));
+    const items = (parent as Ast.ArrayLiteralExpression).elements.map((each) => {
+      const item = this.skipOuter(each);
+      return this.isFunctionLiteral(item) && (item as Ast.ArrowFunction).parameters.length === 1 && !(item as Ast.ArrowFunction).parameters[0]!.type
+        ? `(${this.text((item as Ast.ArrowFunction).parameters[0]!.name)}: ${typeText}) => ${this.shortText((item as Ast.ArrowFunction).body)}` : this.shortText(each);
+    });
+    return `"${name}" is a parameter of a function in the list written as <${tag} ${prop}>, and a call of an item of "${prop}" is followed to the ` +
+      `functions of a list declared in a const of this module, not of one written where it is handed. Declare the list there and hand ` +
+      `that: \`const ${prop} = [${items.join(', ')}]\`, <${tag} ${prop}={${prop}} />`;
+  }
+
+  /**
    * Why what a call of code out of sight gives back is lost where a path into the data is written in the call
    * (`get(todo, 'author').name`): the library reads the data at the path, and the compiler does not follow what it gives
    * back from there. The whole path, with what the code reads after the call, goes in the call (`get(todo, 'author.name')`).
@@ -2277,7 +2353,7 @@ export abstract class Resolution extends ContextData {
 
   private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
     why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node) ??
-      this.parameterMemberWhy(node) ?? this.unfollowedSourceWhy(node) ?? this.libraryPathWhy(node);
+      this.parameterMemberWhy(node) ?? this.unfollowedSourceWhy(node) ?? this.libraryPathWhy(node) ?? this.callbackPlaceWhy(node);
     const reason = why ? `: ${why}.` : '.';
     // (memo's comparator is a parameter, and so are the ones `unfollowedSourceWhy` names: their reason says what to do instead.)
     const message = `Cannot tell where "${this.text(node)}" comes from${reason}` + (why && (/is memo's comparator/.test(why) || UNFOLLOWED_SOURCE.test(why)) ? '' : ` Schema data has to be read from ${START_QUERY}() or from a ` +

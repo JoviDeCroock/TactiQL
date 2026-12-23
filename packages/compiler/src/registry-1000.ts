@@ -210,6 +210,25 @@ export const registry1000 = {
         reads: ['User.name'],
       },
       {
+        id: 'items-as-objects',
+        when: 'A function is written in a pair of a list (`[\'Text\', (todo: Todo) => todo.text]`) and called by its place in the pair',
+        title: 'Write each item as an object, and call the function by its name',
+        before: "const columns = [['Text', (todo: Todo) => todo.text]] as const;\nconst cells = (todo: Todo) => columns.map(([, cell]) => cell(todo));",
+        after: "const columns = [{ name: 'Text', cell: (todo: Todo) => todo.text }];\nconst cells = (todo: Todo) => columns.map((column) => column.cell(todo));",
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{cells(todo).join()}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'list-in-a-const',
+        when: 'Functions are written in a list handed as a prop (`cols={[(todo) => todo.text]}`) and the component calls them with the data',
+        title: 'Declare the list in a const of the module, and hand that',
+        before: "export function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Table rows={todos} cols={[(todo) => todo.text]} />;\n}",
+        after: "const cols = [(todo: Todo) => todo.text];\nexport function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Table rows={todos} cols={cols} />;\n}",
+        setup: "function Table({ rows, cols }: { rows: readonly Todo[]; cols: readonly ((todo: Todo) => string)[] }) {\n" +
+          "  return <ul>{rows.map((row) => <li key={row.id}>{cols.map((col) => col(row)).join()}</li>)}</ul>;\n}\n{{recipe}}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'write-in-the-list',
         when: 'A function is put in a list or a Map after it is made (push, unshift, set), and what it holds is called with the data',
         title: 'Write the function where the list or Map is declared',
