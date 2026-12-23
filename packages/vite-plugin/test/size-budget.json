@@ -1,6 +1,7 @@
 {
   "urql": 11200,
   "query": 28900,
+  "connect": 37800,
   "mutation": 45200,
   "optimistic": 47500,
   "lists": 51700,

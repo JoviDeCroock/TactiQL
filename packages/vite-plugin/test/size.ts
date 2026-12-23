@@ -27,13 +27,14 @@ export interface SizeApp {
 export const APPS: readonly SizeApp[] = [
   { name: 'urql', project: 'urql', entry: 'urql.tsx', feature: 'urql alone', turnsOn: '`@urql/core` and `urql`, without TactiQL' },
   { name: 'query', project: 'react', entry: 'query.tsx', feature: 'Queries', turnsOn: '`startQuery()`', over: 'urql' },
+  { name: 'connect', project: 'react', entry: 'connect.tsx', feature: 'Queries on connect()', turnsOn: '`connect({ url })` and its client in the `Provider`, as [Setup](setup.md) writes it', over: 'query' },
   { name: 'mutation', project: 'react', entry: 'mutation.tsx', feature: 'Mutations and events', turnsOn: '`startMutation()`, `startSubscription()`, `api.accept()`', over: 'query' },
   { name: 'optimistic', project: 'react', entry: 'optimistic.tsx', feature: 'Optimistic updates', turnsOn: '`optimistic` or `patch` in a call', over: 'mutation' },
   { name: 'lists', project: 'react', entry: 'lists.tsx', feature: 'Lists', turnsOn: '`insert` or `remove` in a call', over: 'mutation' },
   { name: 'later', project: 'react', entry: 'later.tsx', feature: 'Parts that come later', turnsOn: '`<Later>` (`@defer`)', over: 'query' },
   { name: 'feed', project: 'react', entry: 'feed.tsx', feature: 'Feeds', turnsOn: '`startPages()`, `definePages()`', over: 'query' },
   { name: 'normalized', project: 'react', entry: 'normalized.tsx', feature: 'Normalized cache', turnsOn: "`normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included", over: 'query' },
-  { name: 'hydrate', project: 'react', entry: 'hydrate.tsx', feature: 'Server rendering', turnsOn: '`<Hydrate>`', over: 'query' },
+  { name: 'hydrate', project: 'react', entry: 'hydrate.tsx', feature: 'Server rendering', turnsOn: '`<Hydrate>`', over: 'connect' },
   { name: 'preact', project: 'preact', entry: 'query.tsx', feature: 'Queries in Preact', turnsOn: "`runtime: '@tactiql/runtime/preact'`", over: 'urql' },
   { name: 'live', project: 'signals', entry: 'live.ts', feature: 'Live queries, no view library', turnsOn: '`api.live()` with `signals: true`', over: 'urql' },
 ];
