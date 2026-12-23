@@ -248,7 +248,9 @@ export abstract class Resolution extends ContextData {
         // (Nor such a list beside the data where a library hands a callback what it was given, `useReactTable({ data: todos,
         // columns })` of a module's `const columns: ColumnDef<Todo>[] = [{ accessorKey: 'text' }]`: it holds no data of a
         // query, and the rows are the data's. Asked only here, where it would lose the rest: it asks who writes the list.)
-        if (!chosen && present.length > 1 && !value.why && this.madeHere(present[index]!, 0, true)) continue;
+        // (A list or an object written out, not a collection made empty, `new Map()`, whose loss is said where it is read.)
+        if (!chosen && present.length > 1 && !value.why && [this.kind.ArrayLiteralExpression, this.kind.ObjectLiteralExpression]
+          .includes(this.skipOuter(this.writtenValue(present[index]!)).kind) && this.madeHere(present[index]!, 0, true)) continue;
         return { targets: EMPTY.targets, why: value.why ?? this.untracedStep(present[index]!) };
       }
     }
