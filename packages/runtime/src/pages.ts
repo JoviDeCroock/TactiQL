@@ -256,6 +256,8 @@ interface Feed {
   nested: Nested | undefined;
   /** Its pages overlapped and were asked for again: until they stop overlapping, they are not asked again (see `checkOverlap`). */
   overlapped: boolean;
+  /** `loadMore()` asked a page that lost a row again (see `askRemoved`): the next page waits until no page is on its way. */
+  gapped?: boolean;
   /**
    * An insert went into the page with this key (see `owe` in list-overlays.ts): the pages after
    * it are asked again once it has an answer to a request sent after the mutation was called (its
@@ -1401,6 +1403,9 @@ export function createPages(host: PagesHost) {
       if (!following) {
         const wanted = feed.wanted;
         if (!wanted) return;
+        // Its offset counts from pages asked again after a removal: once they are in, or it would be asked twice.
+        if (feed.gapped && pages.some((each) => each.running !== undefined)) return;
+        feed.gapped = undefined;
         feed.wanted = undefined;
         if (param == null) return wanted.resolve();
         // Appended now even when this page is being refreshed: if the refresh moves the
@@ -1706,6 +1711,7 @@ export function createPages(host: PagesHost) {
 
   const deactivate = (feed: Feed) => {
     feed.active = false;
+    feed.gapped = undefined;
     for (const page of feed.pages) close(page);
     // Unmounted, or the feed started over: whoever waits on it is done.
     feed.wanted?.resolve();
@@ -1740,10 +1746,29 @@ export function createPages(host: PagesHost) {
       if (!feed.shown?.hasMore) return Promise.resolve();
       feed.error = NO_ERROR;
       feed.wanted = wanted;
+      askRemoved(feed);
     }
     settleOutside(feed);
     site.update();
     return wanted.promise;
+  };
+
+  /**
+   * A feed paged by offsets (its next page parameter is a number) whose loaded page holds a row that a remove the server
+   * confirmed hides: that page is from before the removal, the server's rows after the row have moved up by one since,
+   * and the next offset would skip one. The page is asked again before the next one (the pages after it follow, each
+   * behind the one before: see `step`). Pages by cursor name the next page by an item, which a removal does not move.
+   * Page one a parent handed over is the parent's to ask.
+   */
+  const askRemoved = (feed: Feed) => {
+    const { pages } = feed;
+    const last = pages.at(-1);
+    if (!feed.active || feed.refresh || !last?.good || pages.some((page) => page.running !== undefined || page.failed || !page.good)) return;
+    if (typeof feed.callbacks.next(chainOf(feed, last, feed.callbacks), last.param) !== 'number') return;
+    const index = pages.findIndex((page) => !page.given && optimism.removedIn(feed.client, page.key, page.good!.data));
+    if (index < 0) return;
+    feed.gapped = true;
+    request(feed, pages[index]!, 'network-only', consistency(feed, index, 'removed'));
   };
 
   /** Asks the pages that failed again, the first of them settling `wanted`; false when none failed. */

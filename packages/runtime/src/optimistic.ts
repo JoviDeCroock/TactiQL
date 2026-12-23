@@ -1671,6 +1671,21 @@ function patch<T>(client: Client, key: number, data: T, shapes?: Shapes): T {
 }
 
 
+/**
+ * Whether a key's data holds an object that a remove the server confirmed (a mutation's `remove`, `remove: { from }`, an
+ * event's) hides there: the data is from before the removal, and the server's rows after it have moved up since.
+ */
+function removedIn(client: Client, key: number, data: unknown): boolean {
+  const store = stores.get(client);
+  if (!store?.overlays.length || typeof data !== 'object' || data === null) return false;
+  const removing = applicable(store, key, undefined, true).filter((overlay) => overlay.removed.size || overlay.scoped.length);
+  if (!removing.length) return false;
+  // The removals alone: what they hide is all `used` records.
+  const used: unknown[] = [];
+  apply(data, { ...merge(removing), fields: new Map(), entities: new Map(), inserts: [] }, store.typenames, shapesOf(store, key), used, key, store.variables.get(key));
+  return used.length > 0;
+}
+
 /** How many overlays a client has: pending ones, and confirmed ones some query still shows. For tests. */
 export function overlayCount(client: Client): number {
   return stores.get(client)?.overlays.length ?? 0;
@@ -3481,6 +3496,7 @@ export const store: Omit<MutationStore, 'accept'> = {
   patch,
   patches,
   outdated,
+  removedIn,
   reasking,
   refill: (client, operation) => {
     const store = stores.get(client);

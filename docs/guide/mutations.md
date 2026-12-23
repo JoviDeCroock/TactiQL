@@ -538,7 +538,9 @@ export function DeleteTodo({ id }: { id: string }) {
   while the mutation runs, and until those lists have data from after it; it is taken
   back when the mutation fails (a removal the server reported meanwhile, by a
   subscription's event, stays). With `refetch: false` a delete is one request. A feed
-  keeps the pages it has loaded. Mutations apply in the order they were called: removing
+  keeps the pages it has loaded; one paged by offsets asks the page that lost the row again
+  at its next `loadMore()`, before the next page, since the server's rows after it moved up
+  (a feed paged by cursors needs nothing more). Mutations apply in the order they were called: removing
   an object an earlier `insert` still shows hides it too, and so does an optimistic value
   of it change it. Once the insert's mutation returns, what they do to the inserted object
   they do to the object the server returned in its place, for as long as they apply: the

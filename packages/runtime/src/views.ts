@@ -329,6 +329,8 @@ export interface MutationStore {
   patches(client: Client): number;
   outdated(client: Client, key: number, typenames: readonly string[] | undefined, data: unknown, places?: Places): boolean;
   reasking(result: Received): boolean;
+  /** Whether a key's data holds an object a remove the server confirmed hides there. */
+  removedIn(client: Client, key: number, data: unknown): boolean;
   refill(client: Client, operation: Operation): { data: unknown; kept?: number } | undefined;
   start(client: Client, artifact: OperationArtifact, request: Request): Pending;
   event(client: Client, artifact: OperationArtifact, data: unknown, refetch?: readonly string[], lists?: EventLists, context?: string): void;
@@ -455,6 +457,11 @@ export function patches(client: Client): number {
 /** Whether a key's data is older than the latest patch of its types: never before the first patch. */
 export function outdated(client: Client, key: number, typenames: readonly string[] | undefined, data: unknown, places?: Places): boolean {
   return !!features.store && features.store.outdated(client, key, typenames, data, places);
+}
+
+/** Whether a key's data is from before a remove the server confirmed: never before the store. */
+export function removedIn(client: Client, key: number, data: unknown): boolean {
+  return !!features.store && features.store.removedIn(client, key, data);
 }
 
 /** Whether an empty answer is asked again (see the store's `emptyAnswer`, which needs a mutation to have run). */

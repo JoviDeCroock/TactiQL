@@ -41,7 +41,8 @@ declare const process: { env: { NODE_ENV?: string } };
  * - `page`: `loadMore()` or `loadPrevious()` (`cause.name`: the feed, `cause.param`: the page
  *   parameter; `cause.direction`: `previous` for a page of a `{ previous }` feed).
  * - `consistency`: a feed asked a page again to keep its pages one list (`cause.rule`:
- *   `page one changed`, `next parameter changed`, `order`, `overlap`).
+ *   `page one changed`, `next parameter changed`, `order`, `overlap`, `removed`: `loadMore()` of a feed paged by
+ *   offsets, one of whose pages holds a row a remove the server confirmed hides).
  * - `stale`: data older than an optimistic patch, `cache-and-network` asking the network
  *   after the cache answered, an empty answer asked again (see `emptyAnswer` in
  *   optimistic.ts), or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the

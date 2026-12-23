@@ -146,7 +146,14 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   `refetch(feed)` called while it runs shares it, and its promise rejects instead. An offset
   feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has that
   one in both pages by design: no overlap, both keep it. Which those are is read from the
-  server's pages, so an optimistic `insert` or `remove` changes neither. Objects of types
+  server's pages, so an optimistic `insert` or `remove` changes neither. The other way, a
+  gap: a row removed with `refetch: false` (or by a subscription's event) from a loaded page
+  of a feed paged by offsets (its next page parameter a number) moves the server's later rows
+  up by one, so the next `loadMore()` asks that page and the ones after it again first, then
+  the next page after them (`consistency`, rule `removed`); nothing is asked at the delete.
+  A feed paged by cursors names its next page by an item, which the removal does not move.
+  Page one of a nested feed is its parent's: a row removed from it moves the next offset
+  until the parent's query is read again. Objects of types
   without key fields show as the server sent them. The list is the one the page function
   returns, or holds (`{ list }`, `{ items, total }`, a tuple, an object of the data that
   holds lists), or makes of its items (`list.filter(...)`); each list of a page that has
