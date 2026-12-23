@@ -5,6 +5,7 @@
  * keys, and the inputs and handlers that read it. What it calls further up the chain is
  * declared as abstract members in the layers below, or here when no other layer calls it.
  */
+import { basename } from 'node:path';
 import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullType, type GraphQLField } from 'graphql';
 import type { Entry, Slot } from './analysis-results.ts';
 import type { CalleeTarget, CallLike, FnNode, FormKey, FormUses, GetterReader, Input, ParamPath, SinkContext, Target, Value, Write } from './analysis-types.ts';
@@ -5626,10 +5627,16 @@ export abstract class PackageForms extends ReturnSummaries {
 
   private reportPutElsewhere(put: Ast.Node, receiver: Ast.Node, how: string): void {
     const list = this.shortText(this.skipOuter(receiver));
+    const held = this.carriedAt(put).length ? this.carriedAt(put) : this.heldTypenames(this.typeAt(put));
+    const root = this.chainStart(receiver);
+    const declared = root.kind === this.kind.Identifier ? this.declarationOf(root)?.getSourceFile() : undefined;
+    const [where, advice] = declared && declared !== this.sourceFile
+      ? [`which ${basename(declared.fileName)} declares and any module may read`, 'Make it in the function that reads it, or keep ids in it']
+      : ['which something else may read, under another name or through an object that holds it', this.isListValue(receiver)
+        ? `Make a new list instead ([...${list}, ${this.shortText(put)}]) and read that` : 'Put it into one made in this function and held in a const, and read that'];
     this.report('error', codes.slotNotTraceable, put,
-      `${(this.carriedAt(put).length ? this.carriedAt(put) : this.heldTypenames(this.typeAt(put))).join(' | ')} data is put into "${list}" here (\`${how}\`), which is not made here, or is reached through something else: what reads it there is not ` +
-        `followed back to what is put in, so its fields would not be fetched. Make a new list that holds it instead ([...${this.isListValue(receiver) ? list : 'todos'}, ${this.shortText(put)}]), ` +
-        'or put it into a list, Map or Set held in a const of its own.',
+      `${held.join(' | ')} data is put into "${list}" here (\`${how}\`), ${where}: what is read of it there is not followed back to what is put in, ` +
+        `so its fields would not be fetched. ${advice}.`,
       { recipe: 'make-new-list' });
   }
 
