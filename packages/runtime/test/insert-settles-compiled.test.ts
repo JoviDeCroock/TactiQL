@@ -55,6 +55,7 @@ interface Case {
 }
 
 const email = "(todo.watchers?.map((watcher) => watcher?.email ?? '-').join(',') ?? 'none')";
+const labels = "todo.text + '/' + todo.details.summary + '/' + todo.details.labels.map((label) => label.title).join(',')";
 const authorEmail = "todo.text + '/' + todo.author.email";
 const cases: Record<string, Case> = {
   // Controls: a literal the list reads all of.
@@ -63,6 +64,10 @@ const cases: Record<string, Case> = {
   // Finding 8: null for a nullable list of objects, or an empty one (a null item in it is refused: TACTIQL1129).
   WatchersNull: { value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'draft@test' }, watchers: null }", show: `todo.text + '/' + ${email}`, draft: 'draft/none', server: 'server/w@test', selects: ['addTodo.watchers.email'] },
   WatchersEmpty: { value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'draft@test' }, watchers: [] }", show: `todo.text + '/' + ${email}`, draft: 'draft/', server: 'server/w@test', selects: ['addTodo.watchers.email'] },
+  // Finding 9: an object without key fields holds a list of objects; in an empty list the row is built from the query's shapes.
+  UnkeyedNestedList: { value: "{ id: temporaryId(), text: 'draft', details: { summary: 'draftSummary', labels: [{ title: 'draftLabel' }] } }", show: labels, draft: 'draft/draftSummary/draftLabel', server: 'server/serverSummary/serverLabel', selects: ['addTodo.details.summary', 'addTodo.details.labels.title'] },
+  LabelsFromMap: { setup: "const names = ['a', 'b'];", value: "{ id: temporaryId(), text: 'draft', details: { summary: 'draftSummary', labels: names.map((title) => ({ title })) } }", show: labels, draft: 'draft/draftSummary/a,b', server: 'server/serverSummary/serverLabel', selects: ['addTodo.details.labels.title'] },
+  LabelsEmpty: { value: "{ id: temporaryId(), text: 'draft', details: { summary: 'draftSummary', labels: [] } }", show: labels, draft: 'draft/draftSummary/', server: 'server/serverSummary/serverLabel', selects: ['addTodo.details.labels.title'] },
   // Finding 7: a nested object given by a binding or a helper (a spread is refused: TACTIQL1129): the mutation selects what the list reads of it.
   AuthorBinding: { setup: "const author = { id: 'u1', email: 'draft@test' };", value: "{ id: temporaryId(), text: 'draft', author }", show: authorEmail, draft: 'draft/draft@test', server: 'server/server@test', selects: ['addTodo.author.email'] },
   AuthorHelper: { top: "const authorOf = (email: string) => ({ id: 'u1', email });", value: "{ id: temporaryId(), text: 'draft', author: authorOf('draft@test') }", show: authorEmail, draft: 'draft/draft@test', server: 'server/server@test', selects: ['addTodo.author.email'] },

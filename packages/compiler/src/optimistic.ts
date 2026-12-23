@@ -1394,7 +1394,9 @@ export function inlineSet(set: SelectionSet, type: string): SelectionSet {
  * object with key fields, and a connection's `edges`), what each item selects: the
  * runtime builds the new item to it, also where the list is empty. A list of an interface
  * or union has one per type its items can be, at `path|Type`, and the paths below it start
- * there (`ticket.timeline|AgentReply.attachments`).
+ * there (`ticket.timeline|AgentReply.attachments`). Below such an item, every list of objects
+ * has its items' shape too, also under an object without key fields (`todos.details.labels`):
+ * a new item's value builds them where the list is empty.
  */
 export function nullableShapes(
   schema: SchemaModel,
@@ -1470,7 +1472,8 @@ export function nullableShapes(
   };
 
   const shapes: Record<string, NullableShape> = {};
-  const walk = (type: GraphQLObjectType, sets: readonly (SelectionSetNode | undefined)[], path: string) => {
+  /** `item`: the path is in an item of a list insert can add to, whose lists below a new item builds. */
+  const walk = (type: GraphQLObjectType, sets: readonly (SelectionSetNode | undefined)[], path: string, item = false) => {
     const keyed = keyFieldsOf(type.name).length > 0;
     for (const [key, fields] of collect(type, sets)) {
       const definition = type.getFields()[fields[0]!.name.value];
@@ -1494,14 +1497,14 @@ export function nullableShapes(
         // A root field of one, where a feed's later pages read their parent (`node(id:)`, the
         // config's `refetch` field, a path through a union): the lists below each member, as
         // below an item, so an optimistic value is built where such a page has none.
-        if ((list && (keyed || !path)) || items || (!list && (keyed || !path))) {
+        if (keyed || !path || items || item) {
           for (const possible of schema.possibleTypes(named.name)) {
             const object = schema.schema.getType(possible);
             if (!isObjectType(object)) continue;
             // A single object's shape is in its item's (by member): only the lists below it here.
             const shape = list || items ? shapeOf(object, fields) : undefined;
             if (shape) shapes[`${at}|${possible}`] = shape;
-            walk(object, fields.map((field) => field.selectionSet), `${at}|${possible}`);
+            walk(object, fields.map((field) => field.selectionSet), `${at}|${possible}`, item || list || items);
           }
         }
         continue;
@@ -1512,11 +1515,13 @@ export function nullableShapes(
       }
       // The items of a list `insert` can add to (one of the root or of a keyed object, or a
       // connection's edges or nodes): what a new item has to have where the list is still empty.
-      if (list && (keyed || !path || items || (key === 'edges' && named.getFields().node))) {
+      // Below one of its items, any list of objects: the new item's value builds its items too.
+      const insertable = list && (keyed || !path || items || item || (key === 'edges' && !!named.getFields().node));
+      if (insertable) {
         const shape = shapeOf(named, fields, key === 'edges');
         if (shape) shapes[at] = shape;
       }
-      walk(named, fields.map((field) => field.selectionSet), at);
+      walk(named, fields.map((field) => field.selectionSet), at, item || insertable || items);
     }
   };
   walk(root, [operation.selectionSet], '');
