@@ -4325,9 +4325,13 @@ export abstract class PackageForms extends ReturnSummaries {
     const typenames = typed.length ? typed : this.looseData(input.expression);
     if (!typenames.length) return false;
     const whole = this.withoutNullish(own);
-    const places = typed.length ? this.loosePlaces(this.typeAt(input.expression), own, prefix, 0)
+    let places = typed.length ? this.loosePlaces(this.typeAt(input.expression), own, prefix, 0)
       : this.looselyTyped(whole) || (this.facts.isList(whole) && !!this.listItem(whole) && this.looselyTyped(this.listItem(whole)!))
         ? [{ path: prefix, items: this.facts.isList(this.withoutNullish(this.typeAt(input.expression))) && !this.looselyTyped(whole) }] : [];
+    // Typed by plain values, and let out of that type in the body (`(t as any).text`): walked as well, what it reads selected
+    // and what it cannot follow said; the type's own fields are still selected after (see `plainLetOut`).
+    const structural = places !== 'deep' && !places.length && typed.length > 0 && this.plainLetOut(fn, parameter, input.name, whole);
+    if (structural) places = [{ path: prefix, items: false }];
     if (places !== 'deep' && !places.length) return false;
     const data = this.shortText(input.expression);
     const callee = call ? `"${this.shortText((context.node as Ast.CallExpression).expression)}"` : `<${this.shortText((context.node as Ast.JsxOpeningLikeElement).tagName)}>`;
@@ -4364,7 +4368,7 @@ export abstract class PackageForms extends ReturnSummaries {
         lead: `"${data}" ${itself ? 'is' : 'holds'} ${typenames.join(' | ')} data handed to ${callee} as ${place}, typed ${typeText}`,
         name: callee, typeText, list: list && itself, fn, ...(fix ? { fix } : {}), ...(call && context.node.kind === this.kind.CallExpression ? { call: context.node as Ast.CallExpression, input } : {}) }) || said;
     }
-    return said;
+    return said && !structural;
   }
 
   /**

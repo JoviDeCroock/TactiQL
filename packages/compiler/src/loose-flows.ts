@@ -140,3 +140,31 @@ export function holderStarts(fn: GenericFn, index: number | Ast.Node, path: read
   bind(parameter.name, path, 0);
   return { starts, ...(unfollowed ? { unfollowed } : {}) };
 }
+
+/**
+ * Whether the body of `fn` lets the value a binding named `name` holds out of the type it is declared with, by the syntax
+ * alone: a cast of it (`(t as any).text`, `<Todo>t`), an `in` test of it (`'text' in t`), a read of it by a key that is
+ * no literal (`t[key]`), or a binding of it declared any (`const held: any = t`). A parameter typed by plain values that
+ * does so is walked as one typed `unknown` is (see `followLoose`): its type no longer says what is read.
+ */
+export function letsOut(fn: GenericFn, name: string, kind: typeof Ast.SyntaxKind): boolean {
+  const k = kind;
+  const named = (node: Ast.Node | undefined): boolean => {
+    let at = node;
+    while (at && (at.kind === k.ParenthesizedExpression || at.kind === k.NonNullExpression)) at = (at as Ast.ParenthesizedExpression).expression;
+    return at?.kind === k.Identifier && (at as Ast.Identifier).text === name;
+  };
+  let found = false;
+  const visit = (node: Ast.Node): void => {
+    if (found) return;
+    if ((node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) && named((node as Ast.AsExpression).expression)) found = true;
+    else if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.InKeyword && named((node as Ast.BinaryExpression).right)) found = true;
+    else if (node.kind === k.ElementAccessExpression && named((node as Ast.ElementAccessExpression).expression)) {
+      const key = (node as Ast.ElementAccessExpression).argumentExpression;
+      found = key.kind !== k.StringLiteral && key.kind !== k.NoSubstitutionTemplateLiteral && key.kind !== k.NumericLiteral;
+    } else if (node.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).type?.kind === k.AnyKeyword && named((node as Ast.VariableDeclaration).initializer)) found = true;
+    else node.forEachChild(visit);
+  };
+  if (fn.body) visit(fn.body);
+  return found;
+}

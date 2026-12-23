@@ -5232,6 +5232,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(Object.fromEntries(Object.keys(expected).map((fn) => [fn, outcome(fn)]))).toEqual(expected);
   });
 
+  it('walks a parameter typed by plain values whose body lets the data out of that type, as one typed unknown', () => {
+    // Was: `(t as any).text`, `'text' in t`, `(t as Record<string, unknown>)[key]`, a cast to a wider type and a binding
+    // typed any, of `t: { id: string }` as a parameter or a prop, type-checked and selected `id` alone, and said nothing.
+    const name = 'structuralLetsOut.tsx';
+    expect(errors(name)).toEqual([]);
+    const docs = reportedDocuments(name);
+    expect(exported(name).filter((fn) => !/\btext\b/.test(docs[`structuralLetsOut_${fn}Query`] ?? ''))).toEqual([]);
+    expect(exported(name)).toHaveLength(8);
+  });
+
   it('selects what a function another call makes says by its type it reads, where rows go (ramda and remeda prop, library sweep G)', () => {
     // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` selected no text and said nothing (then TACTIQL1055).
     const name = 'byReferenceMade.ts';

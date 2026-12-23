@@ -13,6 +13,8 @@ import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
 import { codes } from './diagnostics.ts';
 import { FragmentOwners } from './fragment-owners.ts';
+import type { GenericFn } from './generic-effects.ts';
+import { letsOut } from './loose-flows.ts';
 import { keyOf, same } from './node-keys.ts';
 
 // A local value can be inspected at its expression. For an imported
@@ -451,6 +453,25 @@ export abstract class TypedPositions extends FragmentOwners {
           { recipe: 'name-the-fields' });
       });
     }
+  }
+
+  /**
+   * Whether data handed to a parameter of a function of the project (or a prop, `prop`) typed by plain values (`t: { id:
+   * string }`, not loose, holding no schema type) is let out of that type in the body (see `letsOut`).
+   */
+  protected plainLetOut(fn: FnNode, parameter: Ast.ParameterDeclaration, prop: string | undefined, type: Sync.Type): boolean {
+    const k = this.kind;
+    let name: string | undefined;
+    if (prop === undefined) name = parameter.name.kind === k.Identifier ? (parameter.name as Ast.Identifier).text : undefined;
+    else if (parameter.name.kind === k.ObjectBindingPattern) {
+      const element = (parameter.name as Ast.ObjectBindingPattern).elements.find((each) => !each.dotDotDotToken &&
+        this.nameOfProperty((each.propertyName ?? each.name) as Ast.PropertyName) === prop);
+      name = element?.name?.kind === k.Identifier ? (element.name as Ast.Identifier).text : undefined;
+    }
+    if (name === undefined || !letsOut(fn as GenericFn, name, k)) return false;
+    const { TypeFlags } = this.host.backend.sync;
+    return !!(type.flags & TypeFlags.Object) && !this.facts.isList(type) && !this.facts.callSignaturesOf(type).length &&
+      !this.facts.direct(type).length && !this.heldTypenames(type).length && this.checker.getPropertiesOfType(type).length > 0;
   }
 
   /** The first use of `arguments` in a function's own body (not in a function within it that has its own). */
