@@ -78,6 +78,7 @@ The **Takes** column says which of three things a place uses:
 | `isMemoSignature` | 1 | outside | Also checks the signatures of the function before `.call` and `.bind`. A pre-bound component is refused where it is bound. | `soundness/src/soundness/memoIndirect.tsx` |
 | `helperCalls` | 1 | code, type | Only whether a function handed to a function of the project is judged at the call as at a library's list method: the callee's parameter there is a function typed by its own type parameters, so its body calls what it is given with what the caller hands it. A callee that is a value has no such declaration: what is handed to it keeps the rules it had (followed by name, else said where it is called). | `soundness/src/soundness/handedToHelper.tsx` |
 | `genericPlace` | 1 | type | Only whether a function handed on with a parameter typed by plain values is read as the data the place passes: a callee that is a value has no signature declaring the parameter through a type parameter, so the function keeps its own type and its reads are followed or said where it is handed (TACTIQL1020). | `soundness/src/soundness/orphanReadsStructural.tsx` |
+| `dataAlongside` | 1 | type | Only the data a generic callee of the project is handed beside a function whose parameter is typed by plain values, where the checker inferred the type parameter from that function (a method signature's bivariant parameter): a callee that is a value has no declared parameter typed by the type parameter, so the function keeps its own type and its reads are followed or said where it is handed (TACTIQL1020). | `soundness/src/soundness/structuralHanded.ts` |
 | `guardContext` | 2 | type | Only `tactiql why`: a type predicate around a read is the document's condition, so no dropped guard is listed. A value of a predicate and a plain function takes the checker's one. Open, tooling only. | `soundness/src/soundness/guardPredicate.ts` (tactiql why) |
 
 ### `typed-positions.ts`
@@ -752,6 +753,7 @@ analysis.
 | `callbackAt` | 3 | nodes | the parameters of the function a call runs (through `calleeFunction`) |
 | `helperCalls` | 1 | nodes | the type parameters and parameters of the function a call runs (through `calleeFunction`), for whether it calls a function it is given with the data handed alongside |
 | `genericPlace` | 1 | nodes | the parameters of the function a call runs (through `calleeFunction`), for the type it declares where a function is handed |
+| `dataAlongside` | 1 | nodes | the parameters of the function a call runs (through `calleeFunction`), for those typed by the type parameter a function handed to it is called with |
 | `isGenericData` | 1 | path |  |
 | `isRenderHook` | 1 | path | whether every declaration of a function named as a render hook (useMemo, useCallback, useDeferredValue) is in a `.d.ts` file of React's or Preact's packages (by the package.json's name) or of the project; one written with a body is never the hook. A project `.d.ts` that declares a function by a render hook's name is trusted to be the hook, its code not seen. |
 | `recordSlots` | 1 | path |  |

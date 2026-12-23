@@ -986,8 +986,11 @@ export abstract class FragmentOwners extends Provenance {
     const index = fn.parameters.findIndex((candidate) => same(candidate, parameter));
     if (index < 0) return undefined;
     let typed: boolean | undefined;
+    // (A type that holds the data already is read as it is: asked only once the place gives it the data.)
+    const read = (given: Sync.Type) => (typed ??= this.facts.carried(own).length > 0 || this.recordSlots(own).length > 0 ||
+      this.heldTypenames(own).length > 0) ? undefined : given;
     for (const place of places) {
-      if (!this.genericPlace(place.node, index)) continue;
+      if (!this.genericPlace(place.node, index, place.member)) continue;
       if (place.named && !this.refersTo(place.named.declared, place.named.use)) continue;
       let context = this.checker.getContextualType(place.node as Ast.Expression);
       if (context && place.member !== undefined) context = this.facts.propertyType(this.withoutNullish(context), place.member);
@@ -998,10 +1001,10 @@ export abstract class FragmentOwners extends Provenance {
         // them (see `followThroughGeneric`), which finds the reads of the function's own type.
         const parent = place.node.parent;
         if (!this.facts.carried(given).length && !(this.recordSlots(given).length && parent && this.isCallLike(parent) && this.isExternalCallLike(parent))) continue;
-        // (A type that holds the data already is read as it is: asked only once the place gives it the data.)
-        typed ??= this.facts.carried(own).length > 0 || this.recordSlots(own).length > 0 || this.heldTypenames(own).length > 0;
-        return typed ? undefined : given;
+        return read(given);
       }
+      const alongside = this.dataAlongside(place.node, place.member, index);
+      if (alongside) return read(alongside);
     }
     return undefined;
   }
@@ -1053,41 +1056,51 @@ export abstract class FragmentOwners extends Provenance {
    * (see `spreadEach`); nor a library's, which does that where the rows go for a function handed by name, nor a place
    * in no call.
    */
-  private genericPlace(node: Ast.Node, index: number): boolean {
+  private genericPlace(node: Ast.Node, index: number, member?: string): boolean {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
-    const path: string[] = [];
+    const found = this.placeCall(node, member);
+    if (!found) return false;
+    const { call: parent, at, path } = found;
+    // A library's: one written in place as its argument gets what the library is given alongside (`todos.map((t: {
+    // text: string }) => t.text)`: was nothing read), as one written untyped does (see `callbackAt`).
+    // (Only where the call is given the data, its receiver or another argument: `flags.some((e: Flag) => ...)` of plain
+    // objects asks the checker nothing more.)
+    if (this.isExternalCallLike(parent)) {
+      if (path.length || !this.isFunctionLiteral(this.skipOuter(node))) return false;
+      const receiver = parent.kind === k.CallExpression ? this.calleeMember((parent as Ast.CallExpression).expression)?.receiver : undefined;
+      return [receiver, ...((parent as Ast.CallExpression).arguments ?? [])].some((given) => !!given && !same(given, at) && this.carriedAt(given).length > 0);
+    }
+    const argument = parent.kind === k.CallExpression || parent.kind === k.NewExpression ? ((parent as Ast.CallExpression).arguments ?? []).findIndex((each) => same(each, at)) : 0;
+    if (argument < 0) return false;
+    const callee = this.calleeFunction(parent);
+    // By the type written there where it says (see `writtenGeneric`), else by the checker's.
+    const written = callee?.parameters[argument]?.type ? writtenGeneric(this.kind, (name) => this.nameOfProperty(name), callee, callee.parameters[argument]!.type!, path, index) : undefined;
+    if (written !== undefined) return written;
+    const context = { node: parent, fn: callee, entry: undefined };
+    const declared = this.expectedAtPath(context, argument, path, node) ?? this.indexedAtPath(this.expectedAtPath(context, argument, [], node), path);
+    const callable = declared && this.constraintOf(this.withoutNullish(declared));
+    const signatures = callable ? this.facts.callSignaturesOf(callable) : [];
+    return signatures.length > 0 && signatures.every((signature) => {
+      const given = this.facts.parameterType(signature, index);
+      return this.isGenericData(given) || !!(given.flags & (TypeFlags.IndexedAccess | TypeFlags.Conditional)) || this.mentionsTypeParameter(given, 0);
+    });
+  }
+
+  /**
+   * The call a value is handed to through the objects, lists and props it stands in, with its argument (or the element)
+   * and the path to the value in it; `member` starts the path (a method of an object literal, at the object).
+   */
+  private placeCall(node: Ast.Node, member: string | undefined): { call: CallLike; at: Ast.Node; path: string[] } | undefined {
+    const k = this.kind;
+    const path: string[] = member === undefined ? [] : [member];
     let at = node;
     for (let depth = 0; at.parent && depth < 12; at = at.parent, depth++) {
       const parent = at.parent;
-      if (this.isCallLike(parent)) {
-        // A library's: one written in place as its argument gets what the library is given alongside (`todos.map((t: {
-        // text: string }) => t.text)`: was nothing read), as one written untyped does (see `callbackAt`).
-        // (Only where the call is given the data, its receiver or another argument: `flags.some((e: Flag) => ...)` of plain
-        // objects asks the checker nothing more.)
-        if (this.isExternalCallLike(parent)) {
-          if (path.length || !this.isFunctionLiteral(this.skipOuter(node))) return false;
-          const receiver = parent.kind === k.CallExpression ? this.calleeMember((parent as Ast.CallExpression).expression)?.receiver : undefined;
-          return [receiver, ...(parent.arguments ?? [])].some((given) => !!given && !same(given, at) && this.carriedAt(given).length > 0);
-        }
-        const argument = parent.kind === k.CallExpression || parent.kind === k.NewExpression ? (parent.arguments ?? []).findIndex((each) => same(each, at)) : 0;
-        if (argument < 0) return false;
-        const callee = this.calleeFunction(parent);
-        // By the type written there where it says (see `writtenGeneric`), else by the checker's.
-        const written = callee?.parameters[argument]?.type ? writtenGeneric(this.kind, (name) => this.nameOfProperty(name), callee, callee.parameters[argument]!.type!, path, index) : undefined;
-        if (written !== undefined) return written;
-        const context = { node: parent, fn: callee, entry: undefined };
-        const declared = this.expectedAtPath(context, argument, path, node) ?? this.indexedAtPath(this.expectedAtPath(context, argument, [], node), path);
-        const callable = declared && this.constraintOf(this.withoutNullish(declared));
-        const signatures = callable ? this.facts.callSignaturesOf(callable) : [];
-        return signatures.length > 0 && signatures.every((signature) => {
-          const given = this.facts.parameterType(signature, index);
-          return this.isGenericData(given) || !!(given.flags & (TypeFlags.IndexedAccess | TypeFlags.Conditional)) || this.mentionsTypeParameter(given, 0);
-        });
-      }
+      if (this.isCallLike(parent)) return { call: parent, at, path };
       if (parent.kind === k.PropertyAssignment) {
         const name = this.nameOfProperty((parent as Ast.PropertyAssignment).name);
-        if (name === undefined) return false;
+        if (name === undefined) return undefined;
         path.unshift(name);
       } else if (parent.kind === k.ShorthandPropertyAssignment) {
         path.unshift(((parent as Ast.ShorthandPropertyAssignment).name as Ast.Identifier).text);
@@ -1095,13 +1108,42 @@ export abstract class FragmentOwners extends Provenance {
         path.unshift(ELEMENT);
       } else if (parent.kind === k.JsxAttribute) {
         const name = (parent as Ast.JsxAttribute).name;
-        if (name.kind !== k.Identifier) return false;
+        if (name.kind !== k.Identifier) return undefined;
         path.unshift((name as Ast.Identifier).text);
       } else if (![k.ObjectLiteralExpression, k.ParenthesizedExpression, k.AsExpression, k.SatisfiesExpression, k.JsxExpression, k.JsxAttributes].includes(parent.kind)) {
-        return false;
+        return undefined;
       }
     }
-    return false;
+    return undefined;
+  }
+
+  /**
+   * At a generic place whose type parameter the checker inferred from the function's own parameter type (a method
+   * signature's parameters are bivariant: `run<V>(config: { get(value: V): string }, value: V)` given `{ get: (t: {
+   * text: string }) => ... }` and a todo infers `V` as `{ text: string }`), the data the call hands alongside for that
+   * type parameter: the argument of each other parameter the callee types as it.
+   */
+  private dataAlongside(node: Ast.Node, member: string | undefined, index: number): Sync.Type | undefined {
+    const found = this.placeCall(node, member);
+    if (!found || this.isExternalCallLike(found.call) || (found.call.kind !== this.kind.CallExpression && found.call.kind !== this.kind.NewExpression)) return undefined;
+    const args = (found.call as Ast.CallExpression).arguments;
+    const argument = args.findIndex((each) => same(each, found.at));
+    const callee = argument < 0 ? undefined : this.calleeFunction(found.call);
+    const parameter = callee?.parameters[argument];
+    if (!callee || !parameter) return undefined;
+    const declared = this.indexedAtPath(this.typeAt(parameter), found.path);
+    const callable = declared && this.withoutNullish(declared);
+    for (const signature of callable ? this.facts.callSignaturesOf(callable) : []) {
+      const wanted = this.withoutNullish(this.facts.parameterType(signature, index));
+      if (!wanted.isTypeParameter()) continue;
+      for (const [other, each] of callee.parameters.entries()) {
+        const given = args[other];
+        if (other === argument || !given || each.dotDotDotToken || this.withoutNullish(this.typeAt(each)).id !== wanted.id) continue;
+        const type = this.typeAt(given);
+        if (this.facts.carried(type).length) return type;
+      }
+    }
+    return undefined;
   }
 
   /**
