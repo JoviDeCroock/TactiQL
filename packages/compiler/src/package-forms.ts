@@ -3431,6 +3431,19 @@ export abstract class PackageForms extends ReturnSummaries {
   }
 
   /**
+   * Whether the function a call passes at `index` reads nothing it is given: none is passed (an optional callback, `empty?:
+   * (items: readonly T[]) => void`), or one written there that takes no parameter (`() => 'none'`).
+   */
+  private readsNone(call: CallLike, index: number, given: Ast.Node | undefined, parameter: Ast.ParameterDeclaration | undefined): boolean {
+    const k = this.kind;
+    if (call.kind !== k.CallExpression || (call as Ast.CallExpression).arguments.slice(0, index + 1).some((argument) => argument.kind === k.SpreadElement)) return false;
+    if (!given) return !!parameter && !parameter.initializer && !parameter.dotDotDotToken;
+    const inner = this.skipOuter(given);
+    if (inner.kind === k.NullKeyword || (inner.kind === k.Identifier && (inner as Ast.Identifier).text === 'undefined')) return true;
+    return inner.kind === k.ArrowFunction && !(inner as Ast.ArrowFunction).parameters.length;
+  }
+
+  /**
    * Data a generic function of the project lets out of the call's sight (`Unresolved` of kind `escape`), as TACTIQL1007:
    * stored outside the function, said at the store when it is in this module; put into a container or handed to a
    * function the caller passes, said at the call, naming what it passes there.
@@ -3441,6 +3454,7 @@ export abstract class PackageForms extends ReturnSummaries {
     if (escape.parameter !== undefined) {
       const given = call.kind === this.kind.CallExpression ? (call as Ast.CallExpression).arguments[escape.parameter] : undefined;
       const parameter = fn.parameters[escape.parameter];
+      if (escape.handed && this.readsNone(call, escape.parameter, given, parameter)) return;
       const passed = given ? this.text(given) : parameter?.initializer ? this.shortText(parameter.initializer) : 'nothing';
       const name = parameter ? this.shortText(parameter.name) : `#${escape.parameter + 1}`;
       if (escape.handed) {
@@ -5182,7 +5196,8 @@ export abstract class PackageForms extends ReturnSummaries {
     const own = this.checker.typeToString(this.typeAt(site));
     const place = this.checker.getContextualType(at as Ast.Expression);
     const given = place ? this.checker.typeToString(place) : 'a type with any in it';
-    const lost = `"${this.shortText(site)}" is schema data (${own}) typed ${given} here, where any stands for it or for data inside it, ` +
+    const objects = !place || !this.primitiveType(place) && !(place.flags & this.host.backend.sync.TypeFlags.Never);
+    const lost = `"${this.shortText(site)}" is schema data (${own}) typed ${given} here, ${objects ? 'where any stands for it or for data inside it' : 'a type no object has'}, ` +
       'so the fields read from it after that cannot be followed back to the query and are not fetched.';
     if (parent && (parent.kind === k.AsExpression || parent.kind === k.TypeAssertionExpression)) {
       const cast = parent as Ast.AsExpression;

@@ -1057,6 +1057,12 @@ export abstract class Resolution extends ContextData {
       return { targets: EMPTY.targets, why: REPORTED };
     }
     const member = this.memberOf(base, name, access, receiver);
+    if (!member.targets.length && this.schema.isFieldName(name) && this.takenForNull(receiver, type)) {
+      this.untraceable(receiver, `the type checker takes "${this.text(receiver)}" for null here, as it does not see what another function assigns to it. ` +
+        `Assign it in a loop of this function (for...of), or name its type where it is read (${this.text(receiver)} as ` +
+        `${this.checker.typeToString(this.typeAt((this.declarationOf(this.skipOuter(receiver)) as Ast.VariableDeclaration).name))})`, access, name);
+      return { targets: EMPTY.targets, why: REPORTED };
+    }
     // Narrowed to `never` (`isUser(todo)` with a Todo): the checker says so too, but a
     // field read there must not be fetched for nothing silently.
     if (type.flags & this.host.backend.sync.TypeFlags.Never && !member.targets.length && this.schema.isFieldName(name)) {
@@ -1086,6 +1092,20 @@ export abstract class Resolution extends ContextData {
       }
     }
     return member;
+  }
+
+  /**
+   * Whether a value read here is a variable of schema data the checker takes for null: `let last: Todo | null = null;
+   * todos.forEach((todo) => { last = todo; }); last?.text`.
+   */
+  protected takenForNull(receiver: Ast.Node, type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (!(type.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Never))) return false;
+    const name = this.skipOuter(receiver);
+    const declaration = name.kind === this.kind.Identifier ? this.declarationOf(name) : undefined;
+    if (declaration?.kind !== this.kind.VariableDeclaration || this.isConstName((declaration as Ast.VariableDeclaration).name)) return false;
+    const initial = (declaration as Ast.VariableDeclaration).initializer;
+    return (!initial || this.primitiveType(this.typeAt(initial))) && this.facts.carried(this.typeAt((declaration as Ast.VariableDeclaration).name)).length > 0;
   }
 
   /**

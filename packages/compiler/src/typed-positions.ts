@@ -174,9 +174,67 @@ export abstract class TypedPositions extends FragmentOwners {
         this.anyInside(node);
         continue;
       }
+      if (expected && this.cannotHold(expected, node)) {
+        this.anyInside(node);
+        continue;
+      }
       if (!expected || this.isLoose(expected) || this.facts.carried(expected).length) continue;
       this.sink(node, expected, undefined);
     }
+  }
+
+  /**
+   * Whether schema data is put where no object fits (`<Rows todos={todos} />` to `{ todos: null }`, `show(todo as never)`):
+   * what is read of it there is cast from that type, so not followed (TACTIQL1160). The type checker refuses it too, but for
+   * `never`. Not what a function written for `() => void` returns: its caller drops it.
+   */
+  private cannotHold(expected: Sync.Type, node: Ast.Node): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.constraintOf(expected);
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    if (!members.every((member) => member.flags & TypeFlags.Never || this.primitiveType(member)) || !this.carriedAt(node).length) return false;
+    const returned = node.parent?.kind === k.ReturnStatement || node.parent?.kind === k.ArrowFunction;
+    return !returned || !members.some((member) => member.flags & TypeFlags.Void);
+  }
+
+  /**
+   * Whether what is assigned goes to a variable the checker types by its assignments (`let picked = null; picked = todo`,
+   * `const rows = []; rows[0] = todo`), with a type at each use: the uses are followed by it. Not where a use is typed any
+   * (a function that runs before the assignment, a project without `noImplicitAny`), or null by a checker that does not see
+   * another function's assignment (`let last = null; todos.forEach((todo) => { last = todo; }); last`).
+   */
+  private typedByFlow(target: Ast.Node): boolean {
+    const k = this.kind;
+    const inner = this.skipOuter(target);
+    const name = inner.kind === k.ElementAccessExpression ? this.skipOuter((inner as Ast.ElementAccessExpression).expression) : inner;
+    const symbol = name.kind === k.Identifier ? this.symbolAt(name) : undefined;
+    const declaration = symbol?.valueDeclaration?.resolve() as Ast.VariableDeclaration | undefined;
+    if (!symbol || declaration?.kind !== k.VariableDeclaration || declaration.type || declaration.getSourceFile().fileName !== this.file) return false;
+    const initial = declaration.initializer && this.skipOuter(declaration.initializer);
+    if (initial && initial.kind !== k.NullKeyword && !(initial.kind === k.Identifier && (initial as Ast.Identifier).text === 'undefined') &&
+      !(initial.kind === k.ArrayLiteralExpression && !(initial as Ast.ArrayLiteralExpression).elements.length)) return false;
+    const written = (use: Ast.Node): boolean => {
+      const parent = use.parent!;
+      if (parent.kind === k.BinaryExpression) return this.isAssignment(parent) && same((parent as Ast.BinaryExpression).left, use);
+      if (parent.kind === k.ElementAccessExpression) return same((parent as Ast.ElementAccessExpression).expression, use) && written(parent);
+      return parent.kind === k.PropertyAccessExpression && ['push', 'unshift', 'length'].includes((parent as Ast.PropertyAccessExpression).name.text);
+    };
+    const { TypeFlags } = this.host.backend.sync;
+    const untyped = (type: Sync.Type): boolean => !!(type.flags & TypeFlags.Any) || (this.facts.isArray(type) && this.facts.typeArguments(type).some(untyped));
+    const around = (node: Ast.Node): Ast.Node => {
+      let at = node.parent!;
+      while (at.parent && !this.isFunctionBoundary(at)) at = at.parent;
+      return at;
+    };
+    const unseen = (use: Ast.Node, type: Sync.Type) => (type.flags & TypeFlags.Never || this.primitiveType(type)) && !same(around(use), around(target));
+    return this.referencesTo(symbol).every((handle) => {
+      const use = handle.resolve();
+      if (!use) return false;
+      if (same(use, declaration.name) || written(use)) return true;
+      const type = this.typeAt(use);
+      return !untyped(type) && !unseen(use, type);
+    });
   }
 
   /** Ask about the values that can carry data together, in source order. */
@@ -1044,7 +1102,9 @@ export abstract class TypedPositions extends FragmentOwners {
           if (plain) continue;
         }
       }
-      if (this.erasedDataPath(given, target, () => [value]) !== undefined) this.anyInside(value);
+      if (this.erasedDataPath(given, target, () => [value]) === undefined) continue;
+      if (value.parent.kind === k.BinaryExpression && this.typedByFlow((value.parent as Ast.BinaryExpression).left)) continue;
+      this.anyInside(value);
     }
   }
 

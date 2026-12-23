@@ -414,6 +414,7 @@ export class ModuleAnalysis extends FragmentSpreads {
       // literal: reads of names that are fields somewhere are followed too.
       return this.facts.direct(type).length > 0 ||
         (type.flags & objectLike && this.accessNames(access).some((name) => this.schema.isFieldName(name))) ||
+        this.takenForNull((access as Ast.PropertyAccessExpression).expression, type) ||
         // (Data cast to a record and read by a key the compiler cannot tell: TACTIQL1013, see `castFromData`.)
         (access.kind === this.kind.ElementAccessExpression && type.flags & objectLike &&
           this.literalKey((access as Ast.ElementAccessExpression).argumentExpression) === undefined && this.castFromData((access as Ast.ElementAccessExpression).expression));

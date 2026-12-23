@@ -4182,6 +4182,14 @@ export abstract class Callbacks extends PackageForms {
         return `"${callee}" holds "${held}" as it was in an earlier render, so the compiler cannot see which function runs. ` +
           `Call "${held}" where it is passed in instead (${held}(...)), which the compiler follows to every function passed for it.`;
       }
+      // `cells[column]?.(todo)` of a `const cells: Record<string, (todo: Todo) => string> = { ... }`: the functions are written
+      // here, and the object's type hides which they are.
+      const picked = this.isCallLike(node) ? this.pickedFromWritten(node.expression) : undefined;
+      if (picked) {
+        return `"${callee}" is picked from "${picked.object}" by a key that ${picked.typed ? `"${picked.object}" is typed to have whatever it is` : 'does not say which of its functions runs'}. ` +
+          `${picked.typed ? `Declare "${picked.object}" without its type, with each function's parameter typed instead, and pick` : 'Pick'} ` +
+          `${picked.object}[${picked.key} as keyof typeof ${picked.object}]: the compiler then adds what each function it may be reads.`;
+      }
       return `"${callee}" is a value of a function type, so the compiler cannot see which function runs`;
     }
     // `new TodoView(todo).title`: a class of the project that keeps what its constructor is given in a field.
