@@ -681,7 +681,8 @@ export function TodoPanel() {
   the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
   count: TACTIQL1360, a warning; an object read from a query as the value, like a label the
   repository has, is the server's already and needs none), where the value writes a field
-  with arguments, which no result carries (`avatar(size)`: TACTIQL1360 too),
+  with arguments, which no result carries, or the list reads one below the row (its
+  author's `avatar(size)`: TACTIQL1360 too),
   and where an insert `at: 'end'` goes into a list its
   `first` bounds that shows all of it (its next answer would not have the row). An insert
   at the end of a `{ previous }` feed asks nothing again without it, where its result has the

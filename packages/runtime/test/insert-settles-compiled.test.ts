@@ -25,7 +25,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sdl = `
 type Query { todos(tag: String!): [Todo!]! viewer: User! owner: User! }
 type Todo { id: ID! text: String! author: User! watchers: [User] details: Details! }
-type User { id: ID! email: String! }
+type User { id: ID! email: String! avatar(size: Int!): String! }
 type Details { summary: String! labels: [Label!]! }
 type Label { title: String! }
 type Payload { todo: Todo errors: [String!]! }
@@ -75,11 +75,15 @@ const cases: Record<string, Case> = {
   AuthorQueryData: { setup: 'handles.seen = query.viewer.email;', value: "{ id: temporaryId(), text: 'draft', author: query.viewer }", show: authorEmail, draft: 'draft/server@test', server: 'server/server@test', selects: ['addTodo.author.id'], leaves: ['addTodo.author.email'] },
   // ... and where the server names another, the row keeps the value's until the list, asked, answers.
   AuthorOtherData: { setup: 'handles.seen = query.owner.email;', value: "{ id: temporaryId(), text: 'draft', author: query.owner }", show: authorEmail, draft: 'draft/other@test', server: 'server/server@test', asked: true, selects: ['addTodo.author.id'], leaves: ['addTodo.author.email'] },
+  // Finding 10: a field with arguments the list reads below the item: no result carries it, so the list is asked.
+  AuthorAvatar: { value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'd@test', avatar: 'draft.png' } }", show: "todo.text + '/' + todo.author.avatar({ size: 2 })", draft: 'draft/draft.png', server: 'server/server2.png', asks: 'TACTIQL1360' },
+  WatcherAvatarNull: { value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'd@test' }, watchers: null }", show: "todo.text + '/' + (todo.watchers?.map((watcher) => watcher?.avatar({ size: 3 })).join(',') ?? 'none')", draft: 'draft/none', server: 'server/w3.png', asks: 'TACTIQL1360' },
 };
 
 /** The server's object for the row, and a row the list may have already. */
-const serverTodo = { id: 's1', text: 'server', author: { id: 'u2', email: 'server@test' }, watchers: [{ id: 'w1', email: 'w@test' }], details: { summary: 'serverSummary', labels: [{ title: 'serverLabel' }] } };
-const existing = { id: 'e1', text: 'existing', author: { id: 'u7', email: 'e@test' }, watchers: [{ id: 'w9', email: 'e@test' }], details: { summary: 'eSummary', labels: [{ title: 'eLabel' }] } };
+const avatar = (name: string) => ({ size }: { size: number }) => `${name}${size}.png`;
+const serverTodo = { id: 's1', text: 'server', author: { id: 'u2', email: 'server@test', avatar: avatar('server') }, watchers: [{ id: 'w1', email: 'w@test', avatar: avatar('w') }], details: { summary: 'serverSummary', labels: [{ title: 'serverLabel' }] } };
+const existing = { id: 'e1', text: 'existing', author: { id: 'u7', email: 'e@test', avatar: avatar('e') }, watchers: [{ id: 'w9', email: 'e@test', avatar: avatar('e') }], details: { summary: 'eSummary', labels: [{ title: 'eLabel' }] } };
 
 const files: Record<string, string> = {};
 for (const [id, each] of Object.entries(cases)) {

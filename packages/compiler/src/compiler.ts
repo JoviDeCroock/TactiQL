@@ -1899,13 +1899,15 @@ export class Compiler implements AnalysisHost {
    * one field of a payload that is of the list's type, not a list), so the row shows the server's value
    * of each field the list reads, however the value gives it (a literal, a binding, a helper's return,
    * null). An object with key fields given as query data gets its key alone (see `merge`). The operation
-   * with the merged selection, or the operation itself where nothing is merged.
+   * with the merged selection (the operation itself where nothing is merged), and per insert the fields
+   * with arguments the list reads of its items, at any depth (`author.avatar`), which no result carries.
    */
-  private insertedSelection(operation: OperationIR): OperationIR {
+  private insertedSelection(operation: OperationIR): { operation: OperationIR; unselected: Map<InsertCheck, string[]> } {
+    const unselected = new Map<InsertCheck, string[]>();
     const checks = (operation.inserts ?? []).filter((check) => !check.event && !check.removes && !check.existing);
     const rootField = [...operation.set.fields.values()][0];
     const returned = rootField && this.schema.mutationType ? this.schema.field(this.schema.mutationType, rootField.name) : undefined;
-    if (!checks.length || !rootField?.set || !returned || isListType(getNullableType(returned.type))) return operation;
+    if (!checks.length || !rootField?.set || !returned || isListType(getNullableType(returned.type))) return { operation, unselected };
     const copy = (set: SelectionSet): SelectionSet => ({
       type: set.type,
       fields: new Map([...set.fields].map(([key, field]) => [key, { ...field, set: field.set && copy(field.set) }])),
@@ -1914,11 +1916,16 @@ export class Compiler implements AnalysisHost {
     });
     const top = copy(rootField.set);
     const note = 'selected for the inserted value';
-    /** `written`: the value's objects at this place, each form of it (a literal, a branch of a condition). */
-    const merge = (set: SelectionSet, sources: readonly Source[], type: string, written: readonly WrittenObject[]) => {
+    let skipped: string[] = [];
+    /** `written`: the value's objects at this place, each form of it (a literal, a branch of a condition); `at`: its path from the item. */
+    const merge = (set: SelectionSet, sources: readonly Source[], type: string, written: readonly WrittenObject[], at: string) => {
       for (const [key, read] of this.sourceItemFields(sources, type)) {
-        // A field with arguments has no one value to select (TACTIQL1360 says the list is asked).
-        if (read.name.startsWith('__') || read.args) continue;
+        if (read.name.startsWith('__')) continue;
+        // A field with arguments has no one value to select: TACTIQL1360 says the list is asked.
+        if (read.args) {
+          skipped.push(at + read.name);
+          continue;
+        }
         const definition = this.schema.field(type, read.name);
         if (!definition) continue;
         const named = getNamedType(definition.type);
@@ -1939,18 +1946,18 @@ export class Compiler implements AnalysisHost {
           for (const name of keys) if (!field.set.fields.has(name)) field.set.fields.set(name, { key: name, name, args: [], cond: null, note, set: undefined });
           continue;
         }
-        within(field.set, read.nested, named.name, written.flatMap((object) => object.fields.get(read.name) ?? []));
+        within(field.set, read.nested, named.name, written.flatMap((object) => object.fields.get(read.name) ?? []), `${at}${read.name}.`);
       }
     };
     // Of an interface or union: what is read of it, then what is read of each member in an inline fragment.
-    const within = (set: SelectionSet, sources: readonly Source[], type: string, written: readonly WrittenObject[]) => {
-      merge(set, sources, type, written);
+    const within = (set: SelectionSet, sources: readonly Source[], type: string, written: readonly WrittenObject[], at = '') => {
+      merge(set, sources, type, written, at);
       if (!this.schema.isAbstract(type)) return;
       for (const member of this.schema.possibleTypes(type)) {
         if (![...this.sourceItemFields(sources, member).keys()].some((key) => !set.fields.has(key))) continue;
         let inline = set.inline.get(member);
         if (!inline) set.inline.set(member, (inline = createSelectionSet(member)));
-        merge(inline, sources, member, written.filter((object) => object.type === member));
+        merge(inline, sources, member, written.filter((object) => object.type === member), at);
       }
     };
     const fits = (type: string, item: string) => this.applies(type, item) || this.applies(item, type);
@@ -1971,11 +1978,13 @@ export class Compiler implements AnalysisHost {
       }
       if (!object) continue;
       const sources = this.insertSources(check, new Set());
+      skipped = [];
       if (sources.length) within(object, sources, object.type === check.type || !this.schema.isAbstract(object.type) ? object.type : check.type, check.values);
+      if (skipped.length) unselected.set(check, [...new Set(skipped)]);
     }
     const set = createSelectionSet(operation.set.type);
     for (const [key, field] of operation.set.fields) set.fields.set(key, field === rootField ? { ...field, set: top } : field);
-    return { ...operation, set };
+    return { operation: { ...operation, set }, unselected };
   }
 
   private insertDiagnostics(operation: OperationIR): { diagnostics: Diagnostic[]; readers: string[]; counted: Map<InsertCheck, { what: string; reader: string }> } {
@@ -5081,7 +5090,7 @@ export class Compiler implements AnalysisHost {
       result = this.linkCarrying(operation, (carrying) => {
         this.carrying = carrying;
         try {
-          return linker.link(events?.operation ?? insertedInto ?? operation, this.config.fragmentArguments);
+          return linker.link(events?.operation ?? insertedInto?.operation ?? operation, this.config.fragmentArguments);
         } finally {
           this.carrying = undefined;
         }
@@ -5214,9 +5223,14 @@ export class Compiler implements AnalysisHost {
       ? carriedTypes(this.schema, result.document, mergeEntities(result.entities, operation.entities) ?? {})
       : undefined;
     const carries = (type: string) => carriedByResult === undefined || carriedByResult.some((each) => each === type || this.schema.possibleTypes(type).includes(each));
-    /** The fields the value writes that no result carries (a field with arguments, which it selects under no key the value has). */
-    const uncarried = (check: InsertCheck) =>
-      [...new Set(check.values.flatMap((value) => [...value.fields.keys()].filter((name) => !!this.schema.field(value.type, name)?.args.length)))].sort();
+    /**
+     * The fields the value writes that no result carries (a field with arguments, which it selects under no key the value has),
+     * and those the list reads below them (`author.avatar`, see `insertedSelection`).
+     */
+    const uncarried = (check: InsertCheck) => [...new Set([
+      ...check.values.flatMap((value) => [...value.fields.keys()].filter((name) => !!this.schema.field(value.type, name)?.args.length)),
+      ...insertedInto?.unselected.get(check) ?? [],
+    ])].sort();
     /** Whether the row is the server's once the mutation succeeds: query data as the value, or an object in the result with all it writes. */
     const replaced = (check: InsertCheck) => !!check.existing || (carries(check.type) && !uncarried(check).length);
     if (carriedByResult && operation.refetch?.kind === 'false') {
