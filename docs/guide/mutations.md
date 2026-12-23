@@ -537,7 +537,10 @@ export function DeleteTodo({ id }: { id: string }) {
   an object an earlier `insert` still shows hides it too, and so does an optimistic value
   of it change it. Once the insert's mutation returns, what they do to the inserted object
   they do to the object the server returned in its place, for as long as they apply: the
-  row stays hidden, or patched, under its new id.
+  row stays hidden, or patched, under its new id. A removal that answers while the insert
+  before it still waits keeps the row hidden until the insert has answered too, and its
+  lists are read once then, not before: only a read from after both says what the server
+  holds.
 - `remove: { from, value }` (`value` an object or an array of them, as above) hides them
   from one list only: a list read from query data, named as `insert.into` names one
   (`issue.labels({ first: 10 })?.nodes`, below), or a feed, what `startPages()` returned,

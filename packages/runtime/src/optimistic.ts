@@ -2400,9 +2400,21 @@ function overlaps(a: Overlay, b: Overlay): boolean {
   return false;
 }
 
-/** Whether an earlier mutation still running writes what the overlay writes: letting go would show its value. */
+/**
+ * Whether one overlay shows in a list an object the other hides from lists (`insert` and `remove`
+ * of the same object): which of the two applies last decides whether the list shows it.
+ */
+function showsHidden(a: Overlay, b: Overlay): boolean {
+  const hides = (overlay: Overlay, entity: string) => overlay.removed.has(entity) || overlay.scoped.some((each) => each.entity === entity);
+  return a.inserts.some((inserted) => hides(b, inserted.entity)) || b.inserts.some((inserted) => hides(a, inserted.entity));
+}
+
+/**
+ * Whether an earlier mutation still running writes what the overlay writes, or shows or hides in
+ * a list the object it hides or shows: letting go would show its value, or bring back the row.
+ */
 const covering = (store: Store, overlay: Overlay): boolean =>
-  store.overlays.some((other) => other.seq < overlay.seq && !other.confirmed && overlaps(other, overlay));
+  store.overlays.some((other) => other.seq < overlay.seq && !other.confirmed && (overlaps(other, overlay) || showsHidden(other, overlay)));
 
 function reexecute(store: Store, key: number): void {
   const overlays = store.reexecuting.get(key);
@@ -3145,9 +3157,9 @@ function outdate(store: Store, overlay: Overlay): void {
 /** Whether a mutation that writes a field the overlay writes is still running. */
 const running = (store: Store, overlay: Overlay): boolean => store.overlays.some((other) => !other.confirmed && other !== overlay && overlaps(other, overlay));
 
-/** The confirmed later overlays that kept covering this one's fields while it ran. */
+/** The confirmed later overlays that kept covering this one's fields, or the rows it inserts or removes, while it ran. */
 const coveredBy = (store: Store, overlay: Overlay): Overlay[] =>
-  store.overlays.filter((other) => other.seq > overlay.seq && other.confirmed && overlaps(overlay, other));
+  store.overlays.filter((other) => other.seq > overlay.seq && other.confirmed && (overlaps(overlay, other) || showsHidden(overlay, other)));
 
 /**
  * An earlier mutation that a confirmed overlay covered settled: what the server holds

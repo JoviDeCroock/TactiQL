@@ -1158,6 +1158,57 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       }
     });
 
+    // Mutations apply in the order they were called: a removal that answered keeps hiding the row
+    // while an insert of the same object called before it waits for its answer, also over data
+    // from after the removal (the server ran both: it has no t6).
+    for (const into of ['list', 'feed'] as const) {
+      it(`a confirmed remove keeps hiding the row of an earlier insert still waiting for its answer (${into}, ${label})`, async () => {
+        const server = createServer();
+        const add = gate();
+        server.hold = ({ operation }) => (operation === 'AddMutation' ? add.promise : undefined);
+        const feed = into === 'feed';
+        const client = start(server.client(exchange()), feed ? h(Feed, { key: 'feed' }) : h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+        const shown = (rows: string) => (feed ? `feed ${rows}` : rows);
+        if (feed) {
+          await until(() => expect(text()).toBe('feed t1:o t2:o'));
+          void seen.feed!.loadMore();
+          await until(() => expect(text()).toBe(shown('t1:o t2:o t3:o t4:o')));
+        } else await until(() => expect(text()).toBe(ALL));
+        const before = feed ? 't1:o t2:o t3:o t4:o' : ALL;
+        // The key the server gives it, known when the call is made.
+        const value = { __typename: 'Todo', id: 't6', done: false };
+        const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+          insert: { into: feed ? { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' } : { parent: null, key: 'todos', type: 'Todo' }, value },
+        });
+        try {
+          await until(() => expect(text()).toBe(shown(`t6:o ${before}`)));
+          await until(() => expect(server.todos[0]?.id).toBe('t6'));
+          const reads = feed ? 'Feed_feedPagesQuery' : 'TodosQuery';
+          await seen.mutate(deleteTodo, 'deleteTodo', { id: 't6' }, { remove: { __typename: 'Todo', id: 't6' } });
+          await until(() => expect(text()).toBe(shown(before)));
+          seen.texts = [];
+          // A read of the list now would settle nothing: what the server holds after both is known once the insert
+          // answered too. Until then the removal hides the row the pending insert shows.
+          await sleep(50);
+          expect(text()).toBe(shown(before));
+          expect(after(server, reads, 1)).toEqual([]);
+          add.release();
+          await added;
+          // Then the list (the feed's page one) is read once, and has no t6.
+          const pageOne = () => after(server, reads, 1).filter(({ variables }) => !feed || variables.after === null);
+          await until(() => expect(pageOne()).toHaveLength(1));
+          await until(() => expect(plain(client)).toBe(true));
+          await sleep(50);
+          expect(pageOne()).toHaveLength(1);
+          expect(text()).toBe(shown(before));
+          expect(seen.texts.filter((rows) => rows.includes('t6'))).toEqual([]);
+        } finally {
+          add.release();
+          await added.catch(() => {});
+        }
+      });
+    }
+
     it(`shows an end insert made while more pages were to load once the last page is in (${label})`, async () => {
       const server = createServer();
       const hold = gate();
