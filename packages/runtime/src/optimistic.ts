@@ -3284,9 +3284,10 @@ function keepsValue(store: Store, overlay: Overlay, inserted: Inserted, next: In
     return probe;
   };
   const after = built(next);
-  if (after.shown || !built(inserted).shown) return false;
+  // Not shown for another reason than a field (the list holds the server's row already, a read of it brought it): nothing to keep.
+  if (after.shown || after.missing === undefined || !built(inserted).shown) return false;
   if (process.env.NODE_ENV !== 'production') {
-    console.warn(`tactiql: the result of ${overlay.name} has no "${after.missing ?? '(a field)'}" for the object it inserts, which its list reads: the row keeps the value's fields until the list, asked again, answers.`);
+    console.warn(`tactiql: the result of ${overlay.name} has no "${after.missing}" for the object it inserts, which its list reads: the row keeps the value's fields until the list, asked again, answers.`);
   }
   return true;
 }

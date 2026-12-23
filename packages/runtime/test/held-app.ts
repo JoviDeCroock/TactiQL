@@ -43,13 +43,15 @@ type Subscription {
 const row = (marker: string, list: string) => `<p>${marker}[{${list}.map((todo) => todo.text + (todo.done ? '+' : '-')).join(',')}]</p>`;
 
 export const files: Record<string, string> = {
-  'List.tsx': `import { startMutation, startQuery, temporaryId } from './graphql';
+  'List.tsx': `import { refetch, startMutation, startQuery, temporaryId } from './graphql';
 export const handles: Record<string, (...args: any[]) => Promise<unknown>> = {};
 export function Screen() {
   const query = startQuery();
   const mutation = startMutation();
   const todos = query.todos({ tag: 'a' });
   const at = (id: string) => todos.find((todo) => todo.id === id)!;
+  handles.refetch = async () => refetch(query);
+  handles.idOf = async (i: number) => todos[i]!.id;
   handles.add = (text: string) => mutation.addTodo({ tag: 'a', text }, { insert: { into: query.todos({ tag: 'a' }), value: { id: temporaryId(), text, done: false } }, refetch: false });
   handles.remove = (id: string) => mutation.removeTodo({ id }, { remove: at(id), refetch: false });
   handles.rename = (id: string, text: string) => mutation.renameTodo({ id, text }, { optimistic: { id, text }, refetch: false });
@@ -80,6 +82,7 @@ export function Screen() {
   handles.loadMore = () => feed.loadMore();
   handles.add = (text: string) => mutation.addTodo({ tag: 'f', text }, { insert: { into: feed, value: { id: temporaryId(), text, done: false } }, refetch: false });
   handles.addRefetch = (text: string) => mutation.addTodo({ tag: 'f', text }, { insert: { into: feed, value: { id: temporaryId(), text, done: false } } });
+  handles.addEnd = (text: string) => mutation.addTodo({ tag: 'f', text }, { insert: { into: feed, value: { id: temporaryId(), text, done: false }, at: 'end' }, refetch: false });
   handles.remove = (id: string) => mutation.removeTodo({ id }, { remove: rows.find((todo) => todo.id === id)!, refetch: false });
   handles.removeFrom = (id: string) => mutation.removeTodo({ id }, { remove: { from: feed, value: rows.find((todo) => todo.id === id)! }, refetch: false });
   return <p>F[{rows.map((todo) => todo.text).join(',')}]{feed.hasMore ? 'more' : 'end'}{feed.loading ? ' loading' : ''}{feed.error ? ' error ' + feed.error.message : ''}</p>;

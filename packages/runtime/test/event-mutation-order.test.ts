@@ -100,6 +100,39 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
       }
     });
 
+    // The server writes the row as it receives the insert, and a read of the list brings it before the insert's answer,
+    // while a rename of the row waits for that answer: the answer's row is the list's already, with every field the list
+    // reads. The row shows once, and nothing says the answer lacks a field.
+    it('an insert whose row a read of the list brought before its answer: the row once, no warning', async () => {
+      const run = await mount(framework, cache, ['List']);
+      try {
+        const list = run.handles('List');
+        const added = run.outcome(list.add('new'));
+        await until(() => expect(run.shows('L'), run.trail()).toBe('new-,one-,two-'));
+        const renamed = run.outcome(list.rename(await list.idOf(0), 'renamed'));
+        await until(() => expect(run.shows('L'), run.trail()).toBe('renamed-,one-,two-'));
+        const read = run.api.requests.length;
+        await run.api.answer('addTodo', 'ok', async () => {
+          void list.refetch();
+          await until(() => expect(run.api.requests.slice(read), run.trail()).toContain('Q:List_ScreenQuery'));
+          await quiet();
+        });
+        expect(await added).toMatch(/^ok /);
+        await run.api.answer('renameTodo');
+        expect(await renamed).toMatch(/^ok /);
+        await until(() => expect(run.shows('L'), run.trail()).toBe('RENAMED!-,one-,two-'));
+        expect(run.api.held.map((entry) => entry.vars), run.trail()).toEqual([{ tag: 'a', text: 'new' }, { id: 's1', text: 'renamed' }]);
+        expect(run.warnings.filter((warning) => /has no "/.test(warning))).toEqual([]);
+        // The list was asked by the refetch, and tactiql asks nothing for the insert's answer, which has every field it reads.
+        // Graphcache asks once itself: the refetch's answer, come while the mutation ran, waits in a layer of its own, so to
+        // the cache no query holds the object the insert returns (its `it can hold Todo`).
+        await quiet();
+        expect(run.api.requests.slice(read).filter((request) => request.startsWith('Q:')), run.trail()).toEqual(cache === 'Graphcache' ? ['Q:List_ScreenQuery', 'Q:List_ScreenQuery'] : ['Q:List_ScreenQuery']);
+      } finally {
+        run.close();
+      }
+    });
+
     // `api.accept()` is the server's word as an event is: what it brings while a remove hides the row stays when the remove fails.
     it('keeps what api.accept() brought while a remove ran that failed', async () => {
       const run = await mount(framework, cache, ['List']);
