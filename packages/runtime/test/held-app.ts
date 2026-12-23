@@ -98,7 +98,13 @@ export function Screen() {
   return <p>C[{nodes.map((todo) => todo.text).join(',')}]{feed.hasMore ? 'more' : 'end'}</p>;
 }
 `,
+  'Outside.ts': `import type { Client } from '@urql/core';
+import { connect } from './graphql';
+/** A server action's result, handed to the client outside a component. */
+export const accept = (client: Client, result: unknown) => connect(client).accept(result);
+`,
   'index.tsx': `export * as List from './List';
+export * as Outside from './Outside';
 export * as Live from './Live';
 export * as Feed from './Feed';
 export * as Cursor from './Cursor';
@@ -288,5 +294,7 @@ export async function mount(framework: Framework, cache: Cache, screens: readonl
   await until(() => expect(screens.every((name) => view.text().includes(`${MARKERS[name]}[`)), trail()).toBe(true));
   // The subscriptions are open (Preact opens them after the first render).
   if (screens.includes('Live')) await until(() => expect(api.streams.filter((stream) => !stream.closed).length, trail()).toBe(3));
-  return { api, client, view, warnings, handles, shows, trail, outcome, close };
+  /** `api.accept(result)` on this client, as a server action's result outside a component. */
+  const accept = (result: unknown) => exports.Outside.accept(client, result);
+  return { api, client, view, warnings, handles, shows, trail, outcome, accept, close };
 }

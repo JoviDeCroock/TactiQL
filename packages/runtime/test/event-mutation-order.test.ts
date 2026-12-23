@@ -95,5 +95,23 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         run.close();
       }
     });
+
+    // `api.accept()` is the server's word as an event is: what it brings while a remove hides the row stays when the remove fails.
+    it('keeps what api.accept() brought while a remove ran that failed', async () => {
+      const run = await mount(framework, cache, ['List']);
+      try {
+        const removed = run.outcome(run.handles('List').remove('t1'));
+        await until(() => expect(run.shows('L'), run.trail()).toBe('two-'));
+        run.accept({ __typename: 'Todo', id: 't1', text: 'accepted' });
+        await quiet();
+        expect(run.shows('L'), run.trail()).toBe('two-');
+        await run.api.answer('removeTodo', 'fail');
+        expect(await removed).toMatch(/^rejected /);
+        await until(() => expect(run.shows('L'), run.trail()).toBe('accepted-,two-'));
+        expect(run.api.requests.filter((request) => request.startsWith('Q:')), run.trail()).toEqual(['Q:List_ScreenQuery']);
+      } finally {
+        run.close();
+      }
+    });
   });
 });
