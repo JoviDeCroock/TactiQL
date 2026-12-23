@@ -2112,7 +2112,7 @@ export abstract class Callbacks extends PackageForms {
         const name = node && this.skipOuter(node);
         const declaration = name?.kind === this.kind.Identifier ? this.declarationOf(name) as Ast.VariableDeclaration | undefined : undefined;
         return declaration && declaration.name?.kind === this.kind.Identifier &&
-          !this.assignedWrite(declaration) && !this.reassigned(declaration)?.length ? declaration : undefined;
+          !this.assignedWrite(declaration) && !this.writesOf(declaration.name).length ? declaration : undefined;
       };
       const from = named(this.objectCall(call, 'defineProperties') ? this.objectCall(source, 'getOwnPropertyDescriptors')?.arguments[0]
         : this.objectCall(call, 'assign') && source);
