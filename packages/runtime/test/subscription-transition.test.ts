@@ -15,6 +15,8 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 const { Suspense, act, createElement: h, startTransition, useState } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider, startSubscription } = await import('../src/react.ts');
+// A module with a subscription installs the store of mutations, as compiled code does (features.ts).
+(await import('../src/mutations.ts')).installMutations();
 
 it('folds a subscription event with the reducer of the committed React view during a suspended transition', async () => {
   let send: ((event: ExecutionResult) => void) | undefined;

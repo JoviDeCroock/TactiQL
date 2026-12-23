@@ -7,10 +7,12 @@
  * (views.ts), and the store decides for them as for its own.
  */
 import { accept } from './accept.ts';
+import { calls } from './calls.ts';
 import { features } from './features.ts';
 import { store } from './optimistic.ts';
 
 /** Fills the runtime's slot for mutations: installing it twice keeps the first. */
 export function installMutations(): void {
   features.store ??= { ...store, accept };
+  features.calls ??= calls;
 }

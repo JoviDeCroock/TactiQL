@@ -188,6 +188,47 @@ describe('features', () => {
     }
   }, compileLimit(1));
 
+  it('says which import is missing when a mutation or a subscription starts with mutations not installed; an api made before sends once they are', async () => {
+    const { bindings } = await freshRuntime();
+    const { connect } = await import('../src/client.ts');
+    const requested: (string | null)[] = [];
+    const client = serve(requested);
+    // Made before the store loads: connect() in a module that runs first, the mutation in a lazy route.
+    const api = connect(client);
+    const save: OperationArtifact = { kind: 'mutation', name: 'SaveIssue', id: 'save-issue', document: 'mutation SaveIssue { issue { __typename id title } }', typenames: ['Issue'], entities: { Issue: { keys: ['id'], fields: ['title'] } } };
+    const events: OperationArtifact = { kind: 'subscription', name: 'IssueEvents', id: 'issue-events', document: 'subscription IssueEvents { issue { __typename id title } }', typenames: ['Issue'] };
+    const line = "import { installMutations } from '@tactiql/runtime/mutations'; installMutations();";
+    expect(() => api.mutation(save, 'issue')).toThrow('a mutation needs @tactiql/runtime/mutations, which is not loaded');
+    function Mutator() {
+      bindings.startMutation();
+      return null;
+    }
+    function Events() {
+      (bindings.startSubscription() as unknown as (artifact: OperationArtifact, field: string) => unknown)(events, 'issue');
+      return null;
+    }
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = reactDOM.createRoot(container);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [call, Component] of [['startMutation()', Mutator], ['startSubscription()', Events]] as const) {
+        root.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { key: call, fallback: (error: Error) => error.message }, h(Component))));
+        await until(() => expect(container.textContent).toContain(`${call} needs @tactiql/runtime/mutations, which is not loaded`));
+        expect(container.textContent).toContain(line);
+      }
+      expect(requested).toEqual([]);
+      // Installed now, as the chunk of a lazy route does: the api made before sends through it.
+      (await import('../src/mutations.ts')).installMutations();
+      expect(await api.mutation(save, 'issue')).toMatchObject({ id: 'issue-1', title: 'Issue' });
+      expect(requested).toEqual([null]);
+    } finally {
+      logged.mockRestore();
+      root.unmount();
+      container.remove();
+    }
+  }, compileLimit(1));
+
   it('says which import is missing when a mutation or an event inserts or removes with lists not installed', async () => {
     vi.resetModules();
     const { installMutations } = await import('../src/mutations.ts');

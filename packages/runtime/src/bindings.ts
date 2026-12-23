@@ -29,15 +29,14 @@ import {
   completeResult,
   carried,
   checkSessionClient,
-  completes,
   consumePreload,
   fromNetwork,
   guardUncompiled,
   cachelessFrom,
-  eventOf,
   firstPart,
   isDefinition,
   missedElsewhere,
+  callsFor,
   mutationExecutor,
   onAnswer,
   preloaded,
@@ -62,7 +61,7 @@ import { askedAgain, followParts, partGiven, partsEnded, partsMissing, place } f
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
-import { callDirectives, changedBy, contextOf, directivesSeen, onDirectivesChange, sentWith } from './directives.ts';
+import { callDirectives, changedBy, directivesSeen, onDirectivesChange, sentWith } from './directives.ts';
 import { currentRender } from '@tactiql/runtime/request';
 import * as optimism from './views.ts';
 import type { createPages, PageCallback, PagesHost, PagesThen, PageVariables } from './pages.ts';
@@ -171,7 +170,7 @@ export type MutationExecutor = (
   options?: MutationOptions<unknown, string, unknown>,
 ) => Promise<unknown>;
 
-type Reducer = (previous: unknown, event: unknown) => unknown;
+export type Reducer = (previous: unknown, event: unknown) => unknown;
 
 /**
  * What compiled code calls in place of `subscription.field(args, reducer?, options?)`:
@@ -419,44 +418,6 @@ const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string
 const IDLE = Object.freeze({ pending: false, error: undefined });
 const NOT_STALE: Handed = Object.freeze({ errors: NO_ERRORS, stale: false, refreshing: false });
 
-/**
- * One subscription stream, from when it is opened until it is closed. Events and a
- * reducer's state belong to the stream, not to its variables: going back to
- * variables used before opens a new stream that starts from nothing.
- */
-interface Stream {
-  client: Client;
-  key: number;
-  context: Partial<OperationContext> | undefined;
-  /**
-   * The object types whose queries refetch on each of its events: the option of the render
-   * that opened it, then of each commit that shows it. Never a later render's for other
-   * variables: an event of this stream arriving before its cleanup is not theirs.
-   */
-  refetch: readonly string[] | undefined;
-  /** Its `insert` and `remove`, given as `refetch` is, and the overlay of each list its events went into (see `event`). */
-  lists: optimism.EventLists;
-}
-
-/** What a call site has received: from which stream, and whether anything yet. */
-interface Received {
-  stream: Stream | undefined;
-  /** Whether an event has arrived; `value` is the latest one, or what the reducer made of them. */
-  received: boolean;
-  value?: unknown;
-  error?: CombinedError | undefined;
-}
-
-/** State a call site keeps across renders that is not rendered itself. */
-interface CallSite {
-  /** The stream open right now, if any. */
-  open: Stream | undefined;
-  /** The field and reducer of the latest render, used to fold the next event. */
-  field: string;
-  reducer: Reducer | undefined;
-}
-
-const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: false });
 
 /** The policies that ask the network whatever the cache has. */
 const NETWORK_POLICIES: ReadonlySet<string> = new Set(['network-only', 'cache-and-network']);
@@ -1076,6 +1037,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   };
   /** The feeds of these bindings, once one started: none started, none to look for in `refetch` and the others. */
   let pages: ReturnType<typeof createPages> | undefined;
+  // startSubscription(): the hook loads with the store (calls.ts), made once for these hooks.
+  let subscriptionHook: SubscriptionExecutor | undefined;
+  const subscriptionExecutor = guardUncompiled(
+    ((...args) => (subscriptionHook ??= callsFor('startSubscription()').subscriptionHook(hooks))(...args)) as SubscriptionExecutor,
+    'startSubscription',
+  );
+
   const startedPages = (): ReturnType<typeof createPages> => {
     if (pages) return pages;
     if (!features.pages) throw notInstalled('startPages()', '@tactiql/runtime/feeds', 'installFeeds()');
@@ -1190,81 +1158,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }, [site, interval, ...deps]);
   };
 
-  const subscribe: SubscriptionExecutor = (artifact, field, variables = NO_VARIABLES, reducerOrOptions, options) => {
-    if (!artifact || field === undefined) notCompiled('startSubscription');
-    const reducer = typeof reducerOrOptions === 'function' ? reducerOrOptions : undefined;
-    if (!reducer && reducerOrOptions !== undefined) options = reducerOrOptions as SubscriptionOptions | undefined;
-    const client = hooks.useClient('startSubscription');
-    // The client's values of the config's operation directives (or the call's own): sent, and in the request's key.
-    variables = sentWith(client, artifact, variables, callDirectives(options));
-    // api.setDirectives(): rendered again, the subscription is started over in the new values.
-    const [, setDirectivesHeard] = hooks.useState(() => 0);
-    const seen = directivesSeen(client);
-    hooks.useEffect(() => onDirectivesChange(client, () => setDirectivesHeard((heard) => heard + 1), seen), [client]);
-    const request = createRequest(toDocument(artifact), variables);
-    const pause = !!options?.pause;
-    const context = options?.context;
-
-    const [site] = hooks.useState<CallSite>(() => ({ open: undefined, field, reducer }));
-    site.field = field;
-    site.reducer = reducer;
-    const refetch = options?.refetch;
-    const insert = options?.insert;
-    const remove = options?.remove;
-    const [state, setState] = hooks.useState<Received>(() => NOTHING_RECEIVED);
-
-    hooks.useEffect(() => {
-      if (pause) return () => {};
-      const stream: Stream = { client, key: request.key, context, refetch, lists: { insert, remove, overlays: new Map() } };
-      site.open = stream;
-      let previous: OperationResult | undefined;
-      // Logged `mount` (reasons.ts): the component subscribes because it rendered; one the code
-      // starts itself (`api.subscription`) is a `call`.
-      const subscription = client.executeSubscription(request, context).subscribe((result) => {
-        // A stream that was closed can still deliver what was already on its way.
-        if (site.open !== stream) return;
-        // The stream ended: urql hands out the last event again, which the reducer must not fold twice.
-        if (completes(result, previous)) return;
-        const answer = eventOf(result, previous);
-        previous = result;
-        // Its objects patch what is on screen, as a mutation's result does.
-        if (!answer.error) {
-          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, stream.refetch, stream.lists, contextOf(result.operation?.query, result.operation?.variables)));
-        }
-        setState((current) => {
-          if (site.open !== stream) return current;
-          const base = current.stream === stream ? current : { stream, received: false };
-          if (answer.error) return { ...base, error: answer.error };
-          const event = guardData(answer.data as Record<string, unknown>, artifact, variables)[site.field];
-          const value = site.reducer ? site.reducer(base.received ? base.value : undefined, event) : event;
-          return { stream, received: true, value };
-        });
-      });
-      return () => {
-        if (site.open === stream) site.open = undefined;
-        subscription.unsubscribe();
-      };
-    }, [client, request.key, pause, context]);
-    // A commit that shows the open stream (the same variables) gives it this render's option.
-    useLayoutEffect(() => {
-      const open = site.open;
-      if (open && open.client === client && open.key === request.key && open.context === context) {
-        open.refetch = refetch;
-        open.lists.insert = insert;
-        open.lists.remove = remove;
-      }
-      return () => {};
-    }, [site, client, request.key, context, refetch, insert, remove]);
-
-    // Until the effect opens the stream for what this render asks for, what was
-    // received belongs to another stream (other variables, or before a pause).
-    const { stream } = state;
-    if (pause || !stream || stream !== site.open) return undefined;
-    if (stream.client !== client || stream.key !== request.key || stream.context !== context) return undefined;
-    if (state.error) throw state.error;
-    return state.received ? state.value : undefined;
-  };
-  const subscriptionExecutor = guardUncompiled(subscribe, 'startSubscription');
 
   /**
    * The runtime of a `startQuery()` call site: the request, the result of these variables
@@ -1857,7 +1750,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     },
 
     startMutation() {
-      return mutationExecutor(hooks.useClient('startMutation')) as MutationExecutor;
+      return mutationExecutor(hooks.useClient('startMutation'), 'startMutation()') as MutationExecutor;
     },
 
     startSubscription() {

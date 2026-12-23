@@ -27,6 +27,8 @@ import { now } from './clock.ts';
 import { callDirectives, changeDirectives, contextOf, directiveValuesOf, noteAskedIn, onDirectivesChange, sameDirectives, sentWith, setDirectiveValues, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './views.ts';
+import { features, notInstalled } from './features.ts';
+import type { Calls } from './calls.ts';
 import { answerOnItsWay, answerOrAsk, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -198,8 +200,8 @@ export interface Watching<A = unknown> {
   update(arg: A): void;
 }
 
-type Mutate = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: MutationOptions<unknown, string, unknown>) => Promise<unknown>;
-type Subscribe = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: StreamOptions) => AsyncIterable<unknown>;
+export type Mutate = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: MutationOptions<unknown, string, unknown>) => Promise<unknown>;
+export type Subscribe = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: StreamOptions) => AsyncIterable<unknown>;
 
 /** The options of a subscription through `connect(client).subscription`. */
 export interface StreamOptions<Typename extends string = string> {
@@ -233,7 +235,7 @@ export interface Api {
   readonly subscription: Subscribe;
 }
 
-const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
+export const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 
 /**
  * The signal a call is cancelled with: its `signal` option, or the one urql's own option
@@ -942,105 +944,6 @@ export function requestPolicyOf(client: Client, request: GraphQLRequest, policy:
   return policy ?? client.createRequestOperation('query', request).context.requestPolicy;
 }
 
-const mutators = new WeakMap<Client, Mutate>();
-const warnedScalars = new Set<string>();
-
-/**
- * A mutation that returns no object (no types in its result) changes nothing on screen
- * and refetches nothing, unless its options say what it changes: said once per call site.
- */
-function warnScalar(artifact: OperationArtifact, field: string, options: MutationOptions<unknown, string, unknown> | undefined): void {
-  if (artifact.typenames?.length || warnedScalars.has(artifact.name)) return;
-  if (options?.optimistic !== undefined || options?.patch !== undefined || options?.remove !== undefined || options?.insert !== undefined || options?.refetch !== undefined) return;
-  warnedScalars.add(artifact.name);
-  console.warn(
-    `tactiql: ${field}() returns no object (${artifact.name}): nothing on screen changes and nothing refetches when it succeeds. ` +
-      `Add { refetch: ['Todo'] } with the types it changes, { remove: todo } for what it deletes, or { refetch: false } when it ` +
-      'changes nothing on screen.',
-  );
-}
-
-/**
- * The mutation executor of a client: compiled `mutation.field(args, options)` calls it as
- * `mutation(artifact, "field", variables, options)`. One per client, shared by
- * `startMutation()` and `connect(client).mutation`, so optimistic values reach every
- * component mounted on the client.
- */
-export function mutationExecutor(client: Client): Mutate {
-  let executor = mutators.get(client);
-  if (executor) return executor;
-  tagRequests(client);
-  const mutate: Mutate = (artifact, field, variables = NO_VARIABLES, options) => {
-    if (!artifact || field === undefined) notCompiled('startMutation');
-    // The client's values of the config's operation directives, as they are when it is sent.
-    variables = sentWith(client, artifact, variables, callDirectives(options));
-    const literal = options?.optimistic;
-    if (process.env.NODE_ENV !== 'production') {
-      if (literal !== undefined && !artifact.optimistic) {
-        throw new Error(
-          `tactiql: ${artifact.name} was called with an optimistic value the compiler did not see. Write it as an object ` +
-            'literal in the call itself, e.g. mutation.toggleTodo({ id }, { optimistic: { id, done: true } }), so the ' +
-            'compiler can select its fields and tell the runtime how to find its objects.',
-        );
-      }
-      if (options?.patch !== undefined && !artifact.patch) {
-        throw new Error(
-          `tactiql: ${artifact.name} was called with a patch the compiler did not see. Write it as an object literal in the ` +
-            "call itself, e.g. mutation.addComment({ issueId, body }, { patch: { __typename: 'Issue', id: issueId, commentCount: n } }), " +
-            'so the compiler can check its objects and fields and tell the runtime how to find them.',
-        );
-      }
-      warnScalar(artifact, field, options);
-    }
-    // Without the artifact's typenames: urql's document cache refetches the queries of
-    // every type in `additionalTypenames` on any result, a failed one included. The
-    // types in the result's data are enough, and a failure changed nothing.
-    const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, { ...options?.context, tactiqlMutation: true }));
-    // The guard compares later reads with what is sent now, not with what the variables hold then.
-    const sent = sentVariables(variables);
-    /**
-     * Its failure: urql's error, or for a response with neither data nor errors (`{ "data":
-     * null }`) one that says so. `{ "data": { "field": null } }` is a success.
-     */
-    const failureOf = (result: OperationResult): CombinedError | undefined =>
-      result.error ?? (typeof result.data === 'object' && result.data !== null
-        ? undefined
-        : new CombinedError({ networkError: new Error(`${artifact.name}: the response has neither data nor errors.`), response: undefined }));
-    const pending = optimism.start(client, artifact, {
-      optimistic: artifact.optimistic ? literal : undefined,
-      patch: artifact.patch ? options?.patch : undefined,
-      remove: options?.remove,
-      insert: options?.insert as optimism.Request['insert'],
-      refetch: options?.refetch,
-      // Its result updates only the results asked in the values it is sent with.
-      context: contextOf(toDocument(artifact), variables),
-    });
-    return new Promise((resolve, reject) => {
-      // Settled where the result leaves the exchanges, before any refetch it causes is sent.
-      source.subscribe((result) => {
-        if (result.hasNext) return;
-        const failure = failureOf(result);
-        if (failure) {
-          // Taken back before the call rejects: what shows when it does is the server's.
-          pending.fail();
-          reject(failure);
-          return;
-        }
-        // What it asks for again (its `refetch` option, the lists it changed) is for this mutation.
-        because({ reason: 'mutation', cause: { name: field }, after: tagOf(result.operation)?.id }, () =>
-          pending.confirm((result.data as Record<string, unknown>)[field] ?? null, result.data));
-        try {
-          resolve(guardData(result.data as Record<string, unknown>, artifact, sent)[field]);
-        } catch (error) {
-          reject(error);
-        }
-      });
-    });
-  };
-  executor = guardUncompiled(mutate, 'startMutation');
-  mutators.set(client, executor);
-  return executor;
-}
 
 /**
  * Subscribes to a urql source and learns when it ends, which `source.subscribe()` does
@@ -1164,6 +1067,22 @@ function subscriptionStream(client: Client): Subscribe {
   };
   return guardUncompiled(subscribe, 'connect(client).subscription');
 }
+
+/**
+ * The calls of mutations and subscriptions (calls.ts): loaded with the store, by `installMutations()`,
+ * which compiled code calls in each module with a mutation or a subscription.
+ */
+export function callsFor(call: string): Calls {
+  if (!features.calls) throw notInstalled(call, '@tactiql/runtime/mutations', 'installMutations()');
+  return features.calls;
+}
+
+/**
+ * The mutation executor of a client (calls.ts): compiled `mutation.field(args, options)` calls it
+ * as `mutation(artifact, "field", variables, options)`. One per client, shared by `startMutation()`
+ * and `connect(client).mutation`.
+ */
+export const mutationExecutor = (client: Client, call = 'a mutation'): Mutate => callsFor(call).mutationExecutor(client);
 
 /** `[arg, rest...]` of a call that takes the definition's argument only when it has one. */
 function split(definition: CompiledDefinition | CompiledFeedDefinition, rest: readonly unknown[]): [arg: unknown, after: unknown] {
@@ -1480,7 +1399,8 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
       optimism.storeFor('api.accept()').accept(client, result, options);
     },
 
-    mutation: mutationExecutor(client),
+    // Found at the call: the api may be made before the module of its first mutation loads the store.
+    mutation: guardUncompiled(((...args) => mutationExecutor(client)(...args)) as Mutate, 'startMutation'),
     subscription: subscriptionStream(client),
   };
   apis.set(client, api);

@@ -11,6 +11,7 @@
  * update, two entries) keeps the first.
  */
 import type { createPages } from './pages.ts';
+import type { Calls } from './calls.ts';
 import type { Lists } from './list-overlays.ts';
 import type { Parts } from './parts.ts';
 import type { MutationStore } from './views.ts';
@@ -24,6 +25,8 @@ export interface Features {
    * decides what to ask again. Filled by `installMutations()` of `@tactiql/runtime/mutations`.
    */
   store?: MutationStore;
+  /** The calls of mutations and subscriptions (calls.ts): filled by `installMutations()` with the store. */
+  calls?: Calls;
   /**
    * The lists of `insert` and `remove`: what puts an object in a list and takes it out while a
    * mutation runs, or with a subscription's events. Filled by `installLists()` of `@tactiql/runtime/lists`.

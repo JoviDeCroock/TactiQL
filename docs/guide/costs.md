@@ -237,16 +237,16 @@ against the same app with the query alone.
 | Feature | What turns it on | KB gzip | On top of |
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
-| Queries | `startQuery()` | 18.6 | urql alone |
-| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 15.0 | Queries |
+| Queries | `startQuery()` | 17.7 | urql alone |
+| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 16.1 | Queries |
 | Optimistic updates | `optimistic` or `patch` in a call | 2.3 | Mutations and events |
 | Lists | `insert` or `remove` in a call | 6.6 | Mutations and events |
-| Parts that come later | `<Later>` (`@defer`) | 4.1 | Queries |
+| Parts that come later | `<Later>` (`@defer`) | 4.2 | Queries |
 | Feeds | `startPages()`, `definePages()` | 10.4 | Queries |
-| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 24.5 | Queries |
-| Server rendering | `<Hydrate>` | 12.5 | Queries |
-| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 17.7 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 25.3 | urql alone |
+| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 25.7 | Queries |
+| Server rendering | `<Hydrate>` | 12.8 | Queries |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 16.7 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 25.1 | urql alone |
 
 A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
 that does: the compiler adds `installFeeds()` from `@tactiql/runtime/feeds` above the operations
