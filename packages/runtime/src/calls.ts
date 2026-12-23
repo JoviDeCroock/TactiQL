@@ -11,6 +11,7 @@ import { guardData, sentVariables } from './guard.ts';
 import { notCompiled, toDocument, type MutationOptions, type OperationArtifact, type SubscriptionOptions } from './index.ts';
 import { callDirectives, contextOf, directivesSeen, onDirectivesChange, sentWith } from './directives.ts';
 import * as optimism from './views.ts';
+import { features } from './features.ts';
 import { because, tagOf, tagRequests } from './reasons.ts';
 import { completes, eventOf, guardUncompiled, NO_VARIABLES, type Mutate } from './client.ts';
 import type { Reducer, SubscriptionExecutor, UrqlHooks } from './bindings.ts';
@@ -109,6 +110,9 @@ function mutationExecutor(client: Client): Mutate {
     // Without the artifact's typenames: urql's document cache refetches the queries of
     // every type in `additionalTypenames` on any result, a failed one included. The
     // types in the result's data are enough, and a failure changed nothing.
+    // In an app with inserts: a temporary key in the variables is sent as the server's, or said to be of no insert,
+    // from the client's first mutation on (see `holdKeys`).
+    features.lists?.holdKeys(client);
     const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, { ...options?.context, tactiqlMutation: true }));
     // The guard compares later reads with what is sent now, not with what the variables hold then.
     const sent = sentVariables(variables);

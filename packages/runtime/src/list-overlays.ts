@@ -1347,8 +1347,9 @@ function swapped(value: unknown, keys: ReadonlyMap<string, unknown>): unknown {
 const holding = new WeakSet<Client>();
 
 /**
- * The client's `mutation` from its first `insert` or `remove` on (no temporary key can be on screen before): a mutation
- * tactiql's executor calls (`tactiqlMutation` in its context) whose variables hold a temporary key goes through `held`.
+ * The client's `mutation` from its first mutation on, in an app that loaded this part (calls.ts), or its first `insert`
+ * or `remove`: a mutation tactiql's executor calls (`tactiqlMutation` in its context) whose variables hold a temporary
+ * key goes through `held`. A key kept across a reload (`localStorage`, a URL) reaches the check on a fresh client too.
  * The executor calls it before the mutation's own overlay starts: a mutation never waits on its own insert. Wrapped here,
  * in the part an app with inserts loads, as the store wraps the client's other methods: an app without them ships none of it.
  */
@@ -1429,5 +1430,6 @@ export const lists = {
   insertsNothing,
   reconciled,
   follow,
+  holdKeys,
 };
 export type Lists = typeof lists;
