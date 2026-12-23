@@ -84,6 +84,31 @@ export function $Details() {
 }
 `,
   },
+  // An optimistic list: the ids go where useOptimistic takes the value, and the update keeps ids.
+  K1001o: {
+    reported: ["TACTIQL1001[keep-the-order]"],
+    says: 'useOptimistic(todos.map((todo) => todo.id), <update of ids>)',
+    applied: { '<update of ids>': '(list: readonly string[], id: string) => [...list, id]' },
+    reads: ["Todo.author", "Todo.id", "User.name"],
+    before: `import { useOptimistic } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export function $Shown() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [shown, add] = useOptimistic(todos, (list: readonly Todo[], todo: Todo) => [...list, todo]);
+  return <ul>{shown.map((todo) => <li key={todo.id} onClick={() => add(todo)}>{todo.author.name}</li>)}</ul>;
+}
+`,
+    after: `import { useOptimistic } from 'react';
+import { startQuery } from './graphql';
+
+export function $Shown() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [shown, add] = useOptimistic(todos.map((todo) => todo.id), (list: readonly string[], id: string) => [...list, id]);
+  return <ul>{shown.map((id) => todos.find((todo) => todo.id === id)).map((todo) => todo && <li key={todo.id} onClick={() => add(todo.id)}>{todo.author.name}</li>)}</ul>;
+}
+`,
+  },
   // A child picker is handed the state's setter.
   K1001c: {
     reported: ["TACTIQL1001[keep-the-id]"],

@@ -1746,6 +1746,34 @@ export abstract class Resolution extends ContextData {
       this.heldTypenames(type)[0] ?? this.carriedAt(row)[0];
   }
 
+  /**
+   * How a state hook keeps `ids` (`todos.map((todo) => todo.id)`) in place of the list, written for the hook's own
+   * arguments: the initial value where each takes it, with what else it is given (a reducer, an update) written as
+   * a placeholder that says it now keeps ids.
+   */
+  private idsKept(holder: KeptHolder, ids: string): string {
+    const args = holder.call?.arguments ?? [];
+    switch (holder.hook) {
+      case 'useState':
+        return `useState(() => ${ids})`;
+      case 'useRef':
+      case 'useDeferredValue':
+        return `${holder.hook}(${ids})`;
+      case 'useReducer':
+        return `useReducer(<reducer of ids>, ${ids}) (in place of <reducer of ids>, a reducer that takes and gives back the ids)`;
+      case 'useActionState':
+        return `useActionState(<action of ids>, ${ids}) (in place of <action of ids>, an action that takes and gives back the ids)`;
+      case 'useOptimistic':
+        return args.length > 1
+          ? `useOptimistic(${ids}, <update of ids>) (in place of <update of ids>, an update that takes and gives back the ids)`
+          : `useOptimistic(${ids})`;
+      case 'useSyncExternalStore':
+        return `put ${ids} in the store, and give them back from its snapshot${args[1] ? ` (${this.shortText(args[1])})` : ''}`;
+      default:
+        return `${ids}, in what ${holder.hook} keeps`;
+    }
+  }
+
   private keptMessage(holder: KeptHolder, type: string): string {
     if (holder.kind === 'class') return this.classComponentMessage(holder);
     if (holder.kind === 'callback') return this.libraryCallbackMessage(holder, type);
@@ -1783,7 +1811,7 @@ export abstract class Resolution extends ContextData {
       return `"${holder.name}" keeps a list of ${type} across renders (${hook}), ` +
         (refused ? `and ${refused}. ${followed}${ref ? `Assign it whole only here (${holder.name}.current = [...${holder.name}.current, ${one}])` : setHere}, or keep` : 'so where it is read the compiler cannot tell which query\'s data it holds, or whether that query has changed since. Keep') +
         ' ' +
-        `the order as ids: ${hook}(${ref ? '' : '() => '}${many}.map((${one}) => ${one}.id)), and look each ${one} up in the query's current data ` +
+        `the order as ids: ${this.idsKept(holder, `${many}.map((${one}) => ${one}.id)`)}, and look each ${one} up in the query's current data ` +
         `(${many}.find((${one}) => ${one}.id === id)). A ${one} the query brings later is not in the order until its id is added.`;
     }
     const id = `${holder.name}Id`;
