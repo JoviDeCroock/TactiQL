@@ -69,9 +69,10 @@ function block(output: string, first: string): string {
 const ROWS: Record<string, string> = {
   // Breaking: a read field removed, every read and the request no read stands for, the insert value that writes it.
   'Todo.text removed': [
-    '  Todo.text removed (Todo.title added, String!: a rename?) · 1 read, 2 requests, 1 write',
+    '  Todo.text removed (Todo.title added, String!: a rename?) · 1 read, 3 requests, 1 write',
     '    src/reads.ts:7:64  todo.text  -> reads_todoTextsQuery data.todos_89f2eefc.text',
     '    reads_renameTodo_renameMutation data.rename.text  (src/reads.ts:37:9)  Cannot query field "text" on type "Todo".',
+    '    reads_addTodo_addTodoMutation data.addTodo.text  (src/reads.ts:43:9)  Cannot query field "text" on type "Todo".',
     '    src/reads.ts:43:86  the insert value of reads_addTodo_addTodoMutation writes Todo.text',
   ].join('\n'),
   // An argument added as required: each call that does not pass it.
@@ -114,8 +115,10 @@ const ROWS: Record<string, string> = {
     '  Todo.note removed · 1 request',
     '    reads_renameTodo_renameMutation data.rename.note  (src/reads.ts:37:9)  Cannot query field "note" on type "Todo".',
   ].join('\n'),
+  // The mutation selects what its insert value writes, so that its result takes the value's place.
   'Todo.tags removed': [
-    '  Todo.tags removed · 1 write',
+    '  Todo.tags removed · 1 request, 1 write',
+    '    reads_addTodo_addTodoMutation data.addTodo.tags  (src/reads.ts:43:9)  Cannot query field "tags" on type "Todo".',
     '    src/reads.ts:43:86  the insert value of reads_addTodo_addTodoMutation writes Todo.tags',
   ].join('\n'),
   'Todo.archived removed': [
@@ -216,9 +219,9 @@ describe.each(['typescript'])('tactiql impact on %s', (backend) => {
       'field-removed Book.blurb': 'safe', 'field-added Todo.title': 'safe', 'field-added User.avatar': 'safe',
     });
     const text = report.changes.find((change: { coordinate: string }) => change.coordinate === 'Todo.text');
-    expect(text).toMatchObject({ kind: 'field-removed', type: 'Todo', field: 'text', change: 'Todo.text removed (Todo.title added, String!: a rename?)', note: '1 read, 2 requests, 1 write' });
+    expect(text).toMatchObject({ kind: 'field-removed', type: 'Todo', field: 'text', change: 'Todo.text removed (Todo.title added, String!: a rename?)', note: '1 read, 3 requests, 1 write' });
     expect(text.reads.map((read: { file: string; line: number; column: number; on: string; field: string }) => `${read.file}:${read.line}:${read.column} ${read.on}.${read.field}`)).toEqual(['src/reads.ts:7:64 Todo.text']);
-    expect(text.requests).toEqual([{ operation: 'reads_renameTodo_renameMutation', path: ['rename', 'text'], message: 'Cannot query field "text" on type "Todo".', at: { file: 'src/reads.ts', line: 37, column: 9 } }]);
+    expect(text.requests).toEqual([{ operation: 'reads_renameTodo_renameMutation', path: ['rename', 'text'], message: 'Cannot query field "text" on type "Todo".', at: { file: 'src/reads.ts', line: 37, column: 9 } }, { operation: 'reads_addTodo_addTodoMutation', path: ['addTodo', 'text'], message: 'Cannot query field "text" on type "Todo".', at: { file: 'src/reads.ts', line: 43, column: 9 } }]);
     expect(text.mentions).toEqual([{ kind: 'insert', file: 'src/reads.ts', line: 43, column: 86, text: 'the insert value of reads_addTodo_addTodoMutation writes Todo.text' }]);
     const author = report.changes.find((change: { coordinate: string }) => change.coordinate === 'Todo.author');
     expect(author.typescript).toBe(true);
@@ -275,8 +278,10 @@ describe.each(['typescript'])('tactiql impact on %s', (backend) => {
     expect(both.status).toBe(1);
     expect(both.stdout.split('\n')[0]).toBe('Against web/schema.graphql, admin/schema.graphql (web, admin): 11 changes break these apps, 2 may break them, 4 change what they get, 1 deprecates what they read, 3 are safe.');
     expect(block(both.stdout, 'Todo.tags removed')).toBe([
-      '  Todo.tags removed · web: 1 write; admin: 1 write',
+      '  Todo.tags removed · web: 1 request, 1 write; admin: 1 request, 1 write',
+      '    web: reads_addTodo_addTodoMutation data.addTodo.tags  (src/reads.ts:43:9)  Cannot query field "tags" on type "Todo".',
       '    web: src/reads.ts:43:86  the insert value of reads_addTodo_addTodoMutation writes Todo.tags',
+      '    admin: reads_addTodo_addTodoMutation data.addTodo.tags  (src/reads.ts:43:9)  Cannot query field "tags" on type "Todo".',
       '    admin: src/reads.ts:43:86  the insert value of reads_addTodo_addTodoMutation writes Todo.tags',
     ].join('\n'));
     // The admin app's schema has a field the web app's has not: each is compared against its own.
@@ -347,20 +352,25 @@ register('data:text/javascript,' + encodeURIComponent('export async function res
     expect(result.stderr).toBe('');
     expect(result.status).toBe(1);
     const lines = result.stdout.split('\n');
-    expect(lines[0]).toBe('Against current.graphql: 8 changes break these requests, 4 change what they get, 1 deprecates what they read, 8 are safe.');
+    expect(lines[0]).toBe('Against current.graphql: 9 changes break these requests, 4 change what they get, 1 deprecates what they read, 7 are safe.');
     const id = (operation: string) => Object.entries(JSON.parse(manifest) as Record<string, string>).find(([, document]) => document.includes(` ${operation}`))![0].slice(0, 12);
     expect(block(result.stdout, 'Todo.text removed')).toBe([
-      '  Todo.text removed (Todo.title added, String!: a rename?) · 2 requests',
+      '  Todo.text removed (Todo.title added, String!: a rename?) · 3 requests',
       `    reads_todoTextsQuery data.todos_89f2eefc.text  (id ${id('reads_todoTextsQuery')})  Cannot query field "text" on type "Todo".`,
       `    reads_renameTodo_renameMutation data.rename.text  (id ${id('reads_renameTodo_renameMutation')})  Cannot query field "text" on type "Todo".`,
+      `    reads_addTodo_addTodoMutation data.addTodo.text  (id ${id('reads_addTodo_addTodoMutation')})  Cannot query field "text" on type "Todo".`,
     ].join('\n'));
     // No source: no code for TypeScript to report, so no word of it.
     expect(block(result.stdout, 'Todo.author: User! → User')).toBe([
-      '  Todo.author: User! → User, may be null · 1 request',
-      '    fetched by reads_todoTextsQuery',
+      '  Todo.author: User! → User, may be null · 2 requests',
+      '    fetched by reads_addTodo_addTodoMutation, reads_todoTextsQuery',
     ].join('\n'));
-    // Without the source, no read, no write, no place the compiler cannot follow: Todo.tags and Gadget.secret are fetched by nothing.
-    expect(result.stdout).not.toContain('Todo.tags removed ·');
+    // Without the source, no read, no write, no place the compiler cannot follow: what a request fetches only.
+    expect(result.stdout).not.toContain('Gadget.secret removed ·');
+    expect(block(result.stdout, 'Todo.tags removed')).toBe([
+      '  Todo.tags removed · 1 request',
+      `    reads_addTodo_addTodoMutation data.addTodo.tags  (id ${id('reads_addTodo_addTodoMutation')})  Cannot query field "tags" on type "Todo".`,
+    ].join('\n'));
   });
 
   it('reads a manifest an older version wrote as GraphQL text: named fragments, an anonymous query, no __typename', () => {

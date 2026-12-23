@@ -130,11 +130,11 @@ of it, with the reads that make each field fetched (`--unused`: the fields nothi
 Fields fetched by this app's operations (1 type; other clients of the API are not seen):
 
 Todo
-  author    8 reads in 4 modules · 8 operations
+  author    8 reads in 4 modules · 9 operations
   comments  3 reads in 3 modules · 3 operations
   id        14 reads in 5 modules · 12 operations
-  status    4 reads in 3 modules · 6 operations
-  text      9 reads in 6 modules · 9 operations
+  status    4 reads in 3 modules · 8 operations
+  text      9 reads in 6 modules · 10 operations
 ```
 
 Then [`LatestTodo`](src/LatestTodo.tsx) (a subscription, its latest event and a reducer over
