@@ -594,7 +594,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * Looks with `check` every 200 ms until it returns no differences, or `timeout` ms and `timeout /
  * 200` looks have passed (`lookUntil`); returns the last ones.
  */
-export async function settle(check: () => Promise<string[]>, timeout = 90_000): Promise<string[]> {
+export async function settle(check: () => Promise<string[]>, timeout = 40_000): Promise<string[]> {
   return lookUntil(check, (lines) => !lines.length, { timeout, every: 200 });
 }
 
@@ -675,6 +675,8 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
     if (options?.unreported) continue;
     await live.after?.([...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file)));
     await step(label, options, reportsBefore);
+    // What a watcher serves stayed behind: said now, with what it reported, before the test's own limit ends it.
+    if (live.reports && failures.length) break;
   }
   return failures;
 }
