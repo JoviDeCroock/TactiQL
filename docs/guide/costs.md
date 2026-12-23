@@ -245,12 +245,12 @@ made that way ships that row on top of "Queries". "Server rendering" is measured
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
 | Queries | `startQuery()` | 17.7 | urql alone |
 | Queries on connect() | `connect({ url })` and its client in the `Provider`, as [Setup](setup.md) writes it | 5.4 | Queries |
-| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 16.6 | Queries |
-| Optimistic updates | `optimistic` or `patch` in a call | 2.3 | Mutations and events |
-| Lists | `insert` or `remove` in a call | 7.2 | Mutations and events |
+| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 17.4 | Queries |
+| Optimistic updates | `optimistic` or `patch` in a call | 2.4 | Mutations and events |
+| Lists | `insert` or `remove` in a call | 8.2 | Mutations and events |
 | Parts that come later | `<Later>` (`@defer`) | 4.2 | Queries |
-| Feeds | `startPages()`, `definePages()` | 10.5 | Queries |
-| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 26.2 | Queries |
+| Feeds | `startPages()`, `definePages()` | 10.7 | Queries |
+| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 27.0 | Queries |
 | Server rendering | `<Hydrate>` | 6.1 | Queries on connect() |
 | Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 16.8 | urql alone |
 | Live queries, no view library | `api.live()` with `signals: true` | 21.7 | urql alone |

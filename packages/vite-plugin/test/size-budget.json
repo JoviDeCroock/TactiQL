@@ -2,13 +2,13 @@
   "urql": 11200,
   "query": 28900,
   "connect": 34300,
-  "mutation": 45400,
-  "optimistic": 47700,
-  "lists": 52700,
-  "later": 33000,
-  "feed": 39400,
-  "normalized": 55000,
-  "hydrate": 40300,
-  "preact": 27900,
-  "live": 32800
+  "mutation": 46300,
+  "optimistic": 48700,
+  "lists": 54500,
+  "later": 33100,
+  "feed": 39600,
+  "normalized": 55900,
+  "hydrate": 40400,
+  "preact": 28000,
+  "live": 32900
 }
