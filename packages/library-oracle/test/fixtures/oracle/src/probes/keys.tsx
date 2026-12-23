@@ -89,6 +89,27 @@ export function FuseWeighted() {
   const fuse = new Fuse(todos, { keys: [{ name: 'text', weight: 2 }, { name: 'tags', weight: 1 }] });
   return <ul>{fuse.search('tags').map((result) => <li key={result.refIndex}>{result.item.id}</li>)}</ul>;
 }
+// fuse.js: a key's path written as a list, alone and as an object's name, through objects the code made around the rows.
+export function FuseKeyPathHeld() {
+  const rows = startQuery().todos({ limit: 2 }).map((todo) => ({ row: todo }));
+  const fuse = new Fuse(rows, { keys: [{ name: ['row', 'author', 'name'], weight: 1 }] });
+  return <ul>{fuse.search('a').map((result) => <li key={result.refIndex}>{result.item.row.id}</li>)}</ul>;
+}
+export function FuseKeyListHeld() {
+  const rows = startQuery().todos({ limit: 2 }).map((todo) => ({ row: todo }));
+  const fuse = new Fuse(rows, { keys: [['row', 'author', 'name']] });
+  return <ul>{fuse.search('a').map((result) => <li key={result.refIndex}>{result.item.row.id}</li>)}</ul>;
+}
+
+// lodash-es: a path through what Object.groupBy makes, and through a const that holds the rows two deep.
+export function LodashGroupedGet() {
+  const groups = Object.groupBy(startQuery().todos({ limit: 2 }), () => 'all');
+  return <p>{String(getEs(groups, 'all[0].author.name'))}</p>;
+}
+export function LodashNestedGet() {
+  const state = { ui: { open: true }, data: { list: startQuery().todos({ limit: 2 }) } };
+  return <p>{String(getEs(state, 'data.list[0].text'))}</p>;
+}
 
 // match-sorter: keys by name and by function.
 export function MatchSorterKeys() {

@@ -88,6 +88,20 @@ export abstract class Selections extends Operations {
         if (definition.args.length && !known && !call && !readableWithout(definition)) {
           const optional = definition.args.every(isOptionalArgument);
           const required = definition.args.filter((arg) => !isOptionalArgument(arg)).map((arg) => `${arg.name}: <${String(arg.type)}>`);
+          const byKey = this.keyNamesMore(access, set.type);
+          if (byKey) {
+            // Read by a key that names other fields too (`user[field]`, `field: 'name' | 'avatar'`): no call after the read
+            // passes the arguments, since what it reads is not always this field.
+            this.report('error', codes.argsNotCalled, access,
+              `"${fieldName}" takes arguments, and "${this.text(byKey.key)}" may name it, but a read by key passes none. Read "${fieldName}" by name, ` +
+                `${this.text(byKey.receiver)}.${fieldName}(${optional ? '' : `{ ${required.join(', ')} }`}), ` +
+                (byKey.others.length
+                  ? `and read by the key only the other fields, typed as their names (for example ${byKey.others.slice(0, 3).map((name) => `'${name}'`).join(' | ')}).`
+                  : 'and read no field by that key.'),
+              { recipe: 'read-by-name' });
+            this.rejectedFields.add(keyOf(access));
+            continue;
+          }
           this.report('error', codes.argsNotCalled, access,
             optional
               ? `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }). Its arguments are optional, but it can be null, ` +
@@ -141,6 +155,22 @@ export abstract class Selections extends Operations {
       }
     }
     return dedupeTargets(out);
+  }
+
+  /**
+   * For a read by a key that is not written as one name (`user[field]`, `todo.author[key as keyof User]`): the key, what
+   * it is read of, and the other fields of `typename` its type names that take no arguments. Undefined for any other read.
+   */
+  private keyNamesMore(access: Ast.Node, typename: string): { key: Ast.Node; receiver: Ast.Node; others: string[] } | undefined {
+    if (access.kind !== this.kind.ElementAccessExpression) return undefined;
+    const { argumentExpression: key, expression: receiver } = access as Ast.ElementAccessExpression;
+    if (this.literalKey(key) !== undefined) return undefined;
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(key);
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const others = members.flatMap((member) => member.flags & TypeFlags.StringLiteral ? [(member as Sync.StringLiteralType).value] : [])
+      .filter((name) => name !== '__typename' && !!this.schema.field(typename, name) && !this.schema.field(typename, name)!.args.length);
+    return { key, receiver, others: [...new Set(others)].sort() };
   }
 
   /** Calling a field whose arguments are all optional is a certain fix: `todo.comments()`. */
