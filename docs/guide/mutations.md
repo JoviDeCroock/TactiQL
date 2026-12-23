@@ -84,7 +84,7 @@ result, and asked again where it lacks a field they show, see [the cache](#the-c
 | `options.refetch` | `false`, or the types whose queries refetch when it succeeds, instead of those in its result ([the cache](#the-cache)); `false` beside an `insert` leaves its list alone too ([Lists](#lists-remove-and-insert)) |
 | `options.context` | urql's operation context for this request (`fetchOptions`, `url`, `additionalTypenames`, ...) |
 | resolves to | The root field's value (`addTodo`'s `Todo`): what the code reads from it is selected |
-| rejects with | urql's `CombinedError`: a network error, GraphQL errors (also with partial data), or a response with neither data nor errors (`{ "data": null }`; `{ "data": { "field": null } }` is an answer); an `optimistic` value is taken back first |
+| rejects with | urql's `CombinedError`: a network error, GraphQL errors (also with partial data), or a response with neither data nor errors (`{ "data": null }`; `{ "data": { "field": null } }` is an answer); an `Error`, with nothing sent, when it names a new row whose insert failed ([Lists](#lists-remove-and-insert)); an `optimistic` value is taken back first |
 
 A field without arguments takes only the options: `mutation.markAllRead({ optimistic })`,
 not `markAllRead({}, { optimistic })`, which the runtime would read as empty options.
@@ -672,6 +672,20 @@ export function TodoPanel() {
   says, unless an updater of the mutation's field says what changes. A query that holds none
   (a null link, an empty list), or shows none where the object belongs while it holds others,
   the cache does not ask: tactiql does, as [the cache](#the-cache)'s rule says.
+- A mutation called with the new row's key while the insert still runs (Delete on the row,
+  `renameTodo({ id: todo.id, text })`, a key in an input object or a list of keys) is never sent
+  with the temporary key. What it shows (its `optimistic` value, `remove`, `insert`) shows at once;
+  its request waits until the insert is answered, then goes with the server's key in its place: one
+  request, and what it asks again after it is what it would ask had it been called after the answer.
+  Several waiting on one insert go in the order they were called; one that names two new rows
+  waits for both; a row inserted into a new row's list waits for that one first. A key kept from
+  before the answer (in a closure, in state) is sent as the server's key at once. When the insert
+  fails, or its answer has no object to take the key from (`{ todo: null, errors }`, a `Boolean`),
+  the waiting mutation is not sent: what it showed is taken back and its call rejects with an
+  `Error` that says which insert, so `useAction` holds it like any failure. The wait belongs to
+  the insert, not to the component: one that unmounts meanwhile still sends its mutation. A key
+  from `temporaryId()` that no insert has is sent as it is; in development a warning says the
+  server has no object with that key.
 - `refetch: false` beside an insert says the server puts the object where `at` put it: the
   list is not asked again, and the row stays there until the list is next asked
   (`refetch(query)`, a poll, new variables, a page loaded). A message sent, a comment
