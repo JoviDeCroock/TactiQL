@@ -18,7 +18,7 @@ import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { ReadProvenance } from './analysis-results.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import type { FragmentIR } from './ir.ts';
+import type { FragmentIR, RootIR } from './ir.ts';
 import { walkSelectionSets } from './ir.ts';
 
 const keyOf = (fragment: { file: string; name: string }) => `${fragment.file}\0${fragment.name}`;
@@ -45,6 +45,7 @@ export function orphanReads(
   operations: readonly LinkedOperation[],
   diagnostics: readonly Diagnostic[],
 ): Diagnostic[] {
+  const k = compiler.backend.ast.SyntaxKind;
   const byKey = new Map<string, { fragment: FragmentIR; analysis: ModuleAnalysis }>();
   for (const analysis of analyses) for (const fragment of analysis.fragments.values()) byKey.set(keyOf(fragment), { fragment, analysis });
   const byFile = new Map(analyses.map((analysis) => [analysis.file, analysis]));
@@ -93,50 +94,137 @@ export function orphanReads(
   const out: Diagnostic[] = [];
   const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
   const errorsAt = new Map<string, Ast.Node[]>();
-  for (const { key, handed, fn } of origins) {
-    const { fragment, analysis } = byKey.get(key)!;
-    // The first read lost, in this fragment or in what it spreads that nothing else reaches.
-    const read = firstRead(compiler, byKey, spreadsOf, reached, key, selectedWhereImported(compiler, byFile, fragment.file, handed.names));
-    if (!read) continue;
-    const sourceFile = compiler.sourceFileOf(fragment.file)!;
+  /**
+   * Whether another error already covers a function handed on, its hand-over or the data: an error inside the
+   * function or inside what holds it, in what it is handed to, or in code connected to it by a name.
+   */
+  const said = (file: string, fn: Ast.Node, handed: HandedOn, own: readonly Ast.Node[]): boolean => {
+    const sourceFile = compiler.sourceFileOf(file)!;
     const start = fn.getStart(sourceFile);
     const top = handed.top;
     const topFile = top.getSourceFile();
-    const covered = errors.some((error) => (error.file === fragment.file && error.start >= start && error.start < fn.end) ||
-      [error, ...error.related ?? []].some((at) => at.file === topFile.fileName && at.start >= top.getStart(topFile) && at.end <= top.end));
-    if (covered) continue;
+    if (errors.some((error) => (error.file === file && error.start >= start && error.start < fn.end) ||
+      [error, ...error.related ?? []].some((at) => at.file === topFile.fileName && at.start >= top.getStart(topFile) && at.end <= top.end))) return true;
     // What it is handed to keeps the data in a way already refused (a store given query data: TACTIQL1001 at the store).
     // So is what it is handed to when that is declared in the project, in this module or one it imports (`register` of
     // `import { register } from './registry'`), with the class of an instance it is a method of (`bus.on` of
     // `const bus = new Bus()`).
     const kept = handed.callee ? calleeDeclarations(compiler, handed.callee) : [];
-    if (kept.some((statement) => errors.some((error) => [error, ...error.related ?? []].some((at) => at.file === statement.getSourceFile().fileName && at.start >= statement.pos && at.start < statement.end)))) continue;
+    if (kept.some((statement) => errors.some((error) => [error, ...error.related ?? []].some((at) => at.file === statement.getSourceFile().fileName && at.start >= statement.pos && at.start < statement.end)))) return true;
     // An error in code this function's statement of the module is connected to by a name, either way: a call refused
     // where the data is handed to what holds it (`inLoop.map((column) => column.cell(todo))`: TACTIQL1055), a call of
     // the component it is written in refused, a value refused that the function's component hands on.
-    const at = ErrorStatements.of(compiler, errors, connectedFiles(compiler, fragment.file), errorsAt);
-    const own = topStatement(compiler, fn);
+    const files = connectedFiles(compiler, file);
+    const at = ErrorStatements.of(compiler, errors, files, errorsAt);
     // What it is handed to keeps it in a name of its module (`renderers.push(f)` of `register`): a refused call of what
     // that name holds names it.
     const keptIn = kept.flatMap((statement) => {
       const declared = new Set(statement.getSourceFile().statements.flatMap((each) => each === statement ? [] : declaredNames(compiler, each)));
       return namesIn(compiler, statement).filter((name) => declared.has(name));
     });
-    const names = [...handed.names, handed.callee && leftmost(compiler, handed.callee), ...declaredNames(compiler, own), ...keptIn]
+    const names = [...handed.names, handed.callee && leftmost(compiler, handed.callee), ...own.flatMap((statement) => declaredNames(compiler, statement)), ...keptIn]
       .filter((name): name is string => !!name);
-    if (at.statements.has(own) || names.some((name) => at.names.has(name)) || namesIn(compiler, own).some((name) => at.declared.has(name))) continue;
+    if (own.some((statement) => at.statements.has(statement)) || names.some((name) => at.names.has(name)) ||
+      own.some((statement) => namesIn(compiler, statement).some((name) => at.declared.has(name)))) return true;
     // An error in a connected module that names what it is handed to (`"chooseSecond(depth - 1)"`: TACTIQL1055).
-    const files = connectedFiles(compiler, fragment.file);
-    if (errors.some((error) => files.has(error.file) && names.some((name) => new RegExp(`"${name}\\b`).test(error.message)))) continue;
+    return errors.some((error) => files.has(error.file) && names.some((name) => new RegExp(`"${name}\\b`).test(error.message)));
+  };
+  const advice = (name: string | undefined, plain: string | undefined) =>
+    (name ? `Call "${name}" by its name where the data is, or write its reads there` : 'Hold it in a const and call that by its name where the data is, or write its reads there') +
+    `; or type its parameter as the plain values it reads${plain ? ` (${plain})` : ''}, which selects them where the data is handed to it`;
+
+  for (const { key, handed, fn } of origins) {
+    const { fragment, analysis } = byKey.get(key)!;
+    // The first read lost, in this fragment or in what it spreads that nothing else reaches.
+    const read = firstRead(compiler, byKey, spreadsOf, reached, key, selectedWhereImported(compiler, byFile, fragment.file, handed.names));
+    if (!read) continue;
+    if (said(fragment.file, fn, handed, [topStatement(compiler, fn)])) continue;
     const name = functionLabel(compiler, fn);
     const plain = read.own ? plainType(compiler, analysis.sourceText, read.reads) : undefined;
     const subject = name ? `"${name}"` : 'This function';
     const it = name ? `"${name}"` : 'it';
-    out.push(analysis.diagnostic('error', codes.orphanReads, start, fn.end,
+    out.push(analysis.diagnostic('error', codes.orphanReads, fn.getStart(compiler.sourceFileOf(fragment.file)!), fn.end,
       `${subject} reads ${read.text}, which no query selects: ${it} is handed to ${handed.to}, and the compiler does not follow that to the data ` +
-      `${it} is called with, so ${read.text} would be undefined there. ` +
-      (name ? `Call "${name}" by its name where the data is, or write its reads there` : 'Hold it in a const and call that by its name where the data is, or write its reads there') +
-      `; or type its parameter as the plain values it reads${plain ? ` (${plain})` : ''}, which selects them where the data is handed to it`, { recipe: 'call-by-name' }));
+      `${it} is called with, so ${read.text} would be undefined there. ` + advice(name, plain), { recipe: 'call-by-name' }));
+  }
+
+  // A function some query does include, because it is called by its name somewhere, and handed on elsewhere in a way
+  // the compiler does not follow (`const text = wrap(format)` beside `format(todo)`): its reads are selected where it
+  // is called by name, not where it is handed on. Said at the hand-over, when that is in a function whose own queries
+  // and fragments (where the data it is handed comes from) neither include its fragment nor select what it reads.
+  const rootsOf = new Map<ModuleAnalysis, Map<Ast.Node, FragmentIR[]>>();
+  const fragmentsAt = (analysis: ModuleAnalysis) => {
+    let map = rootsOf.get(analysis);
+    if (!map) {
+      rootsOf.set(analysis, map = new Map());
+      for (const fragment of analysis.fragments.values()) {
+        const fn = analysis.fragmentFunction(fragment);
+        if (fn) map.set(fn, [...map.get(fn) ?? [], fragment]);
+      }
+    }
+    return map;
+  };
+  for (const [key, { fragment, analysis }] of byKey) {
+    if (!reached.has(key) || fragment.consumer || compiler.testOnly(fragment.file)) continue;
+    if (origins.some((origin) => origin.key === key)) continue;
+    const fn = analysis.fragmentFunction(fragment);
+    if (!fn || analysis.ownerOf(fragment).readsFrom || !compiler.spreadable(fragment)) continue;
+    const declared = declaredName(compiler, fn);
+    if (!declared || (fn.kind !== k.FunctionDeclaration && fn.parent?.kind !== k.VariableDeclaration)) continue;
+    // Spread somewhere other than at a call of it by name: a hand-over the compiler follows, which may be this one.
+    const followedElsewhere: RootIR[] = [];
+    for (const each of byFile.values()) {
+      for (const root of [...each.operations, ...each.fragments.values()]) {
+        walkSelectionSets(root.set, (set) => {
+          for (const spread of set.spreads.values()) {
+            if (keyOf(spread) === key && !calledByName(compiler, each.file, spread, declared.text)) followedElsewhere.push(root);
+          }
+        });
+      }
+    }
+    for (const use of valueUses(compiler, compiler.sourceFileOf(fragment.file)!, declared)) {
+      if (use.pos >= fn.pos && use.end <= fn.end) continue;
+      const handed = walkUp(compiler, use);
+      if (!handed) continue;
+      const useFile = use.getSourceFile();
+      const useAnalysis = byFile.get(useFile.fileName);
+      if (!useAnalysis) continue;
+      // The queries and fragments of the functions the hand-over is in.
+      const roots: RootIR[] = [];
+      const fragmentsOfFns = fragmentsAt(useAnalysis);
+      for (let node: Ast.Node | undefined = use.parent; node; node = node.parent) {
+        if (!isFunction(compiler, node)) continue;
+        roots.push(...fragmentsOfFns.get(node) ?? []);
+        for (const operation of useAnalysis.operations) if (operation.start >= node.pos && operation.start < node.end && !roots.includes(operation)) roots.push(operation);
+      }
+      if (!roots.length) continue;
+      if (followedElsewhere.some((root) => !roots.includes(root))) continue;
+      // Reached from them: followed here.
+      const fromHere = new Set<string>();
+      const add = (each: string) => {
+        if (fromHere.has(each)) return;
+        fromHere.add(each);
+        for (const child of spreadsOf.get(each) ?? []) add(child);
+      };
+      for (const root of roots) {
+        if (root.kind === 'fragment') add(keyOf(root));
+        else walkSelectionSets(root.set, (set) => { for (const spread of set.spreads.values()) add(keyOf(spread)); });
+      }
+      if (fromHere.has(key)) continue;
+      const here = (land: { root: RootIR }) => roots.includes(land.root) || (land.root.kind === 'fragment' && fromHere.has(keyOf(land.root)));
+      const landedHere = new Set(analysis.readsIn(fn.pos, fn.end).flatMap((read) => read.lands.filter(here).map((land) => land.field)));
+      const lost = analysis.readsOf(fragment).filter((read) => read.field && !read.untraced && read.field !== '__typename' &&
+        !read.lands.some(here) && !landedHere.has(read.field) && !read.lands.every((land) => compiler.keyFieldsOf(land.set.type).includes(read.field!)))
+        .sort((a, b) => a.start - b.start || b.end - a.end);
+      if (!lost[0]) continue;
+      if (said(fragment.file, fn, handed, [topStatement(compiler, fn), topStatement(compiler, use)])) continue;
+      const text = `"${analysis.sourceText.slice(lost[0].start, lost[0].end)}"`;
+      const name = declared.text;
+      out.push(useAnalysis.diagnostic('error', codes.orphanReads, use.getStart(useFile), use.end,
+        `"${name}" is handed to ${handed.to} here, and the compiler does not follow that to the data it is called with: what "${name}" reads ` +
+        `(${text}) is selected where it is called by its name, not here, so ${text} would be undefined. ` +
+        advice(name, plainType(compiler, analysis.sourceText, lost)), { recipe: 'call-by-name' }));
+    }
   }
   return out;
 }
@@ -437,8 +525,8 @@ function valueUseOnce(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.
   }
 }
 
-/** A use of a declared function's name as a value: not a call of it, not a JSX tag, not an export of it. */
-function valueUse(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier): HandedOn | undefined {
+/** The uses of a declared function's name as a value: not a call of it, not a JSX tag, not an export of it. */
+function valueUses(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier): Ast.Identifier[] {
   const k = compiler.backend.ast.SyntaxKind;
   const files = [sourceFile];
   if (exported(compiler, name)) {
@@ -447,6 +535,7 @@ function valueUse(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Iden
       if (other && other !== sourceFile && !compiler.testOnly(file)) files.push(other);
     }
   }
+  const out: Ast.Identifier[] = [];
   for (const file of files) {
     for (const id of identifiersNamed(compiler, file, name.text)) {
       if (id === name) continue;
@@ -461,11 +550,52 @@ function valueUse(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Iden
       if (parent.kind === k.FunctionDeclaration || parent.kind === k.Parameter || parent.kind === k.BindingElement) continue;
       // `void f` discards it.
       if (parent.kind === k.VoidExpression) continue;
-      const handed = walkUp(compiler, id);
-      if (handed) return handed;
+      out.push(id);
     }
   }
+  return out;
+}
+
+/** The first use of a declared function's name as a value that hands it on (see `walkUp`). */
+function valueUse(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier): HandedOn | undefined {
+  for (const id of valueUses(compiler, sourceFile, name)) {
+    const handed = walkUp(compiler, id);
+    if (handed) return handed;
+  }
   return undefined;
+}
+
+/** Whether a spread's place (the data handed, `todo` of `format(todo)` or of `<Row todo={todo} />`) is a call of a name. */
+function calledByName(compiler: Compiler, file: string, place: { start: number; end: number }, name: string): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  const sourceFile = compiler.sourceFileOf(file);
+  if (!sourceFile) return false;
+  let found: Ast.Node | undefined;
+  const visit = (node: Ast.Node): void => {
+    if (found || node.end < place.start || node.pos > place.end) return;
+    if (node.getStart(sourceFile) === place.start && node.end === place.end) found = node;
+    node.forEachChild(visit);
+  };
+  visit(sourceFile);
+  let node = found;
+  while (node?.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression || node.parent.kind === k.AsExpression ||
+      node.parent.kind === k.JsxExpression || node.parent.kind === k.JsxAttribute || node.parent.kind === k.JsxAttributes || node.parent.kind === k.SpreadElement ||
+      node.parent.kind === k.JsxSpreadAttribute)) node = node.parent;
+  const parent = node?.parent;
+  if (!parent) return false;
+  if (parent.kind === k.CallExpression) {
+    const callee = (parent as Ast.CallExpression).expression;
+    return callee.kind === k.Identifier && (callee as Ast.Identifier).text === name;
+  }
+  if (parent.kind === k.JsxOpeningElement || parent.kind === k.JsxSelfClosingElement) {
+    return (parent as Ast.JsxOpeningElement).tagName.getText(sourceFile) === name;
+  }
+  return false;
+}
+
+function isFunction(compiler: Compiler, node: Ast.Node): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  return node.kind === k.FunctionDeclaration || node.kind === k.ArrowFunction || node.kind === k.FunctionExpression || node.kind === k.MethodDeclaration;
 }
 
 function exported(compiler: Compiler, name: Ast.Identifier): boolean {

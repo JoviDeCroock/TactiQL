@@ -6630,6 +6630,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       'orphanReadsErrors.tsx:48:42', 'orphanReadsErrors.tsx:54:34', 'orphanReadsErrors.tsx:59:31', 'orphanReadsErrors.tsx:89:32',
       'orphanReadsErrors.tsx:95:40', 'orphanReadsErrors.tsx:122:41', 'orphanReadsErrors.tsx:122:76', 'orphanReadsErrors.tsx:126:43',
       'orphanReadsErrors.tsx:131:36', 'orphanReadsErrors.tsx:135:47', 'orphanReadsErrors.tsx:139:29',
+      // Also called by name in another component: said where they are handed on (`{ get: orphTags }` is followed).
+      'orphanReadsErrors.tsx:159:25', 'orphanReadsErrors.tsx:164:40', 'orphanReadsErrors.tsx:169:41',
     ]);
     // A module compiled alone (dev, the editor) does not see every operation: it says nothing.
     expect(said(compile('orphanReadsErrors.tsx').diagnostics)).toEqual([]);

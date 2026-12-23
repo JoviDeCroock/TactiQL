@@ -212,9 +212,16 @@ from, and the class of an instance it is a method of), or in a statement of a co
 importers, the project modules it imports and their importers) that names the function, what holds it or what it is
 handed to.
 
+A function called by its name in one component and handed on in another (`format(todo)` beside
+`const text = wrap(format)`) has a fragment a query includes, and is lost only at the hand-over. That is said at the
+hand-over, when it is in a function with queries or fragments of its own (where the data it is handed comes from) and
+none of them includes the function's fragment or selects what it reads. A function the compiler spreads anywhere at a
+place that is not a call of it by name (a hand-over it follows) is left alone there, unless that place is in the same
+function.
+
 A module compiled alone (a dev server, the editor) does not see every operation, and says nothing: right on a whole
 check and silent in dev, never a false alarm. `orphanReadsErrors.tsx` holds a case of each hand-over of review 7's
-findings 1, 3 and 4; `orphanReadsQuiet.tsx` holds what stays quiet; `soundness.test.ts` holds the whole check of the
+findings 1, 3 and 4, used once and also called by name elsewhere; `orphanReadsQuiet.tsx` holds what stays quiet; `soundness.test.ts` holds the whole check of the
 soundness project to exactly the first file's list, so a new fixture anywhere that gets TACTIQL1020 fails it.
 
 ## Summaries that follow calls through rings

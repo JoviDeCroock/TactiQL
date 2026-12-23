@@ -138,3 +138,37 @@ export function OrphMethodShorthand() {
   const todo = startQuery().todos({ limit: 14 })[0]!;
   return <>{orphRun<Todo>({ get(t) { return t.text; } }, todo)}</>;
 }
+
+// 5. The same hand-overs of functions also called by their name in another component: spread there, so they have a
+// fragment some query includes, and lost where they are handed on. Said where they are handed on.
+const orphText = (t: Todo) => t.text;
+const orphAlert = (t: Todo) => {
+  orphLast = t.author?.name ?? '';
+};
+const orphDone = (t: Todo) => String(t.done);
+function orphTags(t: Todo) {
+  return t.tags.join();
+}
+export function OrphDirect() {
+  const todo = startQuery().todos({ limit: 20 })[0]!;
+  orphAlert(todo);
+  return <>{orphText(todo)}{orphDone(todo)}{orphTags(todo)}</>;
+}
+export function OrphWrapAlso() {
+  const todo = startQuery().todos({ limit: 21 })[0]!;
+  const text = orphWrap(orphText);
+  return <>{text(todo)}</>;
+}
+export function OrphEmittedAlso() {
+  const todo = startQuery().todos({ limit: 22 })[0]!;
+  useEffect(() => orphBus.on('select', orphAlert), []);
+  return <button onClick={() => orphBus.emit('select', todo)}>{orphLast}</button>;
+}
+export function OrphFormatAllAlso() {
+  const todo = startQuery().todos({ limit: 23 })[0]!;
+  return <>{orphFormatAll<Todo>({ done: orphDone }, todo)}</>;
+}
+export function OrphMethodAlso() {
+  const todo = startQuery().todos({ limit: 24 })[0]!;
+  return <>{orphRun<Todo>({ get: orphTags }, todo)}</>;
+}
