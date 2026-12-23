@@ -1065,6 +1065,68 @@ export function $Screen() {
 }
 `,
   },
+  // Arguments spread from a list the compiler cannot read (a let) into a function of the project.
+  K1007s: {
+    reported: ["TACTIQL1007[arguments-one-by-one]"],
+    says: 'Pass the arguments one by one: $line(args[0], args[1]) in place of $line(...args)',
+    reads: ["Todo.text", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $line(todo: Todo, mark: string) {
+  return todo.text + mark + todo.author.name;
+}
+
+export function $Screen({ loud }: { loud: boolean }) {
+  const todo = startQuery().todo({ id: '1' })!;
+  let args: readonly [Todo, string] = [todo, '.'];
+  if (loud) args = [todo, '!'];
+  return <p>{$line(...args)}</p>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $line(todo: Todo, mark: string) {
+  return todo.text + mark + todo.author.name;
+}
+
+export function $Screen({ loud }: { loud: boolean }) {
+  const todo = startQuery().todo({ id: '1' })!;
+  let args: readonly [Todo, string] = [todo, '.'];
+  if (loud) args = [todo, '!'];
+  return <p>{$line(args[0], args[1])}</p>;
+}
+`,
+  },
+  // A rest parameter handed on to a function of the project as its arguments.
+  K1007t: {
+    reported: ["TACTIQL1007[name-the-parameters]"],
+    says: 'Declare the parameters one by one in place of "...rest", and hand them on: (todo: Todo) in place of (...rest: [Todo]), and $line(todo) in place of $line(...rest)',
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $line(todo: Todo) {
+  return todo.text;
+}
+
+export function $Screen() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const show = (...rest: [Todo]) => $line(...rest);
+  return <p>{show(todo)}</p>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $line(todo: Todo) {
+  return todo.text;
+}
+
+export function $Screen() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const show = (todo: Todo) => $line(todo);
+  return <p>{show(todo)}</p>;
+}
+`,
+  },
   // A todo's fields listed with Object.entries.
   K1351b: {
     reported: ["TACTIQL1351[read-fields-by-name]"],

@@ -596,12 +596,21 @@ export const registry1000 = {
       },
       {
         id: 'arguments-one-by-one',
-        when: 'A list the compiler cannot see into is spread as the arguments of a function of a package (sortBy(...args))',
+        when: 'A list the compiler cannot see into is spread as the arguments of a function, a package\'s (sortBy(...args)) or the project\'s (show(...args) of a let or a parameter)',
         title: 'Pass the arguments one by one',
         before: 'return sortBy(...args);',
         after: 'return sortBy(args[0], args[1]);',
         setup: "import { sortBy } from 'lodash';\nfunction sorted(args: [readonly Todo[], 'text']) {\n  {{recipe}}\n}\n" +
           "export function List() {\n  return sorted([startQuery().todos({ limit: 3 }), 'text']).map((todo) => <li key={todo.id}>{todo.id}</li>);\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'name-the-parameters',
+        when: 'A function hands its rest parameter on to a function of the project as its arguments ((...rest: [Todo]) => show(...rest))',
+        title: 'Declare the parameters one by one and hand them on',
+        before: 'const pass = (...rest: [Todo]) => title(...rest);',
+        after: 'const pass = (todo: Todo) => title(todo);',
+        setup: "function title(todo: Todo) {\n  return todo.text;\n}\nexport function Page() {\n  {{recipe}}\n  return <p>{pass(startQuery().todo({ id: '1' })!)}</p>;\n}",
         reads: ['Todo.text'],
       },
       {

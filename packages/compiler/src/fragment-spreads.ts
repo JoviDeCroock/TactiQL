@@ -1575,6 +1575,31 @@ export abstract class FragmentSpreads extends Callbacks {
           if (use) return use;
           return plain(call) ? undefined : next(call);
         }
+        // `show(...args)` of a function of the project: the call hands on the items, not the list, and they land in the
+        // parameters from the spread's place on (from the first, after another spread), each a use as when passed one by one.
+        if ((call?.kind === k.CallExpression || call?.kind === k.NewExpression) && !same((call as Ast.CallExpression).expression, parent)) {
+          const args: readonly Ast.Node[] = (call as Ast.CallExpression).arguments ?? [];
+          const at = args.indexOf(parent);
+          let fns = at < 0 ? [] : this.calleeBodies(call as Ast.CallExpression);
+          // (`cb(...args)` with `cb` a parameter: the functions callers pass for it, as for an argument written out.)
+          const callee = this.skipOuter((call as Ast.CallExpression).expression);
+          const declared = at >= 0 && !fns.length && callee.kind === k.Identifier ? this.declarationOf(callee) : undefined;
+          if (declared?.kind === k.Parameter && declared.parent && this.isFnNode(declared.parent)) {
+            const owner = declared.parent as FnNode;
+            const binders = this.host.bindersOf(owner, owner.parameters.indexOf(declared as Ast.ParameterDeclaration), []);
+            if (!binders.unknown && !binders.overflow) fns = [...binders.fns];
+          }
+          if (fns.length) {
+            const from = args.slice(0, at).some((arg) => arg.kind === k.SpreadElement) ? 0 : at;
+            for (const fn of fns) {
+              for (let index = from; index < Math.max(fn.parameters.length, from + 1); index++) {
+                const use = parameterUse(fn, index + (this.hasOwnThis(fn) ? 1 : 0), call);
+                if (use) return use;
+              }
+            }
+            return undefined;
+          }
+        }
         return parent;
       }
       case k.ArrayLiteralExpression:
@@ -1939,6 +1964,110 @@ export abstract class FragmentSpreads extends Callbacks {
           `would not be fetched. Pass the arguments one by one (${this.shortText(call.expression)}(${text}[0], ${text}[1])).`,
         { recipe: 'arguments-one-by-one' });
     }
+  }
+
+  /**
+   * A function of the project given a spread of arguments the compiler cannot read (`show(...args)` of a `let`, a parameter,
+   * an item of a list; `(...rest: [Todo]) => show(...rest)`): which parameter each item lands in, and where the arguments
+   * after it land, is not known, so what the function reads of schema data in them would not be fetched (TACTIQL1007). A
+   * spread that only fills a rest parameter is not this: what a function reads of its rest parameter's items is refused
+   * there (TACTIQL1001). A generic function is said in `followGeneric`, a package's in `unreadArguments`.
+   */
+  private unreadSpreads(call: Ast.CallExpression | Ast.NewExpression): void {
+    const k = this.kind;
+    const args = call.arguments ?? [];
+    if (!args.some((arg) => arg.kind === k.SpreadElement) || this.packageCode(call) || this.isExternalCallLike(call)) return;
+    if (call.kind === k.CallExpression && (this.genericWithoutRest(call as Ast.CallExpression) || this.spreadsIntoGenericRest(call as Ast.CallExpression))) return;
+    // (A function the compiler does not name here, a parameter's, is called with what `argumentsAt` reads of the spread.)
+    const fns = this.calleeBodies(call);
+    if (!fns.length) return;
+    // Where the first rest parameter of every function it may run is (none: Infinity), counted without a `this: T`.
+    const rests = fns.map((fn) => {
+      const at = fn.parameters.findIndex((parameter) => !!parameter.dotDotDotToken);
+      return at < 0 ? Infinity : at - (this.hasOwnThis(fn) ? 1 : 0);
+    });
+    const rest = rests.length ? Math.min(...rests) : Infinity;
+    let position = 0;
+    for (const [at, arg] of args.entries()) {
+      if (arg.kind !== k.SpreadElement) {
+        position++;
+        continue;
+      }
+      const expression = (arg as Ast.SpreadElement).expression;
+      const items = this.spreadItems(expression);
+      if (items) {
+        position += items.length;
+        continue;
+      }
+      if (position >= rest) return;
+      // Schema data in it, or in an argument after it, whose place is not known either.
+      const later = args.slice(at + 1).map((other) => other.kind === k.SpreadElement ? (other as Ast.SpreadElement).expression : other);
+      const heldBy = (each: Ast.Node) => this.carriedAt(each).length ? this.carriedAt(each) : this.heldTypenames(this.typeAt(each));
+      const inside = heldBy(expression);
+      const held = [...inside, ...later.flatMap(heldBy)];
+      if (!held.length || this.reportedKeys.has(keyOf(expression))) return;
+      // (A function that takes no schema data from there on loses nothing: `format(...parts)` of `(a: unknown, b: unknown)`.)
+      const takes = fns.some((fn) => {
+        const shift = this.hasOwnThis(fn) ? 1 : 0;
+        return !!this.host.entryFor(fn)?.slots.some((slot) => slot.index - shift >= position) ||
+          fn.parameters.slice(position + shift).some((parameter) => !parameter.dotDotDotToken && this.heldTypenames(this.typeAt(parameter)).length > 0);
+      });
+      if (!takes) return;
+      this.reportedKeys.add(keyOf(expression));
+      const typenames = [...new Set(held)].join(' | ');
+      const text = this.shortText(expression);
+      const callee = (call.kind === k.NewExpression ? 'new ' : '') + this.shortText(call.expression);
+      this.report('error', codes.slotNotTraceable, expression,
+        `Cannot see which parameters of "${callee}" the arguments in "...${text}" fill: the compiler reads a spread of arguments only where the ` +
+        `list is written out in this module (or is a \`const\` of one that no code changes), so what "${callee}" reads of the ${typenames} data ` +
+        `${inside.length ? 'in it' : 'passed after it'} would not be fetched. ${this.oneByOne(call, arg as Ast.SpreadElement, fns)}.`,
+        { recipe: this.restHandedOn(expression) ? 'name-the-parameters' : 'arguments-one-by-one' });
+      return;
+    }
+  }
+
+  /** The rest parameter of a function that `expression` names, when it is one (`(...rest: [Todo]) => show(...rest)`). */
+  private restHandedOn(expression: Ast.Node): Ast.ParameterDeclaration | undefined {
+    const node = this.skipOuter(expression);
+    if (node.kind !== this.kind.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    return declaration?.kind === this.kind.Parameter && (declaration as Ast.ParameterDeclaration).dotDotDotToken &&
+      declaration.getSourceFile() === this.sourceFile ? declaration as Ast.ParameterDeclaration : undefined;
+  }
+
+  /** The advice of `unreadSpreads`: the call with the items written out, where the list's type says how many there are. */
+  private oneByOne(call: Ast.CallExpression | Ast.NewExpression, spread: Ast.SpreadElement, fns: readonly FnNode[]): string {
+    const k = this.kind;
+    const expression = spread.expression;
+    const text = this.shortText(expression);
+    const type = this.withoutNullish(this.typeAt(expression));
+    const length = this.facts.propertyType(type, 'length');
+    const count = length && length.flags & this.host.backend.sync.TypeFlags.NumberLiteral ? Number((length as Sync.LiteralType).value) : undefined;
+    if (count === undefined || count > 6) return `Pass the arguments one by one in place of "...${text}"`;
+    const args: readonly Ast.Node[] = call.arguments ?? [];
+    const written = (items: readonly string[]) => {
+      const parts = args.flatMap((arg) => arg === spread ? items : [this.text(arg)]);
+      return `${call.kind === k.NewExpression ? 'new ' : ''}${this.text(call.expression)}(${parts.join(', ')})`;
+    };
+    const parameter = this.restHandedOn(expression);
+    if (parameter) {
+      // Its items named after the parameters they fill, typed as the list's type says.
+      const first = args.indexOf(spread);
+      const own = fns.length === 1 ? fns[0]!.parameters.filter((each) => this.text(each.name) !== 'this') : [];
+      const names: string[] = [];
+      for (let index = 0; index < count; index++) {
+        const named = own[first + index];
+        const name = named && named.name.kind === k.Identifier && !named.dotDotDotToken ? this.foreignText(named.name) : `${text}${index}`;
+        names.push(names.includes(name) ? `${name}${index}` : name);
+      }
+      const types = this.facts.typeArguments(type).slice(0, count).map((each) => this.checker.typeToString(each));
+      if (types.length === count) {
+        return `Declare the parameters one by one in place of "...${text}", and hand them on: (${names.map((name, index) => `${name}: ${types[index]}`).join(', ')}) ` +
+          `in place of (${this.text(parameter)}), and ${written(names)} in place of ${this.text(call)}`;
+      }
+    }
+    const base = [k.Identifier, k.PropertyAccessExpression, k.ElementAccessExpression].includes(this.skipOuter(expression).kind) ? text : `(${text})`;
+    return `Pass the arguments one by one: ${written([...Array(count).keys()].map((index) => `${base}[${index}]`))} in place of ${this.text(call)}`;
   }
 
   /**
@@ -2321,8 +2450,11 @@ export abstract class FragmentSpreads extends Callbacks {
       // a project's is followed into its rest parameter, and the language's (`list.push(...todos)`) where the list is.
       // (And for a generic function of the project with no rest parameter, whose type parameters take what lands where: see
       // `followGeneric`.)
-      const readsSpreads = args.some((arg) => arg.kind === k.SpreadElement) && (this.packageCode(node) || this.genericWithoutRest(node as Ast.CallExpression) ||
-        this.spreadsIntoGenericRest(node as Ast.CallExpression));
+      // A function of the project too: the items of a list it can read land where they would written out (`show(...args)` of
+      // `const args = [todo] as const` is `show(todo)`), and one it cannot read is said in `unreadSpreads`.
+      const spreads = args.some((arg) => arg.kind === k.SpreadElement);
+      const generic = spreads && !this.packageCode(node) && (this.genericWithoutRest(node as Ast.CallExpression) || this.spreadsIntoGenericRest(node as Ast.CallExpression));
+      const readsSpreads = spreads && (generic || this.packageCode(node) || !this.isExternalCallLike(node));
       let shift = 0;
       const items: { arg: Ast.Node; index: number }[] = [];
       args.forEach((arg, at) => {
@@ -2333,7 +2465,7 @@ export abstract class FragmentSpreads extends Callbacks {
         const spread = readsSpreads ? this.spreadItems((arg as Ast.SpreadElement).expression) : undefined;
         if (!spread) {
           // (A generic function of the project given a spread it cannot read: the spread itself, said in `followGeneric`.)
-          if (readsSpreads && !this.packageCode(node)) items.push({ arg: (arg as Ast.SpreadElement).expression, index: at + shift });
+          if (generic) items.push({ arg: (arg as Ast.SpreadElement).expression, index: at + shift });
           shift = 0;
           return;
         }
@@ -2471,6 +2603,7 @@ export abstract class FragmentSpreads extends Callbacks {
     if (node.kind === this.kind.CallExpression) this.formReturned(node as Ast.CallExpression, inputs);
     if (node.kind === this.kind.CallExpression && receiver) this.genericItemCallbacks(node as Ast.CallExpression, receiver);
     if (node.kind === this.kind.CallExpression) this.unreadArguments(node as Ast.CallExpression);
+    if (node.kind === this.kind.CallExpression || node.kind === this.kind.NewExpression) this.unreadSpreads(node as Ast.CallExpression | Ast.NewExpression);
     // Callback arguments and getter properties are left out of the fragment inputs.
     // Their results can still hand query data to a parameter that types it any.
     if (!relevant.length && (this.isCallLike(node) ? !node.arguments?.length || this.isExternalCallLike(node) : !inputs.length || this.isIntrinsicTag(node.tagName))) return;

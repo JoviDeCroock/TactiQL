@@ -2656,6 +2656,30 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.inferredAny_InferredHandleFieldsQuery).toMatch(/\btext\b[\s\S]*\bdone\b|\bdone\b[\s\S]*\btext\b/);
   });
 
+  it('selects what a function of the project reads of arguments spread into it from a list written out, or a const of one', () => {
+    // Each was silent: the spread was not followed, and the query selected only the todo's key.
+    expect(compile('spreadIntoProject.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}`)).toEqual([]);
+    const docs = documents('spreadIntoProject.tsx');
+    const selects = (name: string) => flat(docs[`spreadIntoProject_${name}Query`]!);
+    for (const name of ['SpreadNamedList', 'SpreadInPlace', 'SpreadTyped', 'SpreadHook', 'SpreadMethod', 'SpreadOptional']) expect(selects(name), name).toMatch(/\btext\b/);
+    for (const name of ['SpreadTwo', 'SpreadInMap', 'SpreadComponent']) expect(selects(name), name).toMatch(/author \{ [^}]*\bname\b/);
+    expect(selects('SpreadKey')).toMatch(/\btext\b/);
+    expect(selects('SpreadAfterPlain')).toMatch(/\bdone\b/);
+  });
+
+  it('reports arguments spread into a function of the project from a list it cannot read as TACTIQL1007, with the call written out', () => {
+    const diagnostics = compile('spreadIntoProjectErrors.tsx').diagnostics;
+    // (14:17: what a class keeps of its constructor's arguments, said with or without a spread.)
+    expect(diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '14:17 TACTIQL1001[pass-as-parameter]', '22:30 TACTIQL1007[arguments-one-by-one]', '28:73 TACTIQL1007[arguments-one-by-one]',
+      '33:53 TACTIQL1007[name-the-parameters]', '38:30 TACTIQL1007[arguments-one-by-one]', '50:32 TACTIQL1007[arguments-one-by-one]',
+    ]);
+    const said = diagnostics.map((d) => d.message).join('\n');
+    expect(said).toContain('Pass the arguments one by one: spreadUnread(args[0]) in place of spreadUnread(...args)');
+    expect(said).toContain('Declare the parameters one by one in place of "...rest", and hand them on: (todo: Todo) in place of (...rest: [Todo]), and spreadUnread(todo) in place of spreadUnread(...rest)');
+    expect(said).toContain('Pass the arguments one by one: new SpreadView(args[0]) in place of new SpreadView(...args)');
+  });
+
   it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
     const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
     const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;
@@ -3277,7 +3301,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const diagnostics = failures(compile('genericRolesErrors.ts').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`).sort((a, b) => parseInt(a) - parseInt(b))).toEqual([
       '8 TACTIQL1007 keep-in-caller', '16 TACTIQL1007 keep-in-caller', '25 TACTIQL1007 keep-in-caller', '37 TACTIQL1007 type-with-fields',
-      '44 TACTIQL1007 type-with-fields', '51 TACTIQL1001 pass-as-parameter',
+      '43 TACTIQL1007 type-with-fields', '51 TACTIQL1001 pass-as-parameter',
     ]);
   });
 
