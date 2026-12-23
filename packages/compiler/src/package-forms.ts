@@ -5722,7 +5722,7 @@ export abstract class PackageForms extends ReturnSummaries {
     let made = this.skipOuter(container);
     if (made.kind === k.Identifier) {
       const declaration = this.declarationOf(made);
-      if (declaration?.kind !== k.VariableDeclaration || !(declaration as Ast.VariableDeclaration).initializer) return true;
+      if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile() !== this.sourceFile || !(declaration as Ast.VariableDeclaration).initializer) return true;
       made = this.skipOuter((declaration as Ast.VariableDeclaration).initializer!);
     }
     const own = (node: Ast.Node): boolean => {
