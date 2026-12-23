@@ -5,17 +5,18 @@
  * lists to this part, which `installLists()` (lists.ts) puts in the runtime's slot.
  */
 import { stringifyVariables, type Client } from '@urql/core';
+import { isTemporaryKey, TEMPORARY_KEY } from './again.ts';
 import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 import { now } from './ledger.ts';
 import {
   asArray, byMember, coming, confirm, contains, entityKey, entityOf, fieldsNamed, isObject, keyOf, memberOf, memos, nameOfDocument,
-  overlayFor, patched, rebuildTypenames, sameContext, typenamesIn, update, valueAt, valueOf,
+  overlayFor, patched, rebuildTypenames, sameContext, storeOf, typenamesIn, update, valueAt, valueOf,
   type Alias, type Entity, type EntityFields, type EventLists, type FeedOrigin, type FeedTarget, type FieldNode, type Inserted, type ListAt,
   type Merged, type Overlay, type Request, type Scoped, type Shapes, type Store, type ValueNode,
 } from './optimistic.ts';
-import { lastTag, skippedBy } from './reasons.ts';
-import { feedOf, feedsShowing, pathTo, type Asked, type FeedInfo, type GivenPage, type Place } from './views.ts';
+import { because, currentReason, lastTag, skippedBy } from './reasons.ts';
+import { feedOf, feedsShowing, pathTo, watch, type Asked, type FeedInfo, type GivenPage, type Place } from './views.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -401,6 +402,7 @@ function pass({ data, merged, typenames, shapes, used, key, variables, visit, at
 
 /** The lists a call's `remove` and `insert` change: the objects it hides from every list, from one list, and those it shows. */
 function overlayLists(store: Store, artifact: OperationArtifact, request: Request, seq: number): { removed: Map<string, Entity>; scoped: Scoped[]; inserts: Inserted[] } {
+  holdKeys(store.client);
   const removed = new Map<string, Entity>();
   const scoped: Scoped[] = [];
   const remove = request.remove;
@@ -1143,14 +1145,17 @@ function settled(base: Record<string, unknown>, top: Record<string, unknown>, fi
  * The server returned an object for an inserted one: what other mutations do to the
  * inserted object (a `remove` of the row the insert showed, a patch of it) is done to the
  * returned one too, while their overlays live. Mutations called later with the temporary
- * key get the same while the insert's overlay lives (`aliases`).
+ * key get the same while the insert's overlay lives (`aliases`), and a mutation whose
+ * variables hold the temporary key is sent with the server's (`serverKeys`, see `held`).
  */
-function follow(store: Store, owner: Overlay, from: string, to: Inserted, fields: EntityFields | undefined): void {
+function follow(store: Store, owner: Overlay, inserted: Inserted, to: Inserted, fields: EntityFields | undefined): void {
   const found = keyOf(to.value, fields, to.type);
   if (!found) return;
+  const value = unguarded(inserted.value);
+  for (const name in found.keys) if (isTemporaryKey(value[name])) serverKeysOf(store.client).set(value[name] as string, found.keys[name]);
   const alias: Alias = { owner, typename: found.typename, key: found.key, keys: found.keys };
-  store.aliases.set(from, alias);
-  for (const other of store.overlays) if (other !== owner) aliased(other, from, alias);
+  store.aliases.set(inserted.entity, alias);
+  for (const other of store.overlays) if (other !== owner) aliased(other, inserted.entity, alias);
 }
 
 /** What `follow` adds to one overlay: the returned object, removed or patched as the inserted one is. */
@@ -1167,6 +1172,88 @@ function aliased(overlay: Overlay, from: string, alias: Alias): void {
   if (entity && !overlay.entities.has(alias.key)) {
     overlay.entities.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: entity.fields });
   }
+}
+
+/**
+ * By client: each temporary key an insert's answer replaced, with the server's value of that key field. Kept as long as
+ * the client: a row read before the answer (a closure, a component's state) names the object by its temporary key later.
+ */
+const serverKeys = new WeakMap<Client, Map<string, unknown>>();
+
+const serverKeysOf = (client: Client): Map<string, unknown> => serverKeys.get(client) ?? serverKeys.set(client, new Map()).get(client)!;
+
+/** A copy of `value` with each string `keys` has replaced by its value there, through arrays and plain objects (not a `File`). */
+function swapped(value: unknown, keys: ReadonlyMap<string, unknown>): unknown {
+  if (typeof value === 'string') return keys.has(value) ? keys.get(value) : value;
+  if (!Array.isArray(value) && !(isObject(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value)))) return value;
+  const out: Record<string, unknown> = Array.isArray(value) ? [...value] as never : { ...value };
+  for (const name in out) out[name] = swapped(out[name], keys);
+  return out;
+}
+
+const holding = new WeakSet<Client>();
+
+/**
+ * The client's `mutation` from its first `insert` or `remove` on (no temporary key can be on screen before): a mutation
+ * tactiql's executor calls (`tactiqlMutation` in its context) whose variables hold a temporary key goes through `held`.
+ * The executor calls it before the mutation's own overlay starts: a mutation never waits on its own insert. Wrapped here,
+ * in the part an app with inserts loads, as the store wraps the client's other methods: an app without them ships none of it.
+ */
+function holdKeys(client: Client): void {
+  if (holding.has(client)) return;
+  holding.add(client);
+  const mutation = client.mutation;
+  client.mutation = ((query: Parameters<Client['mutation']>[0], variables: Record<string, unknown>, context?: Record<string, unknown>) =>
+    (context?.tactiqlMutation && held(client, (sent) => mutation.call(client, query, sent, context), variables, nameOfDocument(query as never) ?? 'A mutation')) ||
+    mutation.call(client, query, variables, context)) as Client['mutation'];
+}
+
+/**
+ * Sends a mutation (`send`, `name` its operation) whose variables hold a temporary key (`temporaryId()`, at any depth)
+ * with the server's key in its place: at once where the insert that made it was answered, else once every such insert
+ * is answered. Where one failed, or its answer has no object to take the key from, nothing is sent: what it returns
+ * answers with an error that says why, and the call fails as when the server refuses it. Undefined where the variables
+ * hold no temporary key: the caller sends them. A temporary key no insert has is sent as it is (development says so).
+ *
+ * The wait is on the overlays (`watch`, as `startQuery(todo)` of a row an insert shows waits): it ends with the inserts'
+ * answers, whatever happens to the component that called. Several waiting on one insert are sent in the order they were called.
+ */
+function held<T>(client: Client, send: (variables: Record<string, unknown>) => T, variables: Record<string, unknown>, name: string): T | undefined {
+  const keys: string[] = (JSON.stringify(variables).match(new RegExp(`"${TEMPORARY_KEY}\\d+"`, 'g')) ?? []).map((key) => JSON.parse(key));
+  if (!keys.length) return undefined;
+  const store = storeOf(client);
+  const known = serverKeysOf(client);
+  const waiting = keys.flatMap((key) => {
+    const running = known.has(key) ? [] : store.overlays.flatMap((overlay) => {
+      const inserted = !overlay.confirmed && overlay.inserts.find((each) => each.entity.includes(JSON.stringify(key)));
+      return inserted ? [{ key, overlay, type: inserted.type }] : [];
+    });
+    if (process.env.NODE_ENV !== 'production' && !known.has(key) && !running.length) {
+      console.warn(`tactiql: ${name} is sent with ${key}, a key from temporaryId() of no insert that runs or was answered: the server has no object with that key.`);
+    }
+    return running;
+  });
+  const go = () => send(swapped(variables, known) as Record<string, unknown>);
+  if (!waiting.length) return go();
+  const why = currentReason();
+  const wait = new Promise<Error | undefined>((resolve) => {
+    const stop = watch(client, {
+      shown: () => [],
+      loading: () => false,
+      reexecute: () => false,
+      changed() {
+        if (waiting.some(({ overlay }) => !overlay.confirmed && store.overlays.includes(overlay))) return;
+        stop();
+        const lost = waiting.find(({ key }) => !known.has(key));
+        resolve(lost && new Error(
+          `tactiql: ${name} was not sent: ${lost.key} is the key of the row ${lost.overlay.name} inserts, which ` +
+            (lost.overlay.confirmed ? `answered with no ${lost.type} to take the server's key from.` : 'failed.'),
+        ));
+      },
+    });
+  });
+  // What the mutation executor listens to: the error, or the result of the mutation sent once the keys are in.
+  return { subscribe: (next: (result: unknown) => void) => void wait.then((error) => (error ? next({ error }) : (because(why!, go) as { subscribe(next: unknown): void }).subscribe(next))) } as T;
 }
 
 /** What the store of mutations asks of the lists (see `installLists`). */

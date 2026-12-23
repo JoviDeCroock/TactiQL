@@ -1178,23 +1178,29 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       await until(() => expect(text()).toBe(ALL));
       const id = temporaryId();
       const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } } });
+      let deleted: Promise<unknown> | undefined;
       try {
         await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
-        const deleted = seen.mutate(deleteTodo, 'deleteTodo', { id }, { remove: { __typename: 'Todo', id } }).catch((error) => error);
-        try {
-          await until(() => expect(text()).toBe(ALL));
-          await sleep(30);
-          expect(text()).toBe(ALL);
-        } finally {
-          del.release();
-          await deleted;
-        }
-        // The delete failed: the insert shows again.
-        await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
+        deleted = seen.mutate(deleteTodo, 'deleteTodo', { id }, { remove: { __typename: 'Todo', id } }).catch((error) => error);
+        await until(() => expect(text()).toBe(ALL));
+        await sleep(30);
+        expect(text()).toBe(ALL);
+        // Not sent while the insert waits: the server knows the row by the key its answer gives.
+        expect(server.requests.filter((request) => request.operation === 'DeleteMutation')).toEqual([]);
       } finally {
         add.release();
         await added;
       }
+      try {
+        await until(() => expect(server.requests.filter((request) => request.operation === 'DeleteMutation').map((request) => request.variables)).toEqual([{ id: 't6' }]));
+        // Hidden under the server's key until the delete answers.
+        expect(text()).toBe(ALL);
+      } finally {
+        del.release();
+        await deleted;
+      }
+      // The delete failed: the inserted row, now the server's, shows again.
+      await until(() => expect(text()).toBe(`t6:o ${ALL}`));
     });
 
     // Mutations apply in the order they were called: a removal that answered keeps hiding the row

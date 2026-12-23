@@ -735,7 +735,7 @@ export function unshaped(document: DocumentNode | undefined, path: string, what:
   );
 }
 
-function storeOf(client: Client): Store {
+export function storeOf(client: Client): Store {
   let store = stores.get(client);
   if (!store) {
     // The views on screen, and what the store keeps of each key, from before it was loaded:
@@ -2977,7 +2977,7 @@ export function confirm(
   if (pending && overlay.inserts.length) {
     overlay.inserts = overlay.inserts.map((inserted) => {
       const next = listsPart().reconciled(inserted, value, artifact.entities, inserted.kept);
-      if (next.entity !== inserted.entity) listsPart().follow(store, overlay, inserted.entity, next, artifact.entities);
+      if (next.entity !== inserted.entity) listsPart().follow(store, overlay, inserted, next, artifact.entities);
       return next;
     });
   }
@@ -3283,21 +3283,24 @@ function warnUnmatched(store: Store, overlay: Overlay): void {
   }
   const shown = [...store.views].flatMap((view) => [...view.shown()]);
   const describe = (entities: Iterable<Entity>) => [...entities].map((entity) => `${entity.typename} ${JSON.stringify(entity.keys)}`).join(', ');
-  if (overlay.own.size && !shown.some(([, data]) => contains(data, overlay.own, store.typenames))) {
+  // On screen is what the data has, or what the other overlays show of it: an object an earlier insert shows can be changed
+  // or removed, and one a running remove hides is still the data's (the remove may fail).
+  const matches = (entities: ReadonlyMap<string, Entity>) => shown.some(([key, data]) =>
+    contains(data, entities, store.typenames) || contains(patchWith(store, key, data, applicable(store, key, overlay)), entities, store.typenames));
+  if (overlay.own.size && !matches(overlay.own)) {
     console.warn(
       `tactiql: the optimistic value of ${overlay.name} matched nothing on screen (${describe(overlay.own.values())}). Optimistic ` +
         'values change objects that mounted queries show, found by their key fields; an object being created has no id yet: show it ' +
         'with insert: { into, value }.',
     );
   }
-  if (overlay.patched.size && !shown.some(([, data]) => contains(data, overlay.patched, store.typenames))) {
+  if (overlay.patched.size && !matches(overlay.patched)) {
     console.warn(
       `tactiql: the patch of ${overlay.name} matched nothing on screen (${describe(overlay.patched.values())}). A patch changes ` +
         'objects that mounted queries show, found by their key fields (the root by the fields it writes).',
     );
   }
-  // What the other overlays show counts: an object an earlier insert shows can be removed.
-  if (overlay.removed.size && !shown.some(([key, data]) => contains(patchWith(store, key, data, applicable(store, key, overlay)), overlay.removed, store.typenames))) {
+  if (overlay.removed.size && !matches(overlay.removed)) {
     console.warn(`tactiql: remove in ${overlay.name} matched nothing on screen (${describe(overlay.removed.values())}).`);
   }
   for (const inserted of overlay.inserts) {
