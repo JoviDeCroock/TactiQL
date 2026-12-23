@@ -173,9 +173,10 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   until the new first part.
 - **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
   brought, so a `<Later>` never shows its children early. With Graphcache, a mutation that
-  settles while a first load's parts are coming asks that query again, `refetch: false` too:
-  the response from before it would write its older fields over the result with its last part.
-  The parts come with that request; with `refetch: false` urql's document cache asks nothing.
+  settles while a first load's parts are coming asks that query again, also one that says to
+  refetch nothing: the response from before it would write its older fields over the result
+  with its last part. The parts come with that request; urql's document cache asks nothing
+  then ([Mutations](mutations.md#objects-the-result-does-not-return-patch)).
 - **A feed's rows**: page one and each `loadMore()` show their first payload, and each row's part
   as it comes; a refresh of the feed shows what it brings once complete. A row's part that fails is
   that row's `<Later>`'s: the page stays, and `retry` asks that page again
