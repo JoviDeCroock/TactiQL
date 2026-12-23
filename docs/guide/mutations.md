@@ -475,8 +475,12 @@ $ tactiql print DoneButton_done_toggleTodoMutation
   `refetch(query)`, a poll, new variables, the next mutation's refetch). Graphcache (9.0.3)
   asks one kind of query itself all the same, without an updater for the mutation: every query
   that reads an object of the result's type, a list or not, when the result is an object it has
-  not seen (an added comment asks the comments again, and each comment shown). Use it when the
-  value written is the server's for sure; otherwise the refetch is one request per query.
+  not seen (an added comment asks the comments again, and each comment shown). With
+  Graphcache, a query whose request from before the mutation is still on its way (a response
+  whose `<Later>` parts are still coming too) is asked again once all the same: Graphcache would
+  write that older answer over the result as it lands. Its parts come with the new request. Use
+  it when the value written is the server's for sure; otherwise the refetch is one request per
+  query.
 - Mutations that overlap stack as optimistic values do: a later patch of the same field wins
   while both run, and each is taken back or kept on its own.
 - On a mutation that returns a scalar, `optimistic` is already this value; both together is
@@ -1133,7 +1137,8 @@ export function Retitle({ id }: { id: string }) {
   stale list); a field its paged field takes as an argument (`todoPages(status:)`) is never
   stable. A poll, `refetch(feed)` and new arguments ask as before. The `refetch` option of
   a mutation call changes all of this: `refetch: false` refetches nothing
-  (the result's patch is enough, a toggle say), `refetch: ['User']` refetches the queries
+  (the result's patch is enough, a toggle say; with Graphcache, but for a request from before
+  the call still on its way, see [`patch`](#objects-the-result-does-not-return-patch)), `refetch: ['User']` refetches the queries
   of exactly those types. Either is for that call only: what it left out, the screen
   shows from the result's patch, which is then the author's to make enough; the next
   mutation, `refetch()`, a poll or a remount asks it as if the call had not been made.

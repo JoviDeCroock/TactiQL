@@ -200,6 +200,33 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
       }
     });
 
+    // Graphcache writes the first load's older answer (urql merges each part into the whole data,
+    // text "first" too) over the edit as its last part lands: the page is asked again, and its
+    // parts come with that request. The document cache keeps the edit over that answer itself.
+    it(`an edit with refetch: false between the parts ${cache === 'Graphcache' ? 'asks the page again once, and the first load\'s older text never replaces it' : 'sends no request, and the first load\'s older text never replaces it'}`, async () => {
+      const { exports } = await project();
+      const server = createDeferServer();
+      const comments = gate();
+      server.hold = (request) => (request === 0 ? comments.promise : undefined);
+      const client = clientOf(server, cache);
+      const log = requestLog(client);
+      const view = await mount(client, 'TodoPage', { id: 't1' });
+      const sent = () => server.requests.map((request) => request.operation);
+      const lines = () => `${log.lines.join(' | ')}; server saw ${sent().join(',')}; screen ${view.text()}`;
+      try {
+        await until(() => expect(view.text()).toBe('first;Loading comments…'));
+        await exports.handles.renameQuiet('renamed');
+        await until(() => expect(view.text(), lines()).toMatch(/^renamed;/));
+        comments.release();
+        await until(() => expect(view.text(), lines()).toBe('renamed;hello'));
+        await tasks(30);
+        expect([sent(), view.text()], lines()).toEqual([['App_TodoPageQuery', 'App_renameQuiet_renameTodoMutation', ...(cache === 'Graphcache' ? ['App_TodoPageQuery'] : [])], 'renamed;hello']);
+      } finally {
+        log.stop();
+        view.unmount();
+      }
+    });
+
     it('an older response in parts that arrives after a newer answer replaces nothing, on screen or in the cache', async () => {
       const { exports } = await project();
       const server = createDeferServer();
