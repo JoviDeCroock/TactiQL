@@ -1260,6 +1260,17 @@ export abstract class Callbacks extends PackageForms {
         return { fixed: [0], tagged: true };
       }
       const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"`;
+      // (Picked from a list or object written out whose const is typed, `const steps: ComponentType<P>[] = [Owner, Summary]`:
+      // the type lets it hold any component, so what is written in it is not taken for what it holds. Without the type it is.)
+      const typedHolder = this.typedComponentHolder(node.tagName);
+      if (typedHolder) {
+        this.report('error', codes.callbackUnbound, node.tagName,
+          `Cannot see which components "<${text}>" may render: it is given schema data, and what each component reads has to be added to the ` +
+            `query, but "${typedHolder.name}" is typed ${typedHolder.type}, which lets it hold any component of that type, so the compiler does not ` +
+            `take the components written in it for the ones it holds. Drop the type, const ${typedHolder.name} = ${typedHolder.value}, and each of them is rendered.`,
+          { recipe: 'drop-the-holder-type' });
+        return { fixed: [0], tagged: true };
+      }
       // (A provider a function of the project made with the context inside it: the context made at the module's top level.)
       const factory = this.contextFactoryWhy(node.tagName);
       if (factory) {
@@ -1276,6 +1287,30 @@ export abstract class Callbacks extends PackageForms {
     }
     this.spreadEach(node, fns, [0]);
     return { fixed: [0], tagged: true };
+  }
+
+  /**
+   * The const a component is picked from by a key (`steps[i]`, `widgets.done`, also through a const, `const Step =
+   * steps[i]!`) where it is a list or object written out in this module and typed with an annotation: its name, the
+   * type written, and the value. Undefined for anything else.
+   */
+  private typedComponentHolder(tag: Ast.Node): { name: string; type: string; value: string } | undefined {
+    const k = this.kind;
+    let picked = this.skipOuter(tag);
+    if (picked.kind === k.Identifier) {
+      const declaration = this.declarationOf(picked);
+      if (declaration?.kind !== k.VariableDeclaration || !(declaration as Ast.VariableDeclaration).initializer) return undefined;
+      picked = this.skipOuter((declaration as Ast.VariableDeclaration).initializer!);
+    }
+    if (picked.kind !== k.ElementAccessExpression && picked.kind !== k.PropertyAccessExpression) return undefined;
+    const receiver = this.skipOuter((picked as Ast.PropertyAccessExpression).expression);
+    if (receiver.kind !== k.Identifier) return undefined;
+    const holder = this.declarationOf(receiver);
+    if (holder?.kind !== k.VariableDeclaration || holder.getSourceFile() !== this.sourceFile || !this.isConstName((holder as Ast.VariableDeclaration).name)) return undefined;
+    const { type, initializer } = holder as Ast.VariableDeclaration;
+    const value = initializer && this.skipOuter(initializer);
+    if (!type || (value?.kind !== k.ArrayLiteralExpression && value?.kind !== k.ObjectLiteralExpression)) return undefined;
+    return { name: this.text(receiver), type: this.text(type), value: this.shortText(value) };
   }
 
   /** A context's destructured Provider can pass scalar settings and setters.

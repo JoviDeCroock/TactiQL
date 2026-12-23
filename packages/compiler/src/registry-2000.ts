@@ -21,6 +21,7 @@ export const registry2000 = {
     recipes: [
       {
         id: 'rename',
+        when: 'Two functions or modules are named alike',
         title: 'Rename one of the functions',
         before: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function list_Page()',
         after: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function ListPage()',

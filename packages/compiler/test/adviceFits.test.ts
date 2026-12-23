@@ -289,6 +289,49 @@ export function $Label() {
 }
 `,
   },
+  // A component picked from a list typed with the components' type: the type dropped, the list's components are rendered.
+  K1055t: {
+    reported: ["TACTIQL1055[drop-the-holder-type]"],
+    says: 'const steps = [$Owner, $Text]',
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import type { ComponentType } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function $Owner({ row }: { row: Todo }) {
+  return <p>{row.author.name}</p>;
+}
+
+function $Text({ row }: { row: Todo }) {
+  return <p>{row.text}</p>;
+}
+
+const steps: ComponentType<{ row: Todo }>[] = [$Owner, $Text];
+
+export function $Wizard({ i }: { i: number }) {
+  const todo = startQuery().todo({ id: '1' });
+  const Step = steps[i]!;
+  return todo && <Step row={todo} />;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $Owner({ row }: { row: Todo }) {
+  return <p>{row.author.name}</p>;
+}
+
+function $Text({ row }: { row: Todo }) {
+  return <p>{row.text}</p>;
+}
+
+const steps = [$Owner, $Text];
+
+export function $Wizard({ i }: { i: number }) {
+  const todo = startQuery().todo({ id: '1' });
+  const Step = steps[i]!;
+  return todo && <Step row={todo} />;
+}
+`,
+  },
   // A child picker is handed the state's setter.
   K1001c: {
     reported: ["TACTIQL1001[keep-the-id]"],

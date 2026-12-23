@@ -1351,6 +1351,16 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'drop-the-holder-type',
+        when: 'A component is picked from a list or object written out whose const is typed (`ComponentType<P>[]`)',
+        title: 'Drop the type of the list, so the components written in it are what it holds',
+        before: 'const steps: ComponentType<{ todo: Todo }>[] = [TextStep];',
+        after: 'const steps = [TextStep];',
+        setup: "import type { ComponentType } from 'react';\nfunction TextStep({ todo }: { todo: Todo }) {\n  return <p>{todo.text}</p>;\n}\n{{recipe}}\n" +
+          "export function Page({ i }: { i: number }) {\n  const todo = startQuery().todo({ id: '1' });\n  const Step = steps[i]!;\n  return todo && <Step todo={todo} />;\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'pass-function-written',
         when: 'The function passed is picked at runtime, or returned by a call',
         title: 'Pass a function written here, which calls the one picked with what it needs',
