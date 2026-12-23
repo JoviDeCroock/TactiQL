@@ -436,6 +436,13 @@ describe.each<Framework>(['react', 'preact'])('a mutation that names a row an in
       const run = await mount(cache, ['List']);
       try {
         const list = run.handles('List');
+        // A fresh client, no insert yet (a key kept across a reload): sent as it is, and said so.
+        const reloaded = 'tactiql:temporary:999999';
+        const early = list.renameById(reloaded, 'early');
+        await until(() => expect(run.api.sent('renameTodo')).toEqual([{ id: reloaded, text: 'early' }]));
+        expect(run.warnings.filter((text) => text.includes(reloaded) && text.includes('temporaryId()'))).toHaveLength(1);
+        await run.api.answer('renameTodo');
+        expect(await run.outcome(early)).toMatch(/^rejected/);
         list.addNoRefetch('new');
         await until(() => expect(run.L(), run.trail()).toBe('new-,one-,two-'));
         const kept = (await list.idOf(0)) as string;
@@ -443,13 +450,13 @@ describe.each<Framework>(['react', 'preact'])('a mutation that names a row an in
         await run.api.answer('addTodo');
         await until(() => expect(run.L(), run.trail()).toBe('S:new-,one-,two-'));
         const renamed = list.renameById(kept, 'later');
-        await until(() => expect(run.api.sent('renameTodo')).toEqual([{ id: 's1', text: 'later' }]));
+        await until(() => expect(run.api.sent('renameTodo').slice(1)).toEqual([{ id: 's1', text: 'later' }]));
         await run.api.answer('renameTodo');
         await renamed;
         const made = `tactiql:temporary:${Number(/\d+$/.exec(kept)![0]) + 1000}`;
         const lone = list.renameById(made, 'lone');
-        await until(() => expect(run.api.sent('renameTodo')).toHaveLength(2));
-        expect(run.api.sent('renameTodo')[1]).toEqual({ id: made, text: 'lone' });
+        await until(() => expect(run.api.sent('renameTodo')).toHaveLength(3));
+        expect(run.api.sent('renameTodo')[2]).toEqual({ id: made, text: 'lone' });
         expect(run.warnings.filter((text) => text.includes(made) && text.includes('temporaryId()'))).toEqual([
           `tactiql: List_renameById_renameTodoMutation is sent with ${made}, a key from temporaryId() of no insert that runs or was answered: the server has no object with that key.`,
         ]);

@@ -4,13 +4,13 @@
  * until those lists are asked again. The store of mutations (optimistic.ts) hands each overlay's
  * lists to this part, which `installLists()` (lists.ts) puts in the runtime's slot.
  */
-import { stringifyVariables, type Client } from '@urql/core';
+import { gql, stringifyVariables, type Client } from '@urql/core';
 import { isTemporaryKey, TEMPORARY_KEY } from './again.ts';
 import { unguarded } from './guard.ts';
-import type { OperationArtifact } from './index.ts';
+import { artifactOf, type OperationArtifact } from './index.ts';
 import { now } from './ledger.ts';
 import {
-  asArray, byMember, coming, confirm, contains, entityKey, entityOf, fieldsNamed, isObject, keyOf, memberOf, memos, nameOfDocument,
+  ALIAS, asArray, byMember, coming, confirm, contains, entityKey, entityOf, fieldsNamed, isObject, keyOf, memberOf, memos, nameOfDocument,
   overlayFor, patched, rebuildTypenames, sameContext, storeOf, typenamesIn, update, valueAt, valueOf,
   type Alias, type Entity, type EntityFields, type EventLists, type FeedOrigin, type FeedTarget, type FieldNode, type Inserted, type ListAt,
   type Merged, type Overlay, type Request, type Scoped, type Shapes, type Store, type ValueNode,
@@ -99,6 +99,8 @@ function pass({ data, merged, typenames, shapes, used, key, variables, visit, at
 
   /** Where each insert into a feed shows, looked up once per pass. */
   const targets = new Map<Inserted, FeedTarget | undefined>();
+  /** The page of another feed this key is that each insert into a feed shows in too (see `mirrorPage`), once per pass. */
+  const mirrors = new Map<Inserted, FeedTarget | undefined>();
 
   /** The list of this object a feed's target is, when it is one (see `FeedTarget`). */
   const listIn = (target: FeedTarget, object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined): string | undefined => {
@@ -134,7 +136,7 @@ function pass({ data, merged, typenames, shapes, used, key, variables, visit, at
       if (read) {
         // A list read from query data: found as an insert's is, by its parent (or its place) and the read's arguments.
         if (read.place) names = key === read.place.key && trail && sameTrail(trail, read.place.path) ? [read.key] : [];
-        else names = (read.parent === null ? !path : own !== undefined && own === read.parent) && sameVariables(read, variables) ? [read.key] : [];
+        else names = (read.parent === null ? !path : own !== undefined && own === read.parent) ? namesOf(read, out, variables) : [];
       } else {
         let found = scopedTargets.get(scoped);
         if (!found) scopedTargets.set(scoped, (found = scopedTargetsOf(scoped.client!, scoped)));
@@ -180,29 +182,39 @@ function pass({ data, merged, typenames, shapes, used, key, variables, visit, at
     const lists = new Map<string, { plain?: Growing; edges?: Growing; nodes?: Growing }>();
     for (const inserted of insertsAt(own, path)) {
       insertLooks++;
-      let name: string | undefined;
+      let names: readonly string[];
       if (inserted.feed !== undefined) {
         if (!targets.has(inserted)) targets.set(inserted, feedTargetOf(inserted, pageOf(inserted)));
         const target = targets.get(inserted);
         if (!target) continue;
-        name = listIn(target, object, own, path, trail);
+        let name = listIn(target, object, own, path, trail);
+        if (name === undefined && key !== undefined) {
+          // Page one of another feed that is the same list: the item shows there too.
+          if (!mirrors.has(inserted)) mirrors.set(inserted, mirrorPage(inserted, target, key));
+          const mirror = mirrors.get(inserted);
+          if (mirror) name = listIn(mirror, object, own, path, trail);
+        }
         if (name === undefined) continue;
+        names = [name];
       } else if (inserted.place) {
         if (key !== inserted.place.key || !trail || !sameTrail(trail, inserted.place.path)) continue;
-        name = inserted.key!;
-      } else if ((inserted.parent === null ? !path : own !== undefined && own === inserted.parent) && sameVariables(inserted, variables)) {
-        name = inserted.key!;
+        names = [inserted.key!];
+      } else if (inserted.parent === null ? !path : own !== undefined && own === inserted.parent) {
+        // Every field of the object that is the list: one query may read it under two response keys.
+        names = namesOf(inserted, object, variables);
       } else continue;
-      const list = object[name];
-      const where = at(path, name);
-      const shaped = at(typed, name);
-      let growth = lists.get(name);
-      if (!growth) lists.set(name, (growth = {}));
-      if (Array.isArray(list)) add((growth.plain ??= growing(list, false)), where, inserted, false, undefined, shaped);
-      else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
-        // A connection: its edges and its nodes, whichever the query reads, each gain the object.
-        if (Array.isArray(list.edges)) add((growth.edges ??= growing(list.edges, true)), at(where, 'edges'), inserted, true, list, at(shaped, 'edges'));
-        if (Array.isArray(list.nodes)) add((growth.nodes ??= growing(list.nodes, false)), at(where, 'nodes'), inserted, false, undefined, at(shaped, 'nodes'));
+      for (const name of names) {
+        const list = object[name];
+        const where = at(path, name);
+        const shaped = at(typed, name);
+        let growth = lists.get(name);
+        if (!growth) lists.set(name, (growth = {}));
+        if (Array.isArray(list)) add((growth.plain ??= growing(list, false)), where, inserted, false, undefined, shaped);
+        else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
+          // A connection: its edges and its nodes, whichever the query reads, each gain the object.
+          if (Array.isArray(list.edges)) add((growth.edges ??= growing(list.edges, true)), at(where, 'edges'), inserted, true, list, at(shaped, 'edges'));
+          if (Array.isArray(list.nodes)) add((growth.nodes ??= growing(list.nodes, false)), at(where, 'nodes'), inserted, false, undefined, at(shaped, 'nodes'));
+        }
       }
     }
     let out = object;
@@ -446,7 +458,8 @@ function overlayLists(store: Store, artifact: OperationArtifact, request: Reques
     if (found && (feed !== undefined ? shows?.keys.length : parent !== undefined || place)) {
       // A list bounded by `first` that shows that many: the server's list does not have an item past its end.
       const bound = at === 'end' && feed === undefined && isObject(into.args) && typeof into.args.first === 'number' ? into.args.first : undefined;
-      const full = bound !== undefined && request.refetch === false && shownLength(store, { parent: parent === null ? null : parent?.key, place, key: listed ? listed.key : typeof into.key === 'string' ? into.key : undefined, variables: listed ? listed.variables : variablesOf(into), argumentValues: argumentValuesOf(into) }) >= bound ? bound : undefined;
+      const server = listed ? listed.server : feed === undefined ? serverListOf(into) : {};
+      const full = bound !== undefined && request.refetch === false && shownLength(store, { parent: parent === null ? null : parent?.key, place, key: listed ? listed.key : typeof into.key === 'string' ? into.key : undefined, variables: listed ? listed.variables : variablesOf(into), argumentValues: argumentValuesOf(into), ...server }) >= bound ? bound : undefined;
       inserts.push({
         seq,
         parent: parent === null ? null : parent?.key,
@@ -455,6 +468,7 @@ function overlayLists(store: Store, artifact: OperationArtifact, request: Reques
         key: listed ? listed.key : typeof into.key === 'string' ? into.key : undefined,
         variables: listed ? listed.variables : variablesOf(into),
         argumentValues: argumentValuesOf(into),
+        ...server,
         feed,
         client: store.client,
         origin: shows && originOf(shows),
@@ -604,7 +618,55 @@ function scopedTargetsOf(client: Client, scoped: Scoped): FeedTarget[] {
   if (!origin) return [];
   const feed = destinationOf(client, scoped.feed, origin);
   const pages = feed ? feed.keys : scoped.pages ?? [];
-  return pages.map((page) => (origin.given && page === origin.first ? origin.given : { page, within: origin.within, list: origin.list }));
+  const out: FeedTarget[] = pages.map((page) => (origin.given && page === origin.first ? origin.given : { page, within: origin.within, list: origin.list }));
+  // Another feed whose page one is the same list: the object leaves its pages too.
+  if (!origin.given && !origin.within) {
+    const store = storeOf(client);
+    const mine = pageListOf(store, origin.first, origin.list);
+    for (const other of mine ? otherFeeds(store, origin.first) : []) {
+      const theirs = pageListOf(store, other.keys[0]!, other.list);
+      if (theirs?.id === mine!.id) for (const page of other.keys) out.push({ page, within: undefined, list: other.list });
+    }
+  }
+  return out;
+}
+
+/** The root feeds on screen other than the one whose page one is `first`. */
+function otherFeeds(store: Store, first: number): FeedInfo[] {
+  const out = new Set<FeedInfo>();
+  for (const view of store.views) for (const [key] of view.shown()) if (key !== first) for (const feed of feedsShowing(store.client, key)) if (!feed.given && !feed.within) out.add(feed);
+  return [...out];
+}
+
+/**
+ * Page one of another feed that is the same list as the page an insert at its feed's near end goes into: the same
+ * root field read with the same argument values (a feed whose tag is a prop beside one with the literal). The item
+ * shows there too, at the same end. Undefined for any other key.
+ */
+function mirrorPage(inserted: Inserted, target: FeedTarget, key: number): FeedTarget | undefined {
+  const backward = !!inserted.origin?.backward;
+  if (!('page' in target) || target.page === key || target.within || inserted.at !== nearEnd(backward)) return undefined;
+  const other = feedsShowing(inserted.client, key).find((feed) => !feed.given && !feed.within && !!feed.backward === backward);
+  if (!other) return undefined;
+  const store = storeOf(inserted.client);
+  const mine = pageListOf(store, target.page, target.list);
+  const theirs = mine && pageListOf(store, key, other.list);
+  return theirs && theirs.id === mine!.id ? { page: key, within: undefined, list: theirs.name } : undefined;
+}
+
+/** A root feed's page: the response key of its list, and the list as the server knows it (its field and argument values). */
+function pageListOf(store: Store, key: number, list: string | undefined): { name: string; id: string } | undefined {
+  let data: unknown;
+  for (const view of store.views) for (const [shown, value] of view.shown()) if (shown === key) data = value;
+  if (!isObject(data)) return undefined;
+  const names = list !== undefined ? [list].filter((name) => name in data) : Object.keys(data).filter((name) => {
+    const value = data[name];
+    return Array.isArray(value) || (isObject(value) && (Array.isArray(value.edges) || Array.isArray(value.nodes)));
+  });
+  if (names.length !== 1) return undefined;
+  const asked = store.variables.get(key);
+  const field = asked?.document && fieldsOf(asked.document).get(names[0]!)?.[0];
+  return field ? { name: names[0]!, id: `${field.name.value} ${valuesOf(field, asked!.variables, undefined)}` } : undefined;
 }
 
 /**
@@ -678,6 +740,77 @@ function sameVariables(inserted: ListAt, asked: Asked | undefined): boolean {
   return Object.entries(inserted.variables).every(([name, value]) => stringifyVariables(variables[name]) === value);
 }
 
+/**
+ * The response keys of an object that show a list (see `ListAt.values`): the fields of its name the query's document
+ * reads with the same argument values, whatever their aliases. Where the list has no values, or the query no document,
+ * its response key with the same variables, as the code wrote it.
+ */
+function namesOf(list: ListAt, object: Record<string, unknown>, asked: Asked | undefined): string[] {
+  const fields = list.values !== undefined && list.field !== undefined && asked?.document ? fieldsOf(asked.document) : undefined;
+  if (!fields?.size) return list.key !== undefined && list.key in object && sameVariables(list, asked) ? [list.key] : [];
+  // A key that is not the compiler's alias (`todos_filter: todos(…)`, written by hand) names its field by the node it has here.
+  const named = list.key !== undefined && list.field === list.key ? fields.get(list.key)?.[0]?.name.value : undefined;
+  const field = named ?? list.field;
+  const out: string[] = [];
+  for (const name of Object.keys(object)) {
+    if (fields.get(name)?.some((node) => node.name.value === field && valuesOf(node, asked!.variables, list.defaults) === list.values)) out.push(name);
+  }
+  return out;
+}
+
+/** The values a field of a document has for its arguments with the query's variables, as one string (see `ListAt.values`). */
+function valuesOf(field: FieldNode, variables: Readonly<Record<string, unknown>> | undefined, defaults: ListAt['defaults']): string {
+  const args: Record<string, unknown> = {};
+  for (const argument of field.arguments ?? []) args[argument.name.value] = valueOf(argument.value, variables);
+  return argumentsKey(args, defaults);
+}
+
+const stripped = new WeakMap<object, Map<string, FieldNode[]>>();
+
+/**
+ * A query's fields by response key: from its document, or for one compiled without it (`persisted.stripDocuments`), from
+ * the fields with arguments the compiler wrote beside it (`OperationArtifact.fields`).
+ */
+function fieldsOf(document: Asked['document'] & object): Map<string, FieldNode[]> {
+  const found = fieldsNamed(document);
+  if (found.size) return found;
+  let fields = stripped.get(document);
+  if (!fields) {
+    const text = artifactOf(document)?.fields;
+    stripped.set(document, (fields = text ? fieldsNamed(gql(`{ ${text} }`)) : found));
+  }
+  return fields;
+}
+
+/** Argument values as one string: as urql writes variables (keys sorted, undefined left out), with the defaults where one is absent. */
+function argumentsKey(args: unknown, defaults: ListAt['defaults']): string {
+  let out: unknown = isObject(args) ? args : {};
+  // Shorter paths first: a default object of an argument, then the defaults of its fields.
+  for (const path of Object.keys(defaults ?? {}).sort((a, b) => a.split('.').length - b.split('.').length)) out = filled(out, path.split('.'), defaults![path]);
+  return stringifyVariables(out);
+}
+
+const filled = (value: unknown, steps: readonly string[], fallback: unknown): unknown => {
+  if (!isObject(value) || Array.isArray(value)) return value;
+  const [step, ...rest] = steps as [string, ...string[]];
+  if (!rest.length) return value[step] === undefined ? { ...value, [step]: fallback } : value;
+  const inner = value[step];
+  const next = filled(inner, rest, fallback);
+  return next === inner ? value : { ...value, [step]: next };
+};
+
+/** What a list read in `into` (or `remove: { from }`) is on the server: its field's name and argument values (see `ListAt.values`). */
+function serverListOf(into: Record<string, unknown>): Pick<ListAt, 'field' | 'values' | 'defaults'> {
+  if (typeof into.key !== 'string') return {};
+  const field = ALIAS.exec(into.key)?.[1];
+  const defaults = isObject(into.defaults) ? into.defaults : undefined;
+  // Without `args` or `defaults` (compiled before they were written out, or a field read without arguments that has no
+  // defaults): by its response key, as then. A compiled read without arguments has its field's name as its key, and a
+  // read with them an alias, so the key alone is that list.
+  if (!('args' in into) && defaults === undefined) return {};
+  return { field: field ?? into.key, values: argumentsKey(into.args, defaults), ...(defaults ? { defaults } : {}) };
+}
+
 /** The value a field's arguments have at a path (`filter.status`), with the query's variables. */
 function argumentAt(field: FieldNode, path: string, variables: Readonly<Record<string, unknown>> | undefined): unknown {
   const [name, ...rest] = path.split('.');
@@ -694,19 +827,20 @@ function hasList(store: Store, inserted: Inserted, key: number, data: unknown): 
   if (inserted.feed !== undefined) {
     const target = feedTargetOf(inserted, refetchedPageOf(inserted));
     if (!target) return false;
-    if ('page' in target) return target.page === key;
+    if ('page' in target) return target.page === key || mirrorPage(inserted, target, key) !== undefined;
     if (target.except(key)) return false;
     if ('place' in target) return target.place.key === key;
     parent = target.parent;
     name = target.key;
   } else if (inserted.place) return inserted.place.key === key;
-  else if (!sameVariables(inserted, store.variables.get(key))) return false;
   if (!isObject(data) || name === undefined) return false;
-  if (parent === null) return name in data;
+  // A feed's page one in its parent's object: by its response key. Any other list: as `namesOf` finds it.
+  const has = inserted.feed !== undefined ? (object: Record<string, unknown>) => name! in object : (object: Record<string, unknown>) => namesOf(inserted, object, store.variables.get(key)).length > 0;
+  if (parent === null) return has(data);
   const search = (value: unknown): boolean => {
     if (Array.isArray(value)) return value.some(search);
     if (!isObject(value)) return false;
-    if (entityOf(value, store.typenames) === parent && name! in value) return true;
+    if (entityOf(value, store.typenames) === parent && has(value)) return true;
     return Object.values(value).some(search);
   };
   return search(data);
@@ -731,19 +865,22 @@ function listsIn(store: Store, list: ListAt, key: number, data: unknown): (reado
     const items = isObject(at) ? itemsOf(at[name]) : undefined;
     return items ? [items] : [];
   }
-  if (!sameVariables(list as Inserted, store.variables.get(key))) return [];
-  if (list.parent === null) {
-    const items = itemsOf(data[name]);
-    return items ? [items] : [];
-  }
+  const asked = store.variables.get(key);
   const found: (readonly unknown[])[] = [];
+  const collect = (object: Record<string, unknown>) => {
+    for (const each of namesOf(list, object, asked)) {
+      const items = itemsOf(object[each]);
+      if (items) found.push(items);
+    }
+  };
+  if (list.parent === null) {
+    collect(data);
+    return found;
+  }
   const search = (value: unknown): void => {
     if (Array.isArray(value)) return value.forEach(search);
     if (!isObject(value)) return;
-    if (entityOf(value, store.typenames) === list.parent && name in value) {
-      const items = itemsOf(value[name]);
-      if (items) found.push(items);
-    }
+    if (entityOf(value, store.typenames) === list.parent) collect(value);
     Object.values(value).forEach(search);
   };
   search(data);
@@ -863,10 +1000,11 @@ function readListOf(store: Store, from: Record<string, unknown>, entities: Opera
     key: listed ? listed.key : typeof from.key === 'string' ? from.key : undefined,
     variables: listed ? listed.variables : variablesOf(from),
     argumentValues: argumentValuesOf(from),
+    ...(listed ? listed.server : serverListOf(from)),
   };
 }
 
-function listPlaceOf(store: Store, list: unknown): { parent: unknown; key: string; place: Place; variables: Record<string, string> | undefined } | undefined {
+function listPlaceOf(store: Store, list: unknown): { parent: unknown; key: string; place: Place; variables: Record<string, string> | undefined; server: Pick<ListAt, 'field' | 'values'> } | undefined {
   const target = unguarded(list);
   if (typeof target !== 'object' || target === null) return undefined;
   for (const view of store.views) {
@@ -886,9 +1024,12 @@ function listPlaceOf(store: Store, list: unknown): { parent: unknown; key: strin
           for (const item of node.values ?? []) collect(item);
           for (const field of node.fields ?? []) collect(field.value);
         };
-        for (const field of asked?.document ? fieldsNamed(asked.document).get(name) ?? [] : []) for (const argument of field.arguments ?? []) collect(argument.value);
+        const fields = asked?.document ? fieldsOf(asked.document).get(name) ?? [] : [];
+        for (const field of fields) for (const argument of field.arguments ?? []) collect(argument.value);
         const variables = names.size ? Object.fromEntries([...names].map((variable) => [variable, stringifyVariables(asked?.variables?.[variable])])) : undefined;
-        return { parent, key: name, place: { key, path: at }, variables };
+        // What the list is on the server, from the field the query read it with.
+        const server = fields[0] ? { field: fields[0].name.value, values: valuesOf(fields[0], asked?.variables, undefined) } : {};
+        return { parent, key: name, place: { key, path: at }, variables, server };
       }
     }
   }
@@ -1152,7 +1293,13 @@ function follow(store: Store, owner: Overlay, inserted: Inserted, to: Inserted, 
   const found = keyOf(to.value, fields, to.type);
   if (!found) return;
   const value = unguarded(inserted.value);
-  for (const name in found.keys) if (isTemporaryKey(value[name])) serverKeysOf(store.client).set(value[name] as string, found.keys[name]);
+  const known = serverKeysOf(store.client);
+  for (const name in found.keys) {
+    if (!isTemporaryKey(value[name])) continue;
+    known.set(value[name] as string, found.keys[name]);
+    // The latest ones: the oldest goes (see `SERVER_KEYS`).
+    if (known.size > SERVER_KEYS) known.delete(known.keys().next().value!);
+  }
   const alias: Alias = { owner, typename: found.typename, key: found.key, keys: found.keys };
   store.aliases.set(inserted.entity, alias);
   for (const other of store.overlays) if (other !== owner) aliased(other, inserted.entity, alias);
@@ -1175,12 +1322,18 @@ function aliased(overlay: Overlay, from: string, alias: Alias): void {
 }
 
 /**
- * By client: each temporary key an insert's answer replaced, with the server's value of that key field. Kept as long as
- * the client: a row read before the answer (a closure, a component's state) names the object by its temporary key later.
+ * By client: each temporary key an insert's answer replaced, with the server's value of that key field, for the latest
+ * `SERVER_KEYS` inserts: a row read before the answer (a closure, a component's state) names the object by its
+ * temporary key later. A string cannot be held weakly, so how long one may is a number: a long-lived screen that inserts
+ * keeps no more.
  */
 const serverKeys = new WeakMap<Client, Map<string, unknown>>();
+const SERVER_KEYS = 256;
 
 const serverKeysOf = (client: Client): Map<string, unknown> => serverKeys.get(client) ?? serverKeys.set(client, new Map()).get(client)!;
+
+/** How many temporary keys a client sends as the server's (see `serverKeys`). For tests. */
+export const serverKeyCount = (client: Client): number => serverKeys.get(client)?.size ?? 0;
 
 /** A copy of `value` with each string `keys` has replaced by its value there, through arrays and plain objects (not a `File`). */
 function swapped(value: unknown, keys: ReadonlyMap<string, unknown>): unknown {
@@ -1194,8 +1347,9 @@ function swapped(value: unknown, keys: ReadonlyMap<string, unknown>): unknown {
 const holding = new WeakSet<Client>();
 
 /**
- * The client's `mutation` from its first `insert` or `remove` on (no temporary key can be on screen before): a mutation
- * tactiql's executor calls (`tactiqlMutation` in its context) whose variables hold a temporary key goes through `held`.
+ * The client's `mutation` from its first mutation on, in an app that loaded this part (calls.ts), or its first `insert`
+ * or `remove`: a mutation tactiql's executor calls (`tactiqlMutation` in its context) whose variables hold a temporary
+ * key goes through `held`. A key kept across a reload (`localStorage`, a URL) reaches the check on a fresh client too.
  * The executor calls it before the mutation's own overlay starts: a mutation never waits on its own insert. Wrapped here,
  * in the part an app with inserts loads, as the store wraps the client's other methods: an app without them ships none of it.
  */
@@ -1276,5 +1430,6 @@ export const lists = {
   insertsNothing,
   reconciled,
   follow,
+  holdKeys,
 };
 export type Lists = typeof lists;

@@ -329,6 +329,8 @@ export interface MutationStore {
   patches(client: Client): number;
   outdated(client: Client, key: number, typenames: readonly string[] | undefined, data: unknown, places?: Places): boolean;
   reasking(result: Received): boolean;
+  /** Whether a key's data holds an object a remove the server confirmed hides there. */
+  removedIn(client: Client, key: number, data: unknown): boolean;
   refill(client: Client, operation: Operation): { data: unknown; kept?: number } | undefined;
   start(client: Client, artifact: OperationArtifact, request: Request): Pending;
   event(client: Client, artifact: OperationArtifact, data: unknown, refetch?: readonly string[], lists?: EventLists, context?: string): void;
@@ -349,9 +351,18 @@ export function storeFor(call: string): MutationStore {
  * request sent before the latest patch of one of its types asks the network for it once (see
  * the store's `watch`). Registered here; the store, when loaded, checks it.
  */
+/** The clients a view has mounted on, once. */
+const mountedOn = new WeakSet<Client>();
+
+/** Whether a view has mounted on the client yet: none before a hydration (or the first render) commits. */
+export function everMounted(client: Client): boolean {
+  return mountedOn.has(client);
+}
+
 export function watch(client: Client, view: View): () => void {
   const screen = screenOf(client) as Screen;
   screen.views.add(view);
+  mountedOn.add(client);
   // A key a view that left kept, decided, is decided for this one at once (see `refreshStale`):
   // under StrictMode a view shown again mounts, leaves and mounts at once, and the record each
   // leaves must not be swept (a key on screen) before the next one took it over.
@@ -455,6 +466,11 @@ export function patches(client: Client): number {
 /** Whether a key's data is older than the latest patch of its types: never before the first patch. */
 export function outdated(client: Client, key: number, typenames: readonly string[] | undefined, data: unknown, places?: Places): boolean {
   return !!features.store && features.store.outdated(client, key, typenames, data, places);
+}
+
+/** Whether a key's data is from before a remove the server confirmed: never before the store. */
+export function removedIn(client: Client, key: number, data: unknown): boolean {
+  return !!features.store && features.store.removedIn(client, key, data);
 }
 
 /** Whether an empty answer is asked again (see the store's `emptyAnswer`, which needs a mutation to have run). */

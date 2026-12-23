@@ -536,8 +536,11 @@ export function DeleteTodo({ id }: { id: string }) {
 - `remove: todo` (an object read from query data, `{ __typename: 'Todo', id }`, or an
   array of them) hides that object from every list of every mounted query and feed
   while the mutation runs, and until those lists have data from after it; it is taken
-  back when the mutation fails. With `refetch: false` a delete is one request. A feed
-  keeps the pages it has loaded. Mutations apply in the order they were called: removing
+  back when the mutation fails (a removal the server reported meanwhile, by a
+  subscription's event, stays). With `refetch: false` a delete is one request. A feed
+  keeps the pages it has loaded; one paged by offsets asks the page that lost the row again
+  at its next `loadMore()`, before the next page, since the server's rows after it moved up
+  (a feed paged by cursors needs nothing more). Mutations apply in the order they were called: removing
   an object an earlier `insert` still shows hides it too, and so does an optimistic value
   of it change it. Once the insert's mutation returns, what they do to the inserted object
   they do to the object the server returned in its place, for as long as they apply: the
@@ -548,9 +551,11 @@ export function DeleteTodo({ id }: { id: string }) {
 - `remove: { from, value }` (`value` an object or an array of them, as above) hides them
   from one list only: a list read from query data, named as `insert.into` names one
   (`issue.labels({ first: 10 })?.nodes`, below), or a feed, what `startPages()` returned,
-  root or nested (page one in its parent's object, where the parent's query shows it).
-  Another list that shows them (a query, another feed, the same field of another object)
-  keeps them. Pending and taken back like `remove`; the feed is the list it showed when the
+  root or nested (page one in its parent's object, where the parent's query shows it). A
+  list read from query data is found as an insert's is: in every reader of the field with
+  the same argument values; a root feed, also in the pages of another feed whose page one
+  is the same list. Another list that shows them (other arguments, another feed,
+  the same field of another object) keeps them. Pending and taken back like `remove`; the feed is the list it showed when the
   mutation was called, as for `insert: { into: feed }`. A `from` the compiler cannot find,
   or a list of an object with no key fields, is TACTIQL1126.
 - `insert: { into, value, at }` shows `value` in the list `into` names, at its start
@@ -559,10 +564,15 @@ export function DeleteTodo({ id }: { id: string }) {
   (`todo.comments({ first: 20 })`), or what `startPages()` returned (`into: feed`). The
   compiler resolves it when it compiles the call, to the parent object and the field's
   response key: arguments are literals, constants, or read like the query that shows
-  the list reads them (`{ limit }` above, without function calls: TACTIQL1128). With values
-  read like that, the list is the one whose query has the same values: two mounted
-  `TodoLines` with different limits each show only their own inserts, also when a fragment
-  reads the list (`todo.comments({ first })` in a component given `todo`). The list is decided
+  the list reads them (`{ limit }` above, without function calls: TACTIQL1128). The list is
+  the field with those argument values, as the server knows it: every mounted query,
+  `api.watch` and `api.live` that reads the field of the same object with the same values
+  shows the new item, however its code writes them (a literal, a constant, a prop, a
+  definition's argument, an argument left out where the schema gives it a default, an input
+  object's fields in another order). An argument left out (without a default) and one given
+  as `null` are two lists, as GraphQL tells them apart. Two mounted `TodoLines` with
+  different limits each show only their own inserts, also when a fragment reads the list
+  (`todo.comments({ first })` in a component given `todo`). The list is decided
   when the mutation is called: `into: feed` is the list the feed shows then (its arguments,
   and the object a [list that belongs to something](pagination.md#a-list-that-belongs-to-something)
   belongs to), and the item stays there while the call site shows another list (another
@@ -638,9 +648,11 @@ export function TodoPanel() {
   read there; in development, one it is missing a field for says which. Another list of the
   type (other arguments, another field) shows the new object once the server's answer is in.
   An insert `into` a feed goes to that feed, wherever it shows (a component rendered twice
-  shares its pages); another `startPages()` over the same field is another list here: it
-  shows the new object once its pages are asked again, all of them at once, as after any
-  mutation that returns a new object.
+  shares its pages), and at its start to page one of every other `startPages()` whose page
+  one reads the field with the same argument values: the same list. A feed with other
+  arguments (another page size, another filter) is another list: it shows the new object
+  once its pages are asked again, all of them at once, as after any mutation that returns a
+  new object.
 - When the mutation succeeds, the object it returned (the root field's, or the one of the
   list's type in a payload wrapper) takes the value's place in the list, shown once even
   where a refetch brought it in meanwhile. The mutation selects on that object every field
@@ -668,8 +680,11 @@ export function TodoPanel() {
 
   (`refetch: ['User']` asks the list and the queries that can hold a `User`.) With
   Graphcache, the cache itself also asks again the queries that hold other objects of a type
-  when the mutation's field returns an object of it that it has not seen, whatever `refetch`
-  says, unless an updater of the mutation's field says what changes. A query that holds none
+  when the mutation's field returns an object of it that no query in the cache holds, whatever
+  `refetch` says, unless an updater of the mutation's field says what changes. That is a new
+  object, and also one only a subscription's event or an `insert` brought: a row
+  tactiql shows in a list is not in the cache's list (the event of your own insert, come
+  before its answer, does not spare the request). A query that holds none
   (a null link, an empty list), or shows none where the object belongs while it holds others,
   the cache does not ask: tactiql does, as [the cache](#the-cache)'s rule says.
 - A mutation called with the new row's key while the insert still runs (Delete on the row,
@@ -679,7 +694,8 @@ export function TodoPanel() {
   request, and what it asks again after it is what it would ask had it been called after the answer.
   Several waiting on one insert go in the order they were called; one that names two new rows
   waits for both; a row inserted into a new row's list waits for that one first. A key kept from
-  before the answer (in a closure, in state) is sent as the server's key at once. When the insert
+  before the answer (in a closure, in state) is sent as the server's key at once, for the
+  client's latest 256 inserts: the key of an older one is sent as it is. When the insert
   fails, or its answer has no object to take the key from (`{ todo: null, errors }`, a `Boolean`),
   the waiting mutation is not sent: what it showed is taken back and its call rejects with an
   `Error` that says which insert, so `useAction` holds it like any failure. The wait belongs to
@@ -689,7 +705,9 @@ export function TodoPanel() {
 - `refetch: false` beside an insert says the server puts the object where `at` put it: the
   list is not asked again, and the row stays there until the list is next asked
   (`refetch(query)`, a poll, new variables, a page loaded). A message sent, a comment
-  added: one request. In development, that next answer is checked, and a console warning
+  added: one request. A row inserted so and later removed so (both answered) leaves nothing
+  behind: a screen that never asks its list again (a chat) does not grow with the rows it
+  took away. In development, that next answer is checked, and a console warning
   says where the server's list has the object when it is elsewhere (a filter, another
   order): leave `refetch: false` out there. The list is asked anyway where nothing can take
   the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
@@ -917,7 +935,13 @@ export function LiveComments({ todo }: { todo: Todo }) {
   optimistic store, not one each. A row the list already shows is not added again: the event
   of a comment this page posted itself shows once once the mutation's result is in (an event
   that comes before that result shows beside the posted row until then), and an event of a
-  row on screen patches it where it is.
+  row on screen patches it where it is. An event that comes while a mutation of this page runs
+  may be older than the mutation's answer or newer: the page cannot tell which the server
+  said last. Where the answer says the same as the event of a field, nothing more happens;
+  where it says otherwise, the event's value stays on screen and the queries that show the
+  object are asked once, also with `refetch: false`. A remove that succeeds takes the event's
+  row with it. When the mutation fails, only what it showed is taken back: what the event said
+  stays.
 - An event writes the row and nothing else of the list: into a connection's `nodes` the object,
   into its `edges` an edge with it as its node (and the cursor of its neighbour). The
   connection's `totalCount` (any field of its own but its lists), its `pageInfo` and the edge's
@@ -1121,7 +1145,7 @@ export function Retitle({ id }: { id: string }) {
   | has a root field that takes the key and another argument | once: it can stop matching | `openTicket(status:) may stop matching` |
   | is a feed (`startPages`) one of whose pages holds such an object | each loaded page, as above | as above |
   | holds what `remove` hides, or the list an `insert` names | as with the document cache | `Todo removed`, `inserts into Todo.comments` |
-  | holds an object of a type the mutation's field returns, and the field returns one the cache has not seen (a new order) | Graphcache asks it itself: it lets go of the other objects of the type | `it can hold Order` |
+  | holds an object of a type the mutation's field returns, and the field returns one no query in the cache holds (a new order, or one only an event or an `insert` brought) | Graphcache asks it itself: it lets go of the other objects of the type | `it can hold Order` |
   | shows no object of a type in the result at a link to one (null: a guest's `activeOrder`, a customer's `activeOrder` beside its `lastOrder`) or in a list of them (empty), and tactiql did not see the cache send it itself after the result (above) | once (without `afterCacheExchange()` tactiql cannot see the cache's own ask: it asks all the same, and the request log's detail says `the cache may ask it too`), unless the result carries the object the link or the list hangs from, with it: the cache reads a query again only for what the result writes of objects it holds | `link to Order from Query`, `link to Order from Customer`, `list of Order` |
   | anything else | never: the cache wrote the result into it | |
 

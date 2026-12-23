@@ -100,7 +100,7 @@ export async function build(name: string, framework: Framework, sdl: string, fil
   for (const [file, written, transformed] of compiledFor.modules) {
     const code = swapRuntime(written, compiledFor.framework, framework);
     if (transformed) compiled[file] = code;
-    const pointed = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, runtimeEntry: string | undefined) => `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`);
+    const pointed = code.replace(/(["'])@tactiql\/runtime(?:\/([\w-]+))?\1/g, (_match, quote: string, runtimeEntry: string | undefined) => `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`);
     writeFileSync(join(out, 'src', file), pointed);
   }
   const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;

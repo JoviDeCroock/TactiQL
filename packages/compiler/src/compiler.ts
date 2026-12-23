@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type GraphQLOutputType, type SelectionNode, type SelectionSetNode } from 'graphql';
+import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, TypeInfo, visit, visitWithTypeInfo, type DirectiveNode, type GraphQLOutputType, type GraphQLSchema, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printArguments, printValue, type KeyFragment } from './print.ts';
 import MagicString, { SourceMap as SourceMapOf, type SourceMap } from 'magic-string';
 import { hasByteOrderMark, readSourceText, sourceText } from './source-text.ts';
@@ -100,6 +100,27 @@ export interface FormPackages {
   installed: ReadonlySet<string>;
   /** The directories of the packages of `names` outside node_modules. */
   local: readonly string[];
+}
+
+/**
+ * A document's fields that take arguments and hold a list of objects (or a connection), as it writes them
+ * (`todos_35bab3b7: todos(tag: $tag)`), for a query compiled without its document: `OperationArtifact.fields`.
+ */
+function listFieldsOf(document: string, schema: GraphQLSchema): string | undefined {
+  const out = new Set<string>();
+  const info = new TypeInfo(schema);
+  visit(parse(document), visitWithTypeInfo(info, {
+    Field(node) {
+      if (!node.arguments?.length) return;
+      const type = info.getType();
+      const named = type && getNamedType(type);
+      if (!named || !isCompositeType(named)) return;
+      const fields = isObjectType(named) ? named.getFields() : undefined;
+      if (!isListType(getNullableType(type)) && !(fields && ('edges' in fields || 'nodes' in fields))) return;
+      out.add(print({ ...node, directives: [], selectionSet: undefined }));
+    },
+  }));
+  return out.size ? [...out].join(' ') : undefined;
 }
 
 export interface LinkedOperation {
@@ -5543,6 +5564,11 @@ export class Compiler implements AnalysisHost {
       : undefined;
     if (directives) artifact.directives = directives;
     if (!options.strip) artifact.document = linked.sent;
+    else if (linked.kind === 'query') {
+      // Without its document, the runtime still finds the lists an insert goes into by their arguments.
+      const fields = listFieldsOf(linked.sent, this.schema.schema);
+      if (fields) artifact.fields = fields;
+    }
     if (linked.typenames.length) artifact.typenames = linked.typenames;
     // What is asked again after a mutation: the places it can hold each keyed type.
     if (linked.places) Object.assign(artifact, compactPlaces(linked.places));

@@ -1408,6 +1408,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       }, [site, empty, false]);
       // In place of the hold of a call site that is sent (below): the same hooks in the same order.
       useLayoutEffect(() => () => {}, [site, client, key, held, parts]);
+      // In place of the render after a hydrating one (below): an empty root is the same on the server.
+      useLayoutEffect(() => {}, [hydratingHTML]);
       const value = handOut(empty, artifact, variables);
       handed.set(value as object, NOT_STALE);
       rememberSkipped(value);
@@ -1612,7 +1614,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         }
       };
     }, [site, client, key, held, parts]);
-    const patched = optimism.patch(client, good.key, good.data, artifact.nullable);
+    // Hydrating, the render hands out the data as the server rendered it: the first render matches its HTML. A value
+    // pending in the tab (a mutation called before the hydration rendered, an event) shows in the render right after
+    // that commit.
+    useLayoutEffect(() => {
+      if (hydratingHTML && optimism.patch(client, good.key, good.data, artifact.nullable) !== site.handed) site.update();
+    }, [hydratingHTML]);
+    const patched = hydratingHTML ? good.data : optimism.patch(client, good.key, good.data, artifact.nullable);
     site.handed = patched;
     let staleSites = staleShown.get(client);
     if (stale) {

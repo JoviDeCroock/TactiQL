@@ -256,6 +256,8 @@ interface Feed {
   nested: Nested | undefined;
   /** Its pages overlapped and were asked for again: until they stop overlapping, they are not asked again (see `checkOverlap`). */
   overlapped: boolean;
+  /** `loadMore()` asked a page that lost a row again (see `askRemoved`): the next page waits until no page is on its way. */
+  gapped?: boolean;
   /**
    * An insert went into the page with this key (see `owe` in list-overlays.ts): the pages after
    * it are asked again once it has an answer to a request sent after the mutation was called (its
@@ -975,6 +977,17 @@ export function createPages(host: PagesHost) {
     return sources ? listOf(feed, callbacks, sources, shown.hasMore) : shown;
   };
 
+  /**
+   * The list as the server rendered it: each page's result without the overlays over it. What a render that hydrates the
+   * server's HTML hands out (see `startPages`); the same list when no overlay changes it.
+   */
+  const asServer = (feed: Feed, shown: Shown, callbacks: Callbacks): Shown => {
+    if (shown.sources.every((source) => source.data === source.good.data)) return shown;
+    const sources = shown.sources.map((source) =>
+      source.data === source.good.data ? source : { ...source, data: source.good.data, raw: callbacks.page(input(feed, source.page, source.good.data), source.page.param) });
+    return listOf(feed, callbacks, sources, shown.hasMore);
+  };
+
   /** A list handed out, made of these sources: each object once (see `distinct`). */
   const listOf = (feed: Feed, callbacks: Callbacks, sources: Source[], hasMore: boolean): Shown =>
     ({ values: distinct(feed, callbacks, sources), hasMore, sources });
@@ -1401,6 +1414,9 @@ export function createPages(host: PagesHost) {
       if (!following) {
         const wanted = feed.wanted;
         if (!wanted) return;
+        // Its offset counts from pages asked again after a removal: once they are in, or it would be asked twice.
+        if (feed.gapped && pages.some((each) => each.running !== undefined)) return;
+        feed.gapped = undefined;
         feed.wanted = undefined;
         if (param == null) return wanted.resolve();
         // Appended now even when this page is being refreshed: if the refresh moves the
@@ -1706,6 +1722,7 @@ export function createPages(host: PagesHost) {
 
   const deactivate = (feed: Feed) => {
     feed.active = false;
+    feed.gapped = undefined;
     for (const page of feed.pages) close(page);
     // Unmounted, or the feed started over: whoever waits on it is done.
     feed.wanted?.resolve();
@@ -1740,10 +1757,29 @@ export function createPages(host: PagesHost) {
       if (!feed.shown?.hasMore) return Promise.resolve();
       feed.error = NO_ERROR;
       feed.wanted = wanted;
+      askRemoved(feed);
     }
     settleOutside(feed);
     site.update();
     return wanted.promise;
+  };
+
+  /**
+   * A feed paged by offsets (its next page parameter is a number) whose loaded page holds a row that a remove the server
+   * confirmed hides: that page is from before the removal, the server's rows after the row have moved up by one since,
+   * and the next offset would skip one. The page is asked again before the next one (the pages after it follow, each
+   * behind the one before: see `step`). Pages by cursor name the next page by an item, which a removal does not move.
+   * Page one a parent handed over is the parent's to ask.
+   */
+  const askRemoved = (feed: Feed) => {
+    const { pages } = feed;
+    const last = pages.at(-1);
+    if (!feed.active || feed.refresh || !last?.good || pages.some((page) => page.running !== undefined || page.failed || !page.good)) return;
+    if (typeof feed.callbacks.next(chainOf(feed, last, feed.callbacks), last.param) !== 'number') return;
+    const index = pages.findIndex((page) => !page.given && optimism.removedIn(feed.client, page.key, page.good!.data));
+    if (index < 0) return;
+    feed.gapped = true;
+    request(feed, pages[index]!, 'network-only', consistency(feed, index, 'removed'));
   };
 
   /** Asks the pages that failed again, the first of them settling `wanted`; false when none failed. */
@@ -1990,7 +2026,7 @@ export function createPages(host: PagesHost) {
     // What this render made of the feed, committed with it: a render React does not commit
     // (a pending transition) must not change the callbacks `loadMore`, `refetch` and the
     // pages' subscriptions go by, nor the list they keep on screen.
-    const rendered: { callbacks: Callbacks; shown: Shown | undefined; complete?: boolean } = { callbacks, shown: undefined };
+    const rendered: { callbacks: Callbacks; shown: Shown | undefined; complete?: boolean; asServer?: boolean } = { callbacks, shown: undefined };
     host.useLayoutEffect(() => {
       const before = site.feed;
       site.feed = current;
@@ -2015,6 +2051,11 @@ export function createPages(host: PagesHost) {
       if (rendered.shown) show(current, rendered.shown);
       return () => {};
     }, [current, rendered]);
+    // A render that hydrated handed out the list as the server rendered it: what the tab has pending (a mutation called
+    // before the hydration rendered) shows in the render right after the commit.
+    host.useLayoutEffect(() => {
+      if (rendered.asServer) setVersion((version) => version + 1);
+    }, [rendered]);
     // A nested feed's page one is the parent's data of the render committed last.
     const given = source?.value;
     host.useLayoutEffect(() => {
@@ -2155,8 +2196,10 @@ export function createPages(host: PagesHost) {
     const parentStale = !!feed.nested && typeof source?.value === 'object' && source.value !== null && host.parentStale(client, unguarded(source.value) as object);
     rendered.complete = true;
     const checking = !!feed.refresh?.overlap || parentStale;
-    // Never on the server: the first client render matches its HTML.
-    return handOutPages(site, shown, loading, feed.error, false, partial, backward, checking, !checking && !hydratingHTML && typeof document !== 'undefined' && refreshingPages(feed));
+    // Hydrating: the list as the server rendered it, and nothing refreshing (the first client render matches its HTML).
+    const out = hydratingHTML ? asServer(feed, shown, callbacks) : shown;
+    rendered.asServer = out !== shown;
+    return handOutPages(site, out, loading, feed.error, false, partial, backward, checking, !checking && !hydratingHTML && typeof document !== 'undefined' && refreshingPages(feed));
   };
 
   /**

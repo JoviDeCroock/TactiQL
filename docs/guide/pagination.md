@@ -132,8 +132,11 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   result (a normalized cache may still read them again after a new object of their type). A
   mutation that returns a new object without an `insert` asks the loaded pages at once, and a
   page whose cursor turns out to have changed a second time; so does an insert for another
-  `startPages()` over the same field that it was not called with (another list here, see
-  [Mutations](mutations.md)). Two renders of one feed share its pages and its requests.
+  `startPages()` over the same field with other arguments (another list, see
+  [Mutations](mutations.md)). One whose page one reads the field with the same argument values
+  (a tag from a prop beside the literal) is the same list: a row inserted at the start shows in
+  it too, and with `refetch: false` stays there until it is next asked. Two renders of one feed
+  share its pages and its requests.
 - A list never has an object twice: an object (by its key fields, an edge by its node's)
   shows once, at its first place. Pages that overlap (the server's list changed between
   their requests: a row added ahead of an offset, a row that moved) are of different
@@ -143,7 +146,14 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   `refetch(feed)` called while it runs shares it, and its promise rejects instead. An offset
   feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has that
   one in both pages by design: no overlap, both keep it. Which those are is read from the
-  server's pages, so an optimistic `insert` or `remove` changes neither. Objects of types
+  server's pages, so an optimistic `insert` or `remove` changes neither. The other way, a
+  gap: a row removed with `refetch: false` (or by a subscription's event) from a loaded page
+  of a feed paged by offsets (its next page parameter a number) moves the server's later rows
+  up by one, so the next `loadMore()` asks that page and the ones after it again first, then
+  the next page after them (`consistency`, rule `removed`); nothing is asked at the delete.
+  A feed paged by cursors names its next page by an item, which the removal does not move.
+  Page one of a nested feed is its parent's: a row removed from it moves the next offset
+  until the parent's query is read again. Objects of types
   without key fields show as the server sent them. The list is the one the page function
   returns, or holds (`{ list }`, `{ items, total }`, a tuple, an object of the data that
   holds lists), or makes of its items (`list.filter(...)`); each list of a page that has
@@ -262,7 +272,8 @@ export function Chat({ channel }: { channel: string }) {
   insert, unless the call says `refetch: false`
   ([Lists](mutations.md#lists-remove-and-insert)): then none is, and the row stays at the end
   until the feed is next asked. `at: 'start'` shows once `hasPrevious` is false. With Graphcache, the cache itself
-  asks again for the lists of a type when a mutation returns a new object of it, unless an
+  asks again for the lists of a type when a mutation returns an object of it no query in the
+  cache holds (a new one, or one only an event or an insert brought), unless an
   updater of the mutation's field says what changes (one that changes nothing will do: the
   insert shows the message).
 - A subscription puts each new message at the end too, and asks nothing:
