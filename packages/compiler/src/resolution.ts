@@ -228,7 +228,7 @@ export abstract class Resolution extends ContextData {
    * carries schema data that cannot be traced, neither can the whole: reads on it
    * would be attributed to the others only.
    */
-  protected union(nodes: readonly (Ast.Node | undefined)[]): Value {
+  protected union(nodes: readonly (Ast.Node | undefined)[], chosen = false): Value {
     const present = nodes.filter((node): node is Ast.Node => !!node);
     const values = present.map((node) => this.resolve(node));
     // An object or a list the code made (`todos.map((todo) => ({ todo }))`) is followed by its members.
@@ -240,9 +240,9 @@ export abstract class Resolution extends ContextData {
       // (Data in a box it is lost with, `Record<string, Todo>`, too.)
       // (A fixture of `mock()`, in a list or not, holds no data of a query: it selects nothing.)
       if (lost(value) && !this.isEmptyLiteral(present[index]!) && !value.why && this.isMockValue(present[index]!)) continue;
-      // (Nor a list or object written in this module that nothing puts into, `wide ? fullColumns : compactColumns`: as when
-      // it is given alone, see `sink`.)
-      if (lost(value) && !value.why && this.madeHere(present[index]!, 0, true)) continue;
+      // (Nor, for a branch of a `?:` (`chosen`), a list or object written in this module that nothing puts into,
+      // `wide ? fullColumns : compactColumns`: as when it is given alone, see `sink`.)
+      if (chosen && lost(value) && !value.why && this.madeHere(present[index]!, 0, true)) continue;
       if (lost(value) && !this.isEmptyLiteral(present[index]!) && !this.sealedHelper(present[index]!) &&
           (this.carriedAt(present[index]!).length || (!!value.why && this.heldTypenames(this.typeAt(present[index]!)).length > 0))) {
         return { targets: EMPTY.targets, why: value.why ?? this.untracedStep(present[index]!) };
@@ -781,7 +781,7 @@ export abstract class Resolution extends ContextData {
         return this.resolve((node as Ast.ParenthesizedExpression).expression);
       case k.ConditionalExpression: {
         const conditional = node as Ast.ConditionalExpression;
-        return this.union([conditional.whenTrue, conditional.whenFalse]);
+        return this.union([conditional.whenTrue, conditional.whenFalse], true);
       }
       case k.BinaryExpression: {
         const binary = node as Ast.BinaryExpression;

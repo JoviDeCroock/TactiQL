@@ -66,7 +66,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   /** An expression's text on one line, cut at 60 characters (in `Provenance`). */
   protected abstract shortText(node: Ast.Node): string;
   /** Where a value that may be one of several expressions comes from: untraceable when one of them carries schema data that cannot be traced (in `Resolution`). */
-  protected abstract union(nodes: readonly (Ast.Node | undefined)[]): Value;
+  protected abstract union(nodes: readonly (Ast.Node | undefined)[], chosen?: boolean): Value;
   /** The line a node starts on, counted from 1 (in `Resolution`). */
   protected abstract lineOf(node: Ast.Node): number;
   /** A name compiled code introduces (`$tactiqlVerify`, an artifact, a page parameter), unique in this module */
