@@ -576,7 +576,7 @@ export abstract class BindingWrites extends Resolution {
     // What is put in is read out of the container itself (`m.set(key, [...(m.get(key) ?? []), todo])`): the other fills say what it holds.
     if (!merged.targets.length && !merged.why && !merged.members && !merged.lazy && fills.some((node) => this.resolve(node) === CYCLE)) return CYCLE;
     // A list of objects the code makes (`rows.push({ todo })`): each item has their members.
-    return (put.members || put.lazy) && (inner.kind === k.ArrayLiteralExpression || (!this.isContainer(initializer) && this.facts.isArray(this.withoutNullishType(this.typeAt(name)))))
+    return (put.members || put.lazy) && this.facts.isArray(this.withoutNullishType(this.typeAt(name)))
       ? { ...merged, page: true } : merged;
   }
 
