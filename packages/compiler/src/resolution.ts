@@ -157,6 +157,8 @@ export abstract class Resolution extends ContextData {
   protected unknownYet = 0;
   /** Bumped whenever a state still being worked out is read before all of it is known (see `heldState`). */
   protected heldPartials = 0;
+  /** The states of `useState` whose values are being worked out (see `heldState`). */
+  protected statesResolving = new Map<string, Value>();
   /** Whether bindings set from their own value are being resolved in rounds (see `resolveDeclaration`). */
   protected inRounds = false;
   /** TACTIQL1001 diagnostics by the origin of the data they lost (see `groupUntraced`). */
@@ -1076,8 +1078,9 @@ export abstract class Resolution extends ContextData {
       const { cycles, heldPartials, unknownYet } = this;
       const base = this.resolve(receiver);
       // Read inside what sets the binding it is read of (`t = list.find((r) => r.id === t.id) ?? t`), before all of it is
-      // known: judged where the read is resolved for itself, once it is.
-      const partial = (this.inRounds && this.cycles !== cycles) || this.heldPartials !== heldPartials;
+      // known: judged where the read is resolved for itself, once it is. (A state read before it was known, and known by now,
+      // is not partial: `draft.text` of a hook's state, worked out for this read.)
+      const partial = (this.inRounds && this.cycles !== cycles) || (this.heldPartials !== heldPartials && this.statesResolving.size > 0);
       if (partial && !base.targets.length) return this.unknownYet !== unknownYet && this.saysNothingYet(base) ? CYCLE : base.why ? { targets: EMPTY.targets, why: base.why } : EMPTY;
       if (!base.targets.length) {
         this.untraceable(receiver, base.why, access, name, base.lost);
@@ -2101,7 +2104,7 @@ export abstract class Resolution extends ContextData {
    * arguments: the initial value where each takes it, with what else it is given (a reducer, an update) written as
    * a placeholder that says it now keeps ids.
    */
-  private idsKept(holder: KeptHolder, ids: string): string {
+  private idsKept(holder: KeptHolder, ids: string, kept = 'the ids'): string {
     const args = holder.call?.arguments ?? [];
     switch (holder.hook) {
       case 'useState':
@@ -2112,10 +2115,10 @@ export abstract class Resolution extends ContextData {
       case 'useReducer':
         return `useReducer(<reducer of ids>, ${ids}) (in place of <reducer of ids>, a reducer that takes and gives back the ids)`;
       case 'useActionState':
-        return `useActionState(<action of ids>, ${ids}) (in place of <action of ids>, an action that takes and gives back the ids)`;
+        return `useActionState(<action of ids>, ${ids}) (in place of <action of ids>, an action that takes and gives back ${kept})`;
       case 'useOptimistic':
         return args.length > 1
-          ? `useOptimistic(${ids}, <update of ids>) (in place of <update of ids>, an update that takes and gives back the ids)`
+          ? `useOptimistic(${ids}, <update of ids>) (in place of <update of ids>, an update that takes and gives back ${kept})`
           : `useOptimistic(${ids})`;
       case 'useSyncExternalStore':
         return `put ${ids} in the store, and give them back from its snapshot${args[1] ? ` (${this.shortText(args[1])})` : ''}`;
@@ -2170,9 +2173,12 @@ export abstract class Resolution extends ContextData {
         `${setHere}, or keep the id instead (${reduced ? `${holder.setter ?? 'dispatch'}({ type: 'pick', id: ${one}.id })` : holder.setter ? `${holder.setter}(${one}.id)` : `${hook}(${one}.id)`}) and look the ${one} up in the query's current data: ` +
         `${many}.find((${one}) => ${one}.id === ${id}).`;
     }
+    // What these give back is what the action or update returns, not what their second value is called with (a form's data).
+    const from = hook === 'useActionState' ? holder.call?.arguments[1] : hook === 'useOptimistic' ? holder.call?.arguments[0] : undefined;
+    const first = from && this.facts.direct(this.withoutNullish(this.typeAt(from))).length && !this.shortText(from).includes('...') ? `${this.shortText(from)}.id` : `${one}.id`;
     return `"${holder.name}" keeps a ${type === 'schema' ? 'schema object' : type} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
       'or whether that query has changed since. ' +
-      `Keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
+      `Keep the id instead (${hook === 'useActionState' || hook === 'useOptimistic' ? this.idsKept(holder, first, 'the id') : holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
       `${many}.find((${one}) => ${one}.id === ${id}).`;
   }
 

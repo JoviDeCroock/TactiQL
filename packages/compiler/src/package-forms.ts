@@ -5640,11 +5640,6 @@ export abstract class PackageForms extends ReturnSummaries {
     return true;
   }
 
-  /**
-   * `sections[0].rows.push(todo)`, `(todos as Todo[]).push(todo)`, `produce(todos, (draft) => { draft.push(todo); })`: data put
-   * into a list, Map or Set that something else may read, where the compiler does not follow that read to what is put in
-   * (see `fillsFollowed`): TACTIQL1007 at the data.
-   */
   /** `Reflect`, as written. */
   private isReflect(receiver: Ast.Node): boolean {
     const inner = this.skipOuter(receiver);
@@ -5775,6 +5770,11 @@ export abstract class PackageForms extends ReturnSummaries {
     return found;
   }
 
+  /**
+   * `sections[0].rows.push(todo)`, `(todos as Todo[]).push(todo)`, `produce(todos, (draft) => { draft.push(todo); })`: data put
+   * into a list, Map or Set that something else may read, where the compiler does not follow that read to what is put in
+   * (see `fillsFollowed`): TACTIQL1007 at the data.
+   */
   private putElsewhere(call: Ast.CallExpression, receiver: Ast.Node, puts: readonly Ast.Node[]): void {
     const put = puts.map((each) => this.spreadOperand(each)).find((each) => this.holdsData(each));
     if (!put || !this.isContainerType(this.typeAt(receiver)) || this.fillsFollowed(receiver)) return;

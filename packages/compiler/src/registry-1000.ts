@@ -123,9 +123,10 @@ export const registry1000 = {
         id: 'read-beside-the-element',
         when: 'Data is read back from the props of a JSX element',
         title: 'Keep the data beside the element, and read it there',
-        before: 'const tabs = todos.map((todo) => <Tab todo={todo} />);\nreturn <nav>{tabs.map((tab) => tab.props.todo.text)}{tabs}</nav>;',
+        before: 'const tabs: ReactElement[] = todos.map((todo) => <Tab todo={todo} />);\nreturn <nav>{tabs.map((tab) => tab.props.todo.text)}{tabs}</nav>;',
         after: 'const tabs = todos.map((todo) => ({ todo, element: <Tab todo={todo} /> }));\nreturn <nav>{tabs.map((tab) => tab.todo.text)}{tabs.map((tab) => tab.element)}</nav>;',
-        setup: 'function Tab({ todo }: { todo: Todo }) {\n  return <b>{todo.done}</b>;\n}\nexport function Tabs() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
+        setup: 'interface ReactElement { type: any; key: string | null; props: any }\n' +
+          'function Tab({ todo }: { todo: Todo }) {\n  return <b>{todo.done}</b>;\n}\nexport function Tabs() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
       {

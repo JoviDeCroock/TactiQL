@@ -111,6 +111,65 @@ export function $Shown() {
 }
 `,
   },
+  // What an action gives back: its dispatch is called with the form's data, so the id is what the action returns.
+  K1001aa: {
+    reported: ["TACTIQL1001[keep-the-id]"],
+    says: 'useActionState(<action of ids>, todos[0]!.id)',
+    omits: 'next(todo.id)',
+    applied: { '<action of ids>': 'async (previous: string, _form: FormData) => todos[(todos.findIndex((todo) => todo.id === previous) + 1) % todos.length]!.id' },
+    reads: ["Todo.author", "Todo.id", "User.name"],
+    before: `import { useActionState } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export function $Rotate() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [current, next] = useActionState(async (previous: Todo, _form: FormData) => todos[(todos.indexOf(previous) + 1) % todos.length]!, todos[0]!);
+  return <form action={next}><button type="submit">Next</button>{current.author.name}</form>;
+}
+`,
+    after: `import { useActionState } from 'react';
+import { startQuery } from './graphql';
+
+export function $Rotate() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [currentId, next] = useActionState(async (previous: string, _form: FormData) => todos[(todos.findIndex((todo) => todo.id === previous) + 1) % todos.length]!.id, todos[0]!.id);
+  return <form action={next}><button type="submit">Next</button>{todos.find((todo) => todo.id === currentId)?.author.name}</form>;
+}
+`,
+  },
+  // State a hook of the app keeps and hands out a function to set: what that function is given is not followed.
+  K1001dr: {
+    reported: ["TACTIQL1001[keep-the-id]"],
+    says: 'keep plain values, one for each field that is edited',
+    omits: 'does not get through its parameters',
+    reads: ["Todo.text"],
+    before: `import { useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function use$Draft(todo: Todo) {
+  const [draft, setDraft] = useState(todo);
+  return [draft, (patch: Partial<Todo>) => setDraft((was) => ({ ...was, ...patch }))] as const;
+}
+export function $Edit() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const [draft, edit] = use$Draft(todo);
+  return <button onClick={() => edit({ text: 'x' })}>{draft.text}</button>;
+}
+`,
+    after: `import { useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function use$Draft(todo: Todo) {
+  const [draft, setDraft] = useState({ text: todo.text });
+  return [draft, (patch: { text?: string }) => setDraft((was) => ({ ...was, ...patch }))] as const;
+}
+export function $Edit() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const [draft, edit] = use$Draft(todo);
+  return <button onClick={() => edit({ text: 'x' })}>{draft.text}</button>;
+}
+`,
+  },
   // What lodash's get gives back from a path, read further: the whole path goes in the call.
   K1001w: {
     reported: ["TACTIQL1001[whole-path-in-call]"],

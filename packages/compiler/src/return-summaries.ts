@@ -279,7 +279,14 @@ export abstract class ReturnSummaries extends BindingWrites {
       const slot = owned ? this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === root.name) : undefined;
       const steps = slot && this.stepsTo(root.set, target.set);
       if (!slot || !steps) {
-        opaque(`"${name}" returns data it does not get through its parameters`);
+        // State a hook keeps, set by a function it hands out with what that function is given.
+        const other = root.kind === 'fragment' ? this.fragmentFns.get(root) : undefined;
+        const taken = other && !same(other, fn) && within(other, fn) ? this.entryOf(other)?.slots.find((candidate) => candidate.fragment === root.name) : undefined;
+        const parameter = taken && other!.parameters[taken.index];
+        opaque(parameter
+          ? `"${name}" may return what a function written in it is given ("${this.shortText(parameter.name)}", at ${this.host.position(other!)}), and the compiler does not follow that to where the function is called. ` +
+            `Keep the id of the object in "${name}" and look it up in the query's data where it is read, or keep plain values, one for each field that is edited`
+          : `"${name}" returns data it does not get through its parameters`);
         continue;
       }
       const variable = steps.find((step) => step.args.some(dependsOnVariable));
@@ -478,10 +485,12 @@ export abstract class ReturnSummaries extends BindingWrites {
         if (consumer && returned.whole) this.wholeResults.add(consumer);
         if (consumer) return { targets: [{ set: consumer.set, root: consumer }] };
         const name = this.functionName(fn) ?? 'the function';
+        const elsewhere = this.calleeMember(this.calleeOf(call)) && fn.getSourceFile() !== this.sourceFile;
         return {
           targets: EMPTY.targets,
           why: `"${this.text(this.calleeOf(call))}" may run "${name}" (or any function of its type), which returns data of its own query, and only calls the compiler can follow ` +
-            `to it get their reads added to that query: call it by name (${name}(...)), through a const, a property of a const object, or a conditional`,
+            `to it get their reads added to that query: ${elsewhere ? `export "${name}" by itself and call it by its name (${name}(...)), not as a property of an object of another module`
+              : `call it by name (${name}(...)), through a const, a property of a const object, or a conditional`}`,
         };
       }
       case 'function': {

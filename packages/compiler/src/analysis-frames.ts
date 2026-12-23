@@ -24,7 +24,7 @@ const ENTRIES = [
   'readsElementProps', 'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untracedTypes', 'untypedReadsIn',
   'variableOrigin', 'verifyDeclarations', 'writesList',
   // Getters.
-  'insertion', 'sourceText', 'verifies',
+  'insertion', 'sourceText',
 ] as const satisfies readonly (keyof ModuleAnalysis)[];
 
 /** Public data: what the analysis computed under its own frame, read without running its code. */

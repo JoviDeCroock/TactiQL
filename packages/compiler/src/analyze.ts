@@ -119,7 +119,7 @@ import {
   within,
 } from './analyze-functions.ts';
 import {
-  AGAIN_BINDING, COMPUTED_KEY, HELD_BINDING, IS_TEMPORARY_BINDING, KEYS_BINDING, OWN_BINDING,
+  AGAIN_BINDING, COMPUTED_KEY, HELD_BINDING, IS_TEMPORARY_BINDING, KEYS_BINDING, OWN_BINDING, REPORTED,
   NO_KEYS, OPERATION_ENTRIES,
   PAGE_PARAM, PRESENCE, RECEIVER_BINDING, THIS_BINDING, VERIFY_BINDING,
   WATCHED_IMPORTS,
@@ -441,7 +441,15 @@ export class ModuleAnalysis extends FragmentSpreads {
           this.literalKey((access as Ast.ElementAccessExpression).argumentExpression) === undefined && this.castFromData((access as Ast.ElementAccessExpression).expression));
     });
     this.prefetchSymbols(followed.map((access) => this.rootOf(access)));
-    for (const access of followed) if (!this.notReads.has(keyOf(access))) this.resolve(access);
+    for (const access of followed) {
+      if (this.notReads.has(keyOf(access))) continue;
+      const { targets, why, lost } = this.resolve(access);
+      // A read of schema data that was lost and not said: never to be left so, whatever kept it from being said where it was found.
+      if (targets.length || !why || why === REPORTED || this.provenance.has(keyOf(access))) continue;
+      const receiver = (access as Ast.PropertyAccessExpression).expression;
+      const [name] = this.accessNames(access);
+      if (name !== undefined && this.facts.direct(this.typeAt(receiver)).some((typename) => this.schema.field(typename, name))) this.untraceable(receiver, why, access, name, lost);
+    }
     // The key fields of data handed to `remove` and `insert` are read by the runtime.
     for (const node of this.keyReads) {
       const types = this.facts.carried(this.typeAt(node));
@@ -858,22 +866,20 @@ export class ModuleAnalysis extends FragmentSpreads {
     return `import { again as ${this.binding(AGAIN_BINDING)}, isTemporaryKey as ${this.binding(IS_TEMPORARY_BINDING)} } from ${JSON.stringify(runtime)};`;
   }
 
-  /** Whether `rewrites(..., true)` calls the runtime's `verifyArguments` (see `verifyEdit`), `verifyHeld` (see `heldEdits`) or `ownFields`. */
-  get verifies(): boolean {
-    return this.checked().length > 0 || this.checksHeld || this.ownFields.size > 0;
-  }
-
   /** What compiled code that `rewrites(..., true)` returned declares at the top of the module. */
   verifyDeclarations(runtime: string): string {
-    if (!this.verifies) return '';
+    const from = JSON.stringify(runtime);
     const names = [
       ...(this.checked().length ? [`verifyArguments as ${this.binding(VERIFY_BINDING)}`] : []),
       ...(this.checksHeld ? [`verifyHeld as ${this.binding(HELD_BINDING)}`] : []),
-      ...(this.ownFields.size ? [`ownFields as ${this.binding(OWN_BINDING)}`] : []),
     ];
-    const told = this.ownFields.size ? `${this.binding(OWN_BINDING)}(${[...this.ownFields].sort().map((name) => JSON.stringify(name)).join(', ')});` : '';
-    const imported = `import { ${names.join(', ')} } from ${JSON.stringify(runtime)};${told}`;
-    return this.holdsReceiver ? `${imported}let ${this.binding(RECEIVER_BINDING)};` : imported;
+    let out = names.length ? `import { ${names.join(', ')} } from ${from};` : '';
+    if (this.holdsReceiver) out += `let ${this.binding(RECEIVER_BINDING)};`;
+    if (this.ownFields.size) {
+      const tell = this.binding(OWN_BINDING);
+      out += `import { ownFields as ${tell} } from ${from};${tell}(${[...this.ownFields].sort().map((name) => JSON.stringify(name)).join(', ')});`;
+    }
+    return out;
   }
 
   /**

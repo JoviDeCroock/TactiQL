@@ -12,6 +12,8 @@ import { same } from './node-keys.ts';
 import { Selections } from './selections.ts';
 
 export abstract class ModuleSyntax extends Selections {
+  /** The name of the hook or function a callee names; undefined for one that only has a render hook's name (in `ReturnSummaries`). */
+  protected abstract hookName(callee: Ast.Node): string | undefined;
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** The attributes of a JSX element written as `name={expression}`, by name (in `FragmentSpreads`). */
@@ -144,6 +146,43 @@ export abstract class ModuleSyntax extends Selections {
   }
 
   /**
+   * The function a function literal is returned by, through `?:`, `??`, `||` and the right of
+   * `&&`: `return (todo) => ...`, `() => (todo) => ...`, `return done ? (t) => ... : (t) => ...`.
+   * Not a getter's (named by `functionName`).
+   */
+  protected factoryOf(value: Ast.Node): FnNode | undefined {
+    const k = this.kind;
+    let node: Ast.Node = value;
+    for (let depth = 0; node.parent && depth < 16; depth++) {
+      const parent: Ast.Node = node.parent;
+      if (this.isWrapper(parent) || (parent.kind === k.ConditionalExpression && !same((parent as Ast.ConditionalExpression).condition, node))) {
+        node = parent;
+        continue;
+      }
+      if (parent.kind === k.BinaryExpression) {
+        const operator = (parent as Ast.BinaryExpression).operatorToken.kind;
+        if (operator !== k.QuestionQuestionToken && operator !== k.BarBarToken &&
+            !(operator === k.AmpersandAmpersandToken && same((parent as Ast.BinaryExpression).right, node))) return undefined;
+        node = parent;
+        continue;
+      }
+      // `return useCallback((todo) => ..., [])`, `return useMemo(() => (todo) => ..., [])`: what the hook gives back is it.
+      if (parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node)) {
+        const hook = this.hookName((parent as Ast.CallExpression).expression);
+        if (hook !== 'useCallback' && hook !== 'useMemo') return undefined;
+        node = parent;
+        continue;
+      }
+      if (parent.kind === k.ArrowFunction) return same((parent as Ast.ArrowFunction).body, node) ? parent as FnNode : undefined;
+      if (parent.kind !== k.ReturnStatement) return undefined;
+      let owner: Ast.Node | undefined = parent.parent;
+      while (owner && !this.isFunctionBoundary(owner)) owner = owner.parent;
+      return owner && this.isFnNode(owner) ? owner : undefined;
+    }
+    return undefined;
+  }
+
+  /**
    * The name of a function literal a function returns, for its fragments: the factory's
    * (`makeText`, `Factory_render`, `by` of `const by = (key) => (todo) => ...`, the outer one's
    * for one returned by a returned function), numbered where the factory returns several
@@ -158,11 +197,24 @@ export abstract class ModuleSyntax extends Selections {
     const base = this.functionName(factory) ?? this.returnedName(factory);
     if (!base) return undefined;
     const returned = this.returnedExpressions(factory);
-    const literals = returned ? this.returnedLeaves(returned).map((value) => this.skipOuter(value)).filter((value) => this.isFunctionLiteral(value)) : [];
+    const literals = returned ? this.returnedLeaves(returned).flatMap((value) => this.functionsIn(value)) : [];
     const index = literals.findIndex((other) => same(other, fn));
     const own = literals.length > 1 && index >= 0 ? `${base}_${index + 1}` : base;
     const taken = new Set(factory.parameters.flatMap((parameter) => this.namesBound(parameter.name).map((name) => name.text)));
     return fn.parameters.some((parameter) => this.namesBound(parameter.name).some((name) => taken.has(name.text))) ? `${own}_returned` : own;
+  }
+
+  /** The function literals a returned expression may give, also through `useCallback(...)` and `useMemo(() => ...)` (see `factoryOf`). */
+  private functionsIn(returned: Ast.Node, depth = 0): Ast.Node[] {
+    const value = this.skipOuter(returned);
+    if (this.isFunctionLiteral(value)) return [value];
+    if (value.kind !== this.kind.CallExpression || depth > 4) return [];
+    const { expression, arguments: [made] } = value as Ast.CallExpression;
+    const hook = made && this.hookName(expression);
+    if (hook === 'useCallback') return this.returnedLeaves([made!]).flatMap((leaf) => this.functionsIn(leaf, depth + 1));
+    const compute = hook === 'useMemo' ? this.skipOuter(made!) : undefined;
+    const results = compute && this.isFunctionLiteral(compute) ? this.returnedExpressions(compute) : undefined;
+    return results ? this.returnedLeaves(results).flatMap((leaf) => this.functionsIn(leaf, depth + 1)) : [];
   }
 
   /**

@@ -120,36 +120,6 @@ export class SyntaxHelpers {
     return undefined;
   }
 
-  /**
-   * The function a function literal is returned by, through `?:`, `??`, `||` and the right of
-   * `&&`: `return (todo) => ...`, `() => (todo) => ...`, `return done ? (t) => ... : (t) => ...`.
-   * Not a getter's (named by `functionName`).
-   */
-  protected factoryOf(value: Ast.Node): FnNode | undefined {
-    const k = this.kind;
-    let node: Ast.Node = value;
-    for (let depth = 0; node.parent && depth < 16; depth++) {
-      const parent: Ast.Node = node.parent;
-      if (this.isWrapper(parent) || (parent.kind === k.ConditionalExpression && !same((parent as Ast.ConditionalExpression).condition, node))) {
-        node = parent;
-        continue;
-      }
-      if (parent.kind === k.BinaryExpression) {
-        const operator = (parent as Ast.BinaryExpression).operatorToken.kind;
-        if (operator !== k.QuestionQuestionToken && operator !== k.BarBarToken &&
-            !(operator === k.AmpersandAmpersandToken && same((parent as Ast.BinaryExpression).right, node))) return undefined;
-        node = parent;
-        continue;
-      }
-      if (parent.kind === k.ArrowFunction) return same((parent as Ast.ArrowFunction).body, node) ? parent as FnNode : undefined;
-      if (parent.kind !== k.ReturnStatement) return undefined;
-      let owner: Ast.Node | undefined = parent.parent;
-      while (owner && !this.isFunctionBoundary(owner)) owner = owner.parent;
-      return owner && this.isFnNode(owner) ? owner : undefined;
-    }
-    return undefined;
-  }
-
   /** A class member's name that is no property name, for its fragment: `#title` as `title`, `[renderRow]` (a symbol) as `renderRow`. */
   protected memberSpelling(name: Ast.Node): string | undefined {
     const k = this.kind;

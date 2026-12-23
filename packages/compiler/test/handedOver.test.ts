@@ -39,13 +39,28 @@ const PICKED: Record<string, readonly [body: string, shown: string]> = {
   'out of a Map': [`const formats = new Map<string, typeof Short>([['short', Short], ['long', Long]]);`, '{formats.get(key)!.line(first)}'],
   'out of a list': ['const formats = [Short, Long];', '{formats[long ? 1 : 0]!.line(first)}'],
   'each of a list': ['', '{[Short, Long].map((format) => format.line(first))}'],
+  'a function of one module, by a key': ['', `{Both[long ? 'text' : 'name'](first)}`],
   'a component by a condition': ['const Kind = long ? Long : Short;', '<Kind.Row todo={first} />'],
   'a component taken out by a key': [`const { Row } = { short: Short, long: Long }[long ? 'long' : 'short'];`, '<Row todo={first} />'],
+};
+/** A function a hook of the project memoizes and returns, called by the component: its own `text` and author's name, selected. */
+const MEMOIZED: Record<string, string> = {
+  'useCallback': 'function useLine() { return useCallback((t: Todo) => t.text + t.author?.name, []); }',
+  'useCallback, in an arrow': 'const useLine = () => useCallback((t: Todo) => t.text + t.author?.name, []);',
+  'useMemo': 'function useLine() { return useMemo(() => (t: Todo) => t.text + t.author?.name, []); }',
+  'useMemo, in a block': 'function useLine() { return useMemo(() => { return (t: Todo) => t.text + t.author?.name; }, []); }',
+  'one of two': 'function useLine() { const long = useLong(); return useCallback(long ? (t: Todo) => t.text : (t: Todo) => t.author?.name, [long]); }\ndeclare function useLong(): boolean;',
 };
 /** The same, in ways the compiler does not follow: said. */
 const PICKED_UNSEEN: typeof PICKED = {
   'by an assignment': ['let format: typeof Short = Short; if (long) format = Long;', '{format.line(first)}'],
   'out of the entries of an object': ['const entry = Object.entries({ Short, Long })[0]!;', '{entry[1].line(first)}'],
+};
+/** State a hook keeps and hands out what sets it: where only one field is read of it, that was neither selected nor said. */
+const HELD: Record<string, string> = {
+  'in a list': 'function useDraft(todo: Todo) { const [draft, setDraft] = useState(todo); return [draft, (patch: Partial<Todo>) => setDraft((was) => ({ ...was, ...patch }))] as const; }\nexport function Page() { const [draft, edit] = useDraft(startQuery().todo({ id: \'x\' })!); return <p onClick={() => edit({ done: true })}>{draft.text}</p>; }',
+  'in an object': 'function useDraft(todo: Todo) { const [draft, setDraft] = useState(todo); return { draft, edit: (patch: Partial<Todo>) => setDraft({ ...draft, ...patch }) }; }\nexport function Page() { const { draft, edit } = useDraft(startQuery().todo({ id: \'x\' })!); return <p onClick={() => edit({ done: true })}>{draft.text}</p>; }',
+  'given another object': 'function useDraft(todo: Todo) { const [draft, setDraft] = useState(todo); return [draft, (patch: Partial<Todo>) => setDraft((was) => ({ ...was, ...patch }))] as const; }\nexport function Page() { const other = startQuery().todo({ id: \'y\' })!; const [draft, edit] = useDraft(startQuery().todo({ id: \'x\' })!); return <p onClick={() => edit(other)}>{draft.text}</p>; }',
 };
 /** Right code. */
 const CLEAN: Record<string, string> = {
@@ -59,10 +74,11 @@ const files: [string, string][] = [
   ...Object.entries(CLASSES).map(([name, written]): [string, string] => [name, `${written}\nexport function Page() { const first = startQuery().todo({ id: 'x' })!; return ${ROW}; }`]),
   ...Object.entries({ ...PICKED, ...PICKED_UNSEEN }).map(([name, [body, shown]]): [string, string] =>
     [name, `export function Page({ long, key }: { long: boolean; key: string }) { const first = startQuery().todo({ id: 'x' })!; ${body} return <p>${shown}</p>; }`]),
-  ...Object.entries(CLEAN),
+  ...Object.entries({ ...CLEAN, ...HELD }),
+  ...Object.entries(MEMOIZED).map(([name, written]): [string, string] => [name, `${written}\nexport function Page() { const first = startQuery().todo({ id: 'x' })!; const line = useLine(); return <p>{line(first)}</p>; }`]),
 ];
 const fileOf = (name: string) => `case${files.findIndex(([each]) => each === name)}.tsx`;
-const REACT = `declare module 'react' { export class Component<P = {}, S = {}> { constructor(props: P); props: Readonly<P>; state: Readonly<S>; setState(next: Partial<S>): void; forceUpdate(): void; render(): unknown; } }
+const REACT = `declare module 'react' { export class Component<P = {}, S = {}> { constructor(props: P); props: Readonly<P>; state: Readonly<S>; setState(next: Partial<S>): void; forceUpdate(): void; render(): unknown; } export function useCallback<T extends Function>(callback: T, deps: readonly unknown[]): T; export function useState<S>(first: S | (() => S)): [S, (next: S | ((state: S) => S)) => void]; export function useMemo<T>(make: () => T, deps: readonly unknown[]): T; }
 declare namespace JSX { interface Element { x: 1 } interface ElementClass { render(...args: any[]): unknown } interface ElementAttributesProperty { props: {} } interface IntrinsicElements { [name: string]: any } }`;
 
 function project(sources: Record<string, string>): string {
@@ -83,10 +99,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('data handed over by no call 
     root = project({
       'short.tsx': `import type { Todo } from './graphql';\nexport const line = (t: Todo) => t.author?.name ?? '';\nexport function Row({ todo }: { todo: Todo }) { return <b>{todo.author?.name}</b>; }`,
       'long.tsx': `import type { Todo } from './graphql';\nexport const line = (t: Todo) => t.text;\nexport function Row({ todo }: { todo: Todo }) { return <b>{todo.text}</b>; }`,
-      ...Object.fromEntries(files.map(([name, text]) => [fileOf(name), `import { Component, Component as Base } from 'react';
+      'both.ts': `import type { Todo } from './graphql';\nexport const text = (t: Todo) => t.text;\nexport function name(t: Todo) { return t.author?.name ?? ''; }`,
+      ...Object.fromEntries(files.map(([name, text]) => [fileOf(name), `import { Component, Component as Base, useCallback, useMemo, useState } from 'react';
 import { startQuery, type Todo } from './graphql';
 import * as Short from './short';
 import * as Long from './long';
+import * as Both from './both';
 declare function log(value: unknown): void;
 ${text}
 `])),
@@ -143,8 +161,19 @@ export function Page() { const first = startQuery().todo({ id: 'x' })!; return <
     expect(documents(name)).toMatch(/author \{ __typename (id )?name/);
   });
 
+  it.each(Object.keys(MEMOIZED))('selects what a function a hook memoizes and returns reads: %s', (name) => {
+    expect(errors(name).map((diagnostic) => diagnostic.message)).toEqual([]);
+    expect(documents(name)).toMatch(/\btext\b/);
+    expect(documents(name)).toMatch(/author \{ __typename (id )?name/);
+  });
+
   it.each(Object.keys(PICKED_UNSEEN))('says it cannot tell which module it is: %s', (name) => {
     expect(errors(name).map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1055']);
+  });
+
+  it.each(Object.keys(HELD))('says that what a hook hands out may set its state: %s', (name) => {
+    expect(errors(name).map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`)).toEqual(['TACTIQL1001[keep-the-id]']);
+    expect(errors(name)[0]!.message).toContain('"useDraft" may return what a function written in it is given ("patch", at ');
   });
 
   it.each(Object.keys(CLEAN))('says nothing of %s', (name) => {

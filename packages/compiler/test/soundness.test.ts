@@ -18,7 +18,7 @@ import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 
 /** The view library's again: the oracle's startQuery answers at once, and no key is temporary, so it never reads the client. */
 const again = createAgain(() => undefined as never, { useState: (initial) => [initial(), undefined], useLayoutEffect: () => {} });
-import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
+import { guardData, ownFields, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, untypedReadsOnLine, why, whyFile, writeSchemaModule, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
@@ -474,6 +474,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         // (A module imported for what it does, `import './patch'`, too.)
         .replace(/import\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
+        // (The members of the app's own the development guard is told of: told here.)
+        .replace(/import \{ ownFields as ([\w$]+) \} from "[^"]*";\1\(([^)]*)\);/g, (_, _name: string, names: string) => (ownFields(...JSON.parse(`[${names}]`)), ''))
         // What the compiler installs of the runtime's features (`installLists()`): the stand-ins below have them.
         .replace(/import \{ install\w+ as ([\w$]+) \} from "@tactiql\/runtime\/\w+";\1\(\);/g, '')
         // `startQuery(todo)`: the runtime's own again (the object read again by its key, over startQuery below).

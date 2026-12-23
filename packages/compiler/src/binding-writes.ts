@@ -82,8 +82,6 @@ export abstract class BindingWrites extends Resolution {
   private changeables = new Map<number, boolean>();
   /** See `refChangedInPlace`. */
   private refChanges = new Map<Ast.Node, boolean>();
-  /** The states of `useState` whose values are being worked out (see `heldState`). */
-  private statesResolving = new Map<string, Value>();
   /** The bindings set from their own value being resolved now (see `resolveDeclaration`). */
   protected round: BindingRound | undefined;
   /** What `heldState` found for each state, null when it is not followed. */
