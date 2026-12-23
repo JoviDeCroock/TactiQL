@@ -117,7 +117,7 @@ export function orphanReads(
     // where the data is handed to what holds it (`inLoop.map((column) => column.cell(todo))`: TACTIQL1055), a call of
     // the component it is written in refused, a value refused that the function's component hands on.
     const files = connectedFiles(compiler, file);
-    const at = ErrorStatements.of(compiler, errors, files, errorsAt);
+    const at = errorStatements(compiler, errors, files, errorsAt);
     // What it is handed to keeps it in a name of its module (`renderers.push(f)` of `register`): a refused call of what
     // that name holds names it.
     const keptIn = kept.flatMap((statement) => {
@@ -246,8 +246,10 @@ function firstRead(
   reached: ReadonlySet<string>,
   key: string,
   elsewhere: (read: ReadProvenance) => boolean,
-  seen = new Set<string>(),
+  /** The fragments looked at already: `firstRead` passes it on as it goes into what a fragment spreads. */
+  seen?: Set<string>,
 ): { text: string; own: boolean; reads: ReadProvenance[] } | undefined {
+  seen ??= new Set();
   if (seen.has(key)) return undefined;
   seen.add(key);
   const entry = byKey.get(key);
@@ -647,33 +649,35 @@ function leftmost(compiler: Compiler, callee: Ast.Node): string | undefined {
  * The statements (at the top level) of some modules that hold an error or a place it relates to, what names they refer
  * to and declare. Only the modules given: a name of another module (every screen is a `Screen`) is no connection.
  */
-class ErrorStatements {
-  readonly statements = new Set<Ast.Node>();
-  readonly names = new Set<string>();
-  readonly declared = new Set<string>();
+interface ErrorStatements {
+  readonly statements: ReadonlySet<Ast.Node>;
+  readonly names: ReadonlySet<string>;
+  readonly declared: ReadonlySet<string>;
+}
 
-  static of(compiler: Compiler, errors: readonly Diagnostic[], files: ReadonlySet<string>, byFile: Map<string, Ast.Node[]>): ErrorStatements {
-    if (!byFile.size) {
-      for (const error of errors) {
-        if (error.code === codes.orphanReads) continue;
-        for (const place of [error, ...error.related ?? []]) {
-          const statement = compiler.sourceFileOf(place.file)?.statements.find((each) => place.start >= each.pos && place.start < each.end);
-          if (!statement) continue;
-          const list = byFile.get(place.file) ?? byFile.set(place.file, []).get(place.file)!;
-          if (!list.includes(statement)) list.push(statement);
-        }
+function errorStatements(compiler: Compiler, errors: readonly Diagnostic[], files: ReadonlySet<string>, byFile: Map<string, Ast.Node[]>): ErrorStatements {
+  if (!byFile.size) {
+    for (const error of errors) {
+      if (error.code === codes.orphanReads) continue;
+      for (const place of [error, ...error.related ?? []]) {
+        const statement = compiler.sourceFileOf(place.file)?.statements.find((each) => place.start >= each.pos && place.start < each.end);
+        if (!statement) continue;
+        const list = byFile.get(place.file) ?? byFile.set(place.file, []).get(place.file)!;
+        if (!list.includes(statement)) list.push(statement);
       }
     }
-    const out = new ErrorStatements();
-    for (const file of files) {
-      for (const statement of byFile.get(file) ?? []) {
-        out.statements.add(statement);
-        for (const name of namesIn(compiler, statement)) out.names.add(name);
-        for (const name of declaredNames(compiler, statement)) out.declared.add(name);
-      }
-    }
-    return out;
   }
+  const statements = new Set<Ast.Node>();
+  const names = new Set<string>();
+  const declared = new Set<string>();
+  for (const file of files) {
+    for (const statement of byFile.get(file) ?? []) {
+      statements.add(statement);
+      for (const name of namesIn(compiler, statement)) names.add(name);
+      for (const name of declaredNames(compiler, statement)) declared.add(name);
+    }
+  }
+  return { statements, names, declared };
 }
 
 /** A module, the modules it imports and those that import it. */
