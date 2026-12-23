@@ -911,6 +911,31 @@ export function $Count() {
 }
 `,
   },
+  // A lodash/fp composition whose steps read the rows: the composed function is handed plain rows, its steps typed by them.
+  K1055h: {
+    reported: ["TACTIQL1001[plain-rows]", "TACTIQL1001[plain-rows]", "TACTIQL1352[map-to-fields]"],
+    says: 'todos.map((todo) => ({ id: todo.id, <field>: todo.<field> }))',
+    applied: { '<field>: todo.<field>': 'status: todo.status, author: { name: todo.author.name }' },
+    reads: ["Todo.author", "Todo.id", "Todo.status", "User.name"],
+    before: `import fp from 'lodash/fp';
+import { startQuery, type Todo } from './graphql';
+
+export function $Open() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <p>{fp.flow(fp.filter((t: Todo) => t.status === 'OPEN'), fp.map((t: Todo) => t.author.name))(todos).join()}</p>;
+}
+`,
+    after: `import fp from 'lodash/fp';
+import { startQuery } from './graphql';
+
+type Row = { id: string; status: string; author: { name: string } };
+
+export function $Open() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <p>{fp.flow(fp.filter((t: Row) => t.status === 'OPEN'), fp.map((t: Row) => t.author.name))(todos.map((todo) => ({ id: todo.id, status: todo.status, author: { name: todo.author.name } }))).join()}</p>;
+}
+`,
+  },
   // The list logged in an effect.
   K1096a: {
     reported: ["TACTIQL1096[send-fields]"],

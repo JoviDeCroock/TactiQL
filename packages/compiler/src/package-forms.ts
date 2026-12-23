@@ -1649,6 +1649,19 @@ export abstract class PackageForms extends ReturnSummaries {
   }
 
   /**
+   * Whether a call of code out of sight composes functions (`fp.flow(fp.filter(...), fp.map(...))`, `_.flowRight(f, g)`):
+   * named as lodash, ramda and fp-ts name it, or given two functions or more and nothing else.
+   */
+  protected composes(call: Ast.CallExpression): boolean {
+    const callee = this.skipOuter(call.expression);
+    const name = callee.kind === this.kind.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text
+      : callee.kind === this.kind.Identifier ? (callee as Ast.Identifier).text : undefined;
+    if (name !== undefined && ['flow', 'flowRight', 'pipe', 'compose'].includes(name)) return true;
+    return call.arguments.length >= 2 &&
+      call.arguments.every((argument) => this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(argument))).length > 0);
+  }
+
+  /**
    * A function a library made that a curried call of code out of sight is given, written in it or held in a const of this
    * module (`fp.filter(fp.matches({ done: true }))`, `fp.map(byText)` of `const byText = fp.property('text')`). Not a value
    * that is no function (jotai's `useSetAtom(todoAtom)` of `const todoAtom = atom(...)`).
@@ -1680,7 +1693,9 @@ export abstract class PackageForms extends ReturnSummaries {
       const keys = this.composedKeys(source.call);
       // A step a library made from a pattern or a path (`fp.filter(fp.matches({ done: true }))`, or a const of one): what it
       // reads is in what it was made with, so the function is written here, and handed the data in the same call.
-      const made = keys.length ? undefined : this.madeStep(source.call);
+      // (Not a step of a composition, `fp.flow(fp.filter(...), fp.map(...))`: the function is not handed the data in the
+      // same call there. What the composed function is typed to take says what it is handed: plain rows for `any`.)
+      const made = keys.length || this.composes(source.call) ? undefined : this.madeStep(source.call);
       if (made) {
         const head = this.shortText(source.call.expression).replace(/<[^<>]*>$/, '');
         const fix = `${head}((item: ${typenames[0]}) => item.${this.unseenFields()[0]}, ${data})`;
