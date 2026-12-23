@@ -2055,6 +2055,7 @@ export function createPages(host: PagesHost) {
     // before the hydration rendered) shows in the render right after the commit.
     host.useLayoutEffect(() => {
       if (rendered.asServer) setVersion((version) => version + 1);
+      return () => {};
     }, [rendered]);
     // A nested feed's page one is the parent's data of the render committed last.
     const given = source?.value;
