@@ -1818,7 +1818,10 @@ export abstract class PackageForms extends ReturnSummaries {
     // Data itself, or an object holding it in a property (`{ todo }` kept in a const, a class component's props).
     const itself = this.facts.carried(this.typeAt(input.expression)).length > 0 || !typed.length;
     // (Data cast to a loose type where it is handed, `todos as unknown[]`: the fix starts from what is cast.)
-    const base = typed.length ? text : this.shortText(this.skipOuter(input.expression));
+    const baseNode = typed.length ? input.expression : this.skipOuter(input.expression);
+    const base = this.shortText(baseNode);
+    // (Before `.map(...)`: in parentheses unless a member can follow it as written, `(todos as Todo[]).map`.)
+    const baseOperand = this.isPlainOperand(baseNode) ? base : `(${base})`;
     // What a library call made of other data (`fp.omitBy(f, todo)` handed to `fp.get`, its result typed by the fields'
     // types): the plain object goes in where that data does, with the paths named of it, since the paths read of the
     // result are the data's (`fp.omitBy(f, { author: ... })`).
@@ -1837,7 +1840,7 @@ export abstract class PackageForms extends ReturnSummaries {
     const fix = remade ?? (!itself
       ? (list ? undefined : this.handedObject(input.expression, carried, fields)) ?? `an object of the fields it needs, read by name from "${text}"`
       : list
-        ? `${base}.map((${item}) => ({ ${this.plainFields(carried, item, fields).join(', ')} }))`
+        ? `${baseOperand}.map((${item}) => ({ ${this.plainFields(carried, item, fields).join(', ')} }))`
         : `{ ${this.plainFields(carried, this.isPlainOperand(this.skipOuter(input.expression)) ? base : `(${base})`, fields).join(', ')} }`);
     this.report('error', codes.libraryAny, input.expression,
       `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data ${input.spread ? 'spread into an object ' : ''}handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
@@ -1964,7 +1967,7 @@ export abstract class PackageForms extends ReturnSummaries {
           const fields = this.unseenFields();
           const list = this.facts.isList(this.withoutNullish(this.typeAt(returned)));
           const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
-          const plain = list ? `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
+          const plain = list ? `${this.isPlainOperand(returned) ? text : `(${text})`}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
             : `({ ${fields.map((field) => `${field}: ${text}${this.mayBeNullish(returned) ? '?.' : '.'}${field}`).join(', ')} })`;
           this.report('error', codes.libraryAny, returned,
             `"${text}" is ${typenames.join(' | ')} data that ${what} returns to "${callee}", whose type for it (${this.checker.typeToString(loose)}) ` +
@@ -4362,7 +4365,7 @@ export abstract class PackageForms extends ReturnSummaries {
       const shown = this.fieldsToHand(typenames);
       const inner = this.skipOuter(input.expression);
       const base = this.shortText(inner);
-      const fix = !itself ? undefined : list ? `${base}.map((${item}) => ({ ${shown.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
+      const fix = !itself ? undefined : list ? `${this.isPlainOperand(inner) ? base : `(${base})`}.map((${item}) => ({ ${shown.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
         : `{ ${shown.map((field) => `${field}: ${this.isPlainOperand(inner) ? base : `(${base})`}.${field}`).join(', ')} }`;
       said = this.sayLoose(effects, { expression: input.expression, typenames, targets,
         lead: `"${data}" ${itself ? 'is' : 'holds'} ${typenames.join(' | ')} data handed to ${callee} as ${place}, typed ${typeText}`,

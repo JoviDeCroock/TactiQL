@@ -1434,6 +1434,31 @@ export function $Picked({ id }: { id: string }) {
 }
 `,
   },
+  // The rows written as a cast where they are handed: the plain rows keep the cast in parentheses before `.map`.
+  K1352k: {
+    reported: ["TACTIQL1352[map-to-fields]"],
+    says: '(todos as Todo[]).map((todo) => ({ id: todo.id, <field>: todo.<field> }))',
+    applied: { '<field>: todo.<field>': 'status: todo.status' },
+    reads: ["Todo.id", "Todo.status"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+declare const worker: Worker;
+
+export function $Export() {
+  const todos = startQuery().todos({ limit: 50 });
+  return <button onClick={() => worker.postMessage(todos as Todo[])}>Export</button>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+declare const worker: Worker;
+
+export function $Export() {
+  const todos = startQuery().todos({ limit: 50 });
+  return <button onClick={() => worker.postMessage((todos as Todo[]).map((todo) => ({ id: todo.id, status: todo.status })))}>Export</button>;
+}
+`,
+  },
   // JSON.stringify keeps the keys a list names at every depth: the fix writes those paths out, and prints the same text.
   K1351e: {
     reported: ["TACTIQL1351[name-the-fields]"],
