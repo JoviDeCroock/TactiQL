@@ -129,8 +129,11 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   server put the row further down). In a nested feed the page asked first is page one, through its
   parent's query. The pages before the last one an insert `at: 'end'` went into are not asked: a row
   at the end moves none of their boundaries, and what the result changed on them shows from the
-  result (a normalized cache may still read them again after a new object of their type). A mutation that returns a new object without an `insert` asks the loaded
-  pages at once, and a page whose cursor turns out to have changed a second time.
+  result (a normalized cache may still read them again after a new object of their type). A
+  mutation that returns a new object without an `insert` asks the loaded pages at once, and a
+  page whose cursor turns out to have changed a second time; so does an insert for another
+  `startPages()` over the same field that it was not called with (another list here, see
+  [Mutations](mutations.md)). Two renders of one feed share its pages and its requests.
 - A list never has an object twice: an object (by its key fields, an edge by its node's)
   shows once, at its first place. Pages that overlap (the server's list changed between
   their requests: a row added ahead of an offset, a row that moved) are of different

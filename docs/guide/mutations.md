@@ -633,6 +633,10 @@ export function TodoPanel() {
   arguments. The same list in another query on screen shows it too, where it has every field
   read there; in development, one it is missing a field for says which. Another list of the
   type (other arguments, another field) shows the new object once the server's answer is in.
+  An insert `into` a feed goes to that feed, wherever it shows (a component rendered twice
+  shares its pages); another `startPages()` over the same field is another list here: it
+  shows the new object once its pages are asked again, all of them at once, as after any
+  mutation that returns a new object.
 - When the mutation succeeds, the object it returned (the root field's, or the one of the
   list's type in a payload wrapper) takes the value's place in the list, shown once even
   where a refetch brought it in meanwhile. The mutation selects on that object every field
