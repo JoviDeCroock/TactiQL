@@ -4341,7 +4341,8 @@ export abstract class Callbacks extends PackageForms {
     this.report('error', codes.slotNotTraceable, expression,
       `Cannot see what reads the ${carried.join(' | ')} data passed as "${this.text(expression)}": "${name}" is typed ${type}, which says nothing of ` +
       'the function that runs or what it reads, so the fields it reads cannot be added to the query (what the program reads elsewhere of the data ' +
-      `is all that is fetched). Give "${name}" the type of the function it holds, with the fields it reads: \`(todo: Pick<Todo, 'id' | 'text'>) => string\`.`,
+      `is all that is fetched). Give "${name}" the type of the function it holds, with the fields it reads: ` +
+      `\`(${(carried[0] ?? 'data').replace(/^./, (c) => c.toLowerCase())}: ${this.pickHint(carried[0])}) => string\`, with each field it reads in place of <field>.`,
       { recipe: 'type-the-callee' });
     return true;
   }

@@ -267,6 +267,30 @@ export function $Mine() {
 }
 `,
   },
+  // Data handed to a value typed Function: the type to give it names the data's type, and <field> for what the code
+  // that runs reads, which the compiler cannot see.
+  K1007f: {
+    reported: ["TACTIQL1007[type-the-callee]"],
+    says: "(todo: Pick<Todo, '<field>'>) => string",
+    applied: { "'<field>'": "'status' | 'text'" },
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+declare const describe: Function;
+
+export function $List() {
+  return <ul>{startQuery().todos({ limit: 3 }).map((todo) => <li key={todo.id}>{describe(todo)}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+declare const describe: (todo: Pick<Todo, 'status' | 'text'>) => string;
+
+export function $List() {
+  return <ul>{startQuery().todos({ limit: 3 }).map((todo) => <li key={todo.id}>{describe(todo)}</li>)}</ul>;
+}
+`,
+  },
   // A component wrapped by a higher-order component of a package.
   K1007c: {
     reported: ["TACTIQL1018[render-wrapped]"],
