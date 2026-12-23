@@ -10,7 +10,7 @@ import { basename } from 'node:path';
 import type { Lost } from './analysis-results.ts';
 import type { CallLike, ComputedMember, FnNode, FormKey, KeptHolder, NestedMeta, PagesMeta, ParamPath, Target, Value } from './analysis-types.ts';
 import { dedupeTargets, lateTargets, lazyValue, within } from './analyze-functions.ts';
-import { KEPT_CODES, LOSS_CAUSES, LOSS_HELP, LOSS_RECIPE, whyRecipe, WRITE_IN_SIGHT } from './analyze-messages.ts';
+import { KEPT_CODES, LOSS_CAUSES, LOSS_HELP, LOSS_RECIPE, UNFOLLOWED_SOURCE, whyRecipe, WRITE_IN_SIGHT } from './analyze-messages.ts';
 import { CYCLE, EMPTY, MOCK_FILE, MOCK_MODULE, RENDER_HOOKS, REPORTED, WIDE_KEY } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { ELEMENT_KEEPERS, isExternalPath } from './builtins.ts';
@@ -287,6 +287,19 @@ export abstract class Resolution extends ContextData {
     }
     const filled = this.containerStep(inner);
     if (filled) return filled;
+    // `[...new Bag(todos)]`: what an iterator of the project's yields is not followed (only a list's items are).
+    if (inner.kind === k.SpreadElement && !this.facts.isList(this.withoutNullish(this.typeAt((inner as Ast.SpreadElement).expression)))) {
+      return `"${this.text((inner as Ast.SpreadElement).expression)}" is spread by its iterator, and the compiler does not follow what an ` +
+        'iterator yields to where it is read (it follows the items of a list). Spread or map the list of data itself instead';
+    }
+    // `const { promise, resolve } = Promise.withResolvers<Todo>()`: what `resolve` is given is not followed to the promise.
+    const made = inner.kind === k.Identifier ? this.declarationOf(inner) : undefined;
+    const holder = made?.kind === k.BindingElement ? made.parent?.parent : undefined;
+    const init = holder?.kind === k.VariableDeclaration ? (holder as Ast.VariableDeclaration).initializer : undefined;
+    if (init && this.skipOuter(init).kind === k.CallExpression && /^Promise\.withResolvers\b/.test(this.text((this.skipOuter(init) as Ast.CallExpression).expression))) {
+      return `"${text}" is made by Promise.withResolvers(), and the compiler does not follow what its "resolve" is given to where the ` +
+        'promise is read. Make the promise of the data itself (`Promise.resolve(todo)`), or read the fields where it is resolved';
+    }
     return `"${text}" may be the value here, and it cannot be traced`;
   }
 
@@ -1393,6 +1406,50 @@ export abstract class Resolution extends ContextData {
   }
 
   /**
+   * Why a binding that is already a parameter, or a loop's, is not followed, where saying "read it from startQuery() or
+   * a parameter" would change nothing: a parameter of a function called where it is written (`((row: Todo) => ...)(todo)`),
+   * of a function handed to `.call()` or `.apply()` (`Array.prototype.map.call(todos, (t: Todo) => ...)`), a `for await`
+   * binding. Each with the rewrite the compiler follows. (`UNFOLLOWED_SOURCE` matches them.)
+   */
+  private unfollowedSourceWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const root = this.rootOf(node);
+    if (root.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(root);
+    if (!declaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+    const name = this.text(root);
+    if (declaration.kind === k.VariableDeclaration && declaration.parent?.parent?.kind === k.ForOfStatement &&
+      (declaration.parent.parent as Ast.ForOfStatement).awaitModifier) {
+      const over = this.skipOuter((declaration.parent.parent as Ast.ForOfStatement).expression);
+      const data = over.kind === k.CallExpression ? (over as Ast.CallExpression).arguments.find((argument) => this.carriedAt(argument).length) : undefined;
+      return `"${name}" is what "for await" gets of "${this.shortText(over)}", and the compiler does not follow what an async iterator yields ` +
+        `to where it is read (it follows for…of over a list). Loop over the list of data itself${data ? ` (\`for (const ${name} of ${this.text(data)})\`)` : ''}, ` +
+        'or read the fields where the data is';
+    }
+    if (declaration.kind !== k.Parameter || !declaration.parent || !this.isFunctionLiteral(declaration.parent)) return undefined;
+    let fn: Ast.Node = declaration.parent;
+    while (fn.parent && this.isWrapper(fn.parent)) fn = fn.parent;
+    const call = fn.parent;
+    if (call?.kind !== k.CallExpression) return undefined;
+    if (same((call as Ast.CallExpression).expression, fn)) {
+      return `"${name}" is a parameter of a function called where it is written, and only a function the compiler can name gets a ` +
+        `fragment. Declare it as a named function of this project and call that by its name (\`function format(...) { ... }\`, ` +
+        `\`format(${(call as Ast.CallExpression).arguments.map((argument) => this.text(argument)).join(', ')})\`)`;
+    }
+    const callee = this.skipOuter((call as Ast.CallExpression).expression);
+    const member = callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : undefined;
+    if ((member === 'call' || member === 'apply') && (call as Ast.CallExpression).arguments.some((argument) => same(argument, fn))) {
+      const method = this.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+      const methodName = method.kind === k.PropertyAccessExpression ? (method as Ast.PropertyAccessExpression).name.text : undefined;
+      const self = (call as Ast.CallExpression).arguments[0];
+      const instead = methodName && self && !same(self, fn) ? ` (\`${this.text(self)}.${methodName}(...)\`)` : '';
+      return `"${name}" is a parameter of a function handed to "${this.text(callee)}", and the compiler does not follow what a method ` +
+        `run through .${member}() hands it. Call the method on the data itself${instead}`;
+    }
+    return undefined;
+  }
+
+  /**
    * Why a read below a parameter of a function of the project is lost where the parameter holds the data inside a type of
    * the project's own (`todo.author` of `{ todo }: { todo: { text: string; author: User | null } }`, of `{ data: { todo:
    * Pick<Todo, 'author'> } }`): a fragment is made for a parameter typed by a schema type or some of its fields, or a prop
@@ -1432,6 +1489,15 @@ export abstract class Resolution extends ContextData {
     const name = this.functionName(fn);
     if (!name || !fn.body) return undefined;
     const holder = this.text(root);
+    // An event (`(e: Event) => (e as CustomEvent<Todo>).detail`): what is put in its detail where it is dispatched is not
+    // followed to here, however "e" is typed.
+    const event = this.typeAt(root).getSymbol?.();
+    if (event && /Event$/.test(event.name) && /\bdetail\b/.test(this.text(read)) &&
+      (event.declarations ?? []).some((each) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(each.path)) && (event.declarations ?? []).every((each) => isExternalPath(each.path))) {
+      return `"${holder}" is an event, and the compiler does not follow what is put in its detail where it is dispatched to where it is ` +
+        'read here. Put a plain object of the fields it reads in detail where the event is made (`new CustomEvent(type, { detail: { ... } })`), ' +
+        'or call a function of this project with the data where it is dispatched';
+    }
     return `"${holder}" is a parameter of "${name}", but it holds the data inside a type of the project's own, and only a parameter ` +
       `typed by a schema type or by some of its fields (Pick<>, Omit<>), or a prop typed so, gets a fragment. Type "${holder}" by the ` +
       'schema type, or by the fields it reads';
@@ -2130,10 +2196,10 @@ export abstract class Resolution extends ContextData {
 
   private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
     why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node) ??
-      this.parameterMemberWhy(node);
+      this.parameterMemberWhy(node) ?? this.unfollowedSourceWhy(node);
     const reason = why ? `: ${why}.` : '.';
-    // (memo's comparator is a parameter: its reason says what to do instead.)
-    const message = `Cannot tell where "${this.text(node)}" comes from${reason}` + (why && /is memo's comparator/.test(why) ? '' : ` Schema data has to be read from ${START_QUERY}() or from a ` +
+    // (memo's comparator is a parameter, and so are the ones `unfollowedSourceWhy` names: their reason says what to do instead.)
+    const message = `Cannot tell where "${this.text(node)}" comes from${reason}` + (why && (/is memo's comparator/.test(why) || UNFOLLOWED_SOURCE.test(why)) ? '' : ` Schema data has to be read from ${START_QUERY}() or from a ` +
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.');
     // Lost right in the expression, whose reason is already given: nothing to add.
     const inside = at && at.file === this.file && at.start >= node.getStart(this.sourceFile) && at.end <= node.end;
@@ -2821,7 +2887,10 @@ export abstract class Resolution extends ContextData {
         }
         return {
           targets: EMPTY.targets,
-          why: body
+          why: body && (body as Ast.FunctionDeclaration).asteriskToken
+            ? `"${callee}" is a generator, and the compiler does not follow what it yields to where it is read. Have it return a ` +
+              'list made with array methods instead (`return rows.map((row) => ...)`), or read the fields where the data is'
+            : body
             ? `"${callee}" returns schema data from somewhere the compiler cannot follow`
             : member
               ? `"${callee}" is a method of a type of the project (${this.foreignText(member)}), and the compiler does not follow which object's ` +

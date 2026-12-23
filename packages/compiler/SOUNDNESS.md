@@ -829,7 +829,7 @@ analysis.
 | `fixtureShape` | 1 | path | whether a mapped type a prop's member is typed with is declared in TactiQL's own packages (`tactiqlPackageOf`): a mock client's fixture (`Answered<Query>`), which a test writes and no query fetches |
 | `projectCallArgument` | 1 | mixed | whether a call's callee is a function of the project: its declaration (a `const`'s initializer) is a function with a body (nodes), outside packages and declaration files (path) |
 | `argumentObjects` | 1 | own |  |
-| `untracedStep` | 2 | nodes | where a declaration is and whether it is module-level (a message only) |
+| `untracedStep` | 3 | nodes | where a declaration is and whether it is module-level, and whether a binding is destructured from a `Promise.withResolvers()` call (a message only) |
 | `containerStep` | 1 | own |  |
 | `isEmptyCollection` | 1 | path |  |
 | `madeHere` | 1 | own |  |
@@ -850,7 +850,8 @@ analysis.
 | `keptFunctionWhy` | 1 | own |  |
 | `keptWrapperKeys` | 1 | type | the declaration of each overload of a method called on a library's wrapper kept in a const (lodash's `wrapped.map('text')`), for its declared parameter types: whether a literal there names a field |
 | `namedPaths` | 1 | nodes | a const's initializer, which may be another module's (a curried call kept in a const, `const authorName = fp.get('author.name')`), for the field names its arguments spell (a message only: the fix text's plain object) |
-| `parameterMemberWhy` | 1 | own |  |
+| `parameterMemberWhy` | 2 | mixed | this module's own declarations; whether an event type is the standard library's (`lib.*.d.ts`, path), for what it says of `detail` (a message only) |
+| `unfollowedSourceWhy` | 1 | own | the declaration of the binding a read starts from, checked to be in this module: a `for await` binding, a parameter of a function called in place or handed to `.call()` (a message only) |
 | `restParameterWhy` | 1 | identity |  |
 | `lossInner` | 1 | own |  |
 | `checkPages` | 1 | identity |  |

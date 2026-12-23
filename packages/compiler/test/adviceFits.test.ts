@@ -1234,6 +1234,151 @@ export function $Authors() {
 }
 `,
   },
+  // Data already a parameter, handed over by code the compiler does not follow: each message names that code and the
+  // rewrite it follows, not "receive the data as a parameter". A generator's yield:
+  K1001e: {
+    reported: ["TACTIQL1001[use-followed-code]"],
+    says: 'Have it return a list made with array methods instead (`return rows.map((row) => ...)`)',
+    reads: ["Todo.author", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function* authorsOf(rows: readonly Todo[]) {
+  for (const row of rows) yield row.author;
+}
+
+export function $Authors() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <ul>{[...authorsOf(todos)].map((author) => <li key={author.id}>{author.name}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function authorsOf(rows: readonly Todo[]) {
+  return rows.map((row) => row.author);
+}
+
+export function $Authors() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <ul>{authorsOf(todos).map((author) => <li key={author.id}>{author.name}</li>)}</ul>;
+}
+`,
+  },
+  // `for await` over an async generator.
+  K1001f: {
+    reported: ["TACTIQL1001[use-followed-code]"],
+    says: 'Loop over the list of data itself (`for (const row of todos)`)',
+    reads: ["Todo.author", "User.name"],
+    before: `import { useEffect, useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+async function* stream(rows: readonly Todo[]) {
+  for (const row of rows) yield row;
+}
+
+export function $Last() {
+  const todos = startQuery().todos({ limit: 10 });
+  const [last, setLast] = useState('');
+  useEffect(() => {
+    void (async () => {
+      for await (const row of stream(todos)) setLast(row.author.name);
+    })();
+  }, [todos]);
+  return <p>{last}</p>;
+}
+`,
+    after: `import { useEffect, useState } from 'react';
+import { startQuery } from './graphql';
+
+export function $Last() {
+  const todos = startQuery().todos({ limit: 10 });
+  const [last, setLast] = useState('');
+  useEffect(() => {
+    for (const row of todos) setLast(row.author.name);
+  }, [todos]);
+  return <p>{last}</p>;
+}
+`,
+  },
+  // An array method run through .call().
+  K1001g: {
+    reported: ["TACTIQL1001[use-followed-code]"],
+    says: 'Call the method on the data itself (`todos.map(...)`)',
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+export function $Texts() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <p>{Array.prototype.map.call(todos, (todo: Todo) => todo.text).join(', ')}</p>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+export function $Texts() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <p>{todos.map((todo: Todo) => todo.text).join(', ')}</p>;
+}
+`,
+  },
+  // A function called where it is written.
+  K1001h: {
+    reported: ["TACTIQL1001[call-it-by-name]", "TACTIQL1007[type-with-fields]"],
+    says: '`format(todo)`',
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+export function $Title() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <h1>{((row: Todo) => row.text.toUpperCase())(todo)}</h1>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function format(row: Todo) {
+  return row.text.toUpperCase();
+}
+
+export function $Title() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <h1>{format(todo)}</h1>;
+}
+`,
+  },
+  // An event's detail, however the listener types the event.
+  K1001i: {
+    reported: ["TACTIQL1001[use-followed-code]"],
+    says: 'Put a plain object of the fields it reads in detail where the event is made (`new CustomEvent(type, { detail: { ... } })`)',
+    reads: ["Todo.text"],
+    before: `import { useEffect, useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export function $Echo() {
+  const todo = startQuery().todo({ id: '1' });
+  const [text, setText] = useState('');
+  useEffect(() => {
+    const on = (event: Event) => setText((event as CustomEvent<Todo>).detail.text);
+    window.addEventListener('todo', on);
+    if (todo) window.dispatchEvent(new CustomEvent('todo', { detail: todo }));
+    return () => window.removeEventListener('todo', on);
+  }, [todo]);
+  return <p>{text}</p>;
+}
+`,
+    after: `import { useEffect, useState } from 'react';
+import { startQuery } from './graphql';
+
+export function $Echo() {
+  const todo = startQuery().todo({ id: '1' });
+  const [text, setText] = useState('');
+  useEffect(() => {
+    const on = (event: Event) => setText((event as CustomEvent<{ text: string }>).detail.text);
+    window.addEventListener('todo', on);
+    if (todo) window.dispatchEvent(new CustomEvent('todo', { detail: { text: todo.text } }));
+    return () => window.removeEventListener('todo', on);
+  }, [todo]);
+  return <p>{text}</p>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {
