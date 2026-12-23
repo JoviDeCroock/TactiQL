@@ -51,3 +51,13 @@ export function StructListFilter() {
   const todos = [startQuery().todo({ id: '2' })!];
   return String(todos.filter((t: { done: boolean } | null) => !!t?.done).length);
 }
+
+// A method signature's parameters are bivariant: the checker infers `V` from the function's own type there, so the data
+// is what the call hands alongside for `V`.
+function structRunMethod<V>(config: { get(value: V): string }, value: V) {
+  return config.get(value);
+}
+export function StructMethodSignature() {
+  const todo = startQuery().todo({ id: '2' })!;
+  return structRunMethod({ get: (t: { text: string }) => t.text }, todo);
+}
