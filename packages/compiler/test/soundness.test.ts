@@ -1608,6 +1608,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       '167:106 TACTIQL1001',
       // A function of the module named as the language's `JSON.stringify`.
       '180:35 TACTIQL1001 keptReducerWrites.tsx:181:20 JSON.stringify(held, other[0])',
+      // (The pushes of the methods that close over the list, at 152 and 164, and a list handed to the function that makes one.)
+      '152:80 TACTIQL1007', '164:71 TACTIQL1007', '158:65 TACTIQL1007',
       '171:47 TACTIQL1001',
     ]);
     // A list of the module the reducer puts into and returns is followed as any list the code fills.
@@ -3133,7 +3135,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // so did rows put in through a getter, a group of it, the list it gives back, or a package's function (68 to 83).
     const result = compile('libraryFills.ts');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
-      ['104 TACTIQL1001', '35 TACTIQL1007', '36 TACTIQL1001', '68 TACTIQL1001', '72 TACTIQL1007', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
+      ['104 TACTIQL1001', '35 TACTIQL1007', '36 TACTIQL1001', '68 TACTIQL1001', '72 TACTIQL1007', '73 TACTIQL1001', '78 TACTIQL1007', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
     const message = (line: number) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(36)).toContain('"box" is returned at line 30');
     // (Its recipe was "Receive the data as a parameter", the fallback: the advice is to return what is read of it.)
@@ -3282,7 +3284,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // ref React keeps for the component and filled through `ref.current`, is followed as a const (libraryFillsHooks.tsx).
     const result = compile('libraryFillsEscapes.tsx');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
-      [...['14', '19', '25', '30', '36', '47', '53', '59'].map((line) => `${line} TACTIQL1001`), '46 TACTIQL1007', '52 TACTIQL1007'].sort());
+      [...['14', '19', '25', '30', '36', '47', '53', '59'].map((line) => `${line} TACTIQL1001`),
+        // (A row pushed into the object's own list, there and where it hands the list to a function: also said at the push.)
+        '29 TACTIQL1007', '46 TACTIQL1007', '52 TACTIQL1007', '58 TACTIQL1007'].sort());
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     for (const name of ['Reassignable', 'Awaited', 'Optional', 'SharedList', 'Reflected', 'InRef']) {
       for (const query of ['Query', 'Query2']) expect(rootFields(all[`libraryFillsEscapes_${name}${query}`]!, 'todos'), name + query).toEqual(['done']);

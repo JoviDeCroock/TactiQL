@@ -292,6 +292,8 @@ export class ModuleAnalysis extends FragmentSpreads {
             stores.push(binary);
             typed.push(binary.right);
           }
+          // `[rows[0], holder.picked] = [first, second]` (see `storeInPattern`).
+          if (this.isAssignment(binary) && (target.kind === k.ArrayLiteralExpression || target.kind === k.ObjectLiteralExpression) && /[.[]/.test(this.text(target).slice(1))) stores.push(binary);
           break;
         }
         case k.FunctionDeclaration:

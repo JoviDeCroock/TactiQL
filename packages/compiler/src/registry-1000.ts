@@ -611,6 +611,16 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'make-new-list',
+        when: 'Data is put into a list, Map or Set that something else may read (a cast readonly list, an immer draft, a list inside an object of another list), so what reads it there is not followed back to what is put in',
+        title: 'Make a new list that holds it, and read that',
+        before: 'const shown = todos;\n(todos as Todo[]).push(extra);',
+        after: 'const shown = [...todos, extra];',
+        setup: "export function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  const extra = startQuery().todo({ id: '1' })!;\n  {{recipe}}\n" +
+          '  return <>{shown.map((todo) => <p key={todo.id}>{todo.text}</p>)}</>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'callback-of-type-parameter',
         when: 'A generic function of the project calls a function the caller passes with the data, and that function\'s parameter is not typed with the type parameter',
         title: 'Type the callback\'s parameter with the type parameter, so the function each call passes is followed',
