@@ -468,6 +468,14 @@ export interface Store extends Holder {
   idle: (() => void)[];
   /** Query keys a request went to the network for while a mutation ran, until an answer with data or a teardown (see `emptyAnswer`). */
   readonly during: Set<number>;
+  /** Mutations started so far, and the count when each query key's request last passed the cache (see `emptyAnswer`). */
+  begun: number;
+  readonly forwardedAt: Map<number, number>;
+  /**
+   * Query keys whose request was on its way while a mutation started or ran, and whose network
+   * answer had data or errors: the cache dropping it hands out no answer (see `emptyAnswer`).
+   */
+  readonly across: Set<number>;
   /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
   readonly reasked: Map<number, 'waiting' | 'sent'>;
   /**
@@ -780,6 +788,9 @@ export function storeOf(client: Client): Store {
       mutations: 0,
       idle: [],
       during: new Set(),
+      begun: 0,
+      forwardedAt: new Map(),
+      across: new Set(),
       reasked: new Map(),
       dropped: new Set(),
     };
@@ -814,10 +825,15 @@ function observeOperations(store: Store): void {
     // while a mutation ran, the next one of the key may not be (see `emptyAnswer`). An empty
     // answer asked again stays asked: a reader that suspends lets go of the key and
     // subscribes again before the ask goes out (React's Suspense).
-    if (operation.kind === 'teardown') store.during.delete(operation.key);
+    if (operation.kind === 'teardown') {
+      store.during.delete(operation.key);
+      store.forwardedAt.delete(operation.key);
+      store.across.delete(operation.key);
+    }
     if (!raw(operation)) return;
     track(store);
     store.mutations++;
+    store.begun++;
     running.set(operation.key, (running.get(operation.key) ?? 0) + 1);
   }));
   listen(store.client, {
@@ -1801,7 +1817,20 @@ function track(store: Store): void {
   if (store.tracking) return;
   store.tracking = true;
   instrument(store);
-  listen(store.client, { result: (result) => emptyAnswer(store, result) });
+  listen(store.client, {
+    result: (result) => emptyAnswer(store, result),
+    // What the cache sends and what the network answers, below the cache (`afterCacheExchange()`).
+    forwarded: (operation) => void store.forwardedAt.set(operation.key, store.begun),
+    answered: (result) => {
+      const key = result.operation.key;
+      if (result.hasNext) return;
+      const at = store.forwardedAt.get(key);
+      store.forwardedAt.delete(key);
+      // A request sent before the store tracked went before every mutation counted here.
+      if ((result.data != null || result.error) && (store.mutations > 0 || (at ?? 0) < store.begun)) store.across.add(key);
+      else store.across.delete(key);
+    },
+  });
 }
 
 /**
@@ -1809,7 +1838,9 @@ function track(store: Store): void {
  * that returns an object ran, and whose response came after that mutation's, with
  * `data: null`, no error and `cacheOutcome: 'miss'`, when it had another query of the same
  * field (another page size) already: the response's data is not in its cache, and it does
- * not ask again. Such an answer is not one: the query is asked again once, from the
+ * not ask again. The same for a request sent before the mutation started and answered after
+ * it (a feed's next page asked, then an insert): the network's answer had data, the cache
+ * hands out none (`across`). Such an answer is not one: the query is asked again once, from the
  * network, when no mutation runs any more (tagged `stale`, cause `empty`). Bindings that
  * see it meanwhile treat it as no answer (see `reasking`).
  */
@@ -1820,6 +1851,7 @@ function emptyAnswer(store: Store, result: OperationResult): void {
   const key = operation.key;
   if (result.data != null || result.error) {
     store.during.delete(key);
+    store.across.delete(key);
     store.reasked.delete(key);
     return;
   }
@@ -1831,7 +1863,9 @@ function emptyAnswer(store: Store, result: OperationResult): void {
   }
   // Each reader of the request sees the answer pass (another source of the same request).
   if (store.reasked.get(key) === 'waiting') return void unanswered.add(operation);
-  if (!store.during.delete(key)) return;
+  // Sent while a mutation ran, or on its way across one with an answer that had data (a page
+  // asked before an insert, answered after it): the cache dropped what the network said.
+  if (!store.during.delete(key) && !store.across.delete(key)) return;
   unanswered.add(operation);
   store.reasked.set(key, 'waiting');
   const ask = () => {
@@ -2808,6 +2842,7 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
   track(store);
   const overlay = overlayFor(store, artifact, request);
   store.mutations++;
+  store.begun++;
   // The rule decides what the cache asks again: for a result that can hold keyed objects, while a mounted query has the lists.
   const ruled = request.refetch === undefined && !!artifact.entities && [...deciding(store)].some((view) => hasPlaces(view.places));
   // An append to a `{ previous }` feed (see `Inserted.quiet`): the cache's refetches of its pages are left out.
