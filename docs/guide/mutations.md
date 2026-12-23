@@ -536,7 +536,8 @@ export function DeleteTodo({ id }: { id: string }) {
 - `remove: todo` (an object read from query data, `{ __typename: 'Todo', id }`, or an
   array of them) hides that object from every list of every mounted query and feed
   while the mutation runs, and until those lists have data from after it; it is taken
-  back when the mutation fails. With `refetch: false` a delete is one request. A feed
+  back when the mutation fails (a removal the server reported meanwhile, by a
+  subscription's event, stays). With `refetch: false` a delete is one request. A feed
   keeps the pages it has loaded. Mutations apply in the order they were called: removing
   an object an earlier `insert` still shows hides it too, and so does an optimistic value
   of it change it. Once the insert's mutation returns, what they do to the inserted object
@@ -917,7 +918,13 @@ export function LiveComments({ todo }: { todo: Todo }) {
   optimistic store, not one each. A row the list already shows is not added again: the event
   of a comment this page posted itself shows once once the mutation's result is in (an event
   that comes before that result shows beside the posted row until then), and an event of a
-  row on screen patches it where it is.
+  row on screen patches it where it is. An event that comes while a mutation of this page runs
+  may be older than the mutation's answer or newer: the page cannot tell which the server
+  said last. Where the answer says the same as the event of a field, nothing more happens;
+  where it says otherwise, the event's value stays on screen and the queries that show the
+  object are asked once, also with `refetch: false`. A remove that succeeds takes the event's
+  row with it. When the mutation fails, only what it showed is taken back: what the event said
+  stays.
 - An event writes the row and nothing else of the list: into a connection's `nodes` the object,
   into its `edges` an edge with it as its node (and the cursor of its neighbour). The
   connection's `totalCount` (any field of its own but its lists), its `pageInfo` and the edge's

@@ -291,6 +291,16 @@ export interface Overlay {
   readonly seq: number;
   readonly name: string;
   /**
+   * A subscription's event or `api.accept()`: the server's word as it came. The answer of a mutation that ran when it
+   * came may be older or newer: see `answeredOver`.
+   */
+  readonly event?: true | undefined;
+  /**
+   * An event whose value of a field the answer of a mutation that ran when it came says otherwise: the client cannot
+   * tell which of the two the server said last, so the event's value stays and the keys it holds are asked once.
+   */
+  unsure?: true;
+  /**
    * The values of the config's operation directives its mutation or event was sent with
    * (`contextOf`): it applies to the results asked in the same, never to one in another country.
    */
@@ -476,6 +486,14 @@ export interface Store extends Holder {
    * answer had data or errors: the cache dropping it hands out no answer (see `emptyAnswer`).
    */
   readonly across: Set<number>;
+  /** The `seq` of each of this page's mutations still running. */
+  readonly calls: Set<number>;
+  /**
+   * Events that came while a mutation ran, whether an overlay keeps them or not (the cache may show them already, as
+   * Graphcache does): its answer is checked against them all (see `answeredOver`). Let go once no mutation from before
+   * them runs.
+   */
+  heard: Overlay[];
   /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
   readonly reasked: Map<number, 'waiting' | 'sent'>;
   /**
@@ -791,6 +809,8 @@ export function storeOf(client: Client): Store {
       begun: 0,
       forwardedAt: new Map(),
       across: new Set(),
+      calls: new Set(),
+      heard: [],
       reasked: new Map(),
       dropped: new Set(),
     };
@@ -2466,7 +2486,8 @@ function reexecute(store: Store, key: number): void {
   // the result does not carry says which (`cause.rule`).
   const only = overlays.length ? overlays.reduce((latest, each) => (each.seq > latest.seq ? each : latest)) : undefined;
   const ask = (view: View, data: unknown) => {
-    const rule = only && (only.rules?.get(key) ?? overlayRule(store, only, data));
+    // An event the answer said otherwise of carries its rule in `why` (see `answeredOver`).
+    const rule = only && !only.unsure && (only.rules?.get(key) ?? overlayRule(store, only, data));
     const why = rule && only!.why?.cause ? { ...only!.why, cause: { ...only!.why.cause, rule } } : only?.why;
     return why ? because(why, () => view.reexecute(key)) : view.reexecute(key);
   };
@@ -2658,6 +2679,7 @@ export function overlayFor(store: Store, artifact: OperationArtifact, request: R
   const overlay: Overlay = {
     seq,
     name: artifact.name,
+    ...(request.event ? { event: true as const } : {}),
     context: request.context ?? '',
     shape,
     literal: request.optimistic,
@@ -2670,6 +2692,7 @@ export function overlayFor(store: Store, artifact: OperationArtifact, request: R
     // `refetch` list the queries of its types, with `false` nothing; a list an object
     // was inserted into is asked again in any case.
     asks: (key) => {
+      if (overlay.unsure) return true;
       // A result that patched the key in full says what the server held after it ran, but where
       // an earlier call of its fields answered after it, not in which order: only a request
       // from after them all settles that.
@@ -2867,8 +2890,10 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
     update(store);
   }
   let done = false;
+  store.calls.add(overlay.seq);
   const settle = () => {
     done = true;
+    store.calls.delete(overlay.seq);
     settled(store);
     if (!filtering) return;
     store.filtering--;
@@ -2913,6 +2938,7 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
       if (done) return;
       claim(store, new Set(), true);
       settle();
+      heardOut(store);
       if (!pending) return;
       const covered = coveredBy(store, overlay);
       store.overlays = store.overlays.filter((candidate) => candidate !== overlay);
@@ -2932,15 +2958,18 @@ function start(client: Client, artifact: OperationArtifact, request: Request): P
  */
 function event(client: Client, artifact: OperationArtifact, data: unknown, refetch?: readonly string[], lists?: EventLists, context = ''): void {
   if (artifact.entities) {
-    const changes = lists?.insert || (lists?.remove !== undefined && lists.remove !== false) ? listsPart(`an event of ${artifact.name} with insert or remove`) : undefined;
+    const part = lists?.insert || (lists?.remove !== undefined && lists.remove !== false) ? listsPart(`an event of ${artifact.name} with insert or remove`) : undefined;
     const store = storeOf(client);
-    const overlay = overlayFor(store, artifact, { refetch: refetch ?? false, context });
+    const overlay = overlayFor(store, artifact, { refetch: refetch ?? false, event: true, context });
     confirm(store, overlay, artifact, undefined, data, false);
+    // A mutation from before it runs: its answer is checked against the event, which the cache may show without an
+    // overlay (or with one it lets go of when the cache agrees).
+    if (store.calls.size && changes(overlay)) store.heard.push(overlay);
     if (process.env.NODE_ENV !== 'production' && artifact.kind === 'subscription' && !refetch?.length) warnUnbrought(store, overlay, artifact);
     // The root field's value: what `insert` puts in a list and `remove` takes out.
     const root = isObject(data) ? Object.values(data)[0] : undefined;
-    if (lists?.insert) changes!.eventInsert(store, artifact, root, data, lists, context);
-    if (lists?.remove !== undefined && lists.remove !== false) changes!.eventRemove(store, artifact, root, data, lists.remove, context);
+    if (lists?.insert) part!.eventInsert(store, artifact, root, data, lists, context);
+    if (lists?.remove !== undefined && lists.remove !== false) part!.eventRemove(store, artifact, root, data, lists.remove, context);
   }
   if (refetch?.length) refetchTypes(storeOf(client), refetch);
 }
@@ -3024,6 +3053,7 @@ export function confirm(
   // object alone, and a normalized cache keeps the old value of the field.
   const returned = new Map<string, Entity>();
   if (artifact.entities) collectResult(data, artifact.entities, returned);
+  if (!overlay.event) answeredOver(store, overlay, returned);
   const types = new Set([...returned.values(), ...overlay.removed.values(), ...overlay.scoped].map((entity) => entity.typename));
   for (const inserted of overlay.inserts) types.add(inserted.type);
   const fields = [...entities].flatMap(([key, entity]) => {
@@ -3049,7 +3079,8 @@ export function confirm(
   if (!pending) {
     // Only where the screen does not show the result's values yet.
     const typenames = new Map(store.typenames);
-    for (const entity of entities.values()) typenames.set(entity.typename, Object.keys(entity.keys));
+    // And of what it removes (an event's ID names a `Todo`: no object of the result says its key fields).
+    for (const entity of [...entities.values(), ...overlay.removed.values(), ...overlay.scoped]) typenames.set(entity.typename, Object.keys(entity.keys));
     // The object whose list an insert goes into (an event's: no overlay pending before it names its type).
     for (const inserted of overlay.inserts) if (inserted.parentType) typenames.set(inserted.parentType.typename, inserted.parentType.keys);
     let shows = false;
@@ -3059,7 +3090,10 @@ export function confirm(
         const others = applicable(store, key);
         const variables = store.variables.get(key);
         const shapes = shapesOf(store, key, view);
-        if (!equal(apply(data, merge([...others, overlay].sort(bySeq)), typenames, shapes, [], key, variables), apply(data, merge(others), typenames, shapes, [], key, variables))) shows = true;
+        const alters = (under: readonly Overlay[]) => !equal(apply(data, merge([...under, overlay].sort(bySeq)), typenames, shapes, [], key, variables), apply(data, merge(under), typenames, shapes, [], key, variables));
+        // Or where only a mutation still running covers it: what it shows is taken back if that fails (a row an event
+        // removes that a running remove hides), and the server's word stays.
+        if (alters(others) || (others.some((other) => !other.confirmed) && alters(others.filter((other) => other.confirmed)))) shows = true;
       }
     }
     // A key loading to replace what a view shows (`keepPrevious`), or a feed's later page on its
@@ -3210,7 +3244,8 @@ function shadow(store: Store, overlay: Overlay): void {
  * result patched it in full: `reordered`), and data that agrees does not let the overlay go,
  * newer data does. Where nothing asks (`refetch: false`), the last edit's
  * result stays over the cache until the query's next answer. A subscription's event is not
- * one of them: it came after the server changed, and stays over a reply that comes later.
+ * one of them: it came after the server changed; where the answer of a mutation that ran when it
+ * came says otherwise, the server is asked (see `answeredOver`).
  */
 function outdate(store: Store, overlay: Overlay): void {
   if (!overlay.contested) return;
@@ -3233,6 +3268,74 @@ function outdate(store: Store, overlay: Overlay): void {
     store.overlays = store.overlays.filter((candidate) => candidate === overlay || !candidate.confirmed || changes(candidate));
     forget(store);
   }
+}
+
+/**
+ * A mutation answered: the events that came while it ran (and `api.accept()`'s values then) may be older than its answer
+ * (the server ran it after them) or newer (it ran first, and its answer was on its way), and the client cannot tell. Where
+ * an event says what the answer says of a field, the event lets it go. Where it says otherwise, its value stays (no flash
+ * of the other) and the keys it holds are asked once (`unsure`): the server says which is last. A remove that succeeded
+ * takes the rows the events inserted of the objects it removes: the server holds them no more. What the events say of
+ * anything else stays (a field the answer does not carry, a row they removed): a mutation that fails takes back only
+ * what it showed.
+ */
+function answeredOver(store: Store, overlay: Overlay, returned: ReadonlyMap<string, Entity>): void {
+  let dropped = false;
+  const unsure: Overlay[] = [];
+  const kept = new Set(store.overlays);
+  for (const other of new Set([...store.overlays, ...store.heard])) {
+    if (!other.event || other.seq < overlay.seq) continue;
+    for (const [key, entity] of returned) {
+      const older = other.entities.get(key);
+      if (!older) continue;
+      const fields = new Map([...older.fields].filter(([name, field]) => {
+        if (!entity.fields.has(name)) return true;
+        if (equal(entity.fields.get(name), field)) return false;
+        if (!other.unsure) {
+          unsure.push(other);
+          // The request log: the mutation's answer asks, for the field the event said otherwise of.
+          const why = overlay.why ?? currentReason();
+          if (why) other.why = { ...why, cause: { ...(why.cause ?? { name: overlay.name }), rule: `an event said otherwise of ${entity.typename}.${name}` } };
+        }
+        other.unsure = true;
+        return true;
+      }));
+      if (fields.size === older.fields.size) continue;
+      if (fields.size) other.entities.set(key, { ...older, fields });
+      else other.entities.delete(key);
+    }
+    if (overlay.removed.size && other.inserts.some((inserted) => overlay.removed.has(inserted.entity))) {
+      other.inserts = other.inserts.filter((inserted) => !overlay.removed.has(inserted.entity));
+      for (const key of overlay.removed.keys()) other.entities.delete(key);
+    }
+    if (!changes(other)) dropped = true;
+  }
+  if (dropped) {
+    store.overlays = store.overlays.filter((candidate) => !candidate.event || changes(candidate));
+    forget(store);
+  }
+  for (const other of unsure) {
+    if (!kept.has(other) && changes(other)) keep(store, other);
+    resettle(store, other);
+  }
+  heardOut(store);
+}
+
+/** An event no overlay kept, as the cache showed it already: kept now, over every key on screen, as its value is in question. */
+function keep(store: Store, overlay: Overlay): void {
+  activate(store);
+  store.overlays.push(overlay);
+  store.overlays.sort(bySeq);
+  overlay.settled = store.clock;
+  overlay.wrote = now(store.client);
+  rebuildTypenames(store);
+  for (const view of deciding(store)) for (const [key] of view.shown()) if (sameContext(store, overlay, key)) overlay.held.add(key);
+  update(store);
+}
+
+/** Lets go of the events no mutation from before them still runs for. */
+function heardOut(store: Store): void {
+  if (store.heard.length) store.heard = store.heard.filter((heard) => [...store.calls].some((seq) => seq < heard.seq));
 }
 
 /** Whether a mutation that writes a field the overlay writes is still running. */

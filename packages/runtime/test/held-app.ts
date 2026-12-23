@@ -53,7 +53,8 @@ export function Screen() {
   handles.add = (text: string) => mutation.addTodo({ tag: 'a', text }, { insert: { into: query.todos({ tag: 'a' }), value: { id: temporaryId(), text, done: false } }, refetch: false });
   handles.remove = (id: string) => mutation.removeTodo({ id }, { remove: at(id), refetch: false });
   handles.rename = (id: string, text: string) => mutation.renameTodo({ id, text }, { optimistic: { id, text }, refetch: false });
-  handles.renameQuiet = (id: string, text: string) => mutation.renameTodo({ id, text }, { refetch: false });
+  // No optimistic value: the result's text (read here, so the result selects it) is what changes.
+  handles.renameQuiet = async (id: string, text: string) => (await mutation.renameTodo({ id, text }, { refetch: false })).text;
   return ${row('L', 'todos')};
 }
 `,
@@ -107,7 +108,7 @@ export * as Cursor from './Cursor';
 const schema = buildSchema(sdl);
 export type Mode = 'ok' | 'fail';
 interface Row { id: string; text: string; done: boolean; tags: string[] }
-interface Held { name: string; vars: Record<string, unknown>; open(mode?: Mode): void; answered?: Mode }
+interface Held { name: string; vars: Record<string, unknown>; open(mode?: Mode, then?: () => Promise<unknown>): void; answered?: Mode }
 
 /** graphql-js over todos: the rows `t1`, `t2` (tag a) and `f1`..`f5` (tag f). */
 export function server() {
@@ -129,7 +130,22 @@ export function server() {
   const copy = (todo: Row) => ({ id: todo.id, text: todo.text, done: todo.done });
   const gate = (name: string, vars: Record<string, unknown>, effect: () => unknown) =>
     new Promise((resolve, reject) => {
-      const entry: Held = { name, vars, open: (mode = 'ok') => ((entry.answered = mode), mode === 'fail' ? reject(new Error(`${name} refused`)) : resolve(effect())) };
+      const entry: Held = {
+        name,
+        vars,
+        // `then` runs after the server's change, before its answer leaves (an event the server sends meanwhile).
+        open: (mode = 'ok', then) => {
+          entry.answered = mode;
+          const settle = (done: () => void) => (then ? void then().then(done, reject) : done());
+          if (mode === 'fail') return settle(() => reject(new Error(`${name} refused`)));
+          try {
+            const value = effect();
+            settle(() => resolve(value));
+          } catch (error) {
+            reject(error);
+          }
+        },
+      };
       held.push(entry);
     });
   const add = (tag: string, text: string) => {
@@ -190,12 +206,16 @@ export function server() {
   });
   /** One event of `field` (`todoAdded`, `todoChanged`, `todoRemoved`) to every open stream of it. */
   const emit = async (field: string, value: unknown) => {
-    for (const stream of streams) if (!stream.closed && stream.field === field) stream.next(await graphql({ schema, source: stream.query, variableValues: stream.vars, rootValue: { [field]: value } }));
+    for (const stream of streams) {
+      if (stream.closed || stream.field !== field) continue;
+      const result = await graphql({ schema, source: stream.query, variableValues: stream.vars, rootValue: { [field]: value } });
+      stream.next(result);
+    }
   };
-  /** Answers the first unanswered mutation of the field, once it arrived. */
-  const answer = async (name: string, mode: Mode = 'ok') => {
+  /** Answers the first unanswered mutation of the field, once it arrived; `then` runs between the server's change and its answer. */
+  const answer = async (name: string, mode: Mode = 'ok', then?: () => Promise<unknown>) => {
     await until(() => expect(held.some((entry) => entry.name === name && !entry.answered), `${name} did not arrive; requests: ${requests.join(',')}`).toBe(true));
-    held.find((entry) => entry.name === name && !entry.answered)!.open(mode);
+    held.find((entry) => entry.name === name && !entry.answered)!.open(mode, then);
   };
   /** Lets the first held query go, once one arrived. */
   const answerQuery = async () => {
@@ -203,9 +223,15 @@ export function server() {
     heldQueries.find((entry) => !entry.answered)!.open();
   };
   return {
-    fetch, subscribe, emit, answer, answerQuery, held, heldQueries, requests, sent,
+    fetch, subscribe, emit, answer, answerQuery, held, heldQueries, requests, sent, streams,
     todos: () => todos,
     /** Server-side edits made by someone else. */
+    row: (id: string) => (find(id) ? copy(find(id)!) : undefined),
+    put: (id: string, text: string) => {
+      const todo = { id, text, done: false, tags: ['a'] };
+      todos = [todo, ...todos];
+      return copy(todo);
+    },
     rename: (id: string, text: string) => copy(Object.assign(find(id)!, { text })),
     drop: (id: string) => void (todos = todos.filter((todo) => todo.id !== id)),
     holdQueries: (pattern: RegExp | undefined) => void (holding = pattern),
@@ -260,5 +286,7 @@ export async function mount(framework: Framework, cache: Cache, screens: readonl
     view.unmount();
   };
   await until(() => expect(screens.every((name) => view.text().includes(`${MARKERS[name]}[`)), trail()).toBe(true));
+  // The subscriptions are open (Preact opens them after the first render).
+  if (screens.includes('Live')) await until(() => expect(api.streams.filter((stream) => !stream.closed).length, trail()).toBe(3));
   return { api, client, view, warnings, handles, shows, trail, outcome, close };
 }
