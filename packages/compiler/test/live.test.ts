@@ -202,6 +202,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       // A value of the reader's own passed on as a field argument to a function; the live query's own data.
       '50:39 TACTIQL1012',
       '55:39 TACTIQL1149',
+      '60:35 TACTIQL1149',
     ]);
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(13)).toContain('Bind api.live() to a module-level const');
@@ -225,6 +226,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
         'only. Pass one of those: keep the value in a module-level signal, which derived then follows.',
     );
     expect(message(55)).toContain('"derived.data.value?.tags.length ?? 0" is read from derived, and liveErrors_errorQueryQuery, which derived runs, would need it to start');
+    // Through a local of the reader: the definition to make is at module level, where the local is not.
+    expect(message(60)).toContain('"shown?.tags.length ?? 0" is read from derived');
+    expect(message(60)).toContain('export const second = api.live(secondQuery, computed(() => (derived.data.value)?.tags.length ?? 0)).');
     // The module imports computed: the fix wraps the argument in it.
     const objected = diagnostics.find((diagnostic) => diagnostic.line === 41)!;
     expect(objected.fix?.edits.map((edit) => edit.text)).toEqual(['computed(() => ({ id: selected.value }))']);

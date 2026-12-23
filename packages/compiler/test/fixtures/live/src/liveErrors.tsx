@@ -54,3 +54,8 @@ export function passedOwn() {
   const shown = derived.data.value;
   return shown ? firstComments(shown, derived.data.value?.tags.length ?? 0) : null;
 }
+// The same through a local of the reader: the fix quotes what the local stands for, which a module-level const can read.
+export function viaLocal() {
+  const shown = derived.data.value;
+  return shown?.comments({ first: shown?.tags.length ?? 0 }).length;
+}

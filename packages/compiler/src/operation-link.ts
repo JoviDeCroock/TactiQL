@@ -984,10 +984,13 @@ export class OperationLink {
 
   /** TACTIQL1149: a field argument computed from the live query whose operation selects the field. */
   private ownLiveArgument(value: AmbientValue, live: AmbientLive): undefined {
+    // The value as the module computes it (`cur.data.value?.tags.length`), not as the reader writes it: a local of a
+    // component (`t?.tags.length`, with `const t = cur.data.value`) is not there at module level.
+    const computed = value.template.map((part) => (typeof part === 'number' ? value.bindings[part]!.local : part)).join('');
     this.problem(codes.liveOwnResult,
       `"${value.text}" is read from ${live.name}, and ${this.operation.name}, which ${live.name} runs, would need it to start: a query ` +
       `cannot depend on its own result. Make a second definition that takes the value as its argument, and run it on ${live.name}'s ` +
-      `data: export const second = api.live(secondQuery, computed(() => ${value.text})).`,
+      `data: export const second = api.live(secondQuery, computed(() => ${computed})).`,
       { file: value.file, start: value.start, end: value.end });
     return undefined;
   }
