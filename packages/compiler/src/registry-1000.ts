@@ -238,6 +238,15 @@ export const registry1000 = {
         setup: onTodo('return <p>{{{recipe}}}</p>;'),
         reads: ['Todo.note'],
       },
+      {
+        id: 'read-by-name',
+        when: 'It is read by a key that may name it or another field (`user[field]`)',
+        title: 'Read it by name with its arguments, and the other fields by the key',
+        before: "const field = user.name ? 'name' : 'avatar';\n  return <p>{String(user[field])}</p>;",
+        after: "return <p>{user.name ? user.name : user.avatar({ size: 64 })}</p>;",
+        setup: onUser('{{recipe}}'),
+        reads: ['User.avatar', 'User.name'],
+      },
     ],
   },
   TACTIQL1003: {

@@ -1721,10 +1721,31 @@ export function $Echo() {
 }
 `,
   },
+  // A key that names a field with arguments or another: the field is read by name with its arguments, the other by the key.
+  K1002a: {
+    reported: ["TACTIQL1002[read-by-name]"],
+    says: "viewer.avatar({ size: <Int!> })",
+    applied: { '<Int!>': '32' },
+    reads: ["User.avatar", "User.name"],
+    before: `import { startQuery } from './graphql';
+
+export function $Cell({ field }: { field: 'name' | 'avatar' }) {
+  const viewer = startQuery().viewer;
+  return <td>{String(viewer[field])}</td>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Cell({ field }: { field: 'name' | 'avatar' }) {
+  const viewer = startQuery().viewer;
+  return <td>{field === 'avatar' ? viewer.avatar({ size: 32 }) : String(viewer[field as 'name'])}</td>;
+}
+`,
+  },
   // A key that can name every field of the viewer: the names it shows are an example, and leave out "avatar", which
   // takes arguments and so cannot be read by a key (TACTIQL1002).
   K1343c: {
-    reported: ["TACTIQL1002[pass-arguments]", "TACTIQL1343[narrow-key]"],
+    reported: ["TACTIQL1002[read-by-name]", "TACTIQL1343[narrow-key]"],
     says: "Type the key as the names of the fields it reads (for example 'id' | 'name' | 'status')",
     reads: ["User.id", "User.name", "User.status"],
     before: `import { startQuery, type User } from './graphql';
