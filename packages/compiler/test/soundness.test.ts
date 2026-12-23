@@ -2693,6 +2693,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       PathKeyedRows: /author \{ [^}]*\bname\b/, PathConstRows: /\btext\b/, PathSearchedRows: /author \{ [^}]*\bname\b/,
       PathTableRows: /\btext\b/, PathChartRows: /author \{ [^}]*\bname\b/, PathChartConstRows: /\bdone\b/,
       PathBracketsInBox: /author \{ [^}]*\bname\b/, PathTwoDeepRows: /\btext\b/, PathKeyedValues: /author \{ [^}]*\bname\b/,
+      PathSearchedNameList: /author \{ [^}]*\bname\b/, PathSearchedKeyList: /\btext\b/,
+      PathEndsAtData: /author \{ [^}]*\bname\b/, PathPickedToData: /\btext\b/,
     };
     expect(Object.keys(reads).sort()).toEqual([...exported('heldPaths.tsx')].sort());
     for (const [name, read] of Object.entries(reads)) expect(flat(docs[`heldPaths_${name}Query`]!), name).toMatch(read);
@@ -2708,7 +2710,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('selects or says each path into each holder the code makes around the data, by every way of writing the path', () => {
     // Rows are holders (an object, one nested, a list of objects, a list with a spread, Object.fromEntries, a Map's
-    // values, a tuple), columns the paths (a literal, one through an index, brackets, a list of keys, a template, a
+    // values, a tuple, Object.groupBy, Map.groupBy, Object.entries, a const two and three deep, what a function returns, a
+    // state, an instance's field, a list of lists, a Map's get, structuredClone, a spread copy, a reducer's result, useMemo, a `let`, a member of a const), columns the paths (a literal, one through an index, brackets, a list of keys, a template, a
     // string known when the program runs). A cell that neither selects the field nor says so is a hole.
     const name = 'heldPathsMatrix.tsx';
     const lines = readFileSync(file(name), 'utf8').split('\n');
@@ -2728,7 +2731,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // s: selects, d: said; in the order of `forms`.
     const expected = table({
       Box: 's s s s s d s', Nested: 's s s s s d s', Tuple: 's s s s s d s', Rows: 's s s s s d s', Spread: 's s s s s d s',
-      Entries: 'd d d d d d d', MapValues: 'd d d d d d d',
+      Entries: 's s s s s d s', MapValues: 's s s s s d s', GroupBy: 's s s s s d s', MapGroupBy: 's s s s s d s',
+      ObjectEntries: 's s s s s d s', Lists: 's s s s s d s', MapGet: 's s s s s d s', Clone: 's s s s s d s', Copied: 's s s s s d s',
+      Reduced: 's s s s s d s', Member: 's s s s s d s',
+      // (A `let` the code sets again: what it holds where the call reads it is not followed, said with the path read in place.)
+      Let: 'd d d d d d d',
+      // (Five keys or more in a list: lodash's get takes them as any, said so.)
+      TwoDeep: 's s s d s d s', ThreeDeep: 's s s d s d s', Returned: 's s s d s d s', Memo: 's s s d s d s',
+      // (What useState and a class's constructor are given is said where it is given.)
+      State: 'd d d d d d d', Instance: 'd d d d d d d',
     });
     expect(Object.keys(expected).sort()).toEqual([...exported(name)].sort());
     expect(Object.fromEntries(Object.keys(expected).map((cell) => [cell, outcome(cell)]))).toEqual(expected);
@@ -5355,7 +5366,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const fields = (name: string) => new Set(docs[`libraryColumnsMade_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
     expect(errors('libraryColumnsMade.tsx')).toEqual([]);
     expect(Object.fromEntries(exported('libraryColumnsMade.tsx').map((name) => [name, [...fields(name)].filter((field) => field !== 'id').sort()]))).toEqual({
-      FnColumn: ['done'], InlineFnColumn: ['author', 'name'], MemoColumns: ['done', 'text'], HelperKeys: ['done', 'text'], MappedPath: ['author', 'name'],
+      FnColumn: ['done'], ModuleColumnsRowId: ['author', 'done', 'name'], InlineFnColumn: ['author', 'name'], MemoColumns: ['done', 'text'], HelperKeys: ['done', 'text'],
+      MappedPath: ['author', 'name'],
     });
     // A column's function that hands the row on whole: TACTIQL1001 at the row, with plain rows.
     expect(errors('libraryColumnsMadeErrors.tsx')).toEqual(['8:85 TACTIQL1001']);
@@ -6379,6 +6391,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(messages[0]).toContain('a check that narrows "todo" gives it a type it cannot be');
     expect(messages[4]).toContain('the declared type of "props.todo" (Todo & { name: string; })');
     expect(messages[5]).toContain('the declared return type of "lie" (User)');
+  });
+
+  it('names a context made inside a function of the project where what it gives or is given is not followed', () => {
+    expect(errors('contextFactoryErrors.tsx')).toEqual(['19:14 TACTIQL1001', '24:11 TACTIQL1055']);
+    for (const diagnostic of compile('contextFactoryErrors.tsx').diagnostics) {
+      expect(diagnostic.message).toContain('is made by "createSafeContext" (`createSafeContext<Todo>()`), which makes a context inside a function');
+    }
   });
 
   it('follows a binding declared again with var', async () => {

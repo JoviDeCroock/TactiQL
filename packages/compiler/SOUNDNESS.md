@@ -97,6 +97,7 @@ The **Takes** column says which of three things a place uses:
 | `impossibleCause` | 2 | code | Wording of TACTIQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
 | `resolveCall` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
+| `contextFactoryWhy` | 1 | code | Wording of TACTIQL1001 and TACTIQL1055 only: whether the function a const is made by makes a context inside it. A value of functions is not one: the message falls back to its own. | `soundness/src/soundness/contextFactoryErrors.tsx` |
 
 ### `binding-writes.ts`
 
@@ -753,6 +754,7 @@ analysis.
 | `handedBackToPackage` | 4 | path | the package a spread parameter's type and the element or call it is spread into are declared in: the directory under node_modules of each declaration's file, or the module a `declare module` names |
 | `writtenValue` | 1 | path | whether the declaration a name points to is a `const` of this module, and only then its initializer |
 | `placedObject` | 1 | path | whether the declaration a name points to is a `const` of this module holding an object literal, and only then its uses in this module (each an element of a list or a prop's value) |
+| `madeVariable` | 1 | path | whether the declaration the name a value starts at points to is a variable of this module declared with an object, a list, a call or `new`, and only then its initializer |
 | `formMadeUncached` | 3 | path | whether the callee's file is a package's (not the language's, the runtime or the generated module), and its declaration, for whether its signature is generic |
 | `formPart` | 1 | path | whether the declaration a name points to is in this module, and only then a `const` or a name it destructures, for the form it holds |
 | `formHandlers` | 1 | path | whether the declaration of a function given to a form's method is in this module, and only then whether it is a function or a `const` of a function written out, to follow it as one written there |
@@ -853,6 +855,8 @@ analysis.
 | `namedPaths` | 1 | nodes | a const's initializer, which may be another module's (a curried call kept in a const, `const authorName = fp.get('author.name')`), for the field names its arguments spell (a message only: the fix text's plain object) |
 | `parameterMemberWhy` | 2 | mixed | this module's own declarations; whether an event type is the standard library's (`lib.*.d.ts`, path), for what it says of `detail` (a message only) |
 | `unfollowedSourceWhy` | 1 | own | the declaration of the binding a read starts from, checked to be in this module: a `for await` binding, a parameter of a function called in place or handed to `.call()` (a message only) |
+| `callbackPlaceWhy` | 2 | own | the parameter a read starts from, checked to be in this module, and the binding a call in that function's owner names (a message only) |
+| `contextFactoryWhy` | 2 | own | the declaration of the value a call or element names, checked to be in this module, through a const or a destructured binding (a message only) |
 | `restParameterWhy` | 1 | identity |  |
 | `lossInner` | 1 | own |  |
 | `checkPages` | 1 | identity |  |
@@ -932,7 +936,7 @@ analysis.
 | `classReceiver` | 1 | nodes | whether the name declares a class, and its modifiers |
 | `classMethodCall` | 2 | nodes | the class around a member's declarations |
 | `builtinMemberWrites` | 1 | own |  |
-| `createdObject` | 1 | path | whether a local constant holds an object made by Object.create |
+| `objectCreateOf` | 1 | path | whether a local constant holds an object made by Object.create |
 | `staysLocal` | 2 | own |  |
 | `writtenMembers` | 1 | nodes | a const's initializer |
 | `providedFunctionContexts` | 1 | nodes | a const's initializer (`createContext`) |
@@ -962,6 +966,8 @@ analysis.
 | `builtPackage` | 1 | nodes | the parameter type syntax of a callee declared in a `.d.ts` (a message only). A workspace package's `dist/` resolves to a project file, in the import closure |
 | `actionGiven` | 3 | nodes | a bound method's parameters |
 | `typedHolder` | 1 | own | a `const` of this module that holds functions under a type of its own (`Record<string, ...>`), its type syntax and first key (a message only) |
+| `typedComponentHolder` | 2 | own | a `const` of this module a component is picked from by a key, through a `const` the tag names: its type syntax and its value (a message only) |
+| `defaultExportedObject` | 2 | nodes | the declaration of a member of what a call's receiver is, and whether it is written in an object another module exports as default (a message only) |
 | `refHolding` | 1 | nodes | a const's initializer (`useRef`) |
 | `blindCallee` | 1 | nodes | the parameter type syntax of a callee's declaration |
 | `selectIndexedParameter` | 1 | identity |  |

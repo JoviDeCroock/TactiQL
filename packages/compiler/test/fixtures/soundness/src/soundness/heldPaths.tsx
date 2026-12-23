@@ -127,6 +127,18 @@ export function PathSearchedRows() {
   return <>{keyed.search('x').length}</>;
 }
 
+export function PathSearchedNameList() {
+  const todos = startQuery().todos({ limit: 2 });
+  const keyed = new Keyed(todos.map((todo) => ({ row: todo })), { keys: [{ name: ['row', 'author', 'name'], weight: 1 }] });
+  return <>{keyed.search('x').length}</>;
+}
+
+export function PathSearchedKeyList() {
+  const todos = startQuery().todos({ limit: 2 });
+  const keyed = new Keyed(todos.map((todo) => ({ row: todo })), { keys: [['row', 'text']] });
+  return <>{keyed.search('x').length}</>;
+}
+
 export function PathTableRows() {
   const todos = startQuery().todos({ limit: 2 });
   const table = useReactTable({ data: todos.map((todo) => ({ row: todo })), columns: [{ accessorKey: 'row.text' }], getCoreRowModel: getCoreRowModel() });
@@ -158,4 +170,16 @@ export function PathTwoDeepRows() {
 export function PathKeyedValues() {
   const todos = startQuery().todos({ limit: 2 });
   return <>{map(keyBy(todos, 'id'), 'author.name').join()}</>;
+}
+
+// A path that ends where the data is, in an object written in the call: the library gives back what holds it, and what
+// is read of that is followed where it is read.
+export function PathEndsAtData() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{get({ row: todo }, 'row').author?.name}</>;
+}
+
+export function PathPickedToData() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{pick({ row: todo }, 'row').row.text}</>;
 }

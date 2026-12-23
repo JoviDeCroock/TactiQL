@@ -932,7 +932,7 @@ export class OperationLink {
       this.problem(codes.duplicateName,
         `Two different fragments are named "${spread.name}" (${this.named(existing.file)} and ${this.named(fragment.file)}), and this query uses both. ` +
         'Rename one of the functions or modules.',
-        { file: root.file, start: spread.start, end: spread.end });
+        { file: root.file, start: spread.start, end: spread.end }, { recipe: 'rename' });
       return undefined;
     }
     this.fragments.set(spread.name, fragment);

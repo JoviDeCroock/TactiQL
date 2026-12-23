@@ -33,6 +33,10 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1352/copy-the-fields': "a library's declaration (a .d.ts or a package's): test/soundness.test.ts reports it (libraryCopies.ts, mergeAll)",
   'TACTIQL1352/call-on-the-data': "a library's published declarations (lodash's wrapper): test/soundness.test.ts reports it (lodashWrappers.ts) and selects what the after reads (lodashForms.ts, GetPath)",
   'TACTIQL1352/type-the-row': "a library's child element (a .d.ts or a package's; one declared in the module is the project's own): test/soundness.test.ts reports it (annotatedRowsErrors.tsx) and selects what the after reads (annotatedRows.tsx)",
+  'TACTIQL1007/data-in-one-call': "immer's curried produce, whose types make what it returns the data it is given (a declaration written here does not): packages/library-oracle reports it on immer itself (state.tsx, ImmerCurried)",
+  'TACTIQL1055/const-before-export': 'two modules (the object exported as default in one, its function called in the other): test/adviceFits.test.ts reports it and checks the after (K1055x)',
+  'TACTIQL1055/drop-the-holder-type': "React's ComponentType, which the recipes' project has no types for: test/adviceFits.test.ts reports it and checks the after (K1055t)",
+  'TACTIQL1013/keys-in-the-call': "a search package's declarations (Fuse's keys): test/adviceFits.test.ts reports it and checks the after on keyed-search (K1013k)",
   'TACTIQL1013/curry-beside-the-data': 'two modules (the function is made in one, called with the data in the other): test/soundness.test.ts reports it (lodashFpErrors.ts)',
   'TACTIQL1270/per-request': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
   'TACTIQL1270/drop-flag': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
@@ -206,6 +210,9 @@ const alsoReported: Record<string, string[]> = {
   'TACTIQL1343/narrow-key': ['TACTIQL1096'],
   // A function without a body is given the data (TACTIQL1007) and returns data (TACTIQL1001).
   'TACTIQL1001/use-followed-code': ['TACTIQL1007'],
+  // A context made inside a function: what its hook gives (TACTIQL1001) and its provider given the data (TACTIQL1055), one fix.
+  'TACTIQL1001/context-at-module-level': ['TACTIQL1055'],
+  'TACTIQL1055/context-at-module-level': ['TACTIQL1001'],
   // Props spread from a function whose code is out of sight: the prop (TACTIQL1007) and the call's result (TACTIQL1001).
   'TACTIQL1007/pass-explicitly': ['TACTIQL1001'],
   // A higher-order component: what is passed to the wrapper (TACTIQL1018) and what is rendered (TACTIQL1007).

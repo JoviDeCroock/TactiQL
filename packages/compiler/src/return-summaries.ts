@@ -782,7 +782,7 @@ export abstract class ReturnSummaries extends BindingWrites {
     let fragment = this.fragments.get(name);
     if (fragment && !this.consumers.has(fragment)) {
       this.report('error', codes.duplicateName, call,
-        `The fragment for what this call returns is named "${name}", like another fragment of this module. Rename one of the functions.`);
+        `The fragment for what this call returns is named "${name}", like another fragment of this module. Rename one of the functions.`, { recipe: 'rename' });
       return undefined;
     }
     if (!fragment) {
@@ -1293,8 +1293,8 @@ export abstract class ReturnSummaries extends BindingWrites {
     if (declaration.kind === k.VariableDeclaration && !source && writes.length === 1 && writes[0]!.kind === 'value') {
       return this.withFills(this.withWrites(value, name as Ast.Identifier, writes), name, writes[0]!.node);
     }
-    // What the declaration starts out with cannot be traced: neither can the binding.
-    if (!value.targets.length && !value.param && source && this.carriedAt(source).length) return value;
+    // What the declaration starts out with cannot be traced: neither can the binding. (`null as Todo | null` holds nothing.)
+    if (!value.targets.length && !value.param && source && !this.isNullish(source) && !this.isEmptyLiteral(source) && this.carriedAt(source).length) return value;
     return this.withWrites(value, name as Ast.Identifier, writes);
   }
 }

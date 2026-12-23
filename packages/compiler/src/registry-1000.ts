@@ -150,6 +150,15 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'whole-path-in-call',
+        when: 'What a library gives back from a path into the data (`get(todo, \'author\')`) is read further',
+        title: 'Name the whole path the code reads where the library is called',
+        before: "return todo && <p>{get(todo, 'author').name}</p>;",
+        after: "return todo && <p>{get(todo, 'author.name')}</p>;",
+        setup: "import { get } from 'lodash';\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  {{recipe}}\n}",
+        reads: ['User.name'],
+      },
+      {
         id: 'call-it-by-name',
         when: 'A function is run through a value the compiler does not follow to it: a `let`, what .bind() made, a tag, or one of ' +
           'two functions chosen with ?: (then each branch calls its own by name)',
@@ -201,6 +210,34 @@ export const registry1000 = {
         reads: ['User.name'],
       },
       {
+        id: 'context-at-module-level',
+        when: 'What a context made inside a function of the project gives (`useRow()` of `createSafeContext<Todo>()`) is read',
+        title: 'Make the context with createContext() at the top level of the module, and read it with useContext()',
+        before: "function createSafeContext<V>() {\n  const Context = createContext<V | null>(null);\n  const use = () => {\n    const value = useContext(Context);\n    if (value === null) throw new Error('no provider');\n    return value;\n  };\n  return [Context.Provider, use] as const;\n}\nconst [RowProvider, useRow] = createSafeContext<Todo>();\nfunction Owner() {\n  return <p>{useRow().text}</p>;\n}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <RowProvider value={todo}><Owner /></RowProvider>;\n}",
+        after: "const RowContext = createContext<Todo | null>(null);\nfunction Owner() {\n  const row = useContext(RowContext);\n  return <p>{row?.text}</p>;\n}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <RowContext.Provider value={todo}><Owner /></RowContext.Provider>;\n}",
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'items-as-objects',
+        when: 'A function is written in a pair of a list (`[\'Text\', (todo: Todo) => todo.text]`) and called by its place in the pair',
+        title: 'Write each item as an object, and call the function by its name',
+        before: "const columns = [['Text', (todo: Todo) => todo.text]] as const;\nconst cells = (todo: Todo) => columns.map(([, cell]) => cell(todo));",
+        after: "const columns = [{ name: 'Text', cell: (todo: Todo) => todo.text }];\nconst cells = (todo: Todo) => columns.map((column) => column.cell(todo));",
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{cells(todo).join()}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'list-in-a-const',
+        when: 'Functions are written in a list handed as a prop (`cols={[(todo) => todo.text]}`) and the component calls them with the data',
+        title: 'Declare the list in a const of the module, and hand that',
+        before: "export function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Table rows={todos} cols={[(todo) => todo.text]} />;\n}",
+        after: "const cols = [(todo: Todo) => todo.text];\nexport function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Table rows={todos} cols={cols} />;\n}",
+        setup: "function Table({ rows, cols }: { rows: readonly Todo[]; cols: readonly ((todo: Todo) => string)[] }) {\n" +
+          "  return <ul>{rows.map((row) => <li key={row.id}>{cols.map((col) => col(row)).join()}</li>)}</ul>;\n}\n{{recipe}}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'write-in-the-list',
         when: 'A function is put in a list or a Map after it is made (push, unshift, set), and what it holds is called with the data',
         title: 'Write the function where the list or Map is declared',
@@ -237,6 +274,15 @@ export const registry1000 = {
         after: 'todo.note()',
         setup: onTodo('return <p>{{{recipe}}}</p>;'),
         reads: ['Todo.note'],
+      },
+      {
+        id: 'read-by-name',
+        when: 'It is read by a key that may name it or another field (`user[field]`)',
+        title: 'Read it by name with its arguments, and the other fields by the key',
+        before: "const field = user.name ? 'name' : 'avatar';\n  return <p>{String(user[field])}</p>;",
+        after: "return <p>{user.name ? user.name : user.avatar({ size: 64 })}</p>;",
+        setup: onUser('{{recipe}}'),
+        reads: ['User.avatar', 'User.name'],
       },
     ],
   },
@@ -636,6 +682,17 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'data-in-one-call',
+        when: 'Data is passed to a function a library made from a function (immer\'s curried produce), which is called, not rendered',
+        title: 'Hand the library the data and the function in one call',
+        before: 'const flip = produce((draft: Todo[]) => {\n  draft.reverse();\n});\nconst rows = flip(todos.slice());',
+        after: 'const rows = produce(todos.slice(), (draft: Todo[]) => {\n  draft.reverse();\n});',
+        setup: 'declare function produce<T>(recipe: (draft: T) => void): (base: T) => T;\n' +
+          'declare function produce<T>(base: T, recipe: (draft: T) => void): T;\n' +
+          "export function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n  return <ul>{rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'destructure-run',
         when: 'Data is passed to a useAction() run function the compiler cannot follow back to its call',
         title: 'Destructure run where useAction() is called, and call it from there',
@@ -952,6 +1009,13 @@ export const registry1000 = {
         after: 'function column<T, K extends keyof T>(rows: readonly T[], key: K) {\n  return rows.map((row) => row[key]);\n}',
         setup: "{{recipe}}\nexport function Page() {\n  return <p>{column(startQuery().todos({ limit: 3 }), 'text').join(', ')}</p>;\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'keys-in-the-call',
+        when: 'A package is given its keys in a list the module holds in a const (`keys: searchKeys`)',
+        title: 'Write the list of keys in the call',
+        before: "const searchKeys = ['author.name', 'text'];\nconst fuse = new Fuse(todos, { keys: searchKeys });",
+        after: "const fuse = new Fuse(todos, { keys: ['author.name', 'text'] });",
       },
       {
         id: 'key-beside-the-data',
@@ -1294,6 +1358,32 @@ export const registry1000 = {
         after: "const Widget = lazy(() => import('../soundness/pickedLazy').then((module) => ({ default: module.LazyWidget })));",
         setup: "import { lazy } from 'react';\n{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 2 }).map((todo) => <Widget key={todo.id} todo={todo} />);\n}",
         reads: ['Todo.done'],
+      },
+      {
+        id: 'context-at-module-level',
+        when: 'A provider a function of the project made with the context inside it is given schema data',
+        title: 'Make the context with createContext() at the top level of the module, and read it with useContext()',
+        before: "function createSafeContext<V>() {\n  const Context = createContext<V | null>(null);\n  const use = () => {\n    const value = useContext(Context);\n    if (value === null) throw new Error('no provider');\n    return value;\n  };\n  return [Context.Provider, use] as const;\n}\nconst [RowProvider, useRow] = createSafeContext<Todo>();\nfunction Owner() {\n  return <p>{useRow().text}</p>;\n}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <RowProvider value={todo}><Owner /></RowProvider>;\n}",
+        after: "const RowContext = createContext<Todo | null>(null);\nfunction Owner() {\n  const row = useContext(RowContext);\n  return <p>{row?.text}</p>;\n}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <RowContext.Provider value={todo}><Owner /></RowContext.Provider>;\n}",
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'const-before-export',
+        when: 'The functions are members of an object another module exports as default, written in the export',
+        title: 'Declare the object in a const, and export that',
+        before: 'export default { summary: (todo: Todo) => todo.text };',
+        after: 'const formats = { summary: (todo: Todo) => todo.text };\nexport default formats;',
+      },
+      {
+        id: 'drop-the-holder-type',
+        when: 'A component is picked from a list or object written out whose const is typed (`ComponentType<P>[]`)',
+        title: 'Drop the type of the list, so the components written in it are what it holds',
+        before: 'const steps: ComponentType<{ todo: Todo }>[] = [TextStep];',
+        after: 'const steps = [TextStep];',
+        setup: "import type { ComponentType } from 'react';\nfunction TextStep({ todo }: { todo: Todo }) {\n  return <p>{todo.text}</p>;\n}\n{{recipe}}\n" +
+          "export function Page({ i }: { i: number }) {\n  const todo = startQuery().todo({ id: '1' });\n  const Step = steps[i]!;\n  return todo && <Step todo={todo} />;\n}",
+        reads: ['Todo.text'],
       },
       {
         id: 'pass-function-written',
