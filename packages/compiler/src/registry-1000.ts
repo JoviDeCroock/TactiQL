@@ -682,6 +682,17 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'data-in-one-call',
+        when: 'Data is passed to a function a library made from a function (immer\'s curried produce), which is called, not rendered',
+        title: 'Hand the library the data and the function in one call',
+        before: 'const flip = produce((draft: Todo[]) => {\n  draft.reverse();\n});\nconst rows = flip(todos.slice());',
+        after: 'const rows = produce(todos.slice(), (draft: Todo[]) => {\n  draft.reverse();\n});',
+        setup: 'declare function produce<T>(recipe: (draft: T) => void): (base: T) => T;\n' +
+          'declare function produce<T>(base: T, recipe: (draft: T) => void): T;\n' +
+          "export function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n  return <ul>{rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'destructure-run',
         when: 'Data is passed to a useAction() run function the compiler cannot follow back to its call',
         title: 'Destructure run where useAction() is called, and call it from there',

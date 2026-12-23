@@ -4220,6 +4220,14 @@ export abstract class Callbacks extends PackageForms {
     const callee = this.text(this.isCallLike(node) ? node.expression : node.tagName);
     if (!this.isCallLike(node)) this.unknownTags.set(node.getStart(this.sourceFile), callee);
     const hoc = this.wrapperOf(this.isCallLike(node) ? node.expression : node.tagName);
+    // Called, not rendered (`const flip = produce((d: Todo[]) => ...)`, `flip(todos)`): a function a library made from a
+    // function, which is no component and cannot be rendered.
+    if (hoc && node.kind === k.CallExpression) {
+      const maker = hoc.call.replace(/[<(][^]*$/, '');
+      return `"${callee}" is what ${hoc.call} returns, a function "${maker}" made from "${hoc.wrapped}", and the compiler does not follow ` +
+        `the data from a call of it into "${hoc.wrapped}". Hand "${maker}" the data and the function in one call where it takes both ` +
+        `(immer's produce(data, recipe)), or call a function of this project with the data by its name.`;
+    }
     if (hoc) {
       return `"${callee}" is what the higher-order component ${hoc.call} returns, and the compiler cannot see through it to "${hoc.wrapped}" ` +
         `(it does not render "${hoc.wrapped}" with the same props, or its code is out of sight). Render "${hoc.wrapped}" where the data is ` +
@@ -4377,6 +4385,7 @@ export abstract class Callbacks extends PackageForms {
   protected unseenRecipe(reason: string): RecipeId<'TACTIQL1007'> {
     if (/as it was in an earlier render/.test(reason)) return 'call-where-passed';
     if (/higher-order component/.test(reason)) return 'render-wrapped';
+    if (/made from "[^"]*", and the compiler does not follow the data from a call of it/.test(reason)) return 'data-in-one-call';
     if (/is a type guard/.test(reason)) return 'narrow-with-typeof';
     if (/runs what useAction\(\) is given/.test(reason)) return 'write-out-action';
     if (/runs a useAction\(\) function/.test(reason)) return 'destructure-run';

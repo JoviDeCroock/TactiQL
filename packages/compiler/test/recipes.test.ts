@@ -33,6 +33,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1352/copy-the-fields': "a library's declaration (a .d.ts or a package's): test/soundness.test.ts reports it (libraryCopies.ts, mergeAll)",
   'TACTIQL1352/call-on-the-data': "a library's published declarations (lodash's wrapper): test/soundness.test.ts reports it (lodashWrappers.ts) and selects what the after reads (lodashForms.ts, GetPath)",
   'TACTIQL1352/type-the-row': "a library's child element (a .d.ts or a package's; one declared in the module is the project's own): test/soundness.test.ts reports it (annotatedRowsErrors.tsx) and selects what the after reads (annotatedRows.tsx)",
+  'TACTIQL1007/data-in-one-call': "immer's curried produce, whose types make what it returns the data it is given (a declaration written here does not): packages/library-oracle reports it on immer itself (state.tsx, ImmerCurried)",
   'TACTIQL1055/const-before-export': 'two modules (the object exported as default in one, its function called in the other): test/adviceFits.test.ts reports it and checks the after (K1055x)',
   'TACTIQL1055/drop-the-holder-type': "React's ComponentType, which the recipes' project has no types for: test/adviceFits.test.ts reports it and checks the after (K1055t)",
   'TACTIQL1013/curry-beside-the-data': 'two modules (the function is made in one, called with the data in the other): test/soundness.test.ts reports it (lodashFpErrors.ts)',

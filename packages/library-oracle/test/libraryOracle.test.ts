@@ -56,6 +56,8 @@ const SAID: Record<string, { said: string[]; unselected: string[]; says?: string
   // An atom keeps what is set in it across renders; it is not the data handed to the hook.
   'state.tsx#Jotai': { said: ['45:29 TACTIQL1001', '50:23 TACTIQL1007'], unselected: ['todos.text'], says: ['"todo" keeps a Todo across renders (useAtomValue)'] },
   'state.tsx#ImmerState': { said: ['66:36 TACTIQL1001'], unselected: ['todos.author'] },
+  // immer's curried producer called with the data: refused with the data and the function in one call, the read selected.
+  'state.tsx#ImmerCurried': { said: ['99:24 TACTIQL1007'], unselected: [], says: ['Hand "produce" the data and the function in one call'] },
   // A column helper's function reading the row by lodash's get with a path: said at the row (was silent, QA20a).
   'tableGets.tsx#V8HelperGet': { said: ['10:54 TACTIQL1001'], unselected: ['todos.author'], says: ['reads "author.name" of a Todo', 'author: row.author && { name: row.author.name }'] },
   'tableGets.tsx#V9HelperGet': { said: ['19:65 TACTIQL1001'], unselected: ['todos.author'] },
