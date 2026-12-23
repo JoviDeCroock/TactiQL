@@ -6326,14 +6326,17 @@ export class Compiler implements AnalysisHost {
    */
   /**
    * The topics of the agents' guide the given modules use (all source files without them),
-   * from their syntax: what `tactiql check` points at. No type is asked for.
+   * from their syntax: what `tactiql check` points at. No type is asked for, and no module is
+   * analysed that a check of the project does not analyse (`schemaModules`): in a large app most
+   * modules hold no schema data, and to analyse each one for this line took more memory than Node has.
    */
   topics(files?: readonly string[]): Topic[] {
+    const region = files ? undefined : new Set(this.schemaModules());
     return topicsIn({
       kind: this.backend.ast.SyntaxKind,
       serverComponents: this.config.serverComponents,
       sourceFileOf: (file) => this.sourceFileOf(file),
-      compiled: (file) => this.compiledTopics(file),
+      compiled: (file) => (!region || region.has(file) ? this.compiledTopics(file) : []),
     }, files ?? this.sourceFiles());
   }
 
