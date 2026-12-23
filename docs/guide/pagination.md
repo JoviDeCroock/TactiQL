@@ -123,6 +123,10 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   for again; when only fields of its items changed (an edit a normalized cache patched in,
   a refetch that brought the same items), they are not. Items without key fields count as
   changed when their data did.
+- After a mutation with `insert: { into: feed }`, the page the row went into is asked again first,
+  and the pages after it one after the other, each with the parameter of the page before it:
+  one request per page. A mutation that returns a new object without an `insert` asks the loaded
+  pages at once, and a page whose cursor turns out to have changed a second time.
 - A list never has an object twice: an object (by its key fields, an edge by its node's)
   shows once, at its first place. Pages that overlap (the server's list changed between
   their requests: a row added ahead of an offset, a row that moved) are of different
