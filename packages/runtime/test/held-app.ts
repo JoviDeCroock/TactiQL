@@ -82,6 +82,7 @@ export function Screen() {
   handles.loadMore = () => feed.loadMore();
   handles.add = (text: string) => mutation.addTodo({ tag: 'f', text }, { insert: { into: feed, value: { id: temporaryId(), text, done: false } }, refetch: false });
   handles.addRefetch = (text: string) => mutation.addTodo({ tag: 'f', text }, { insert: { into: feed, value: { id: temporaryId(), text, done: false } } });
+  handles.addEnd = (text: string) => mutation.addTodo({ tag: 'f', text }, { insert: { into: feed, value: { id: temporaryId(), text, done: false }, at: 'end' }, refetch: false });
   handles.remove = (id: string) => mutation.removeTodo({ id }, { remove: rows.find((todo) => todo.id === id)!, refetch: false });
   handles.removeFrom = (id: string) => mutation.removeTodo({ id }, { remove: { from: feed, value: rows.find((todo) => todo.id === id)! }, refetch: false });
   return <p>F[{rows.map((todo) => todo.text).join(',')}]{feed.hasMore ? 'more' : 'end'}{feed.loading ? ' loading' : ''}{feed.error ? ' error ' + feed.error.message : ''}</p>;

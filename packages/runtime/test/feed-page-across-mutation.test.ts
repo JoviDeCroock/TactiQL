@@ -81,3 +81,23 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
     });
   });
 });
+
+// The development warning of an insert the server put elsewhere than `at` names the feed's list as its pages have it.
+// Its text is the runtime's, the same under either binding and cache: React and the document cache only.
+describe('an end insert with refetch: false into a feed whose server puts the row first', () => {
+  it('the warning names the list', async () => {
+    const run = await mount('react', CACHES[0], ['Feed']);
+    try {
+      const feed = run.handles('Feed');
+      await until(() => expect(run.shows('F'), run.trail()).toBe('f1,f2'));
+      const added = run.outcome(feed.addEnd('new'));
+      await run.api.answer('addTodo');
+      expect(await added).toMatch(/^ok /);
+      // The next page shifts page one's offsets: the feed asks it again, and the row is at its start.
+      await feed.loadMore();
+      await until(() => expect(run.warnings.join('\n'), run.trail()).toMatch(/inserted Todo:\S+ at the end of Todo list feed with refetch: false, and the server's list has it at 0 of 2/));
+    } finally {
+      run.close();
+    }
+  });
+});

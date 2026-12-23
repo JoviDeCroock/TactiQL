@@ -654,8 +654,8 @@ function mirrorPage(inserted: Inserted, target: FeedTarget, key: number): FeedTa
   return theirs && theirs.id === mine!.id ? { page: key, within: undefined, list: theirs.name } : undefined;
 }
 
-/** A root feed's page: the response key of its list, and the list as the server knows it (its field and argument values). */
-function pageListOf(store: Store, key: number, list: string | undefined): { name: string; id: string } | undefined {
+/** A root feed's page: the response key of its list, its field, and the list as the server knows it (its field and argument values). */
+function pageListOf(store: Store, key: number, list: string | undefined): { name: string; field: string; id: string } | undefined {
   let data: unknown;
   for (const view of store.views) for (const [shown, value] of view.shown()) if (shown === key) data = value;
   if (!isObject(data)) return undefined;
@@ -666,7 +666,7 @@ function pageListOf(store: Store, key: number, list: string | undefined): { name
   if (names.length !== 1) return undefined;
   const asked = store.variables.get(key);
   const field = asked?.document && fieldsOf(asked.document).get(names[0]!)?.[0];
-  return field ? { name: names[0]!, id: `${field.name.value} ${valuesOf(field, asked!.variables, undefined)}` } : undefined;
+  return field ? { name: names[0]!, field: field.name.value, id: `${field.name.value} ${valuesOf(field, asked!.variables, undefined)}` } : undefined;
 }
 
 /**
@@ -914,16 +914,19 @@ function checkPromise(store: Store, overlay: Overlay, key: number, data: unknown
     const expected = inserted.at === 'start' ? 0 : holding ? holding.length - 1 : -1;
     if (holding && index === expected) continue;
     broken.add(inserted);
+    // The list by its field (a feed's as its page's document has it), else its response key; left out where neither is known.
+    const name = inserted.field ?? inserted.key ?? (inserted.feed !== undefined ? pageListOf(store, key, inserted.origin?.list)?.field : undefined);
+    const list = `${inserted.type} list${name !== undefined ? ` ${name}` : ''}`;
     if (inserted.event) {
       console.warn(
-        `tactiql: an event of ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${inserted.type} list ${inserted.key ?? ''}, ` +
+        `tactiql: an event of ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${list}, ` +
           `and the server's list ${holding ? `has it at ${index} of ${holding.length}` : 'does not have it'}: the list shows the server's order now. ` +
           'Insert at the end the server adds to (a newest-last list: at: \'end\'), or into a list ordered as the events come.',
       );
       continue;
     }
     console.warn(
-      `tactiql: ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${inserted.type} list ${inserted.key ?? ''} with refetch: false, ` +
+      `tactiql: ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${list} with refetch: false, ` +
         `and the server's list ${holding ? `has it at ${index} of ${holding.length}` : 'does not have it'}. With refetch: false the row stays where ` +
         'insert.at put it until the list is next asked: leave refetch: false out where the server may put it elsewhere (a filter, another order).',
     );
