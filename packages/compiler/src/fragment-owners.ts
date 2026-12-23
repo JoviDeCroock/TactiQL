@@ -20,10 +20,17 @@ import { graphqlName } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
 import { Provenance } from './provenance.ts';
 
+/** Types made of another, which a parameter written with one of a type of the project is typed by too (`Pick<Item, 'text'>`). */
+const UTILITY_TYPES = new Set(['Pick', 'Omit', 'Partial', 'Required', 'Readonly', 'NonNullable', 'Parameters']);
+
 export abstract class FragmentOwners extends Provenance {
   private entries = new Map<string, Entry | null>();
   protected functions: FnNode[] = [];
   private callbacks = new Map<string, Callback | null>();
+  private dataTypes = new Map<string, Sync.Type>();
+  private handed: Set<string> | undefined;
+  private ownTypes: Set<string> | undefined;
+  private retyped: Set<string> | undefined;
   private boundNames: Map<string, string> | undefined;
   private propertyOrdinals: Map<string, string> | undefined;
 
@@ -367,9 +374,13 @@ export abstract class FragmentOwners extends Provenance {
     }
 
     // Parameters that get schema data, as a whole or as properties of an object.
+    // (A parameter typed by the fields it reads, given schema data there, receives it: see `parameterDataType`.)
     const receiving = fn.parameters
-      .map((parameter, index) => ({ parameter, index, slots: this.carriedAt(parameter).length ? undefined : this.recordSlots(this.typeAt(parameter)) }))
-      .filter(({ parameter, slots }) => !slots || slots.length || this.carriedAt(parameter).length);
+      .map((parameter, index) => {
+        const type = this.parameterDataType(fn, parameter);
+        return { parameter, index, slots: this.facts.carried(type).length ? undefined : this.recordSlots(type) };
+      })
+      .filter(({ slots }) => !slots || slots.length);
     if (!receiving.length) return undefined;
 
     const target = this.calleeFunction(site.node);
@@ -903,6 +914,269 @@ export abstract class FragmentOwners extends Provenance {
     return this.projectCallArgument(outer);
   }
 
+  /**
+   * The type of what a parameter is given: its own, or, for one the app types by the fields it reads (`(t: { details: {
+   * summary: string } }) => ...`, an interface, a `Pick`) where the place the function is handed to calls it with schema
+   * data (a listener `(v: E[K]) => void` of a `Bus<{ pick: Todo }>`, an item of a list of `(t: Todo) => string`), the type
+   * that place gives it. What it reads is then read of that data: followed where the place calls it, or said where nothing
+   * does (TACTIQL1020), never lost to the plain type.
+   */
+  protected parameterDataType(fn: FnNode, parameter: Ast.ParameterDeclaration): Sync.Type {
+    const key = keyOf(parameter);
+    const known = this.dataTypes.get(key);
+    if (known) return known;
+    const own = this.typeAt(parameter);
+    const found = this.contextualData(fn, parameter, own) ?? own;
+    this.dataTypes.set(key, found);
+    return found;
+  }
+
+  /**
+   * The schema types a node's value carries; for a use of a parameter typed by the plain values it reads, those of the
+   * data the place it is handed to gives it (`readText(t)` in `(t: { text: string }) => readText(t)` on a bus of todos
+   * hands a todo on), as for the parameter itself (see `parameterDataType`).
+   */
+  protected override carriedAt(node: Ast.Node): readonly string[] {
+    const own = super.carriedAt(node);
+    if (own.length || node.kind !== this.kind.Identifier || !this.retypedNames().has((node as Ast.Identifier).text) || this.isDeclarationName(node)) return own;
+    const parameter = this.parameterNamed(node as Ast.Identifier);
+    return parameter ? this.facts.carried(this.parameterDataType(parameter.parent as FnNode, parameter)) : own;
+  }
+
+  /** The parameter a name refers to, by the syntax: one of the nearest function around it that declares it. */
+  private parameterNamed(name: Ast.Identifier): Ast.ParameterDeclaration | undefined {
+    for (let node = name.parent; node; node = node.parent) {
+      if (!this.isFnNode(node)) continue;
+      const parameter = (node as FnNode).parameters.find((each) => each.name.kind === this.kind.Identifier && (each.name as Ast.Identifier).text === name.text);
+      if (parameter) return parameter;
+    }
+    return undefined;
+  }
+
+  /**
+   * The names of parameters this module may read as the data their function is handed (see `placesHandedTo`): typed by
+   * plain values of the schema's fields, or untyped in a function a typed `const` holds. Only syntax goes into it.
+   */
+  private retypedNames(): ReadonlySet<string> {
+    if (this.retyped) return this.retyped;
+    const k = this.kind;
+    const names = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.Parameter) {
+        const parameter = node as Ast.ParameterDeclaration;
+        const holder = this.outermost(parameter.parent).parent;
+        if (parameter.name.kind === k.Identifier && (parameter.type ? this.plainTypeNode(parameter.type, 0)
+          : holder?.kind === k.VariableDeclaration && !!(holder as Ast.VariableDeclaration).type)) names.add((parameter.name as Ast.Identifier).text);
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    return this.retyped = names;
+  }
+
+  private contextualData(fn: FnNode, parameter: Ast.ParameterDeclaration, own: Sync.Type): Sync.Type | undefined {
+    const { TypeFlags } = this.host.backend.sync;
+    if (parameter.dotDotDotToken || !(own.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return undefined;
+    // (The syntax first: most functions are handed nowhere, or take a parameter of a type of a library.)
+    const places = this.placesHandedTo(fn, parameter);
+    if (!places.length || this.facts.isList(own)) return undefined;
+    if (this.facts.carried(own).length || this.recordSlots(own).length || this.heldTypenames(own).length) return undefined;
+    const index = fn.parameters.findIndex((candidate) => same(candidate, parameter));
+    if (index < 0) return undefined;
+    for (const place of places) {
+      if (!this.genericPlace(place.node, index)) continue;
+      let context = this.checker.getContextualType(place.node as Ast.Expression);
+      if (context && place.member !== undefined) context = this.facts.propertyType(this.withoutNullish(context), place.member);
+      if (!context) continue;
+      for (const signature of this.facts.callSignaturesOf(this.withoutNullish(context))) {
+        const given = this.facts.parameterType(signature, index);
+        if (this.facts.carried(given).length) return given;
+        // Rows that hold the data in a member (`{ todo: Todo }`) at a project callee: that callee's body is followed with
+        // them (see `followThroughGeneric`), which finds the reads of the function's own type.
+        const parent = place.node.parent;
+        if (this.recordSlots(given).length && parent && this.isCallLike(parent) && this.isExternalCallLike(parent)) return given;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Where a function is handed on as a value, for the type each place gives it: a function literal where it is written
+   * (an argument, an element, a property, a prop), or each use of the name it is declared or held by that hands it on;
+   * a method of an object literal, the object at the method's name. None for a parameter whose type is written as no
+   * plain values of the schema's fields (see `plainTypeNode`), or left to what holds the function where nothing does.
+   * Only syntax goes into it until a name is handed on.
+   */
+  private placesHandedTo(fn: FnNode, parameter: Ast.ParameterDeclaration): { node: Ast.Node; member?: string }[] {
+    const k = this.kind;
+    const plain = !!parameter.type && this.plainTypeNode(parameter.type, 0);
+    if (fn.kind === k.MethodDeclaration) {
+      const name = this.nameOfProperty((fn as Ast.MethodDeclaration).name);
+      return plain && fn.parent?.kind === k.ObjectLiteralExpression && name !== undefined ? [{ node: this.outermost(fn.parent), member: name }] : [];
+    }
+    let name: Ast.Node | undefined;
+    if (fn.kind === k.FunctionDeclaration) name = plain ? (fn as Ast.FunctionDeclaration).name : undefined;
+    else if (this.isFunctionLiteral(fn)) {
+      const outer = this.outermost(fn);
+      const holder = outer.parent;
+      if (holder?.kind === k.VariableDeclaration && same((holder as Ast.VariableDeclaration).initializer, outer)) {
+        // (Untyped, typed by what holds it: `const h: On<{ text: string }> = (t) => ...`.)
+        if (plain || (!parameter.type && !!(holder as Ast.VariableDeclaration).type)) name = (holder as Ast.VariableDeclaration).name;
+      } else if (plain && this.handedPosition(outer)) {
+        return [{ node: outer }];
+      }
+    }
+    if (name?.kind !== k.Identifier || !this.handedNames().has((name as Ast.Identifier).text)) return [];
+    const symbol = this.symbolAt(name);
+    if (!symbol) return [];
+    const places: { node: Ast.Node }[] = [];
+    for (const handle of this.referencesTo(symbol)) {
+      const reference = handle.resolve();
+      if (!reference || same(reference, name)) continue;
+      const use = this.outermost(reference);
+      if (this.handedPosition(use)) places.push({ node: use });
+    }
+    return places;
+  }
+
+  /**
+   * Whether a function is handed to a function of the project that declares the parameter it calls it with as one of
+   * its type parameters (`on<K extends keyof E>(key: K, handler: (value: E[K]) => void)`, `formatAll<V>(formats: { [key:
+   * string]: (value: V) => string }, value: V)`), through the objects and lists it is in: such a callee hands it data it
+   * was given, which no call of it there shows. Not a callee that declares the data's own type (`renderItem: (todo:
+   * Todo) => ...`): its calls of the function with data are followed, and select what the function's own type names
+   * (see `spreadEach`); nor a library's, which does that where the rows go for a function handed by name, nor a place
+   * in no call.
+   */
+  private genericPlace(node: Ast.Node, index: number): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const path: string[] = [];
+    let at = node;
+    for (let depth = 0; at.parent && depth < 12; at = at.parent, depth++) {
+      const parent = at.parent;
+      if (this.isCallLike(parent)) {
+        // A library's: one written in place as its argument gets what the library is given alongside (`todos.map((t: {
+        // text: string }) => t.text)`: was nothing read), as one written untyped does (see `callbackAt`).
+        if (this.isExternalCallLike(parent)) return !path.length && this.isFunctionLiteral(this.skipOuter(node));
+        const argument = parent.kind === k.CallExpression || parent.kind === k.NewExpression ? (parent.arguments ?? []).findIndex((each) => same(each, at)) : 0;
+        if (argument < 0) return false;
+        const context = { node: parent, fn: this.calleeFunction(parent), entry: undefined };
+        const declared = this.expectedAtPath(context, argument, path, node) ?? this.indexedAtPath(this.expectedAtPath(context, argument, [], node), path);
+        const callable = declared && this.constraintOf(this.withoutNullish(declared));
+        const signatures = callable ? this.facts.callSignaturesOf(callable) : [];
+        return signatures.length > 0 && signatures.every((signature) => {
+          const given = this.facts.parameterType(signature, index);
+          return this.isGenericData(given) || !!(given.flags & (TypeFlags.IndexedAccess | TypeFlags.Conditional)) || this.mentionsTypeParameter(given, 0);
+        });
+      }
+      if (parent.kind === k.PropertyAssignment) {
+        const name = this.nameOfProperty((parent as Ast.PropertyAssignment).name);
+        if (name === undefined) return false;
+        path.unshift(name);
+      } else if (parent.kind === k.ShorthandPropertyAssignment) {
+        path.unshift(((parent as Ast.ShorthandPropertyAssignment).name as Ast.Identifier).text);
+      } else if (parent.kind === k.ArrayLiteralExpression) {
+        path.unshift(ELEMENT);
+      } else if (parent.kind === k.JsxAttribute) {
+        const name = (parent as Ast.JsxAttribute).name;
+        if (name.kind !== k.Identifier) return false;
+        path.unshift((name as Ast.Identifier).text);
+      } else if (![k.ObjectLiteralExpression, k.ParenthesizedExpression, k.AsExpression, k.SatisfiesExpression, k.JsxExpression, k.JsxAttributes].includes(parent.kind)) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /** A path into a type that also goes through its index signatures (`{ [key: string]: (value: V) => string }`). */
+  private indexedAtPath(type: Sync.Type | undefined, path: readonly string[]): Sync.Type | undefined {
+    const { IndexKind } = this.host.backend.sync;
+    for (const segment of path) {
+      if (!type) return undefined;
+      type = this.withoutNullish(this.constraintOf(type));
+      type = segment === ELEMENT ? this.checker.getIndexTypeOfType(type, IndexKind.Number) :
+        this.facts.propertyType(type, segment) ?? this.checker.getIndexTypeOfType(type, IndexKind.String);
+    }
+    return type;
+  }
+
+  /** Whether an expression is handed on where it stands: an argument, an element of a list, a property's value, a prop. */
+  private handedPosition(node: Ast.Node): boolean {
+    const k = this.kind;
+    const parent = node.parent;
+    if (!parent) return false;
+    if (this.isCallLike(parent)) return (parent.arguments ?? []).some((argument) => same(argument, node));
+    if (parent.kind === k.PropertyAssignment) return same((parent as Ast.PropertyAssignment).initializer, node);
+    return parent.kind === k.ArrayLiteralExpression || parent.kind === k.JsxExpression || parent.kind === k.ShorthandPropertyAssignment;
+  }
+
+  /** The names this module hands on where they stand (see `handedPosition`), by the syntax alone. */
+  private handedNames(): ReadonlySet<string> {
+    if (this.handed) return this.handed;
+    const k = this.kind;
+    const names = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.Identifier && !this.isDeclarationName(node) && this.handedPosition(this.outermost(node))) names.add((node as Ast.Identifier).text);
+      if (node.kind === k.ShorthandPropertyAssignment) names.add(((node as Ast.ShorthandPropertyAssignment).name as Ast.Identifier).text);
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    return this.handed = names;
+  }
+
+  /**
+   * Whether a parameter's type is written as plain values of the schema's fields: an object type naming one of them
+   * (`{ text: string }`), a type of the project (an interface, an alias, of this module or imported from it), or one made
+   * of those (`Pick<Item, 'text'>`, an intersection, a union). Not a type of a library (`ChangeEvent<HTMLInputElement>`,
+   * `React.MouseEvent`), nor a list or a primitive written so.
+   */
+  private plainTypeNode(type: Ast.TypeNode, depth: number): boolean {
+    const k = this.kind;
+    if (depth > 4) return false;
+    switch (type.kind) {
+      case k.TypeLiteral:
+        return (type as Ast.TypeLiteralNode).members.some((member) => {
+          const name = this.nameOfProperty((member as { name?: Ast.Node }).name);
+          return name !== undefined && this.schema.isFieldName(name);
+        });
+      case k.ParenthesizedType:
+        return this.plainTypeNode((type as Ast.ParenthesizedTypeNode).type, depth + 1);
+      case k.IntersectionType:
+      case k.UnionType:
+        return (type as Ast.UnionTypeNode).types.some((member) => this.plainTypeNode(member, depth + 1));
+      case k.TypeReference: {
+        const reference = type as Ast.TypeReferenceNode;
+        if (reference.typeName.kind !== k.Identifier) return false;
+        const name = (reference.typeName as Ast.Identifier).text;
+        if (this.ownTypeNames().has(name)) return true;
+        return UTILITY_TYPES.has(name) && !!reference.typeArguments?.length && this.plainTypeNode(reference.typeArguments[0]!, depth + 1);
+      }
+      default:
+        return false;
+    }
+  }
+
+  /** The names of types this module declares or imports from a module of the project (a relative path), by the syntax. */
+  private ownTypeNames(): ReadonlySet<string> {
+    if (this.ownTypes) return this.ownTypes;
+    const k = this.kind;
+    const names = new Set<string>();
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind === k.InterfaceDeclaration || statement.kind === k.TypeAliasDeclaration || statement.kind === k.ClassDeclaration) {
+        const name = (statement as Ast.InterfaceDeclaration).name;
+        if (name) names.add(name.text);
+      }
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      const from = declaration.moduleSpecifier.kind === k.StringLiteral ? (declaration.moduleSpecifier as Ast.StringLiteral).text : '';
+      const bindings = declaration.importClause?.namedBindings;
+      if (!from.startsWith('.') || bindings?.kind !== k.NamedImports) continue;
+      for (const element of (bindings as Ast.NamedImports).elements) names.add(element.name.text);
+    }
+    return this.ownTypes = names;
+  }
+
   /** The fragments a function owns, one per parameter slot that receives schema data. */
   entryOf(fn: FnNode): Entry | undefined {
     const key = keyOf(fn);
@@ -939,7 +1213,7 @@ export abstract class FragmentOwners extends Provenance {
       if (parameter.dotDotDotToken) return;
       const paramName = parameter.name.kind === this.kind.Identifier ? (parameter.name as Ast.Identifier).text : undefined;
       if (paramName === 'this') return;
-      const type = this.typeAt(parameter);
+      const type = this.parameterDataType(fn, parameter);
       const relevant = TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection | TypeFlags.TypeParameter;
       if (!(type.flags & relevant)) return;
       const carried = this.facts.carried(type);

@@ -5095,6 +5095,9 @@ export abstract class Callbacks extends PackageForms {
       }
       return;
     }
+    // At a type the call names itself (`formatAll<{ details: { summary: string } }>(formats, todo)`): what it names.
+    const instantiated = carried.length && !input.nested?.length && !input.spread ? this.instantiatedAt(context.node, input.index, input.name) : undefined;
+    if (instantiated) this.sink(input.expression, instantiated, undefined);
     if (carried.length && context.fn?.body && context.node.kind === this.kind.CallExpression && input.name === undefined &&
         (expected.flags & this.host.backend.sync.TypeFlags.TypeParameter || !this.isLoose(expected) && this.isErased(expected)) &&
         this.facts.direct(this.typeAt(input.expression)).length &&

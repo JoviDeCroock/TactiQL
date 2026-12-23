@@ -76,6 +76,7 @@ The **Takes** column says which of three things a place uses:
 | `callbackAt` | 3 | outside, type | A callback handed to a value of several functions that calls it with schema data is refused before this: TACTIQL1055 "Call or render "each" by its name". Probed; a value of library functions is outside. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
 | `memoComparator` | 1 | outside | Recognizes a package's memo even through an alias. At the call, `followedFunctions` checks every comparator the second argument may hold, or reports an unknown one. | `soundness/src/soundness/memoIndirect.tsx` |
 | `isMemoSignature` | 1 | outside | Also checks the signatures of the function before `.call` and `.bind`. A pre-bound component is refused where it is bound. | `soundness/src/soundness/memoIndirect.tsx` |
+| `genericPlace` | 1 | type | Only whether a function handed on with a parameter typed by plain values is read as the data the place passes: a callee that is a value has no signature declaring the parameter through a type parameter, so the function keeps its own type and its reads are followed or said where it is handed (TACTIQL1020). | `soundness/src/soundness/orphanReadsStructural.tsx` |
 | `guardContext` | 2 | type | Only `tactiql why`: a type predicate around a read is the document's condition, so no dropped guard is listed. A value of a predicate and a plain function takes the checker's one. Open, tooling only. | `soundness/src/soundness/guardPredicate.ts` (tactiql why) |
 
 ### `typed-positions.ts`
@@ -87,6 +88,7 @@ The **Takes** column says which of three things a place uses:
 | `inferredAny` | 2 | type | The instantiated signature of a generic call given schema data, with no type arguments written: where the checker inferred `any` for a type parameter that the declared signature keeps (from a reducer's `state: any`, a rest `...args: any[]`, a `Ref<any>`), the data comes back typed any, or is kept where any stands for it, and that is TACTIQL1160 (`type-inferred-any`, `return-read-fields`). The declaration's path only words the advice for a library hook that keeps state. For a value the checker's one signature is the one it inferred the call's types with. | `soundness/src/soundness/inferredAnyErrors.tsx` |
 | `checkUntypedTags` | 1 | code | Only whether the compiler finds a function for a tag typed `any` given schema data: one of the project's (`const Row: any = (props: { todo: Todo }) => ...`) is followed as before, and a tag already refused as TACTIQL1055 (what a function typed `any` returns) is passed over. Any other is TACTIQL1160 (`type-component`), as the call of it is. | `soundness/src/soundness/untypedTags.tsx` |
 | `checkUndeclaredProps` | 1 | type | The parameter type the checker's one declares, for each prop or object property that holds schema data: a type with properties and no index signature that lacks it is TACTIQL1160 (`declare-prop`). For a value of several functions the checker's one is a union's common parameter; a function that does not declare the prop cannot read it typed, and a cast to read it is judged by the checks of casts. Not probed for a value. | `soundness/src/soundness/untypedTags.tsx` |
+| `instantiatedAt` | 1 | type | The parameter type of the instantiated signature, at a call or element that writes its type arguments (`formatAll<{ text: string }>(formats, todo)`): a structural type there selects what it names, as one a function declares does. For a value the checker's one signature is the one it instantiated with those type arguments, which every function the value may be takes. | `soundness/src/soundness/structuralHanded.ts` |
 | `anyParameter` | 4 | code | The function whose parameter, or the member of its type a prop lands in, the checker types `any`: written `any`, implicit any, a type that does not resolve; for a call, a tagged template and a JSX element (an attribute, a child, a property of a spread). For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
 
 ### `resolution.ts`
@@ -191,6 +193,51 @@ These places take the checker's one function and have no fixture for a value of 
 - `libraryKeys`, `libraryReadsAnything`: the checker's one library function's declared types.
 
 None is known to be wrong. A fixture that shows one wrong moves it into the table with its fix.
+
+## The backstop: reads that land in no operation
+
+A function handed on in a way no place above follows (a wrapper that calls it through a rest parameter typed by a type
+parameter, an event bus that keeps handlers as `unknown`, an object of callbacks a generic function calls by key) gets
+a fragment that nothing spreads. Its reads are in no document, and no place said so. `src/orphan-reads.ts` finds them
+from the other end, once a whole check (`compiler.check()` with no files: `tactiql check`, `codegen --snapshot`,
+`check --watch`) has linked every operation: a fragment no operation includes and no fragment spreads, of a function
+the code hands on as a value, with a read that lands nowhere reached, is TACTIQL1020 at the function. It asks the
+checker nothing (the IR, the reads' provenance and the syntax only), so it has no row in the table.
+
+It stays quiet for what is not used yet, and so is not lost: a function or const nobody refers to (`void f` is no
+use), an exported function or component nobody imports, a member a later one of the same name replaces, a member of a
+held object no use reads, a class's method, a member written onto a prototype (run by its name, which the compiler
+looks up), a function its callee writes over. It stays quiet where the data is followed another way: a read whose field
+lands in an operation through the same function (a library's column read through its parameter), or in a query of a
+module that imports what holds the function (`columnDefs={importedColumns}`). And it is not said twice: an error inside
+the function, in what holds it, in the declaration of what it is handed to (in its module or the one it imports it
+from, and the class of an instance it is a method of), or in a statement of a connected module (the module, its
+importers, the project modules it imports and their importers) that names the function, what holds it or what it is
+handed to.
+
+A function called by its name in one component and handed on in another (`format(todo)` beside
+`const text = wrap(format)`) has a fragment a query includes, and is lost only at the hand-over. That is said at the
+hand-over, when it is in a function with queries or fragments of its own (where the data it is handed comes from) and
+none of them includes the function's fragment or selects what it reads. A function the compiler spreads anywhere at a
+place that is not a call of it by name (a hand-over it follows) is left alone there, unless that place is in the same
+function.
+
+A parameter typed by the plain values it reads (`(t: { text: string }) => ...`, an interface, a `Pick`, an intersection)
+of a function handed to a place that calls it with schema data through a type parameter of a function of the project, or
+a library's (a listener `(v: E[K]) => void` of a `Bus<{ pick: Todo }>`, a member of an object of callbacks `{ [key:
+string]: (value: V) => string }`, a callback written in place for a library's list method) is read as that data
+(`parameterDataType` in `fragment-owners.ts`): followed where the place gives it the data, or said here, as if it were
+typed with the generated type. Its message offers the plain values only where they select: the function handed straight
+(or in an object or list) to a function of the project that takes it at a type parameter of its own no other parameter
+names (a wrapper, a debounce, a registry it makes of the functions), so that its type comes from the function. And data
+handed to a generic function at a type the call writes (`formatAll<{ text: string }>(formats, todo)`) selects what that
+type names (`instantiatedAt`), as one the function declares does. `orphanReadsStructural.tsx` and `structuralHanded.ts`
+hold both.
+
+A module compiled alone (a dev server, the editor) does not see every operation, and says nothing: right on a whole
+check and silent in dev, never a false alarm. `orphanReadsErrors.tsx` holds a case of each hand-over of review 7's
+findings 1, 3 and 4, used once and also called by name elsewhere; `orphanReadsQuiet.tsx` holds what stays quiet; `soundness.test.ts` holds the whole check of the
+soundness project to exactly the first file's list, so a new fixture anywhere that gets TACTIQL1020 fails it.
 
 ## Summaries that follow calls through rings
 
@@ -701,6 +748,7 @@ analysis.
 | `libraryCopyUncached` | 2 | mixed | whether the callee a library call resolves to is declared outside the project (path), and its declaration, for its generic signature (type) |
 | `madeReads` | 2 | mixed | whether the call that made a function is declared outside the project (path), and its declaration, for its generic signature (type) |
 | `callbackAt` | 3 | nodes | the parameters of the function a call runs (through `calleeFunction`) |
+| `genericPlace` | 1 | nodes | the parameters of the function a call runs (through `calleeFunction`), for the type it declares where a function is handed |
 | `isGenericData` | 1 | path |  |
 | `isRenderHook` | 1 | path | whether every declaration of a function named as a render hook (useMemo, useCallback, useDeferredValue) is in a `.d.ts` file of React's or Preact's packages (by the package.json's name) or of the project; one written with a body is never the hook. A project `.d.ts` that declares a function by a render hook's name is trusted to be the hook, its code not seen. |
 | `recordSlots` | 1 | path |  |

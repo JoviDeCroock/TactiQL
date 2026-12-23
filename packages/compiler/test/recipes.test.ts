@@ -48,6 +48,8 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL2009/report-checker-failure': 'a failure of the checker, not a program: test/checkerFailure.test.ts makes a request fail as a panic does',
   'TACTIQL1012/read-in-reader': 'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',
   'TACTIQL1033/report-it': 'a compiler bug, not a program: rewrites are made inside out (2769a0f), so no program overlaps two; compiler.test.ts "reports rewrites that would overlap instead of throwing" injects one',
+  'TACTIQL1020/call-by-name': 'reported by check(), which links every module: test/adviceFits.test.ts (K1020a) reports it and selects what the after reads',
+  'TACTIQL1020/plain-parameter': 'reported by check(), which links every module: test/adviceFits.test.ts (K1020b) reports it and selects what the after reads',
   'TACTIQL1094/run-existing': 'reported by check(), which links every module: compiler.test.ts "takes two definitions of node(id) whose readers read different things, or of different types, as two queries (TACTIQL1094)"',
   'TACTIQL1165/config-refetch': 'a tactiql.config.ts change: compiler.test.ts "reports what a nested feed cannot compile", and the config is checked by TACTIQL1171',
   'TACTIQL1135/export': 'needs the query to start in another module than the value: compiler.test.ts, and its fix in fixes.test.ts',

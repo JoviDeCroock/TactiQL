@@ -2841,7 +2841,9 @@ export abstract class BindingWrites extends Resolution {
       return { targets: EMPTY.targets, why: REPORTED };
     }
     if (callback && !callback.bound) {
-      const typenames = this.carriedAt(parameter);
+      // (A parameter typed by the fields it reads is the data the place it is handed to gives it, see `parameterDataType`.)
+      const given = this.parameterDataType(fn, parameter);
+      const typenames = this.facts.carried(given);
       // The accumulator of a `reduce` is also what the callback returned before (`(list, todo) => list.concat(todo.author)`).
       const member = same(fn.parameters[0], parameter) && fn.parent?.kind === this.kind.CallExpression
         ? this.calleeMember((fn.parent as Ast.CallExpression).expression)
@@ -2859,7 +2861,7 @@ export abstract class BindingWrites extends Resolution {
       const sources = source.targets;
       // A parameter typed as the data, given objects the code made around it (react-select's groups,
       // `options={[{ label: 'Todos', options: todos }]}`): the library hands it the data inside, wherever that is in them.
-      if (!sources.length && (source.members || source.lazy) && typenames.length && this.facts.direct(this.withoutNullish(this.typeAt(parameter))).length) {
+      if (!sources.length && (source.members || source.lazy) && typenames.length && this.facts.direct(this.withoutNullish(given)).length) {
         const inside = this.heldWithin(source, typenames, fn, 0);
         if (inside.length) return { targets: inside };
       }
@@ -2869,7 +2871,7 @@ export abstract class BindingWrites extends Resolution {
       if (!sources.length && source.param && !source.members && !source.lazy && !accumulated.length) return { targets: EMPTY.targets, param: source.param };
       if (typenames.length) {
         // A pair or tuple of data and boxes of it (`[author, items]` of a `Map.groupBy`): what the boxes hold too.
-        const type = this.typeAt(parameter);
+        const type = given;
         const held = this.facts.direct(this.withoutNullish(type)).length ? typenames : this.heldTypenames(type);
         const targets = this.compatible(sources, held);
           // Resolved again from inside what the callback returns: what it holds is still being found.
@@ -2888,7 +2890,7 @@ export abstract class BindingWrites extends Resolution {
       // items count as made only where the list's resolution says so, `page`, returned above.)
       const made = !sources.length && (source.members || source.lazy) && !!callback.sources?.length && callback.sources.every((node) =>
         this.skipOuter(node).kind === this.kind.ObjectLiteralExpression || this.placedObject(node));
-      for (const slot of this.recordSlots(this.typeAt(parameter))) {
+      for (const slot of this.recordSlots(given)) {
         lazy.set(slot.name, framed(() => {
           const written = made && (source.members?.has(slot.name) || source.lazy?.has(slot.name) || source.computed || source.open)
             ? this.memberOf(source, slot.name, parameter, undefined) : undefined;
@@ -2899,7 +2901,7 @@ export abstract class BindingWrites extends Resolution {
       }
       if (lazy.size) return { targets: EMPTY.targets, lazy };
       // Objects around the data deeper down (`{ inner: { todo } }`): a box of what it can hold, read like a library's.
-      const held = this.heldTypenames(this.typeAt(parameter));
+      const held = this.heldTypenames(given);
       const boxed = held.length ? this.compatible(sources, held) : [];
       return boxed.length ? { targets: boxed } : held.length && source.why ? { targets: boxed, why: source.why } : EMPTY;
     }

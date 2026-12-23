@@ -135,16 +135,21 @@ machine sleeps does not count. Where the checker's CPU time and state cannot be 
 (Windows), neither rule applies: a question is ended after 600 seconds.
 
 ```json
-{ "version": 1, "ok": false,
+{ "version": 1, "ok": false, "topics": [],
   "diagnostics": [{ "code": "TACTIQL1002", "severity": "error", "title": "Field with arguments read without calling it",
-    "message": "...", "help": "...", "file": "src/App.tsx",
-    "range": { "start": { "line": 7, "column": 10, "offset": 123 }, "end": { "line": 7, "column": 23, "offset": 136 } },
+    "message": "...", "help": "...",
+    "recipe": { "id": "call-with-none", "title": "Call it with no arguments", "before": "todo.note", "after": "todo.note()" },
+    "file": "src/TodoNote.tsx",
+    "range": { "start": { "line": 4, "column": 14, "offset": 106 }, "end": { "line": 4, "column": 23, "offset": 115 } },
     "related": [],
-    "fix": { "description": "Call comments() without arguments",
-             "edits": [{ "file": "src/App.tsx", "range": { ... }, "text": "()" }] } }],
-  "operations": [{ "name": "TodoListQuery", "kind": "query", "id": "dee4...", "file": "src/TodoList.tsx" }],
+    "fix": { "description": "Call note() without arguments",
+             "edits": [{ "file": "src/TodoNote.tsx", "range": { ... }, "text": "()" }] } }],
+  "operations": [{ "name": "TodoPageQuery", "kind": "query", "id": "6496...", "file": "src/TodoPage.tsx" }],
   "durationMs": 412 }
 ```
+
+This is `todo.note` read of a `note(format: String): String`: it can be null, so it has
+to be called. `...` stands for what is left out here.
 
 `related` points at a second place involved (the first of two conflicting spreads, the
 component that needs an argument); `fix` is present only when the fix is certain. Lines and

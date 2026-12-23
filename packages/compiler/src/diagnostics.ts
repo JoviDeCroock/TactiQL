@@ -89,6 +89,7 @@ export const codes = {
   structuralDepth: 'TACTIQL1017',
   callbackData: 'TACTIQL1018',
   misspeltField: 'TACTIQL1019',
+  orphanReads: 'TACTIQL1020',
   tooManyPassedThrough: 'TACTIQL1040',
   callbackUnbound: 'TACTIQL1055',
   callbackReturn: 'TACTIQL1056',

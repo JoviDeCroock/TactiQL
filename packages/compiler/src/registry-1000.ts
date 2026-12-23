@@ -2,7 +2,7 @@ import type { CodeInfo } from './diagnostics.ts';
 import { AVATAR, hops, onTodo, onUser, page, ROW, withTodo, withViewer } from './registry-setups.ts';
 
 /**
- * The registry's entries for TACTIQL1001 to TACTIQL1099, in the registry's order (49 codes): what
+ * The registry's entries for TACTIQL1001 to TACTIQL1099, in the registry's order (50 codes): what
  * each code means and how to fix it. `entries` in diagnostics.ts joins this file with the other
  * registry-*.ts files.
  */
@@ -1209,6 +1209,41 @@ export const registry1000 = {
         setup: 'type Iteratee<T> = ((row: T) => unknown) | string;\n' +
           'declare function sortBy<T>(rows: readonly T[], iteratee: Iteratee<T>): T[];\n' +
           'export function Page() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+    ],
+  },
+  TACTIQL1020: {
+    title: 'A function\'s reads land in no query',
+    rule: 'Call the function by its name where the data is',
+    explanation:
+      'A function that reads schema data gets a fragment, which the places that hand it data spread into their query. ' +
+      'When the function is handed on in a way the compiler does not follow back to the data (a wrapper that calls it ' +
+      'through a rest parameter, a registry or event bus that keeps it and calls it later, an object of callbacks called by ' +
+      'key), nothing spreads the fragment: what it reads is in no query and would be undefined at run time. The compiler ' +
+      'finds such functions once every query of the project is linked, and says it where the function is written: ' +
+      '`tactiql check` of the whole project and `tactiql codegen --snapshot` say it; a module compiled alone (a dev server, ' +
+      'the editor) does not.',
+    recipes: [
+      {
+        id: 'call-by-name',
+        when: 'Data from a query reaches the function through code the compiler does not follow',
+        title: 'Call the function by its name where the data is',
+        before: 'const summary = wrap((t: Todo) => t.text);\n  return <p>{summary(todo)}</p>;',
+        after: 'const summary = (t: Todo) => t.text;\n  return <p>{summary(todo)}</p>;',
+        setup: 'function wrap<A extends unknown[], R>(f: (...a: A) => R) {\n  return (...a: A) => f(...a);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  {{recipe}}\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'plain-parameter',
+        when: 'The function has to be handed on to a wrapper whose type comes from the function (a debounce, a memo). Not to a bus, ' +
+          'registry or object of callbacks that names the data\'s type: there it is read as that data, whatever its parameter says',
+        title: 'Type its parameter as the plain values it reads',
+        before: 'const summary = wrap((t: Todo) => t.text);',
+        after: 'const summary = wrap((t: { text: string }) => t.text);',
+        setup: 'function wrap<A extends unknown[], R>(f: (...a: A) => R) {\n  return (...a: A) => f(...a);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  {{recipe}}\n  return <p>{summary(todo)}</p>;\n}",
         reads: ['Todo.text'],
       },
     ],
