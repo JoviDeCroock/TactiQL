@@ -1182,6 +1182,31 @@ export function $Viewer() {
 }
 `,
   },
+  // An object of functions under a type that lets it hold any (`Record<string, ...>`): the type is the cause, not how it is
+  // called, so the fix drops the type and types each function's parameter.
+  K1055f: {
+    reported: ["TACTIQL1055[call-function-list]"],
+    says: 'Declare "columns" without that type, with each function\'s parameter typed instead (`const columns = { text: (todo: Todo) => ... }`)',
+    reads: ["Todo.author", "Todo.text", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+const columns: Record<string, (todo: Todo) => string> = { text: (todo) => todo.text, author: (todo) => todo.author.name };
+
+export function $Cells() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{Object.values(columns).map((cell) => cell(todo))}</p>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+const columns = { text: (todo: Todo) => todo.text, author: (todo: Todo) => todo.author.name };
+
+export function $Cells() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{Object.values(columns).map((cell) => cell(todo))}</p>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

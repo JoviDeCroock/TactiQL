@@ -1539,6 +1539,25 @@ export abstract class Callbacks extends PackageForms {
     }
   }
 
+  /**
+   * For `reportUnresolved`: a name of a `const` of this module that holds an object or list written out and is declared with
+   * a type (`Record<string, (todo: Todo) => string>`), with that type, the name of its first member and whether it is a list.
+   */
+  private typedHolder(node: Ast.Node): { name: string; type: string; key: string; list: boolean } | undefined {
+    const k = this.kind;
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (!variable.type || !variable.initializer || !this.isConstName(variable.name)) return undefined;
+    const value = this.skipOuter(variable.initializer);
+    if (value.kind !== k.ObjectLiteralExpression && value.kind !== k.ArrayLiteralExpression) return undefined;
+    const first = value.kind === k.ObjectLiteralExpression ? (value as Ast.ObjectLiteralExpression).properties[0] : undefined;
+    const named = first && first.kind !== k.SpreadAssignment ? (first as Ast.PropertyAssignment).name : undefined;
+    const key = named?.kind === k.Identifier ? this.text(named) : 'key';
+    return { name: this.text(variable.name), type: this.text(variable.type), key, list: value.kind === k.ArrayLiteralExpression };
+  }
+
   /** TACTIQL1055 for a call with schema data of a callee that may be a function the compiler does not find. */
   protected reportUnresolved(call: Ast.CallExpression | Ast.TaggedTemplateExpression, unknown: Ast.Node): void {
     const calleeNode = call.kind === this.kind.TaggedTemplateExpression ? (call as Ast.TaggedTemplateExpression).tag : (call as Ast.CallExpression).expression;
@@ -1617,6 +1636,24 @@ export abstract class Callbacks extends PackageForms {
       return;
     }
     // A factory that calls itself (`deep(n - 1)` in `deep`): followed so many calls deep, then this.
+    // A const of this module written out under a type of its own that lets it hold any function (`const columns:
+    // Record<string, (todo: Todo) => string> = { ... }`): what is written there is not all it may hold, so its functions are
+    // not taken from there. Iterating it as the advice below says is what the code does already: the type is the cause.
+    const typed = local ? this.typedHolder(returned) : undefined;
+    if (typed) {
+      const passed = call.kind === this.kind.CallExpression ? (call as Ast.CallExpression).arguments : [];
+      const args = passed.length ? passed.map((argument) => this.text(argument)).join(', ') : '...';
+      const typename = passed.map((argument) => this.carriedAt(argument)[0]).find((each) => !!each);
+      const parameter = typename ? `${typename.charAt(0).toLowerCase()}${typename.slice(1)}: ${typename}` : 'value: ...';
+      this.report('error', codes.callbackUnbound, calleeNode,
+        `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
+        `query, but "${typed.name}" is declared with a type of its own (${typed.type}), which lets it hold any function, so the compiler does ` +
+        `not take its functions from what is written there. Declare "${typed.name}" without that type, with each function's parameter typed ` +
+        `instead (\`const ${typed.name} = ${typed.list ? `[(${parameter}) => ...]` : `{ ${typed.key}: (${parameter}) => ... }`}\`), or call each function by ` +
+        `a key written out (\`${typed.name}[${typed.list ? '0' : `'${typed.key}'`}](${args})\`).`,
+        { recipe: 'call-function-list' });
+      return;
+    }
     const own = returned.kind === this.kind.CallExpression && !this.isExternalCall(returned as Ast.CallExpression)
       ? this.calleeBodies(returned as Ast.CallExpression).find((fn) => fn.getSourceFile() === returned.getSourceFile() && fn.pos <= returned.pos && returned.end <= fn.end)
       : undefined;

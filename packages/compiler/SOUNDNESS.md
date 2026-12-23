@@ -958,6 +958,7 @@ analysis.
 | `unseen` | 2 | nodes | a run's declaration (`isActionRun`); through `builtPackage`, a `.d.ts` callee's parameter type syntax (a message only) |
 | `builtPackage` | 1 | nodes | the parameter type syntax of a callee declared in a `.d.ts` (a message only). A workspace package's `dist/` resolves to a project file, in the import closure |
 | `actionGiven` | 3 | nodes | a bound method's parameters |
+| `typedHolder` | 1 | own | a `const` of this module that holds functions under a type of its own (`Record<string, ...>`), its type syntax and first key (a message only) |
 | `refHolding` | 1 | nodes | a const's initializer (`useRef`) |
 | `blindCallee` | 1 | nodes | the parameter type syntax of a callee's declaration |
 | `selectIndexedParameter` | 1 | identity |  |
