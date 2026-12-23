@@ -2710,7 +2710,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('selects or says each path into each holder the code makes around the data, by every way of writing the path', () => {
     // Rows are holders (an object, one nested, a list of objects, a list with a spread, Object.fromEntries, a Map's
     // values, a tuple, Object.groupBy, Map.groupBy, Object.entries, a const two and three deep, what a function returns, a
-    // state, an instance's field, a list of lists, a Map's get, structuredClone, a spread copy, a reducer's result), columns the paths (a literal, one through an index, brackets, a list of keys, a template, a
+    // state, an instance's field, a list of lists, a Map's get, structuredClone, a spread copy, a reducer's result, useMemo, a `let`, a member of a const), columns the paths (a literal, one through an index, brackets, a list of keys, a template, a
     // string known when the program runs). A cell that neither selects the field nor says so is a hole.
     const name = 'heldPathsMatrix.tsx';
     const lines = readFileSync(file(name), 'utf8').split('\n');
@@ -2732,9 +2732,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       Box: 's s s s s d s', Nested: 's s s s s d s', Tuple: 's s s s s d s', Rows: 's s s s s d s', Spread: 's s s s s d s',
       Entries: 's s s s s d s', MapValues: 's s s s s d s', GroupBy: 's s s s s d s', MapGroupBy: 's s s s s d s',
       ObjectEntries: 's s s s s d s', Lists: 's s s s s d s', MapGet: 's s s s s d s', Clone: 's s s s s d s', Copied: 's s s s s d s',
-      Reduced: 's s s s s d s',
+      Reduced: 's s s s s d s', Member: 's s s s s d s',
+      // (A `let` the code sets again: what it holds where the call reads it is not followed, said with the path read in place.)
+      Let: 'd d d d d d d',
       // (Five keys or more in a list: lodash's get takes them as any, said so.)
-      TwoDeep: 's s s d s d s', ThreeDeep: 's s s d s d s', Returned: 's s s d s d s',
+      TwoDeep: 's s s d s d s', ThreeDeep: 's s s d s d s', Returned: 's s s d s d s', Memo: 's s s d s d s',
       // (What useState and a class's constructor are given is said where it is given.)
       State: 'd d d d d d d', Instance: 'd d d d d d d',
     });

@@ -1,5 +1,5 @@
 import { get, map } from 'lodash';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
 // Each holder the code makes around the data, by each way of writing a path into it: the path selects the field it
@@ -838,4 +838,137 @@ export function HeldReducedIteratee() {
   const todos = startQuery().todos({ limit: 2 });
   const rows = todos.reduce((all, todo) => ({ ...all, [todo.id]: { row: todo } }), {} as Record<string, { row: Todo }>);
   return <>{String(map(rows, 'row.author.name'))}</>;
+}
+
+export function HeldMemoLiteral() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = useMemo(() => ({ data: { list: todos } }), [todos]);
+  return <>{String(get(rows, 'data.list.0.author.name'))}</>;
+}
+
+export function HeldMemoDigits() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = useMemo(() => ({ data: { list: todos } }), [todos]);
+  return <>{String(get(rows, 'data.list.0.author.todos.0.text'))}</>;
+}
+
+export function HeldMemoBrackets() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = useMemo(() => ({ data: { list: todos } }), [todos]);
+  return <>{String(get(rows, 'data.list[0].author.todos[0].text'))}</>;
+}
+
+export function HeldMemoArray() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = useMemo(() => ({ data: { list: todos } }), [todos]);
+  return <>{String(get(rows, ['data', 'list', 0, 'author', 'name']))}</>;
+}
+
+export function HeldMemoTemplate() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = useMemo(() => ({ data: { list: todos } }), [todos]);
+  return <>{String(get(rows, `data.list.0.author.${field}`))}</>;
+}
+
+export function HeldMemoRuntime({ prefix }: { prefix: string }) {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = useMemo(() => ({ data: { list: todos } }), [todos]);
+  return <>{String(get(rows, prefix + '.author.name'))}</>;
+}
+
+export function HeldMemoIteratee() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = useMemo(() => ({ data: { list: todos } }), [todos]);
+  return <>{String(map(rows, 'list.0.author.name'))}</>;
+}
+
+export function HeldLetLiteral() {
+  const todos = startQuery().todos({ limit: 2 });
+  let rows = { data: { list: todos } };
+  if (todos.length > 5) rows = { data: { list: todos.slice(1) } };
+  return <>{String(get(rows, 'data.list.0.author.name'))}</>;
+}
+
+export function HeldLetDigits() {
+  const todos = startQuery().todos({ limit: 2 });
+  let rows = { data: { list: todos } };
+  if (todos.length > 5) rows = { data: { list: todos.slice(1) } };
+  return <>{String(get(rows, 'data.list.0.author.todos.0.text'))}</>;
+}
+
+export function HeldLetBrackets() {
+  const todos = startQuery().todos({ limit: 2 });
+  let rows = { data: { list: todos } };
+  if (todos.length > 5) rows = { data: { list: todos.slice(1) } };
+  return <>{String(get(rows, 'data.list[0].author.todos[0].text'))}</>;
+}
+
+export function HeldLetArray() {
+  const todos = startQuery().todos({ limit: 2 });
+  let rows = { data: { list: todos } };
+  if (todos.length > 5) rows = { data: { list: todos.slice(1) } };
+  return <>{String(get(rows, ['data', 'list', 0, 'author', 'name']))}</>;
+}
+
+export function HeldLetTemplate() {
+  const todos = startQuery().todos({ limit: 2 });
+  let rows = { data: { list: todos } };
+  if (todos.length > 5) rows = { data: { list: todos.slice(1) } };
+  return <>{String(get(rows, `data.list.0.author.${field}`))}</>;
+}
+
+export function HeldLetRuntime({ prefix }: { prefix: string }) {
+  const todos = startQuery().todos({ limit: 2 });
+  let rows = { data: { list: todos } };
+  if (todos.length > 5) rows = { data: { list: todos.slice(1) } };
+  return <>{String(get(rows, prefix + '.author.name'))}</>;
+}
+
+export function HeldLetIteratee() {
+  const todos = startQuery().todos({ limit: 2 });
+  let rows = { data: { list: todos } };
+  if (todos.length > 5) rows = { data: { list: todos.slice(1) } };
+  return <>{String(map(rows, 'list.0.author.name'))}</>;
+}
+
+export function HeldMemberLiteral() {
+  const todos = startQuery().todos({ limit: 2 });
+  const state = { data: { list: todos.map((todo) => ({ row: todo })) } };
+  return <>{String(get(state.data.list, '0.row.author.name'))}</>;
+}
+
+export function HeldMemberDigits() {
+  const todos = startQuery().todos({ limit: 2 });
+  const state = { data: { list: todos.map((todo) => ({ row: todo })) } };
+  return <>{String(get(state.data.list, '0.row.author.todos.0.text'))}</>;
+}
+
+export function HeldMemberBrackets() {
+  const todos = startQuery().todos({ limit: 2 });
+  const state = { data: { list: todos.map((todo) => ({ row: todo })) } };
+  return <>{String(get(state.data.list, '[0].row.author.todos[0].text'))}</>;
+}
+
+export function HeldMemberArray() {
+  const todos = startQuery().todos({ limit: 2 });
+  const state = { data: { list: todos.map((todo) => ({ row: todo })) } };
+  return <>{String(get(state.data.list, [0, 'row', 'author', 'name']))}</>;
+}
+
+export function HeldMemberTemplate() {
+  const todos = startQuery().todos({ limit: 2 });
+  const state = { data: { list: todos.map((todo) => ({ row: todo })) } };
+  return <>{String(get(state.data.list, `0.row.author.${field}`))}</>;
+}
+
+export function HeldMemberRuntime({ prefix }: { prefix: string }) {
+  const todos = startQuery().todos({ limit: 2 });
+  const state = { data: { list: todos.map((todo) => ({ row: todo })) } };
+  return <>{String(get(state.data.list, prefix + '.author.name'))}</>;
+}
+
+export function HeldMemberIteratee() {
+  const todos = startQuery().todos({ limit: 2 });
+  const state = { data: { list: todos.map((todo) => ({ row: todo })) } };
+  return <>{String(map(state.data.list, 'row.author.name'))}</>;
 }

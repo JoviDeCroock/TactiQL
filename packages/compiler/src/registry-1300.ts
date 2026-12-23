@@ -565,6 +565,15 @@ export const registry1300 = {
         setup: "import { flatMap } from 'lodash';\nexport function handler() {\n  {{recipe}}\n}",
         reads: ['Todo.text'],
       },
+      {
+        id: 'const-set-once',
+        when: "A package is given a path (lodash's get(state, 'data.list.0.text')) into objects the code made, held in a let the code sets again",
+        title: 'Set it once, in a const',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  let state = { data: { list: todos } };\n  if (todos.length > 5) state = { data: { list: todos.slice(5) } };\n  return get(state, 'data.list.0.text');",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  const state = todos.length > 5 ? { data: { list: todos.slice(5) } } : { data: { list: todos } };\n  return get(state, 'data.list.0.text');",
+        setup: "import { get } from 'lodash';\nexport function handler() {\n  {{recipe}}\n}",
+        reads: ['Todo.text'],
+      },
     ],
   },
   TACTIQL1353: {

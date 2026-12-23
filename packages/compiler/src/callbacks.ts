@@ -11,7 +11,7 @@ import { basename } from 'node:path';
 import type { Entry, FixtureSite, Member, Passed, Slot } from './analysis-results.ts';
 import type { CalleeTarget, CallLike, FnNode, GetterReader, Input, ParamPath, PropertyValues, SinkContext, Target, Value } from './analysis-types.ts';
 import { mergeFeedOrigins, readableWithout } from './analyze-functions.ts';
-import { ANY_MEMBER, ASSERTION_PACKAGES, BUILTIN_WRITES, CALLS_DEEP, CYCLE, DEFAULT_KEY_NAMES, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING, MAX_CALLBACK_HOPS, PROTOTYPE, REPORTED } from './analyze-tables.ts';
+import { ANY_MEMBER, ASSERTION_PACKAGES, BUILTIN_WRITES, CALLS_DEEP, CYCLE, DEFAULT_KEY_NAMES, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING, MAX_CALLBACK_HOPS, PROTOTYPE, RENDER_HOOKS, REPORTED } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
 import { childColumns } from './children-columns.ts';
@@ -5414,8 +5414,9 @@ export abstract class Callbacks extends PackageForms {
     // The rows inside objects the code made around them (react-select's groups, `options={[{ label: 'Todos', options: todos }]}`,
     // typed `readonly (Option | GroupBase<Option>)[]`): the library reaches them there, and reads them as it reads rows given whole.
     // (And rows a call made of them, `todos.map((todo) => ({ row: todo }))`: what its members hold is found the same way.)
+    // (Or any value whose members the compiler knows, a member of a const that holds the rows, `state.data.list`.)
     if (!input.held && !targets.length && !typenames.length && (this.madeAround(this.writtenValue(input.expression), 0) ||
-      this.skipOuter(this.writtenValue(input.expression)).kind === k.CallExpression)) {
+      this.skipOuter(this.writtenValue(input.expression)).kind === k.CallExpression || this.knownMembers(input.expression))) {
       const made = this.resolve(input.expression);
       const inside = made.members || made.lazy ? this.heldWithin(made, this.heldTypenames(given), input.expression, 0) : [];
       if (inside.length) {
@@ -6770,9 +6771,12 @@ export abstract class Callbacks extends PackageForms {
     const k = this.kind;
     if (node.kind !== k.CallExpression || input.name !== undefined || input.held || input.nested?.length) return false;
     const written = this.skipOuter(this.writtenValue(input.expression));
-    if (written.kind !== k.CallExpression && written.kind !== k.ArrayLiteralExpression) return false;
+    // (A value written as a call or a list; or a `let` or a member of a value that holds the data, not a parameter's, which
+    // its caller hands the data and is told of there.)
+    const variable = written.kind === k.CallExpression || written.kind === k.ArrayLiteralExpression ? undefined : this.madeVariable(written);
+    if (written.kind !== k.CallExpression && written.kind !== k.ArrayLiteralExpression && !variable) return false;
     // (Not what a call given the data made of it, `omitBy(todo, fn)`, but a box of it under keys, `Object.groupBy(todos, fn)`.)
-    if (this.madeOfData(written) && !this.keyedBox(written, this.withoutNullish(this.typeAt(input.expression)))) return false;
+    if (this.copiedFromData(written, this.withoutNullish(this.typeAt(input.expression)))) return false;
     const call = node as Ast.CallExpression;
     const callee = this.withoutNullish(this.typeAt(call.expression));
     const overloads = this.facts.callSignaturesOf(callee);
@@ -6813,6 +6817,22 @@ export abstract class Callbacks extends PackageForms {
       this.unionMembers([this.withoutNullish(this.facts.parameterType(signature, index))]).some((member) => this.facts.callSignaturesOf(member).length > 0));
     const text = this.shortText(input.expression);
     const operand = this.skipOuter(input.expression);
+    // A `let` the code sets again (`let state = { ... }; if (more) state = { ... }`): neither the path nor a read written in
+    // its place is followed through what it holds; through a const set once, a conditional for the other value, both are.
+    const writes = variable && !this.isConstName(variable.name) ? this.writesOf(variable.name) : [];
+    if (variable && writes.length) {
+      const name = this.text(variable.name);
+      const later = writes.find((write) => write.kind === 'value');
+      const initial = this.text(variable.initializer!).replace(/\s+/g, ' ');
+      const set = later?.kind === 'value' ? this.text(later.node).replace(/\s+/g, ' ') : '<the value it is set to>';
+      this.report('error', codes.libraryAny, argument,
+        `Cannot tell which fields "${this.calleeText(node)}" reads on "${text}": it holds ${typenames.join(' or ')} data inside objects or lists the code made, ` +
+          `in "${name}", a let the code sets again, and the compiler does not follow a path through what a let holds, so the field it reaches is ` +
+          `not fetched and would be missing at run time. Set it once, in a const: const ${name} = <condition> ? ${set} : ${initial}. ` +
+          `Write the condition it is set again under in place of <condition>${later ? '' : ', and the value it is set to'}.`,
+        { recipe: 'const-set-once' });
+      return true;
+    }
     const fix = takesFunction ? `(item) => item${access}` : `${this.isPlainOperand(operand) || operand.kind === k.ArrayLiteralExpression ? text : `(${text})`}${access}`;
     this.report('error', codes.libraryAny, argument,
       `Cannot tell which fields "${this.calleeText(node)}" reads on "${text}": it holds ${typenames.join(' or ')} data inside objects or lists the code made, ` +
@@ -6821,6 +6841,16 @@ export abstract class Callbacks extends PackageForms {
         `${pathWritten === undefined ? '. Write the path it names, a field at its end, in place of <path>' : ''}.`,
       { recipe: 'read-the-path-here' });
     return true;
+  }
+
+  /**
+   * Whether a value is what a call given schema data made of it (`madeOfData`, `omitBy(todo, fn)`), which is read from the
+   * data there: not a box of that data under keys (`Object.groupBy(todos, fn)`, see `keyedBox`), nor what a render hook
+   * returns of the function it is given beside the data (`useMemo(() => ({ list: todos }), [todos])`).
+   */
+  protected copiedFromData(written: Ast.Node, type: Sync.Type): boolean {
+    if (!this.madeOfData(written) || this.keyedBox(written, type)) return false;
+    return !RENDER_HOOKS.has(this.hookName((written as Ast.CallExpression).expression) ?? '');
   }
 
   /**
@@ -6920,6 +6950,33 @@ export abstract class Callbacks extends PackageForms {
       ...properties.flatMap((property, index) => this.typeRoutes(types[index]!, typenames, depth + 1, [...path, property.name])),
       ...this.checker.getIndexInfosOfType(plain).flatMap((info) => this.typeRoutes(info.valueType, typenames, depth + 1, [...path, '*'])),
     ];
+  }
+
+  /** For `libraryKeys`: whether a name or a member of one is a value whose members the compiler knows (`state.data.list`). */
+  private knownMembers(expression: Ast.Node): boolean {
+    const k = this.kind;
+    const value = this.skipOuter(expression);
+    if (value.kind !== k.PropertyAccessExpression && value.kind !== k.ElementAccessExpression && value.kind !== k.Identifier) return false;
+    const made = this.resolve(expression);
+    return !made.param && !!(made.members || made.lazy);
+  }
+
+  /**
+   * For `unroutedHolder`: the variable a name, or a member of one, is, where the code made what it is declared with (`let
+   * state = { data: { list: todos } }`, `state.data.list`): not a parameter, nor what is taken out of one (`const { todo } =
+   * props`), whose caller hands the data and is told of it there.
+   */
+  private madeVariable(expression: Ast.Node): Ast.VariableDeclaration | undefined {
+    const k = this.kind;
+    let at = this.skipOuter(expression);
+    while (at.kind === k.PropertyAccessExpression || at.kind === k.ElementAccessExpression) at = this.skipOuter((at as Ast.PropertyAccessExpression).expression);
+    if (at.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(at);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !variable.initializer) return undefined;
+    const value = this.skipOuter(variable.initializer);
+    return [k.ObjectLiteralExpression, k.ArrayLiteralExpression, k.CallExpression, k.NewExpression].includes(value.kind) ? variable : undefined;
   }
 
   /** Each way once (see `typeRoutes`, `heldRoutes`). */

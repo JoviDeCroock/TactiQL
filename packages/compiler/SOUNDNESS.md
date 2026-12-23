@@ -753,6 +753,7 @@ analysis.
 | `handedBackToPackage` | 4 | path | the package a spread parameter's type and the element or call it is spread into are declared in: the directory under node_modules of each declaration's file, or the module a `declare module` names |
 | `writtenValue` | 1 | path | whether the declaration a name points to is a `const` of this module, and only then its initializer |
 | `placedObject` | 1 | path | whether the declaration a name points to is a `const` of this module holding an object literal, and only then its uses in this module (each an element of a list or a prop's value) |
+| `madeVariable` | 1 | path | whether the declaration the name a value starts at points to is a variable of this module declared with an object, a list, a call or `new`, and only then its initializer |
 | `formMadeUncached` | 3 | path | whether the callee's file is a package's (not the language's, the runtime or the generated module), and its declaration, for whether its signature is generic |
 | `formPart` | 1 | path | whether the declaration a name points to is in this module, and only then a `const` or a name it destructures, for the form it holds |
 | `formHandlers` | 1 | path | whether the declaration of a function given to a form's method is in this module, and only then whether it is a function or a `const` of a function written out, to follow it as one written there |

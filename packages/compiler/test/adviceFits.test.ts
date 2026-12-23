@@ -1385,27 +1385,30 @@ export function $Names() {
 }
 `,
   },
-  // Lists of objects nested deeper than the compiler follows, with get, which takes no function: the fix reads the path in
-  // place of the call.
+  // A path into a let the code sets again: neither the path nor a read in its place is followed through what a let holds;
+  // the fix sets it once, in a const.
   K1352i: {
-    reported: ["TACTIQL1352[read-the-path-here]"],
-    says: 'pages[0].rows[0].row.author.name',
+    reported: ["TACTIQL1352[const-set-once]"],
+    says: 'const state = <condition> ? { data: { list: todos.slice(5) } } : { data: { list: todos } }',
+    applied: { '<condition>': 'todos.length > 5' },
     reads: ["Todo.author", "User.name"],
     before: `import { get } from 'lodash';
 import { startQuery } from './graphql';
 
 export function $First() {
-  const todo = startQuery().todo({ id: '1' })!;
-  const pages = [{ rows: [{ row: todo }] }];
-  return <p>{String(get(pages, '0.rows.0.row.author.name'))}</p>;
+  const todos = startQuery().todos({ limit: 10 });
+  let state = { data: { list: todos } };
+  if (todos.length > 5) state = { data: { list: todos.slice(5) } };
+  return <p>{String(get(state, 'data.list.0.author.name'))}</p>;
 }
 `,
-    after: `import { startQuery } from './graphql';
+    after: `import { get } from 'lodash';
+import { startQuery } from './graphql';
 
 export function $First() {
-  const todo = startQuery().todo({ id: '1' })!;
-  const pages = [{ rows: [{ row: todo }] }];
-  return <p>{String(pages[0]?.rows[0]?.row.author.name)}</p>;
+  const todos = startQuery().todos({ limit: 10 });
+  const state = todos.length > 5 ? { data: { list: todos.slice(5) } } : { data: { list: todos } };
+  return <p>{String(get(state, 'data.list.0.author.name'))}</p>;
 }
 `,
   },
