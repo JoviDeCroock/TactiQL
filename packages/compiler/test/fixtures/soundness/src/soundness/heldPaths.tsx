@@ -176,7 +176,7 @@ export function PathKeyedValues() {
 // is read of that is followed where it is read.
 export function PathEndsAtData() {
   const todo = startQuery().todo({ id: '1' })!;
-  return <>{get({ row: todo }, 'row').author.name}</>;
+  return <>{get({ row: todo }, 'row').author?.name}</>;
 }
 
 export function PathPickedToData() {

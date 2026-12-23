@@ -4881,11 +4881,11 @@ export abstract class PackageForms extends ReturnSummaries {
     return undefined;
   }
 
-  /** Whether `.x` can be written after an expression as it is: a name, a member, a call, an expression in parentheses. */
+  /** Whether `.x` can be written after an expression as it is: a name, a member, a call, a list written out, an expression in parentheses. */
   protected isPlainOperand(expression: Ast.Node): boolean {
     const k = this.kind;
     return [k.Identifier, k.PropertyAccessExpression, k.ElementAccessExpression, k.CallExpression, k.ParenthesizedExpression,
-      k.NonNullExpression, k.ThisKeyword].includes(expression.kind);
+      k.NonNullExpression, k.ThisKeyword, k.ArrayLiteralExpression].includes(expression.kind);
   }
 
   /** The callee of the call an argument is passed to, for messages. */

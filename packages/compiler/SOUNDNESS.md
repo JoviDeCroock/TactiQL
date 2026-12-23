@@ -854,6 +854,7 @@ analysis.
 | `namedPaths` | 1 | nodes | a const's initializer, which may be another module's (a curried call kept in a const, `const authorName = fp.get('author.name')`), for the field names its arguments spell (a message only: the fix text's plain object) |
 | `parameterMemberWhy` | 2 | mixed | this module's own declarations; whether an event type is the standard library's (`lib.*.d.ts`, path), for what it says of `detail` (a message only) |
 | `unfollowedSourceWhy` | 1 | own | the declaration of the binding a read starts from, checked to be in this module: a `for await` binding, a parameter of a function called in place or handed to `.call()` (a message only) |
+| `callbackPlaceWhy` | 2 | own | the parameter a read starts from, checked to be in this module, and the binding a call in that function's owner names (a message only) |
 | `restParameterWhy` | 1 | identity |  |
 | `lossInner` | 1 | own |  |
 | `checkPages` | 1 | identity |  |
