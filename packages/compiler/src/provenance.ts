@@ -181,15 +181,12 @@ export abstract class Provenance extends ArgumentSites {
   }
 
   /**
-   * `Pick<Todo, 'id' | 'text'>` for a schema type: a type naming a few of its fields,
-   * for messages that suggest declaring only what a callback reads.
+   * `Pick<Todo, '<field>'>` for a schema type, for messages that suggest declaring only what a callback reads. The
+   * compiler cannot see which fields those are, so the message says to write them in place of `<field>`: two fields of
+   * the type would read as the answer, and code reading others would be typed to match them.
    */
   protected pickHint(typename: string | undefined): string {
-    if (!typename) return 'a type that names only those fields';
-    const type = this.schema.type(typename);
-    const fields = type && 'getFields' in type ? Object.values(type.getFields()).filter((field) => !field.args.length).map((field) => field.name) : [];
-    const picked = [...(fields.includes('id') ? ['id'] : []), ...fields.filter((name) => name !== 'id')].slice(0, 2);
-    return picked.length ? `Pick<${typename}, ${picked.map((name) => `'${name}'`).join(' | ')}>` : typename;
+    return typename ? `Pick<${typename}, '<field>'>` : 'a type that names only those fields';
   }
 
   /**

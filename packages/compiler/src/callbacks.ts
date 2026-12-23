@@ -4205,8 +4205,8 @@ export abstract class Callbacks extends PackageForms {
     return `"${callee}" comes from ${from ? `the package ${from}` : 'a package'} as built code (${basename(source!.fileName)}): its code is not in ` +
       'the program, only its types, so the compiler cannot see what it reads. Consume the package as source: point its package.json ' +
       '"exports" (or a tsconfig "paths" entry) at its src/, which Vite and Next.js then compile with the app ("Monorepos" in the setup guide). ' +
-      `Or have it declare what it reads: type the parameter with only those fields, like ${this.pickHint(named)}, and a Pick for each object ` +
-      'it reads further (author: Pick<User, \'name\'>).';
+      `Or have it declare what it reads: type the parameter with only those fields, like ${this.pickHint(named)} with each field it reads ` +
+      'in place of <field>, and a Pick for each object it reads further.';
   }
 
   /** The module an identifier of this module is imported from, as the import names it. */

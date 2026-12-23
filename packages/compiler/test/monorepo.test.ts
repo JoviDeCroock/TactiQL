@@ -51,8 +51,8 @@ describe('a monorepo', () => {
       'Cannot see what reads the Todo data passed as "todo": "BuiltCard" comes from the package @acme/ui-built as built code (BuiltCard.d.ts): ' +
         'its code is not in the program, only its types, so the compiler cannot see what it reads. Consume the package as source: point its ' +
         'package.json "exports" (or a tsconfig "paths" entry) at its src/, which Vite and Next.js then compile with the app ("Monorepos" in the ' +
-        "setup guide). Or have it declare what it reads: type the parameter with only those fields, like Pick<Todo, 'id' | 'text'>, and a Pick " +
-        "for each object it reads further (author: Pick<User, 'name'>).",
+        "setup guide). Or have it declare what it reads: type the parameter with only those fields, like Pick<Todo, '<field>'> with each field it " +
+        'reads in place of <field>, and a Pick for each object it reads further.',
     );
   }, compileLimit(3));
 });

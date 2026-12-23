@@ -414,7 +414,8 @@ export abstract class FragmentOwners extends Provenance {
             `which it can only fill with data given to it here. Declare all of them with their types, or all of them generic`
           : `"${callee}" declares ${what} as ${this.checker.typeToString(expected)}, and its code is out of sight, so it may call this function ` +
             `with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this ` +
-            `function reads (${this.pickHint(this.facts.direct(this.withoutNullish(expected))[0])}: those are selected where "${callee}" calls it), ` +
+            `function reads (${this.pickHint(this.facts.direct(this.withoutNullish(expected))[0])}, with each field it reads in place of <field>: ` +
+            `those are selected where "${callee}" calls it), ` +
             `or make "${callee}" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here`,
       };
     }

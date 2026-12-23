@@ -5731,8 +5731,8 @@ export abstract class PackageForms extends ReturnSummaries {
       const member = [this.text(site), ...via].join('.');
       this.report('error', codes.slotNotTraceable, site,
         `Cannot see what reads the ${direct[0]} data passed as "${this.text(site)}": ${unseen}. "${member}" is the whole ${direct[0]} ` +
-        `there: type it with only the fields read of it, like ${via.at(-1)}: ${this.pickHint(direct[0])}, or pass the data to a component or ` +
-        'function defined in this project.', { recipe: this.unseenRecipe(unseen!) });
+        `there: type it with only the fields read of it, like ${via.at(-1)}: ${this.pickHint(direct[0])} with each field it reads in place of ` +
+        '<field>, or pass the data to a component or function defined in this project.', { recipe: this.unseenRecipe(unseen!) });
       return;
     }
     // Data of a union or interface (`result: SearchResult`): named as such, and typed by what is read of each type it can be,
@@ -5745,7 +5745,8 @@ export abstract class PackageForms extends ReturnSummaries {
       this.report('error', codes.slotNotTraceable, site,
         `Cannot see what reads the ${abstract} data passed as "${this.text(site)}": ${unseen}` +
         (unseen!.endsWith('.') ? '' : `. ${abstract} can be any of ${possible.join(', ')}: pass it to a component or function defined in this ` +
-          `project, or type the parameter with the fields it reads of each, like ${picks}, or narrow it by __typename where it is passed ` +
+          `project, or type the parameter with the fields it reads of each, like ${picks} with each field it reads in place of <field>, ` +
+          'or narrow it by __typename where it is passed ' +
           'and type the parameter with the fields it reads of that type.'),
         { recipe: recipe === 'type-with-fields' ? 'type-each-type' : recipe });
       return;
@@ -5755,7 +5756,8 @@ export abstract class PackageForms extends ReturnSummaries {
         `Cannot see what reads the ${direct.join(' | ')} data passed as "${this.text(site)}": ${unseen}` +
         // A reason that says what to do (a higher-order component) is the whole message.
         (unseen!.endsWith('.') ? '' : '. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, ' +
-          `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void), or pass the id.`),
+          `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void) with each field it reads in place ` +
+          'of <field>, or pass the id.'),
         { recipe: this.unseenRecipe(unseen!) });
       return;
     }
