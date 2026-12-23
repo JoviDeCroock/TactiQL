@@ -2331,8 +2331,14 @@ export abstract class BindingWrites extends Resolution {
       const changed = this.refChanged(variable);
       if (changed) {
         known = true;
-        this.stateRefusals.set(`state:${variable.getStart(this.sourceFile)}`, `"${this.text(variable.name)}.current" may be changed in place at ` +
-          `${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow`);
+        // `ref.current = [...ref.current, todo]` with `useRef<Todo[]>`: assigned whole, but what it held goes on under a type
+        // that lets it be changed in place. (Typed `readonly Todo[]`, the same assignment is followed.)
+        const whole = this.isAssignment(changed) && changed.operatorToken.kind === k.EqualsToken;
+        this.stateRefusals.set(`state:${variable.getStart(this.sourceFile)}`, `"${this.text(variable.name)}.current" ` +
+          (whole
+            ? `is typed ${this.checker.typeToString(this.typeAt(changed.left))}, a value that can be changed in place, and what it held is handed on at ` +
+              `${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow`
+            : `may be changed in place at ${this.host.position(changed)} (\`${this.shortText(changed)}\`), which the compiler does not follow`));
       }
     }
     this.refChanges.set(variable, known);

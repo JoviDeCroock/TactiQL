@@ -2261,7 +2261,8 @@ export abstract class Resolution extends ContextData {
       const callbackType = row ? this.rowsTypename(row) : undefined;
       let message = this.keptMessage(holder, callbackType ?? types[0] ?? 'schema');
       if (count) message += ` It is ${holder.kind === 'store' ? 'used' : holder.kind === 'class' || holder.kind === 'callback' ? 'read' : 'read or set'} in ${count} other place${count > 1 ? 's' : ''} (listed as related), which this fixes too.`;
-      const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' || this.handedToHook(holder) ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
+      const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' || this.handedToHook(holder) ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' :
+        holder.list ? (holder.hook === 'useRef' && this.stateRefusals.has(holder.key) ? 'readonly-ref' : 'keep-the-order') : 'keep-the-id';
       const folded = this.diagnostic('error', codes.untraceable, start, at.end, message, { recipe, related: related.length ? related : undefined });
       replaced.set(members[0]!, folded);
       for (const member of members.slice(1)) replaced.set(member, undefined);
@@ -2345,7 +2346,10 @@ export abstract class Resolution extends ContextData {
     const setHere = ref ? `Assign it whole only here (${holder.name}.current = ${one})` : reduced ? `Call ${holder.setter ?? 'dispatch'} only here` : 'Set it only here';
     if (holder.list) {
       return `"${holder.name}" keeps a list of ${type} across renders (${hook}), ` +
-        (refused ? `and ${refused}. ${followed}${ref ? `Assign it whole only here (${holder.name}.current = [...${holder.name}.current, ${one}])` : setHere}, or keep` : 'so where it is read the compiler cannot tell which query\'s data it holds, or whether that query has changed since. Keep') +
+        // (A ref that collects rows is followed typed as a list that cannot change, assigned whole: `useRef<Todo[]>` with
+        // `seen.current = [...seen.current, todo]` is refused, `useRef<readonly Todo[]>` with it is not.)
+        (refused ? `and ${refused}. ${followed}${ref ? `Type it as a list that cannot be changed in place and assign it whole only here: useRef<readonly ${type}[]>([]), ` +
+          `with ${holder.name}.current = [...${holder.name}.current, ${one}]` : setHere}, or keep` : 'so where it is read the compiler cannot tell which query\'s data it holds, or whether that query has changed since. Keep') +
         ' ' +
         `the order as ids: ${this.idsKept(holder, `${many}.map((${one}) => ${one}.id)`)}, and look each ${one} up in the query's current data ` +
         `(${many}.find((${one}) => ${one}.id === id)). A ${one} the query brings later is not in the order until its id is added.`;

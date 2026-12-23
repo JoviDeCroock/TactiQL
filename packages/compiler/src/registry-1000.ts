@@ -125,6 +125,16 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'readonly-ref',
+        when: 'A ref keeps a list of objects across renders, and what it holds is changed in place (push()) or handed on under a type that allows it',
+        title: 'Type the ref as a list that cannot be changed in place, and assign it whole',
+        before: 'const seen = useRef<Todo[]>([]);\nseen.current.push(todo);',
+        after: 'const seen = useRef<readonly Todo[]>([]);\nseen.current = [...seen.current, todo];',
+        setup: "export function Seen() {\n  const todo = startQuery().todo({ id: '1' })!;\n  {{recipe}}\n" +
+          '  return <ul>{seen.current.map((row) => <li key={row.id}>{row.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'store-ids-or-rows',
         when: 'A store (zustand, or any hook made by a call) is given schema objects',
         title: 'Put ids or plain objects in the store, not the query\'s objects',

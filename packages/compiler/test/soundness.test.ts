@@ -1535,10 +1535,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('refuses a ref handed on, changed in place or given data it cannot trace, naming the shape that is followed', () => {
     const diagnostics = failures(compile('keptRefRefused.tsx').diagnostics).filter((diagnostic) => diagnostic.code === 'TACTIQL1001');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.recipe}`)).toEqual([
-      '22:85 keep-the-order', '31:38 keep-the-id', '38:26 keep-the-order', '12:13 keep-the-id',
+      '22:85 readonly-ref', '31:38 keep-the-id', '38:26 readonly-ref', '12:13 keep-the-id',
     ]);
     expect(diagnostics[0]!.message).toContain('"pushed.current" may be changed in place at keptRefRefused.tsx:22:65 (`pushed.current.push(todo)`)');
-    expect(diagnostics[0]!.message).toContain('Assign it whole only here (pushed.current = [...pushed.current, todo]), or keep the order as ids: useRef(todos.map((todo) => todo.id))');
+    expect(diagnostics[0]!.message).toContain('Type it as a list that cannot be changed in place and assign it whole only here: useRef<readonly Todo[]>([]), ' +
+      'with pushed.current = [...pushed.current, todo], or keep the order as ids: useRef(todos.map((todo) => todo.id))');
     expect(diagnostics[1]!.message).toContain('"parsed.current" is given at keptRefRefused.tsx:32:47 (`JSON.parse(text) as Todo`), which is not data of a query the compiler follows here');
     expect(diagnostics[2]!.message).toContain('"aliased.current" may be changed in place at keptRefRefused.tsx:41:5 (`rows.push(todo)`), which the compiler does not follow');
     expect(diagnostics[3]!.message).toContain('"kept" is handed on at keptRefRefused.tsx:12:3 (`keepFirst(kept, todos)`), where what is assigned to "kept.current" is out of sight');

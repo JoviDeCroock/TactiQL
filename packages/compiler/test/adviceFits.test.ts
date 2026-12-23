@@ -2385,6 +2385,58 @@ export function $Column() {
 }
 `,
   },
+  // A ref that collects rows with push(): typed as a list that cannot change and assigned whole, it is followed.
+  K1001r: {
+    reported: ["TACTIQL1001[readonly-ref]"],
+    says: 'Type it as a list that cannot be changed in place and assign it whole only here: useRef<readonly Todo[]>([]), with seen.current = [...seen.current, todo]',
+    reads: ["Todo.author", "User.name"],
+    before: `import { useRef } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export function $Seen() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const seen = useRef<Todo[]>([]);
+  seen.current.push(todo);
+  return <p>{seen.current.map((t) => t.author.name).join()}</p>;
+}
+`,
+    after: `import { useRef } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export function $Seen() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const seen = useRef<readonly Todo[]>([]);
+  seen.current = [...seen.current, todo];
+  return <p>{seen.current.map((t) => t.author.name).join()}</p>;
+}
+`,
+  },
+  // The assignment of the first message without the type (what it said before): the type is the cause it names.
+  K1001rs: {
+    reported: ["TACTIQL1001[readonly-ref]"],
+    says: '"seen.current" is typed Todo[], a value that can be changed in place, and what it held is handed on',
+    reads: ["Todo.author", "User.name"],
+    before: `import { useRef } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export function $Seen() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const seen = useRef<Todo[]>([]);
+  seen.current = [...seen.current, todo];
+  return <p>{seen.current.map((t) => t.author.name).join()}</p>;
+}
+`,
+    after: `import { useRef } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export function $Seen() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const seen = useRef<readonly Todo[]>([]);
+  seen.current = [...seen.current, todo];
+  return <p>{seen.current.map((t) => t.author.name).join()}</p>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

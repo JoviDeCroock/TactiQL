@@ -36,6 +36,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1007/data-in-one-call': "immer's curried produce, whose types make what it returns the data it is given (a declaration written here does not): packages/library-oracle reports it on immer itself (state.tsx, ImmerCurried)",
   'TACTIQL1055/const-before-export': 'two modules (the object exported as default in one, its function called in the other): test/adviceFits.test.ts reports it and checks the after (K1055x)',
   'TACTIQL1055/drop-the-holder-type': "React's ComponentType, which the recipes' project has no types for: test/adviceFits.test.ts reports it and checks the after (K1055t)",
+  'TACTIQL1001/readonly-ref': "React's useRef, which the recipes' project has no types for: test/adviceFits.test.ts reports it and checks the after (K1001r, K1001rs)",
   'TACTIQL1013/keys-in-the-call': "a search package's declarations (Fuse's keys): test/adviceFits.test.ts reports it and checks the after on keyed-search (K1013k)",
   'TACTIQL1013/curry-beside-the-data': 'two modules (the function is made in one, called with the data in the other): test/soundness.test.ts reports it (lodashFpErrors.ts)',
   'TACTIQL1270/per-request': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
