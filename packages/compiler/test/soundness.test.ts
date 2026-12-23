@@ -5286,6 +5286,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(['MergeRight', 'Merge', 'MergeLater', 'SetField', 'PickValues'].filter((fn) => !/\btext\b/.test(docs[`libraryCopies_${fn}Query`] ?? ''))).toEqual([]);
   });
 
+  it('says that data is written into an object that is there already by lodash or a helper, and follows a copy (assign, defaults, merge)', () => {
+    // Was: only Object.assign onto a const was said; the author of the object written into was selected on the data it was a copy of.
+    const name = 'mergedIntoErrors.ts';
+    expect(errors(name)).toEqual(['10:26 TACTIQL1007', '17:41 TACTIQL1007', '22:33 TACTIQL1007']);
+    const docs = reportedDocuments(name);
+    for (const fn of ['MergedIntoNew', 'MergedCopy']) expect(docs[`mergedIntoErrors_${fn}Query`]).toMatch(/viewer \{[^}]*\bname\b/);
+  });
+
   it('follows the data a library hands back in a list intersected with more (TanStack Table 9 types its columns so)', () => {
     // Was: the check of what a library enumerates asked the checker for the type arguments of `T[] & { total: number }`,
     // which is no type reference, and the checker process panicked: the compile stopped with a Go stack.

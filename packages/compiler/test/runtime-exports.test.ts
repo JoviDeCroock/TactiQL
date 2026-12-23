@@ -35,6 +35,7 @@ const EXPORTS: Readonly<Record<string, string>> = {
   noClient: 'none: names for an error message',
   notCompiled: 'none: a name for an error message',
   setRuntimeGuard: 'none: a flag',
+  ownFields: 'none: names the compiler writes',
   temporaryId: 'none',
   isTemporaryKey: 'none: a key, a string the app chose',
   startQuery: 'none: the generated module starts operations with it, by artifact and variables',

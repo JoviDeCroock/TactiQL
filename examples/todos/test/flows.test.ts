@@ -15,16 +15,10 @@ const cases = readdirSync(join(root, 'src', 'c')).sort();
 
 /** The forms not followed, by the code of their errors: each hands its container to code that may put other data in, or keeps it out of a function. */
 const REJECTED: Record<string, string[]> = {
-  // A context provider's value filled and handed on.
-  fill2_E: ['TACTIQL1139'],
   // A list exported from another module, kept across renders: said at each put too, as any module may read it.
   fill3a: ['TACTIQL1001', 'TACTIQL1007', 'TACTIQL1007', 'TACTIQL1007'],
   // A field of a class instance.
   fill3d: ['TACTIQL1001', 'TACTIQL1001'],
-  // Handed to a project component, into another list or kept, after or before it is filled (a function of the module
-  // that reads it, or puts in only what it is given, is followed: fill_E, fill_F, fill_H).
-  fill4_A: ['TACTIQL1001'],
-  fill_K: ['TACTIQL1001'],
   // Filled through a function that returns the list (Q) and `Array.prototype.push.call` (R): the put is said too.
   fill_Q: ['TACTIQL1001', 'TACTIQL1007'],
   fill_R: ['TACTIQL1001', 'TACTIQL1007'],

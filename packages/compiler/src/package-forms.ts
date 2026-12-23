@@ -5505,7 +5505,7 @@ export abstract class PackageForms extends ReturnSummaries {
    * (see `withFills`). A key, and what a WeakSet holds, are compared, not read.
    */
   protected putIntoContainer(call: Ast.CallExpression | Ast.NewExpression): void {
-    if (call.kind === this.kind.CallExpression && this.text(this.skipOuter(call.expression)) === 'Object.assign') {
+    if (call.kind === this.kind.CallExpression && this.mergesOnto(call as Ast.CallExpression)) {
       this.assignOnto(call as Ast.CallExpression);
       return;
     }
@@ -6417,6 +6417,29 @@ export abstract class PackageForms extends ReturnSummaries {
   }
 
   /**
+   * `Object.assign(holder, ...)`, also under another name (`const { assign } = Object`), and a library's call declared to
+   * give back its first argument with the others merged into it (lodash's `assign`, `merge`, `defaults`: `TObject &
+   * TSource`). lodash's write into it; another library's does where the result is thrown away, and may be a copy where it
+   * is used (ramda's `mergeRight`), followed where that is read.
+   */
+  private mergesOnto(call: Ast.CallExpression): boolean {
+    const k = this.kind;
+    if (call.arguments.length < 2) return false;
+    const member = this.calleeMember(call.expression);
+    if ((member?.name === 'assign' || member?.name === 'defineProperties') && this.isGlobalObject(member.receiver, 'Object')) return true;
+    if ([k.ObjectLiteralExpression, k.ArrayLiteralExpression].includes(this.skipOuter(call.arguments[0]!).kind)) return false;
+    const from = this.isExternalCall(call) ? this.signatureOf(call).declaration : undefined;
+    if (!from || !(/[\\/]lodash[^\\/]*[\\/](?!fp)/.test(from.path) || this.skipOuterUp(call.parent).kind === k.ExpressionStatement)) return false;
+    const resolved = from.resolve();
+    if (!resolved) return false;
+    const declared = this.facts.declaredSignature(resolved);
+    const merged = this.checker.getReturnTypeOfSignature(declared);
+    if (!(merged.flags & this.host.backend.sync.TypeFlags.Intersection)) return false;
+    const parts = (merged as Sync.UnionOrIntersectionType).getTypes().map((part) => part.id);
+    return [0, 1].every((at) => parts.includes(this.facts.parameterType(declared, at).id));
+  }
+
+  /**
    * `Object.assign(holder, { picked: todo })` onto an object made before it, as `holder.picked = todo` is (see
    * `storeInProperty`); data handed whole (`Object.assign(holder, todo)`) is said where it is given. Onto an object made
    * there (`Object.assign({}, todo, { done: true })`), the result is the copy, and followed where it goes.
@@ -6425,24 +6448,28 @@ export abstract class PackageForms extends ReturnSummaries {
     const k = this.kind;
     const [target, ...sources] = call.arguments;
     if (!target || [k.ObjectLiteralExpression, k.ArrayLiteralExpression].includes(this.skipOuter(target).kind)) return;
-    // Onto a parameter: a reducer's state is the walk's (`changeFrom`), data handed whole to it TACTIQL1351's.
-    let root = this.skipOuter(target);
-    while (root.kind === k.PropertyAccessExpression || root.kind === k.ElementAccessExpression) root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+    // Onto a parameter (a draft, an argument of a helper): as onto a const. But a `useReducer`'s state is the walk's
+    // (`changeFrom`), the accumulator of a `reduce` what its result holds, and data handed whole to it TACTIQL1351's.
+    const root = this.chainStart(target);
     let declared: Ast.Node | undefined = root.kind === k.Identifier ? this.declarationOf(root) : undefined;
     while (declared?.kind === k.BindingElement) declared = declared.parent?.parent;
-    if (declared?.kind === k.Parameter) return;
+    const parameter = declared?.kind === k.Parameter ? declared as Ast.ParameterDeclaration : undefined;
+    if (parameter && (this.ofReducer(target) || this.isReduceAccumulator(parameter))) return;
     const where = `"${this.text(target)}" is an object made before this call, and reads of its properties cannot be followed back to what is assigned to them`;
+    // `Object.defineProperties(holder, { picked: { value: todo } })`
+    const described = this.calleeMember(call.expression)?.name === 'defineProperties';
     for (const source of sources) {
       const literal = this.skipOuter(source);
       const values = literal.kind === k.ObjectLiteralExpression
         ? (literal as Ast.ObjectLiteralExpression).properties.map((property) =>
-          property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          property.kind === k.PropertyAssignment ? described ? this.objectProperties((property as Ast.PropertyAssignment).initializer)?.get('value') : (property as Ast.PropertyAssignment).initializer
             : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
             : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined)
         : [source];
       for (const value of values) {
         const carried = value ? this.carriedAt(value) : [];
         if (!value || (!carried.length && !this.mayHoldSchema(value))) continue;
+        if (parameter && (value === source || value.parent.kind === k.SpreadAssignment) && this.facts.direct(this.typeAt(value)).length) continue;
         this.report('error', codes.slotNotTraceable, value,
           `Cannot see what reads the ${carried.length ? carried.join(' | ') + ' ' : ''}data assigned here: ${where}. ${this.storageHint()}`, { recipe: 'keep-the-id' });
       }

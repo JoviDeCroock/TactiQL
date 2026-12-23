@@ -1,7 +1,8 @@
 /**
  * A copy that writes a field anew (`{ ...todo, author: other.author }`): what is read of that field is the other value's,
  * so it is selected there. It was selected on the data copied only, and nothing was said: `author.name` was missing at run
- * time. Handed to a function or a component, whose fragment is spread on the data copied, it is an error.
+ * time. Handed to a function or a component, whose fragment is spread on the data copied, it is an error; so is data a call
+ * writes into an object that is there already (`Object.assign(draft, { author })`, lodash's `merge`).
  */
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,8 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
+/** A function of a package that hands its caller's function a draft of what it is given, and gives back the draft. */
+const DRAFT = `import { edit } from 'drafts';\n`;
 /** Programs that read a field of `first`, another todo, through a copy of an item of `list`: the body, and what stands before it. */
 const FOLLOWED: Record<string, readonly [body: string, before?: string]> = {
   'a copy read directly': [`const t = list[0]!; const c = { ...t, author: first.author }; return c.author?.name;`],
@@ -73,8 +76,40 @@ const REPORTED: typeof FOLLOWED = {
   'a context': [`return <Held.Provider value={{ ...list[0]!, author: first.author }}><Read /></Held.Provider>;`, `const Held = createContext<Todo | null>(null);\nfunction Read() { return <b>{useContext(Held)?.author?.name}</b>; }\n`],
   'a context of an object that holds it': [`return <Held.Provider value={{ todo: { ...list[0]!, author: first.author } }}><Read /></Held.Provider>;`, `const Held = createContext<{ todo: Todo } | null>(null);\nfunction Read() { return <b>{useContext(Held)?.todo.author?.name}</b>; }\n`],
   'functions of another module': [`return list.map((t) => withAuthor(t, first)).map(authorOf);`, `import { authorOf, withAuthor } from './helpers';\n`],
+  // Written into an object that is there already, by a call: a draft, an argument of a helper, a copy of the component's own.
+  'Object.assign onto a draft': [`return edit(list[0]!, (d) => { Object.assign(d, { author: first.author }); }).author?.name;`, DRAFT],
+  'Object.assign onto an item of a draft': [`return edit(list, (d) => { Object.assign(d[0]!, { author: first.author }); })[0]?.author?.name;`, DRAFT],
+  'Object.assign onto a part of a draft taken apart': [`return edit({ row: list[0]! }, ({ row }) => { Object.assign(row, { author: first.author }); }).row.author?.name;`, DRAFT],
+  'Object.assign of a list onto a draft': [`return edit(list, (d) => { Object.assign(d, [first]); })[0]?.author?.name;`, DRAFT],
+  'Object.assign of an object held in a const': [`const patch = { author: first.author }; return edit(list[0]!, (d) => { Object.assign(d, patch); }).author?.name;`, DRAFT],
+  'Object.assign in a function of the module': [`const c = { ...list[0]! }; give(c, first); return c.author?.name;`, `function give(t: Todo, by: Todo) { Object.assign(t, { author: by.author }); }
+`],
+  'Object.assign in a callback of a list': [`const c = { ...list[0]! }; [c].forEach((each) => { Object.assign(each, { author: first.author }); }); return c.author?.name;`],
+  'Object.assign in a function that gives it back': [`const give = (t: Todo) => { Object.assign(t, { author: first.author }); return t; }; return give({ ...list[0]! }).author?.name;`],
+  'assign, taken out of Object': [`const c = { ...list[0]! }; assign(c, { author: first.author }); return c.author?.name;`, `const { assign } = Object;
+`],
+  'Object.defineProperties': [`const c = { ...list[0]! }; Object.defineProperties(c, { author: { value: first.author } }); return c.author?.name;`],
+  "lodash's assign": [`const c = { ...list[0]! }; assign(c, { author: first.author }); return c.author?.name;`, `import { assign } from 'lodash-es';
+`],
+  "lodash's merge onto a draft": [`return edit(list[0]!, (d) => { merge(d, { author: first.author }); }).author?.name;`, `import { merge } from 'lodash-es';
+${DRAFT}`],
+  "lodash's defaults, its result used too": [`const c = { ...list[0]! }; const next = defaults(c, { author: first.author }); return [c.author?.name, next.id];`, `import { defaults } from 'lodash-es';
+`],
+  "another library's, for the write alone": [`const c = { ...list[0]! }; extend(c, { author: first.author }); return c.author?.name;`, `import { extend } from 'extends';
+`],
 };
-const cases = Object.entries({ ...FOLLOWED, ...REPORTED });
+/** The same calls where they write no data into what is there, or give a copy. */
+const CLEAN: Record<string, readonly [body: string, before?: string]> = {
+  'plain values onto a draft': [`return edit(list[0]!, (d) => { Object.assign(d, { text: first.text, done: true }); }).text;`, DRAFT],
+  "lodash's merge into a new object": [`return merge({}, list[0]!, { author: first.author }).author?.name;`, `import { merge } from 'lodash-es';
+`],
+  "lodash's merge of plain values": [`const c = { ...list[0]! }; merge(c, { done: true }); return c.author?.name;`, `import { merge } from 'lodash-es';
+`],
+  "another library's copy": [`return extend(list[0]!, { author: first.author }).author?.name;`, `import { extend } from 'extends';
+`],
+  'a record a reduce fills': [`return list.reduce((by, t) => Object.assign(by, { [t.id]: t }), {} as Record<string, Todo>)[key]?.author?.name;`],
+};
+const cases = Object.entries({ ...FOLLOWED, ...REPORTED, ...CLEAN });
 const fileOf = (name: string) => `case${cases.findIndex(([each]) => each === name)}.tsx`;
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a copy with a field written anew, on %s', (backend) => {
@@ -92,6 +127,19 @@ declare namespace JSX { interface Element { x: 1 } interface IntrinsicElements {
 export const withAuthor = (todo: Todo, by: Todo): Todo => ({ ...todo, author: by.author });
 export const authorOf = (todo: Todo) => todo.author?.name;
 `);
+    const packages = {
+      'lodash-es': 'export function assign<TObject, TSource>(object: TObject, source: TSource): TObject & TSource;\n' +
+        'export function merge<TObject, TSource>(object: TObject, source: TSource): TObject & TSource;\n' +
+        'export function merge<TObject, TSource1, TSource2>(object: TObject, source1: TSource1, source2: TSource2): TObject & TSource1 & TSource2;\n' +
+        'export function defaults<TObject, TSource>(object: TObject, source: TSource): NonNullable<TSource & TObject>;\n',
+      extends: 'export function extend<A, B>(target: A, source: B): A & B;\n',
+      drafts: 'export type Draft<T> = { -readonly [K in keyof T]: T[K] };\nexport function edit<T>(from: T, recipe: (draft: Draft<T>) => void): T;\n',
+    };
+    for (const [name, types] of Object.entries(packages)) {
+      mkdirSync(join(root, 'node_modules', name), { recursive: true });
+      writeFileSync(join(root, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: '1.0.0', types: 'index.d.ts' }));
+      writeFileSync(join(root, 'node_modules', name, 'index.d.ts'), types);
+    }
     for (const [name, [body, before = '']] of cases) {
       writeFileSync(join(root, 'src', fileOf(name)), `import { createContext, useContext, useRef, useState } from 'react';
 import { startQuery, type Todo } from './graphql';
@@ -123,5 +171,9 @@ export function Page({ id: key }: { id: string }) {
 
   it.each(Object.keys(REPORTED))('says so where the copy is handed on, or the field set later: %s', (name) => {
     expect(errors(name)).toContain('TACTIQL1007');
+  });
+
+  it.each(Object.keys(CLEAN))('says nothing of %s', (name) => {
+    expect(errors(name)).toEqual([]);
   });
 });
