@@ -115,7 +115,7 @@ export abstract class ContextData extends TypedPositions {
     }
     const index = this.checker.getIndexTypeOfType(base, IndexKind.String) ?? this.checker.getIndexTypeOfType(base, IndexKind.Number);
     if (index && holds(index)) return 'a record keyed by strings';
-    for (const property of this.checker.getPropertiesOfType(base).slice(0, 64)) {
+    for (const property of this.facts.mayHold(this.checker.getPropertiesOfType(base))) {
       const member = this.facts.propertyType(base, property.name);
       const found = member && this.schemaCollection(member, depth + 1);
       if (found) return found;
@@ -133,16 +133,16 @@ export abstract class ContextData extends TypedPositions {
       return (base as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsDeep(member, depth + 1));
     }
     if (!(base.flags & TypeFlags.Object) || !this.isObjectish(base)) return false;
-    const properties = this.checker.getPropertiesOfType(base);
-    if (!properties.length || properties.length > 64) return false;
+    const properties = this.facts.mayHold(this.checker.getPropertiesOfType(base));
+    if (!properties.length) return false;
     return this.facts.typesOfSymbols(properties).some((member) => this.holdsDeep(member, depth + 1));
   }
 
   /** The members object types share, each where it holds schema data in any of them (see `contextShape`). */
   private sharedShape(types: readonly Sync.Type[], depth: number): Returned[] {
-    const names = this.checker.getPropertiesOfType(types[0]!).map((property) => property.name)
+    const names = this.facts.mayHold(this.checker.getPropertiesOfType(types[0]!)).map((property) => property.name)
       .filter((name) => types.every((type) => this.checker.getPropertiesOfType(type).some((property) => property.name === name)));
-    if (!names.length || names.length > 64) return [];
+    if (!names.length) return [];
     const members = new Map<string, readonly Returned[]>();
     for (const name of names) {
       const shape: Returned[] = [];
@@ -186,8 +186,8 @@ export abstract class ContextData extends TypedPositions {
       }
     }
     if (depth >= 3 || !objects(object) || this.facts.isList(object) || !this.isObjectish(object)) return [];
-    const properties = this.checker.getPropertiesOfType(object);
-    if (!properties.length || properties.length > 64) return [];
+    const properties = this.facts.mayHold(this.checker.getPropertiesOfType(object));
+    if (!properties.length) return [];
     // Some of a schema type's own fields (`Pick<Todo, 'text' | 'author'>`, `Omit<>`, `Partial<Pick<>>`, an interface that
     // extends one, with members of the app's beside them): that type's data, as `Todo` is. Taken as an object of members,
     // `text` held no data and the readers' `row.text` was followed nowhere.

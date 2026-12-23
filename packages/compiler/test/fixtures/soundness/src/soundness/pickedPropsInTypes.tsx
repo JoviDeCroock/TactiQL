@@ -1,5 +1,6 @@
 import type { TodoCardProps } from 'acme-cards';
-import type { RowProps } from 'acme-table';
+import type { RowProps, Tagged } from 'acme-table';
+import type { HTMLAttributes } from 'react';
 import { startQuery, type Todo } from '../graphql';
 import type { DeclaredProps } from './pickedPropsDeclared';
 
@@ -32,4 +33,25 @@ function DeclaredRow({ todo }: DeclaredProps) {
 export function Declared() {
   const todo = startQuery().todos({ limit: 33 })[0]!;
   return <DeclaredRow todo={todo} />;
+}
+
+// Beside a library's HTMLAttributes, which has hundreds of members of its own: an interface that extends them, an
+// intersection with them.
+interface ExtendingProps extends HTMLAttributes<HTMLLIElement> {
+  todo: Picked;
+}
+function ExtendingRow({ todo, ...rest }: ExtendingProps) {
+  return <li {...rest}>{todo.text}{todo.author?.name}</li>;
+}
+export function Extending() {
+  const todo = startQuery().todos({ limit: 39 })[0]!;
+  return <ExtendingRow todo={todo} title="row" />;
+}
+
+function IntersectedRow({ todo, ...rest }: HTMLAttributes<HTMLLIElement> & { todo: Picked & Tagged }) {
+  return <li {...rest}>{todo.text}{todo.author?.name}</li>;
+}
+export function Intersected() {
+  const todo = startQuery().todos({ limit: 40 })[0]!;
+  return <IntersectedRow todo={todo} title="row" />;
 }

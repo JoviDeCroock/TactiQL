@@ -735,8 +735,8 @@ export abstract class WriteRuleAnalysis extends Places {
     // A type of the language (a `Date`, a `Map`) holds methods of its own, which run code of the language.
     const symbol = type.getSymbol();
     if (symbol && this.libraryType(symbol)) return false;
-    const properties = this.checker.getPropertiesOfType(type);
-    if (!properties.length || properties.length > 64) return false;
+    const properties = this.facts.mayHold(this.checker.getPropertiesOfType(type));
+    if (!properties.length) return false;
     const types = this.facts.typesOfSymbols(properties);
     return types.some((member) => !!member && this.facts.callSignaturesOf(this.withoutNullish(member)).length > 0);
   }

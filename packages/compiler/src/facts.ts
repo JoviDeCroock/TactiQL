@@ -277,6 +277,15 @@ export class TypeFacts {
     return uses;
   }
 
+  /**
+   * Which of an object type's properties are looked at for schema data and functions: all of them, or of one with many
+   * (props that extend an element's, `ComponentProps<'button'> & { todo: Todo }`: about 280), those the project declares.
+   */
+  mayHold(properties: readonly Sync.Symbol[]): readonly Sync.Symbol[] {
+    return properties.length <= 64 ? properties
+      : properties.filter(({ declarations }) => !declarations.length || declarations.some((declaration) => !isExternalPath(declaration.path)));
+  }
+
   /** Declared types of symbols can be shared across all modules in this checker snapshot. */
   typesOfSymbols(symbols: readonly Sync.Symbol[]): Sync.Type[] {
     const missing = symbols.filter((symbol) => !this.symbolTypes.has(symbol));
@@ -678,7 +687,8 @@ export class TypeFacts {
     if (lookInside && !this.callSignaturesOf(type).length) {
       const [properties, indexes] = this.recordMembers(type);
       for (const info of indexes) children.push(info.valueType);
-      if (properties.length && properties.length <= 64) children.push(...this.typesOfSymbols(properties));
+      const holding = this.mayHold(properties);
+      if (holding.length) children.push(...this.typesOfSymbols(holding));
     }
     this.childrenByType.set(type.id, children);
     return children;

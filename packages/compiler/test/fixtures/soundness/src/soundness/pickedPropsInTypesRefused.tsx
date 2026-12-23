@@ -1,11 +1,9 @@
-import { Component, type HTMLAttributes } from 'react';
-import type { Tagged } from 'acme-table';
+import { Component } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
-// A prop typed with some of a schema type's fields (pickedProps.tsx) inside a list, a tuple, a map or a promise, as a
-// class component's props, or beside a library's HTMLAttributes (an interface that extends them, an intersection with
-// them: more members than are looked into). Each is refused where the field is read and where the data is passed; a
-// check that skips library types must leave them so (pickedPropsInTypes.tsx has the shapes that are followed).
+// A prop typed with some of a schema type's fields (pickedProps.tsx) inside a list, a tuple, a map or a promise, or as a
+// class component's props. Each is refused where the field is read and where the data is passed; a check that skips
+// library types must leave them so (pickedPropsInTypes.tsx has the shapes that are followed).
 type Picked = Pick<Todo, 'text' | 'author'>;
 
 function ListedRows({ todos }: { todos: ReadonlyArray<Picked> }) {
@@ -51,23 +49,4 @@ class ClassRow extends Component<{ todo: Picked }> {
 export function Classed() {
   const todo = startQuery().todos({ limit: 38 })[0]!;
   return <ClassRow todo={todo} />;
-}
-
-interface ExtendingProps extends HTMLAttributes<HTMLLIElement> {
-  todo: Picked;
-}
-function ExtendingRow({ todo, ...rest }: ExtendingProps) {
-  return <li {...rest}>{todo.text}{todo.author?.name}</li>;
-}
-export function Extending() {
-  const todo = startQuery().todos({ limit: 39 })[0]!;
-  return <ExtendingRow todo={todo} title="row" />;
-}
-
-function IntersectedRow({ todo, ...rest }: HTMLAttributes<HTMLLIElement> & { todo: Picked & Tagged }) {
-  return <li {...rest}>{todo.text}{todo.author?.name}{todo.tag}</li>;
-}
-export function Intersected() {
-  const todo = startQuery().todos({ limit: 40 })[0]!;
-  return <IntersectedRow todo={todo} title="row" />;
 }

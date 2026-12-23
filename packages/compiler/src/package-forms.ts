@@ -2291,8 +2291,7 @@ export abstract class PackageForms extends ReturnSummaries {
     const held = new Set<string>();
     for (const member of this.unionMembers([type])) {
       if (!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.isList(member) || this.facts.callSignaturesOf(member).length) continue;
-      const properties = this.checker.getPropertiesOfType(member);
-      if (properties.length > 64) continue;
+      const properties = this.facts.mayHold(this.checker.getPropertiesOfType(member));
       for (const property of properties) for (const name of this.heldData(this.checker.getTypeOfSymbol(property), depth + 1)) held.add(name);
     }
     return [...held].sort();
@@ -4925,8 +4924,8 @@ export abstract class PackageForms extends ReturnSummaries {
     if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.projectionHoldsWhole(member, depth + 1));
     if (this.facts.isList(type)) return this.listItemTypes(type).some((item) => this.projectionHoldsWhole(item, depth + 1));
     if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.direct(type).length) return false;
-    const properties = this.checker.getPropertiesOfType(type);
-    if (!properties.length || properties.length > 64 || !this.projectedFrom(properties)) return false;
+    const properties = this.facts.mayHold(this.checker.getPropertiesOfType(type));
+    if (!properties.length || !this.projectedFrom(properties)) return false;
     return this.facts.typesOfSymbols(properties).some((member) => {
       const held = this.withoutNullish(member!);
       const items = this.facts.isList(held) ? this.listItemTypes(held) : [held];

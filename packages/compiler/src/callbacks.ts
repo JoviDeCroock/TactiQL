@@ -2901,8 +2901,7 @@ export abstract class Callbacks extends PackageForms {
     }
     if (depth === 0) return [];
     if (this.facts.callSignaturesOf(base).length) return this.fixedDataParameters(base).length ? [[]] : [];
-    const properties = this.checker.getPropertiesOfType(base);
-    if (properties.length > 64) return [];
+    const properties = this.facts.mayHold(this.checker.getPropertiesOfType(base));
     return properties.flatMap((property) => {
       const held = this.facts.propertyType(base, property.name);
       return held ? this.heldCallbackPaths(held, depth + 1).map((path) => [property.name, ...path]) : [];
@@ -7095,8 +7094,7 @@ export abstract class Callbacks extends PackageForms {
     if (plain.flags & TypeFlags.Union) return (plain as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => this.typeRoutes(member, typenames, depth, path));
     if (!(plain.flags & TypeFlags.Object) || this.facts.direct(plain).length || this.facts.callSignaturesOf(plain).length) return [];
     if (this.facts.isList(plain)) return this.listItemTypes(plain).flatMap((item) => this.typeRoutes(item, typenames, depth + 1, path));
-    const properties = this.checker.getPropertiesOfType(plain).filter((property) => !(property.flags & SymbolFlags.Method));
-    if (properties.length > 64) return [];
+    const properties = this.facts.mayHold(this.checker.getPropertiesOfType(plain).filter((property) => !(property.flags & SymbolFlags.Method)));
     const types = this.facts.typesOfSymbols(properties);
     return [
       ...properties.flatMap((property, index) => this.typeRoutes(types[index]!, typenames, depth + 1, [...path, property.name])),

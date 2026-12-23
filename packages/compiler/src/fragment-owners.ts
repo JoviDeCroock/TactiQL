@@ -607,8 +607,8 @@ export abstract class FragmentOwners extends Provenance {
     const mapped = base.flags & TypeFlags.Object && (base as Sync.ObjectType).objectFlags & this.host.backend.sync.ObjectFlags.Mapped;
     if (!mapped && symbol && symbol.declarations.some((declaration) => isPackagePath(declaration.path))) return [];
     // typeHolds checks index signatures next if no named property carries data.
-    const properties = prefetchIndexes ? this.facts.recordMembers(base)[0] : this.checker.getPropertiesOfType(base);
-    if (!properties.length || properties.length > 64) return [];
+    const properties = this.facts.mayHold(prefetchIndexes ? this.facts.recordMembers(base)[0] : this.checker.getPropertiesOfType(base));
+    if (!properties.length) return [];
     const types = this.facts.typesOfSymbols(properties);
     const slots: { name: string; carried: readonly string[] }[] = [];
     properties.forEach((property, index) => {
@@ -628,8 +628,7 @@ export abstract class FragmentOwners extends Provenance {
     const { SymbolFlags, TypeFlags } = this.host.backend.sync;
     const base = type.flags === TypeFlags.Object ? type : this.facts.nonNullable(type);
     if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.isList(base)) return [];
-    const all = this.checker.getPropertiesOfType(base);
-    if (!all.length || all.length > 64) return [];
+    const all = this.facts.mayHold(this.checker.getPropertiesOfType(base));
     // A method is a function, none of whose properties is a schema type's field (a Map's, a Promise's: most of a library's).
     const properties = all.filter((property) => !(property.flags & SymbolFlags.Method));
     if (!properties.length) return [];

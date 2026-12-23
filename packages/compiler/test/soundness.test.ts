@@ -4855,17 +4855,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Fixtures for a check that skips the types of libraries, which cannot hold the app's data: each of these holds it,
     // and a check that took one of them for a library's would leave author.name out of the query and say nothing.
     // Followed: a props type of a workspace package linked into node_modules and read through its declarations, an
-    // installed package's generic given the app's type, the app's own declaration file.
+    // installed package's generic given the app's type, the app's own declaration file, props with a library's
+    // HTMLAttributes (an interface that extends them, an intersection with them).
     expect(errors('pickedPropsInTypes.tsx')).toEqual([]);
-    const followed = ['Workspace', 'Installed', 'Declared'];
+    const followed = ['Workspace', 'Installed', 'Declared', 'Extending', 'Intersected'];
     expect(exported('pickedPropsInTypes.tsx')).toEqual(followed);
     for (const fn of followed) expect([fn, (await runProgram('pickedPropsInTypes.tsx', 'pickedPropsInTypes.tsx', fn)).value]).toEqual([fn, 'todo 1user 1']);
     // Refused, at the read and where the data is passed (a class component's, at the read): a list, a tuple, a map or a
-    // promise of it, a class component's props, props with a library's HTMLAttributes (an interface that extends them,
-    // an intersection with them), which have more members than are looked into.
+    // promise of it, a class component's props.
     expect(errors('pickedPropsInTypesRefused.tsx')).toEqual([
-      '12:67 TACTIQL1001', '20:29 TACTIQL1001', '29:27 TACTIQL1001', '38:30 TACTIQL1001', '48:28 TACTIQL1001', '60:36 TACTIQL1001', '68:36 TACTIQL1001',
-      '16:29 TACTIQL1007', '24:25 TACTIQL1007', '33:29 TACTIQL1007', '42:29 TACTIQL1007', '64:30 TACTIQL1007', '72:32 TACTIQL1007',
+      '10:67 TACTIQL1001', '18:29 TACTIQL1001', '27:27 TACTIQL1001', '36:30 TACTIQL1001', '46:28 TACTIQL1001',
+      '14:29 TACTIQL1007', '22:25 TACTIQL1007', '31:29 TACTIQL1007', '40:29 TACTIQL1007',
     ]);
     // The workspace package with symlinks kept, so that its declarations' path is under node_modules (tsconfig.symlinks.json).
     const kept = await Compiler.create(resolveConfig({ root: own, schema: 'schema.graphql', tsconfig: 'tsconfig.symlinks.json', backend, keyFields: false }));
