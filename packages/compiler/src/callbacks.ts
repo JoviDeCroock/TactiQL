@@ -56,6 +56,8 @@ export abstract class Callbacks extends PackageForms {
   private readonly computedWrites: Member[] = [];
   /** What `memberImplementations` found for a callee. */
   private implementations = new Map<string, Passed | undefined>();
+  /** Where `sayAlsoHolds` reported a copy. */
+  private readonly saidAlsoHolds = new Set<number>();
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** Where code of this module writes into a `const` list or object, or into its items: an assignment, update or `delete` on a path from it (`cells.done = ...`), a method that adds to it, a built-in that changes its argument, or a second name for it that is assigned (followed through `const` names). Unlike `listWrite`, a use the compiler does not recognise as a read (handing it on in an object, returning it) is no write: for what a property of it holds (`propertyValues`), where what is handed on is checked where it lands. With `own`, not a member written right on one of its names or a built-in's write onto it (`r.render = f`, `Object.setPrototypeOf(r, P)`): what `writtenMembers` follows for the binding (in `FragmentSpreads`). */
@@ -3834,21 +3836,36 @@ export abstract class Callbacks extends PackageForms {
       });
       if (other) held.set(name, `${name}: ${this.shortText(other)}`);
     }
-    // (One taken out of a list, a Map or a pattern the copy was put into.)
-    for (const target of value.targets) {
-      for (const [name, gets] of target.written ?? []) if (!held.has(name) && gets.some((get) => holdsOther(get(), target, name))) held.set(name, name === ANY_FIELD ? 'a field' : name);
-    }
-    for (const other of held.values()) {
-      const copied = typenames.length ? typenames : [...new Set(value.targets.map((target) => target.set.type))];
-      const callee = call ? (this.isCallLike(call) ? this.text(call.expression) : `<${this.text(call.tagName)}>`) : `"${entry.name}"`;
-      this.report('error', codes.slotNotTraceable, expression,
-        `"${this.shortText(expression)}" is a copy of ${copied.join(' | ')} data that also holds "${other}", other schema data: ` +
-          `what ${callee} reads of the copy is selected on the data copied, so a field it reads of "${other.replace(/:.*$/, '')}" would be missing. ` +
-          `Pass the data itself, and what you write over it as a ${call && !this.isCallLike(call) ? 'prop' : 'parameter'} of its own.`,
-        { recipe: 'pass-data-itself' });
-      return true;
+    for (const other of held.values()) return this.sayAlsoHolds(expression, other, typenames.length ? typenames : [...new Set(value.targets.map((target) => target.set.type))], entry, call);
+    // (One taken out of a list, a Map or a pattern the copy was put into: see `addSpread`.)
+    return false;
+  }
+
+  /**
+   * As `copyAlsoHolds`, of the data itself wherever a fragment is spread on it (a callback handed over by name, a member
+   * a spread of props holds, what a tagged template is given): a field written anew (`Target.written`) with other data.
+   */
+  protected writtenElsewhere(targets: readonly Target[], site: Ast.Node, entry: { name: string }, call: CallLike | undefined): boolean {
+    for (const target of targets) {
+      for (const [name, gets] of target.written ?? []) {
+        if (gets.some((get) => holdsOther(get(), target, name))) return this.sayAlsoHolds(site, name === ANY_FIELD ? 'a field' : name, [target.set.type], entry, call);
+      }
     }
     return false;
+  }
+
+  private sayAlsoHolds(expression: Ast.Node, other: string, copied: readonly string[], entry: { name: string }, call: CallLike | undefined): true {
+    const callee = call ? (this.isCallLike(call) ? this.text(call.expression) : `<${this.text(call.tagName)}>`) : `"${entry.name}"`;
+    const start = expression.getStart(this.sourceFile);
+    // (Each slot and each component a tag may be spreads a fragment of its own at one place.)
+    if (this.saidAlsoHolds.has(start)) return true;
+    this.saidAlsoHolds.add(start);
+    this.report('error', codes.slotNotTraceable, expression,
+      `"${this.shortText(expression)}" is a copy of ${copied.join(' | ')} data that also holds "${other}", other schema data: ` +
+        `what ${callee} reads of the copy is selected on the data copied, so a field it reads of "${other.replace(/:.*$/, '')}" would be missing. ` +
+        `Pass the data itself, and what you write over it as a ${call && !this.isCallLike(call) ? 'prop' : 'parameter'} of its own.`,
+      { recipe: 'pass-data-itself' });
+    return true;
   }
 
   /** Whether an expression that is not schema data may be an object holding some. */

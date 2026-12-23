@@ -1287,7 +1287,7 @@ export abstract class ReturnSummaries extends BindingWrites {
         return EMPTY;
     }
     const name = (declaration as Ast.VariableDeclaration).name;
-    if (declaration.kind === k.VariableDeclaration && source) value = this.withFills(value, name, source);
+    if ((declaration.kind === k.VariableDeclaration || declaration.kind === k.BindingElement) && source) value = this.withFills(value, name, source);
     const writes = this.writesOf(name);
     if (!writes.length) return value;
     // Declared without a value and set once (`let box; box = createBox(rows)`): what is put into what it is set to counts,

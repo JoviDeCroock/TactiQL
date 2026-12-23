@@ -10,7 +10,7 @@ import { dedupeTargets, lateTargets, lazyValue, within } from './analyze-functio
 import { CYCLE, DEPENDENCY_HOOKS, EMPTY, REPORTED, RESERVED } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import {
-  ARRAY_CALLBACKS, ARRAY_MUTATORS, ARRAY_READS, COERCION_METHODS, COLLECTION_MUTATORS, FILLER_CALLS, FILLERS, isExternalPath, ITEM_CALLBACKS,
+  ARRAY_CALLBACKS, ARRAY_MUTATORS, ARRAY_READS, COERCION_METHODS, NEW_LISTS, COLLECTION_MUTATORS, FILLER_CALLS, FILLERS, isExternalPath, ITEM_CALLBACKS,
   ITEM_RESULTS, MAP_READS, ONE_ITEM, RETURNS_RECEIVER, SAME_ITEMS,
 } from './builtins.ts';
 import { START_PAGES, START_QUERY } from './codegen.ts';
@@ -116,7 +116,7 @@ export abstract class BindingWrites extends Resolution {
   /** The call or element a function is handed to where a form gives it values: a function literal written there (through object and array literals and a JSX attribute), or a function of this module (declared, or a `const` of a function literal) every use of which is so handed to the same form. Undefined otherwise (in `PackageForms`). */
   protected abstract formCallbackSite(fn: Ast.Node): Ast.Node | undefined;
   /** The accumulator of a `reduce` callback written inline, starting from a list, record or collection made there (`todos.reduce((acc, todo) => { acc[todo.id] = todo; return acc; }, {})`): nothing else holds it, so what the callback puts in is what the result holds (in `PackageForms`). */
-  protected abstract isReduceAccumulator(parameter: Ast.ParameterDeclaration): boolean;
+  protected abstract isReduceAccumulator(parameter: Ast.ParameterDeclaration, part?: boolean): boolean;
   /** `useMemo(() => value, deps)`: the value its factory returns, when it returns one expression (in `PackageForms`). */
   protected abstract memoValue(call: Ast.CallExpression): Ast.Node | undefined;
   /** Whether what a call or element runs is a package's code: a function declared in a package (not the language's, as `Object.keys` or `list.push`, nor the generated module's or the runtime's, as a `useAction()` run), or a package's component (`tagComponent`) (in `FragmentSpreads`). */
@@ -564,7 +564,7 @@ export abstract class BindingWrites extends Resolution {
       if (!fills.length) return value;
       return this.mergeLost([value, this.union(fills)]);
     }
-    if (!this.isContainer(initializer)) return value;
+    if (!this.isContainer(initializer) && !this.filledHere(name as Ast.Identifier)) return value;
     // Typed to hold schema data and holding none where it is made: what is put in elsewhere is why it cannot be read.
     const fills = this.fillsOf(name as Ast.Identifier, label) ??
       (this.isEmptyContainer(inner) && !value.targets.length && !value.why && this.carriedAt(name).length ? this.fillsOf(name as Ast.Identifier, label, undefined, true) : undefined);
@@ -576,7 +576,26 @@ export abstract class BindingWrites extends Resolution {
     // What is put in is read out of the container itself (`m.set(key, [...(m.get(key) ?? []), todo])`): the other fills say what it holds.
     if (!merged.targets.length && !merged.why && !merged.members && !merged.lazy && fills.some((node) => this.resolve(node) === CYCLE)) return CYCLE;
     // A list of objects the code makes (`rows.push({ todo })`): each item has their members.
-    return (put.members || put.lazy) && inner.kind === k.ArrayLiteralExpression ? { ...merged, page: true } : merged;
+    return (put.members || put.lazy) && (inner.kind === k.ArrayLiteralExpression || (!this.isContainer(initializer) && this.facts.isArray(this.withoutNullishType(this.typeAt(name)))))
+      ? { ...merged, page: true } : merged;
+  }
+
+  /**
+   * A binding of a list, Map, Set or record the code gets some other way than by writing it out (`todos.filter(...)`,
+   * `copyOf(todos)`, `useMemo(() => [...todos], [todos])`), typed so that it can be filled, where the module puts something
+   * into one of its name. (What else may read it, `putElsewhere` in package-forms.ts says.)
+   */
+  private filledHere(name: Ast.Identifier): boolean {
+    const key = name.text + '\0';
+    let search = this.fillSearches.get(key);
+    if (!search) this.fillSearches.set(key, search = this.fillSearch(name.text, undefined));
+    return search !== 'none' && this.syntacticPuts(name, undefined).length > 0 && this.isFillableType(this.typeAt(name));
+  }
+
+  /** A type its values can be put into: `isContainerType`, not a readonly one. */
+  protected isFillableType(type: Sync.Type): boolean {
+    const base = this.withoutNullishType(type);
+    return this.isContainerType(base) && !/^Readonly/.test(base.getSymbol()?.name ?? '');
   }
 
   /**
@@ -847,16 +866,17 @@ export abstract class BindingWrites extends Resolution {
     let elsewhere = false;
     if (!member && takenOutText.test(text)) {
       this.fillerNames ??= new Set(Array.from(text.matchAll(FILLER_CALLS), (match) => match[1]!));
-      elsewhere = this.fillerNames.size > (this.fillerNames.has(name) ? 1 : 0);
+      // (Also something else of the same name: `function add(items, todo) { items.push(todo); }`, given another `items`.)
+      elsewhere = this.fillerNames.size > 0;
     }
     // Copied (`new Map(groups)`): the copy holds the same lists, and may be filled however it is named.
     const copied = !member && new RegExp(`new\\s+(Map|Set|WeakMap|WeakSet|Array)\\s*(<[^(]*>)?\\s*\\(\\s*${escaped}\\s*[,)]`).test(text);
     // A member's list named again (`const out = acc.open`): found through the checker (see `fillsOf`).
     const aliased = !!member && new RegExp(`=\\s*${escaped}${path}\\s*[;\\n]`).test(text);
-    if (!new RegExp(`(^|[^\\w$])${escaped}${path}\\s*(:[^;)]*)?(\\)\\s*)?(\\.\\s*(push|unshift|splice|fill|set|add)\\s*\\(|\\[[^\\]]*\\]\\s*=[^=])`).test(text) &&
+    if (!new RegExp(`(^|[^\\w$])${escaped}${path}\\s*(:[^;)]*)?(\\)\\s*)?([!?]?\\s*\\.\\s*(push|unshift|splice|fill|set|add)\\s*\\(|\\[[^\\]]*\\]\\s*=[^=])`).test(text) &&
         (member || !new RegExp(`=\\s*${escaped}\\s*[;\\n]`).test(text)) && !aliased &&
         // A list kept in it, filled where it is read by key (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`).
-        (member || !new RegExp(`(^|[^\\w$])${escaped}\\s*(\\[|\\.\\s*get\\s*\\()`).test(text)) &&
+        (member || !new RegExp(`(^|[^\\w$])${escaped}\\s*(\\[|\\.\\s*get\\s*\\(|[!?]?\\s*\\.\\s*[\\w$]+\\s*([!?]?\\s*\\.\\s*(push|unshift|splice|fill|set|add)\\s*\\(|(\\?\\?|\\|\\|)=))`).test(text)) &&
         // Its member filled through a key computed where it is filled (`groups[todo.done ? 'a' : 'b'].push(todo)`).
         !(member && new RegExp(`(^|[^\\w$])${escaped}\\s*\\[[^\\]]*\\]\\s*\\.\\s*(push|unshift|splice|fill|set|add)\\s*\\(`).test(text)) &&
         !elsewhere && !copied) return 'none';
@@ -1443,7 +1463,7 @@ export abstract class BindingWrites extends Resolution {
       }
       if (inner.kind === k.Identifier) return names.has((inner as Ast.Identifier).text);
       // A list kept in it (`m.get(key)!`, `rec[key] ??= []`, `rec[key] ?? (rec[key] = [])`).
-      if (inner.kind === k.ElementAccessExpression) return named((inner as Ast.ElementAccessExpression).expression);
+      if (inner.kind === k.ElementAccessExpression || inner.kind === k.PropertyAccessExpression) return named((inner as Ast.ElementAccessExpression).expression);
       if (inner.kind === k.CallExpression) {
         const get = this.calleeMember((inner as Ast.CallExpression).expression);
         return get?.name === 'get' && named(get.receiver);
@@ -1491,11 +1511,18 @@ export abstract class BindingWrites extends Resolution {
     return this.isEmptyLiteral(inner);
   }
 
-  /** `[]`, `[a, b]`, `new Map(...)`, `new Set(...)`, `new Array()`: a list or collection the code makes. */
+  /**
+   * `[]`, `[a, b]`, `new Map(...)`, `new Set(...)`, `new Array()`, and the new list a built-in gives back (`todos.filter(...)`,
+   * `Array.from(todos)`, `[...todos].sort(...)`): a list or collection the code makes.
+   */
   protected isContainer(node: Ast.Node): boolean {
     const k = this.kind;
     const inner = this.skipOuter(node);
     if (inner.kind === k.ArrayLiteralExpression) return true;
+    if (inner.kind === k.CallExpression) return this.makesList(inner as Ast.CallExpression);
+    if (inner.kind === k.ConditionalExpression) {
+      return this.isContainer((inner as Ast.ConditionalExpression).whenTrue) && this.isContainer((inner as Ast.ConditionalExpression).whenFalse);
+    }
     // `const byId: Record<string, Todo> = {}`, filled with `byId[todo.id] = todo`.
     if (inner.kind === k.ObjectLiteralExpression) return !(inner as Ast.ObjectLiteralExpression).properties.length;
     // `m.get(key) ?? []`: the list in a container, or a new one.
@@ -1508,6 +1535,42 @@ export abstract class BindingWrites extends Resolution {
     if (callee.kind !== k.Identifier || !['Map', 'Set', 'WeakMap', 'WeakSet', 'Array'].includes((callee as Ast.Identifier).text)) return false;
     const declaration = this.declarationOf(callee);
     return !declaration || isExternalPath(declaration.getSourceFile().fileName);
+  }
+
+  /** What a `reduce` callback puts into the lists of the object it starts from (`acc.open.push(todo)` from `{ open: [], done: [] }`). */
+  private accumulatorFills(parameter: Ast.ParameterDeclaration): Ast.Node[] | string | undefined {
+    const k = this.kind;
+    const name = parameter.name;
+    const call = this.skipOuterUp(parameter.parent!.parent) as Ast.CallExpression;
+    const start = this.skipOuter(call.arguments[1]!);
+    if (name.kind !== k.Identifier || start.kind !== k.ObjectLiteralExpression) return undefined;
+    const out: Ast.Node[] = [];
+    for (const property of (start as Ast.ObjectLiteralExpression).properties) {
+      const member = property.kind === k.PropertyAssignment && this.isContainer((property as Ast.PropertyAssignment).initializer) ? this.nameOfProperty(property.name) : undefined;
+      const fills = member && this.fillsOf(name as Ast.Identifier, `${(name as Ast.Identifier).text}.${member}`, member);
+      if (typeof fills === 'string') return fills || undefined;
+      if (fills) out.push(...fills);
+    }
+    return out.length ? out : undefined;
+  }
+
+  /** For `isContainer`: a call of a built-in that returns a list nothing else holds. */
+  private makesList(call: Ast.CallExpression): boolean {
+    const member = this.calleeMember(call.expression);
+    const name = member?.name;
+    if (!member || !name) {
+      const callee = this.text(this.skipOuter(call.expression));
+      return callee === 'Array' || (callee === 'structuredClone' && !!call.arguments[0] && this.isContainerType(this.typeAt(call.arguments[0])));
+    }
+    // (Asked by name first, before the checker is.)
+    if (RETURNS_RECEIVER.has(name) && name !== 'set' && name !== 'add') return this.isContainer(member.receiver);
+    const owner = this.text(member.receiver);
+    if (owner === 'Array') return name === 'from' || name === 'of';
+    if (owner === 'Object') {
+      return ['values', 'entries', 'fromEntries', 'groupBy'].includes(name) || (name === 'assign' && !!call.arguments[0] && this.isContainer(call.arguments[0]));
+    }
+    if (owner === 'Map') return name === 'groupBy';
+    return NEW_LISTS.has(name) && this.facts.isArray(this.withoutNullishType(this.typeAt(member.receiver)));
   }
 
   /** A binding's value together with every value it is assigned later. */
@@ -2596,7 +2659,7 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /** The one `useReducer` call of this module a function is handed to as its reducer. */
-  private reducerSite(fn: FnNode): Ast.CallExpression | undefined {
+  protected reducerSite(fn: FnNode): Ast.CallExpression | undefined {
     const k = this.kind;
     if (!this.reducerCalls) {
       const calls = new Map<FnNode, Ast.CallExpression[]>();
@@ -2854,7 +2917,7 @@ export abstract class BindingWrites extends Resolution {
       // And what the callback puts into it (`(acc, todo) => { acc[todo.id] = todo; return acc; }` from `{}`).
       const put = accumulated.length && this.isReduceAccumulator(parameter)
         ? this.fillsOf(parameter.name as Ast.Identifier, (parameter.name as Ast.Identifier).text, undefined, true)
-        : undefined;
+        : accumulated.length && this.isReduceAccumulator(parameter, true) ? this.accumulatorFills(parameter) : undefined;
       if (typeof put === 'string') return { targets: EMPTY.targets, why: put };
       const cycles = this.cycles;
       const source = this.union([...(callback.sources ?? []), ...accumulated, ...(put ?? [])]);

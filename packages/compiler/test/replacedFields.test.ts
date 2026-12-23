@@ -61,6 +61,11 @@ const REPORTED: typeof FOLLOWED = {
   'a component in a map': [`return <ul>{list.map((t) => ({ ...t, author: first.author })).map((r) => <Row todo={r} />)}</ul>;`, `function Row({ todo }: { todo: Todo }) { return <li>{todo.author?.name}</li>; }\n`],
   'a component given an item': [`const out: Todo[] = []; for (const t of list) out.push({ ...t, author: first.author }); return <Row todo={out[0]!} />;`, `function Row({ todo }: { todo: Todo }) { return <li>{todo.author?.name}</li>; }\n`],
   'a component given what a map holds': [`const m = new Map<string, Todo>(); for (const t of list) m.set(t.id, { ...t, author: first.author }); return <Row todo={m.get(key)!} />;`, `function Row({ todo }: { todo: Todo }) { return <li>{todo.author?.name}</li>; }\n`],
+  'a component given it in a spread of props': [`const p = { todo: { ...list[0]!, author: first.author } }; return <Row {...p} />;`, `function Row(props: { todo: Todo }) { return <li>{props.todo.author?.name}</li>; }\n`],
+  'a tag of a template': ['return name`${{ ...list[0]!, author: first.author }}`;', `function name(text: TemplateStringsArray, todo: Todo) { return [text[0], todo.author?.name]; }\n`],
+  'a context': [`return <Held.Provider value={{ ...list[0]!, author: first.author }}><Read /></Held.Provider>;`, `const Held = createContext<Todo | null>(null);\nfunction Read() { return <b>{useContext(Held)?.author?.name}</b>; }\n`],
+  'a context of an object that holds it': [`return <Held.Provider value={{ todo: { ...list[0]!, author: first.author } }}><Read /></Held.Provider>;`, `const Held = createContext<{ todo: Todo } | null>(null);\nfunction Read() { return <b>{useContext(Held)?.todo.author?.name}</b>; }\n`],
+  'functions of another module': [`return list.map((t) => withAuthor(t, first)).map(authorOf);`, `import { authorOf, withAuthor } from './helpers';\n`],
 };
 const cases = Object.entries({ ...FOLLOWED, ...REPORTED });
 const fileOf = (name: string) => `case${cases.findIndex(([each]) => each === name)}.tsx`;
@@ -72,10 +77,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a copy with a field written 
     mkdirSync(join(root, 'src'));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(root, name));
-    writeFileSync(join(root, 'src', 'jsx.d.ts'), `declare module 'react' { export function useState<S>(first: S | (() => S)): [S, (next: S | ((state: S) => S)) => void]; export function useRef<T>(first: T): { current: T }; }
+    writeFileSync(join(root, 'src', 'jsx.d.ts'), `declare module 'react' { export function useState<S>(first: S | (() => S)): [S, (next: S | ((state: S) => S)) => void]; export function useRef<T>(first: T): { current: T };
+  export interface Context<T> { Provider(props: { value: T; children?: unknown }): JSX.Element }
+  export function createContext<T>(first: T): Context<T>; export function useContext<T>(context: Context<T>): T; }
 declare namespace JSX { interface Element { x: 1 } interface IntrinsicElements { [name: string]: any } }`);
+    writeFileSync(join(root, 'src', 'helpers.ts'), `import type { Todo } from './graphql';
+export const withAuthor = (todo: Todo, by: Todo): Todo => ({ ...todo, author: by.author });
+export const authorOf = (todo: Todo) => todo.author?.name;
+`);
     for (const [name, [body, before = '']] of cases) {
-      writeFileSync(join(root, 'src', fileOf(name)), `import { useRef, useState } from 'react';
+      writeFileSync(join(root, 'src', fileOf(name)), `import { createContext, useContext, useRef, useState } from 'react';
 import { startQuery, type Todo } from './graphql';
 ${before}
 export function Page({ id: key }: { id: string }) {
