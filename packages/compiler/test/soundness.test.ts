@@ -474,6 +474,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         // (A module imported for what it does, `import './patch'`, too.)
         .replace(/import\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
+        // What the compiler installs of the runtime's features (`installLists()`): the stand-ins below have them.
+        .replace(/import \{ install\w+ as ([\w$]+) \} from "@tactiql\/runtime\/\w+";\1\(\);/g, '')
         // `startQuery(todo)`: the runtime's own again (the object read again by its key, over startQuery below).
         .replace(/import \{ again as ([\w$]+), isTemporaryKey as ([\w$]+) \} from "[^"]*";/g, 'const $1 = $again, $2 = $isTemporaryKey;')
         // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
