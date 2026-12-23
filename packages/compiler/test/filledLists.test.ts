@@ -50,6 +50,8 @@ const FOLLOWED: Programs = {
   'the lists a reduce starts from': ['const by = list.reduce<{ open: Todo[]; done: Todo[] }>((to, t) => { (t.done ? to.done : to.open).push(t); to.open.push(first); return to; }, { open: [], done: [] }); const rows = by.open;'],
   'the lists a reduce starts from, taken apart': ['const { open: rows } = list.reduce<{ open: Todo[]; done: Todo[] }>((to) => { to.open.push(first); return to; }, { open: [], done: [] });'],
   'a list set in a reducer of state': ['const [rows, setRows] = useState<Todo[]>([]); const add = () => setRows((was) => { const next = was.slice(); next.unshift(first); return next; });'],
+  'rows made of the data': ['const made = list.map((todo) => ({ todo, open: false })); made.push({ todo: first, open: true }); const rows = made.map((each) => each.todo);'],
+  'rows made of the data, one replaced': ['const made = list.map((todo) => ({ todo, open: false })); made[0] = { todo: first, open: true }; const rows = made.map((each) => each.todo);'],
   'items sorted by a swap': ['const rows = [...list, first]; [rows[0], rows[1]] = [rows[1]!, rows[0]!];'],
 };
 const REPORTED: Programs = {

@@ -914,7 +914,7 @@ analysis.
 | `foreignDataIn` | 1 | identity |  |
 | `readsFromRoot` | 1 | identity |  |
 | `resolveCall` | 3 | nodes | the body of the function a call runs, and a declaration's kind |
-| `resolveMember` | 2 | mixed | whether a member named `current` or `value` is declared in a package or a declaration file (React's `RefObject`): a property of that name of the project's own type is no ref (path); the declaration of the name a `current` is read of, a ref followed only where it is this module's own (`heldRef`), or checked for a change in place (`refChangedInPlace`) |
+| `resolveMember` | 3 | mixed | whether a member named `current` or `value` is declared in a package or a declaration file (React's `RefObject`): a property of that name of the project's own type is no ref (path); the declaration of the name a `current` is read of, a ref followed only where it is this module's own (`heldRef`), or checked for a change in place (`refChangedInPlace`); the declaration of a `let` whose value the checker narrows to null, for whether it starts as null and for the type it is declared with (`takenForNull`) |
 | `listOfObjects` | 1 | path |  |
 | `indexHolds` | 1 | path |  |
 | `madeFunction` | 1 | own |  |
@@ -1029,7 +1029,17 @@ analysis.
 | `storeInProperty` | 2 | own |  |
 | `onlyFilledHere` | 1 | own |  |
 | `assignOnto` | 1 | nodes | whether the object `Object.assign` writes onto is a parameter, in whichever file its name is declared |
-| `handedPropList` | 1 | identity |  |
+| `takenForNull` | 1 | nodes | the declaration of a `let` the checker narrows to null: whether it is one, and the type of what it starts as, in whichever file it is |
+| `writtenAgain` | 1 | own |  |
+| `typedByFlow` | 1 | own |  |
+| `clonesInto` | 1 | identity |  |
+| `hiddenByAny` | 1 | identity |  |
+| `fillsFollowed` | 1 | own |  |
+| `madeMember` | 1 | own |  |
+| `ownLists` | 1 | own |  |
+| `heldInHook` | 1 | own |  |
+| `reportPutElsewhere` | 1 | path |  |
+| `putsInto` | 1 | nodes | the body of a project function a list is handed to, in whichever file it is, for the calls that put data into that parameter |
 | `ownFunction` | 1 | own |  |
 | `propRooted` | 1 | own |  |
 | `mentions` | 1 | identity |  |
