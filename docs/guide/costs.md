@@ -247,7 +247,7 @@ made that way ships that row on top of "Queries". "Server rendering" is measured
 | Queries on connect() | `connect({ url })` and its client in the `Provider`, as [Setup](setup.md) writes it | 5.4 | Queries |
 | Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 16.6 | Queries |
 | Optimistic updates | `optimistic` or `patch` in a call | 2.3 | Mutations and events |
-| Lists | `insert` or `remove` in a call | 6.7 | Mutations and events |
+| Lists | `insert` or `remove` in a call | 7.2 | Mutations and events |
 | Parts that come later | `<Later>` (`@defer`) | 4.2 | Queries |
 | Feeds | `startPages()`, `definePages()` | 10.5 | Queries |
 | Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 26.2 | Queries |
