@@ -43,13 +43,43 @@ const READ_CALLS = new Set([
   'Object.isFrozen', 'Number.isFinite', 'Number.isInteger', 'Number.isNaN', 'isNaN', 'isFinite', 'parseInt', 'parseFloat', 'encodeURIComponent',
 ]);
 
+/**
+ * The bindings resolved together, from the first one asked for: what was found of each in the round before (`known`) and in
+ * this one (`found`), those being resolved now, and of those read for their own value how many places set them.
+ */
+export interface BindingRound {
+  known: Map<string, Value>;
+  found: Map<string, Value>;
+  running: Set<string>;
+  sources: Map<string, { declaration: Ast.Node; count: number }>;
+}
+
+/** How many members down a reducer's state is followed again to see whether it is complete (`state.panel.todo`). */
+const HELD_DEPTH = 3;
+
+/** The values a state is given as one, each member already found (see `lateValue`). */
+function mergeHeld(values: readonly Value[]): Value {
+  const names = new Set(values.flatMap((value) => [...value.lazy?.keys() ?? []]));
+  const lazy = new Map([...names].map((name): [string, Lazy<Value>] => {
+    const member = mergeHeld(values.flatMap((value) => value.lazy?.get(name)?.() ?? []));
+    return [name, framed(() => member)];
+  }));
+  return { targets: dedupeTargets(values.flatMap((value) => value.targets)), ...(lazy.size ? { lazy } : {}) };
+}
+
+function heldSize(value: Value): number {
+  return [...value.lazy?.values() ?? []].reduce((sum, get) => sum + 1 + heldSize(get()), value.targets.length);
+}
+
 export abstract class BindingWrites extends Resolution {
   /** See `changeable`, by type id. */
   private changeables = new Map<number, boolean>();
   /** See `refChangedInPlace`. */
   private refChanges = new Map<Ast.Node, boolean>();
   /** The states of `useState` whose values are being worked out (see `heldState`). */
-  private statesResolving = new Map<string, Target[]>();
+  private statesResolving = new Map<string, Value>();
+  /** The bindings set from their own value being resolved now (see `resolveDeclaration`). */
+  protected round: BindingRound | undefined;
   /** What `heldState` found for each state, null when it is not followed. */
   protected heldStates = new Map<string, Value | null>();
   /** The states `heldStates` follows, by the same key. */
@@ -1668,13 +1698,10 @@ export abstract class BindingWrites extends Resolution {
     // The state set from what it holds (`setOrder([...order].reverse())`, an updater's `previous`):
     // what it was found to hold so far, while that is worked out. Nothing computed meanwhile is
     // kept, as for any value that depends on itself (see `resolve`).
-    const partial = this.statesResolving.get(key);
-    if (partial) {
-      this.cycles++;
-      return partial.length ? { targets: lateTargets(dedupeTargets(partial)) } : CYCLE;
-    }
-    const targets: Target[] = [];
-    this.statesResolving.set(key, targets);
+    const partial = this.heldSoFar(key);
+    if (partial) return partial;
+    this.statesResolving.set(key, CYCLE);
+    const back = this.apart();
     const cycles = this.cycles;
     let result: Value | undefined;
     // Why it is not followed, for the diagnostic of the state (see `keptMessage`).
@@ -1683,10 +1710,11 @@ export abstract class BindingWrites extends Resolution {
       return undefined;
     };
     try {
-      result = this.heldStateValue(element, made as Ast.CallExpression, targets, refuse);
+      result = this.heldStateValue(element, made as Ast.CallExpression, key, refuse);
       return result;
     } finally {
       this.statesResolving.delete(key);
+      back();
       // What was worked out with nothing else in progress is complete (see `resolve`).
       if (this.cycles === cycles || !this.statesResolving.size) {
         this.heldStates.set(key, result ?? null);
@@ -1696,7 +1724,7 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /** What `heldState` finds once nothing else is in progress for the state: the union of its values, or why not. */
-  private heldStateValue(element: Ast.BindingElement, made: Ast.CallExpression, targets: Target[], refuse: (why: string | undefined) => undefined): Value | undefined {
+  private heldStateValue(element: Ast.BindingElement, made: Ast.CallExpression, key: string, refuse: (why: string | undefined) => undefined): Value | undefined {
     const k = this.kind;
     const pattern = element.parent as Ast.ArrayBindingPattern;
     const bound = this.boundValues(element, 0);
@@ -1714,6 +1742,7 @@ export abstract class BindingWrites extends Resolution {
     }
     // Values that need the state come last, so they see what the others give it.
     const values = [...bound.values].sort((a, b) => Number(this.mentions(a, element)) - Number(this.mentions(b, element)));
+    const targets: Target[] = [];
     for (const value of values) {
       if (this.isNullish(value) || this.isEmptyArray(value)) continue;
       const found = this.resolve(value);
@@ -1727,8 +1756,78 @@ export abstract class BindingWrites extends Resolution {
         return refuse(`${this.usedAt(by, 'given', value)}, which is not data of a query the compiler follows here`);
       }
       targets.push(...found.targets);
+      this.statesResolving.set(key, { targets: lateTargets(dedupeTargets(targets)) });
     }
-    return targets.length ? { targets: lateTargets(dedupeTargets(targets)) } : undefined;
+    return targets.length ? this.heldRounds(key, this.text(element.name!), values) : undefined;
+  }
+
+  /**
+   * Has a state worked out by itself, whatever it is read from: a binding being resolved that is set from the state, and the
+   * state from it (`const next = todo.author.todos[0]` given to `setTodo`), is resolved for the state again. What is found
+   * meanwhile is not kept as complete (see `resolve`). Returns what goes back to what was in progress.
+   */
+  private apart(): () => void {
+    const { resolving, round, inRounds } = this;
+    this.resolving = new Set(['']);
+    this.round = undefined;
+    this.inRounds = false;
+    return () => {
+      this.resolving = resolving;
+      this.round = round;
+      this.inRounds = inRounds;
+    };
+  }
+
+  /** What a state, a ref or a reducer's state still being worked out was found to hold so far; undefined for any other. */
+  private heldSoFar(key: string): Value | undefined {
+    const partial = this.statesResolving.get(key);
+    if (partial) {
+      this.cycles++;
+      this.heldPartials++;
+      if (partial === CYCLE) this.unknownYet++;
+    }
+    return partial;
+  }
+
+  /**
+   * What a state holds once the values set from the state itself (`setPath([...path, todo])`) are followed again until they
+   * add nothing. When they add data each time, the state goes one level further down whenever it is set
+   * (`setTodo(todo.author.todos[0])`, `{ ...state, todo: state.todo.author.todos[0] }`): an error, as in a loop.
+   */
+  private heldRounds(key: string, name: string, values: readonly Ast.Node[]): Value {
+    let size = 0;
+    for (let round = 0; ; round++) {
+      const found: Value[] = [];
+      let last: Ast.Node | undefined;
+      for (const value of values) {
+        const partials = this.heldPartials;
+        found.push(this.lateValue(this.resolve(value), HELD_DEPTH));
+        if (this.heldPartials !== partials) last = value;
+      }
+      const held = mergeHeld(found);
+      const grown = heldSize(held);
+      // (A state read here while another is worked out is followed again by itself.)
+      if (!last || grown <= size || this.statesResolving.size > 1) return held;
+      if (round > values.length + 1) {
+        this.reportEndless(name, last);
+        return held;
+      }
+      size = grown;
+      this.statesResolving.set(key, held);
+    }
+  }
+
+  /** Data that goes one level further down each time what is at `at` runs, which no query with a fixed number of levels holds. */
+  protected reportEndless(name: string, at: Ast.Node): void {
+    const k = this.kind;
+    const outside = [k.ExpressionStatement, k.ReturnStatement, k.VariableDeclaration, k.IfStatement, k.ForStatement, k.ForOfStatement, k.ForInStatement, k.WhileStatement, k.DoStatement, k.Block];
+    let statement = at;
+    while (statement.parent && !outside.includes(statement.parent.kind) && !this.isFunctionBoundary(statement.parent)) statement = statement.parent;
+    this.report('error', codes.fragmentCycle, at,
+      `"${name}" goes one level further down the data each time "${this.shortText(statement)}" runs, and a query has a fixed number ` +
+        'of levels: what is read below the last one would be missing. Read each level the code needs by itself (const next = ' +
+        'todo.author?.todos[0]), or start a query for each level in a component that is passed its id.',
+      { recipe: 'read-each-level' });
   }
 
   /**
@@ -1750,13 +1849,10 @@ export abstract class BindingWrites extends Resolution {
     const key = `ref:${keyOf(variable)}`;
     const known = this.heldStates.get(key);
     if (known !== undefined) return known ?? undefined;
-    const partial = this.statesResolving.get(key);
-    if (partial) {
-      this.cycles++;
-      return partial.length ? { targets: lateTargets(dedupeTargets(partial)) } : CYCLE;
-    }
-    const targets: Target[] = [];
-    this.statesResolving.set(key, targets);
+    const partial = this.heldSoFar(key);
+    if (partial) return partial;
+    this.statesResolving.set(key, CYCLE);
+    const back = this.apart();
     const cycles = this.cycles;
     let result: Value | undefined;
     const refuse = (why: string | undefined): undefined => {
@@ -1764,10 +1860,11 @@ export abstract class BindingWrites extends Resolution {
       return undefined;
     };
     try {
-      result = this.heldRefValue(variable, targets, refuse);
+      result = this.heldRefValue(variable, key, refuse);
       return result;
     } finally {
       this.statesResolving.delete(key);
+      back();
       if (this.cycles === cycles || !this.statesResolving.size) this.heldStates.set(key, result ?? null);
     }
   }
@@ -1796,7 +1893,7 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /** What `heldRef` finds once nothing else is in progress for the ref: the union of its values, or why not. */
-  private heldRefValue(variable: Ast.VariableDeclaration, targets: Target[], refuse: (why: string | undefined) => undefined): Value | undefined {
+  private heldRefValue(variable: Ast.VariableDeclaration, key: string, refuse: (why: string | undefined) => undefined): Value | undefined {
     const k = this.kind;
     const bound = this.refValues(variable);
     if (!bound) return undefined;
@@ -1804,6 +1901,7 @@ export abstract class BindingWrites extends Resolution {
     const label = (variable.name as Ast.Identifier).text;
     if (this.refChangedInPlace(variable)) return undefined;
     const made = this.skipOuter(variable.initializer!) as Ast.CallExpression;
+    const targets: Target[] = [];
     for (const value of bound.values) {
       if (this.isNullish(value) || this.isEmptyArray(value)) continue;
       const found = this.resolve(value);
@@ -1813,8 +1911,9 @@ export abstract class BindingWrites extends Resolution {
         return refuse(`${this.usedAt(inside ? 'useRef' : `${label}.current`, 'given', value)}, which is not data of a query the compiler follows here`);
       }
       targets.push(...found.targets);
+      this.statesResolving.set(key, { targets: lateTargets(dedupeTargets(targets)) });
     }
-    return targets.length ? { targets: lateTargets(dedupeTargets(targets)) } : undefined;
+    return targets.length ? this.heldRounds(key, `${label}.current`, bound.values) : undefined;
   }
 
   /**
@@ -2288,11 +2387,10 @@ export abstract class BindingWrites extends Resolution {
     const known = this.heldStates.get(key);
     if (known !== undefined) return known ?? undefined;
     // The reducer's own `state` (`{ ...state, picked }`): what the other values give it.
-    if (this.statesResolving.has(key)) {
-      this.cycles++;
-      return CYCLE;
-    }
-    this.statesResolving.set(key, []);
+    const partial = this.heldSoFar(key);
+    if (partial) return partial;
+    this.statesResolving.set(key, CYCLE);
+    const back = this.apart();
     const cycles = this.cycles;
     let result: Value | undefined;
     try {
@@ -2314,9 +2412,11 @@ export abstract class BindingWrites extends Resolution {
         this.stateRefusals.set(`state:${variable.getStart(this.sourceFile)}`, why);
         return undefined;
       }
-      result = this.lateValue(value);
+      const { targets } = this.heldRounds(key, this.text(element.name!), [use.initial, ...leaves]);
+      result = { ...this.lateValue(value), targets };
     } finally {
       this.statesResolving.delete(key);
+      back();
       if (this.cycles === cycles || !this.statesResolving.size) this.heldStates.set(key, result ?? null);
     }
     // Each member of what it is given, once the state is known (a member read of the state, `[...state.seen, todo]`, is then
@@ -2359,9 +2459,16 @@ export abstract class BindingWrites extends Resolution {
   }
 
   /** A value whose targets, and those of each member, are late (see `Target`): it may be one of an earlier render. */
-  private lateValue(value: Value): Value {
+  private lateValue(value: Value, eager = 0): Value {
     if (value === CYCLE) return value;
     const lazy = new Map<string, Lazy<Value>>();
+    if (eager) {
+      // Each member as it is now, `eager` levels down.
+      const now = (found: Value): Lazy<Value> => { const late = this.lateValue(found, eager - 1); return framed(() => late); };
+      for (const [name, nodes] of value.members ?? []) lazy.set(name, now(this.union(nodes)));
+      for (const [name, get] of value.lazy ?? []) lazy.set(name, now(get()));
+      return { targets: lateTargets(value.targets), ...(lazy.size ? { lazy } : {}) };
+    }
     for (const [name, nodes] of value.members ?? []) lazy.set(name, this.settled(() => this.lateValue(this.union(nodes))));
     for (const [name, get] of value.lazy ?? []) lazy.set(name, this.settled(() => this.lateValue(get())));
     return { targets: lateTargets(value.targets), ...(lazy.size ? { lazy } : {}), ...(value.open ? { open: true } : {}), ...(value.page ? { page: true } : {}) };
@@ -2519,10 +2626,7 @@ export abstract class BindingWrites extends Resolution {
     if (!working && !this.heldReducer(first as Ast.BindingElement)) return undefined;
     if (same(fn.parameters[0], parameter)) {
       // Being worked out: what the other values give it.
-      if (working) {
-        this.cycles++;
-        return CYCLE;
-      }
+      if (working) return this.heldSoFar(`reducer:${keyOf(first)}`)!;
       return this.resolveBindingElement(first as Ast.BindingElement);
     }
     if (same(fn.parameters[1], parameter)) return use.dispatched.length ? this.union(use.dispatched) : EMPTY;

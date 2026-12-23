@@ -8,10 +8,10 @@
 import { dirname } from 'node:path';
 import type { Lost, Returned, ReturnStep } from './analysis-results.ts';
 import type { CalleeTarget, CallLike, ComputedMember, FnNode, Target, Value } from './analysis-types.ts';
-import { consumerNameOn, dependsOnVariable, lazyValue, within } from './analyze-functions.ts';
-import { CALLED, COMPUTED, EMPTY, NOTHING_PASSED, RENDER_HOOK_PACKAGES, RENDER_HOOKS, REPORTED, SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES } from './analyze-tables.ts';
+import { consumerNameOn, dedupeTargets, dependsOnVariable, lazyValue, within } from './analyze-functions.ts';
+import { CALLED, COMPUTED, CYCLE, EMPTY, NOTHING_PASSED, RENDER_HOOK_PACKAGES, RENDER_HOOKS, REPORTED, SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
-import { BindingWrites } from './binding-writes.ts';
+import { BindingWrites, type BindingRound } from './binding-writes.ts';
 import { isExternalPath, isPackagePath } from './builtins.ts';
 import { codes } from './diagnostics.ts';
 import type { Called, Effects, Unresolved } from './generic-effects.ts';
@@ -1145,7 +1145,124 @@ export abstract class ReturnSummaries extends BindingWrites {
       'e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow';
   }
 
+  /** What each binding set from its own value holds, once complete. */
+  private readonly settledBindings = new Map<string, Value>();
+
+  /**
+   * What a binding holds. One set from its own value (`rows = [...rows, todo]`, each `return [...list, todo]` of a
+   * `reduce`, `a = b.author.todos[0]` beside `b = a`) is read again on the way: that read gives what the round before
+   * found, and all of them are resolved again until a round adds nothing. At most once for each place that sets them, so a
+   * walk down a tree (`todo = todo.author.todos[0] ?? todo`) selects as many levels as there are assignments, and one in a
+   * loop is an error (see `endlessBinding`). The work grows with the number of assignments: following each from each other
+   * one tried every order of them.
+   */
   protected resolveDeclaration(declaration: Ast.Node): Value {
+    const key = keyOf(declaration);
+    if (this.round) return this.resolveInRound(declaration, key, this.round);
+    const kept = this.settledBindings.get(key);
+    if (kept) return kept;
+    const { cycles, heldPartials, resolving } = this;
+    const size = (values: ReadonlyMap<string, Value>) => [...values.values()].reduce((sum, value) =>
+      sum + dedupeTargets(value.targets).length + (value.members?.size ?? 0) + (value.lazy?.size ?? 0), 0);
+    let known = new Map<string, Value>();
+    this.inRounds = true;
+    // Whatever it is asked from (the first assignment itself, say) is resolved in it like any other part of it: so what it
+    // holds does not depend on where it is read first. (Not empty: what a round finds is not kept as complete.)
+    this.resolving = new Set(['']);
+    try {
+      for (let count = 0; ; count++) {
+        const round = this.round = { known, found: new Map<string, Value>(), running: new Set<string>(), sources: new Map() };
+        const value = this.resolveInRound(declaration, key, round);
+        const rounds = [...round.sources.values()].reduce((sum, each) => sum + each.count, 0);
+        const endless = count >= rounds && size(round.found) > size(known) ? this.endlessBinding(round) : undefined;
+        if (endless && count >= rounds + 2) this.reportEndless(this.text(endless.name), endless.at);
+        else if (endless) {
+          known = round.found;
+          continue;
+        }
+        if (count < rounds && size(round.found) > size(known)) {
+          known = round.found;
+          continue;
+        }
+        // Complete: kept, and so is what is made of it.
+        // (Not where it read a state still being worked out.)
+        if (this.heldPartials === heldPartials) {
+          this.settledBindings.set(key, value);
+          this.cycles = cycles;
+        }
+        return value;
+      }
+    } finally {
+      this.resolving = resolving;
+      this.round = undefined;
+      this.inRounds = false;
+    }
+  }
+
+  private resolveInRound(declaration: Ast.Node, key: string, round: BindingRound): Value {
+    const running = round.running.has(key);
+    const found = running ? round.known.get(key) ?? CYCLE : round.found.get(key);
+    if (found) {
+      if (running) round.sources.set(key, { declaration, count: this.sourcesOf(declaration) });
+      this.cycles++;
+      if (found === CYCLE) this.unknownYet++;
+      return found;
+    }
+    const { cycles, unknownYet } = this;
+    round.running.add(key);
+    let value = this.declarationValue(declaration);
+    round.running.delete(key);
+    if (this.unknownYet !== unknownYet && this.saysNothingYet(value)) value = CYCLE;
+    // (One that read no binding's own value is complete: what it is made of is kept, see `resolve`.)
+    if (this.cycles !== cycles) round.found.set(key, value);
+    return value;
+  }
+
+  /**
+   * Of the bindings a round still added data to, the first that is set again in a loop or by a function that may run again
+   * (`while (todo.author.todos[0]) todo = todo.author.todos[0]`), with where: each time it holds data one level further down.
+   */
+  private endlessBinding(round: BindingRound): { name: Ast.Node; at: Ast.Node } | undefined {
+    const k = this.kind;
+    const targets = (value: Value | undefined) => (value ? dedupeTargets(value.targets).length : 0);
+    /** Whether a node is in a loop or a function inside what `declaration` is declared in. */
+    const again = (node: Ast.Node, declaration: Ast.Node): boolean => {
+      for (let at = node.parent; at && !(at.pos <= declaration.pos && at.end >= declaration.end); at = at.parent) {
+        if (this.isFunctionBoundary(at) || [k.ForStatement, k.ForInStatement, k.ForOfStatement, k.WhileStatement, k.DoStatement].includes(at.kind)) return true;
+      }
+      // `for (let todo = first; todo; todo = todo.author.todos[0])`
+      return declaration.parent?.parent?.kind === k.ForStatement;
+    };
+    /** `(list, todo) => ...` of a `reduce`: its first parameter is what it returned before. */
+    const accumulates = (parameter: Ast.Node): boolean => {
+      const fn = parameter.parent!;
+      const call = fn.parent?.kind === k.CallExpression ? fn.parent as Ast.CallExpression : undefined;
+      return !!call && same((fn as Ast.ArrowFunction).parameters[0], parameter) && same(call.arguments[0], fn) && !!this.calleeMember(call.expression)?.name?.startsWith('reduce');
+    };
+    const found: { name: Ast.Node; at: Ast.Node }[] = [];
+    for (const [key, { declaration }] of round.sources) {
+      if (targets(round.found.get(key)) <= targets(round.known.get(key))) continue;
+      const name = (declaration as Ast.VariableDeclaration).name;
+      if (name.kind !== k.Identifier) continue;
+      const written = this.writesOf(name).map((write) => (write.kind === 'element' ? write.source : write.kind === 'member' ? write.at : write.node));
+      // (The accumulator of a reduce, and a container filled in place: `stack.push(...todo.author.todos)`.)
+      const symbol = written.length ? undefined : this.symbolAt(name);
+      const uses = symbol ? this.referencesTo(symbol).flatMap((handle) => handle.resolve() ?? []).filter((use) => !same(use, name)) : written;
+      const at = declaration.kind === k.Parameter && accumulates(declaration) ? uses[0] : uses.find((use) => again(use, declaration));
+      if (at) found.push({ name, at });
+    }
+    return found.sort((a, b) => a.at.pos - b.at.pos)[0];
+  }
+
+  /** How many places set a binding: its assignments, and for the accumulator of a `reduce` each `return` of the callback. */
+  private sourcesOf(declaration: Ast.Node): number {
+    const k = this.kind;
+    const writes = this.writesOf((declaration as Ast.VariableDeclaration).name).length;
+    const fn = declaration.kind === k.Parameter && this.isFunctionLiteral(declaration.parent!) ? declaration.parent as FnNode : undefined;
+    return Math.max(1, writes + (fn && same(fn.parameters[0], declaration) ? this.returnsOf(fn).length : 0));
+  }
+
+  private declarationValue(declaration: Ast.Node): Value {
     const k = this.kind;
     let value: Value;
     let source: Ast.Node | undefined;

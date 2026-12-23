@@ -32,15 +32,26 @@ export const registry2000 = {
     rule: 'Start a query per level of a recursive component',
     explanation:
       'GraphQL fragments cannot be recursive, so a component that renders itself with schema data (a tree of comments, ' +
-      'say) cannot be one fragment.',
+      'say) cannot be one fragment. Nor can a loop go down the data as far as there is any (`while (todo) todo = todo.parent`), ' +
+      'or a click (`setTodo(todo.parent)`): ' +
+      'a query has a fixed number of levels.',
     recipes: [
       {
         id: 'query-per-level',
+        when: 'At a component or function that calls itself with data one level further down',
         title: 'Start a query per level, passing the id down',
         before: "function Item({ todo }: { todo: Todo }): JSX.Element {\n  return <li>{todo.text}<ul>{todo.author?.todos.map((t) => <Item key={t.id} todo={t} />)}</ul></li>;\n}\n" +
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Item todo={todo} />;\n}",
         after: "function Item({ id }: { id: string }): JSX.Element {\n  const todo = startQuery().todo({ id });\n  return <li>{todo?.text}<ul>{todo?.author?.todos.map((t) => <Item key={t.id} id={t.id} />)}</ul></li>;\n}\n" +
           'export function Page() {\n  return <Item id="1" />;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'read-each-level',
+        when: 'At a variable a loop sets, or state a click sets, one level further down the data each time',
+        title: 'Read each level the code needs by itself',
+        before: "export function lastText() {\n  let todo = startQuery().todo({ id: '1' });\n  while (todo?.author?.todos[0]) todo = todo.author.todos[0];\n  return todo?.text;\n}",
+        after: "export function lastText() {\n  const todo = startQuery().todo({ id: '1' });\n  const next = todo?.author?.todos[0];\n  return (next ?? todo)?.text;\n}",
         reads: ['Todo.text'],
       },
     ],

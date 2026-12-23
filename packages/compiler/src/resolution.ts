@@ -149,6 +149,12 @@ export abstract class Resolution extends ContextData {
   protected stateRefusals = new Map<string, string>();
   /** Bumped whenever a cycle cuts resolution short; values computed meanwhile are not cached. */
   protected cycles = 0;
+  /** Bumped whenever a binding is read for its own value while nothing is known of it: what is read of it is not known either. */
+  protected unknownYet = 0;
+  /** Bumped whenever a state still being worked out is read before all of it is known (see `heldState`). */
+  protected heldPartials = 0;
+  /** Whether bindings set from their own value are being resolved in rounds (see `resolveDeclaration`). */
+  protected inRounds = false;
   /** TACTIQL1001 diagnostics by the origin of the data they lost (see `groupUntraced`). */
   private untracedOrigins = new Map<Diagnostic, string>();
 
@@ -216,11 +222,19 @@ export abstract class Resolution extends ContextData {
       return CYCLE;
     }
     this.resolving.add(key);
-    const cycles = this.cycles;
-    const value = this.resolveUncached(node);
+    const { cycles, unknownYet } = this;
+    let value = this.resolveUncached(node);
     this.resolving.delete(key);
+    // `t.author.todos[0]` in `t = t.author.todos[0]`, read before anything is known of `t`: not a value that cannot be traced.
+    if (this.unknownYet !== unknownYet && this.saysNothingYet(value)) value = CYCLE;
     if (this.cycles === cycles || !this.resolving.size) this.values.set(key, value);
     return value;
+  }
+
+  /** Whether a value found from a binding nothing is known of yet says nothing itself. */
+  protected saysNothingYet(value: Value): boolean {
+    return !value.targets.length && !value.why && !value.members && !value.lazy && !value.param && !value.result && !value.feed && !value.open &&
+      !value.sealed && !value.computed?.length;
   }
 
   /**
@@ -1032,7 +1046,12 @@ export abstract class Resolution extends ContextData {
         if (!this.schema.isFieldName(name) || !this.facts.propertySymbol(this.checker.getNonNullableType(type), name)) return EMPTY;
         return this.impossibleRead(this.resolve(receiver), access, receiver, name, typenames);
       }
+      const { cycles, heldPartials, unknownYet } = this;
       const base = this.resolve(receiver);
+      // Read inside what sets the binding it is read of (`t = list.find((r) => r.id === t.id) ?? t`), before all of it is
+      // known: judged where the read is resolved for itself, once it is.
+      const partial = (this.inRounds && this.cycles !== cycles) || this.heldPartials !== heldPartials;
+      if (partial && !base.targets.length) return this.unknownYet !== unknownYet && this.saysNothingYet(base) ? CYCLE : base.why ? { targets: EMPTY.targets, why: base.why } : EMPTY;
       if (!base.targets.length) {
         this.untraceable(receiver, base.why, access, name, base.lost);
         // What is read from data whose error is reported already only repeats it.
@@ -1041,6 +1060,7 @@ export abstract class Resolution extends ContextData {
       // A type the targets cannot be (`isUser(todo)` on a Todo): reading it selects nothing.
       if (name !== '__typename' && !base.targets.some((target) =>
         this.schema.possibleTypes(target.set.type).some((typename) => typenames.includes(typename) && this.schema.field(typename, name)))) {
+        if (partial) return CYCLE;
         return this.impossibleRead(base, access, receiver, name, typenames);
       }
       return this.fieldValue(this.selectField(base.targets, typenames, name, access), access);

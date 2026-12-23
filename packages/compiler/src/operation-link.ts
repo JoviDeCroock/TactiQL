@@ -894,7 +894,8 @@ export class OperationLink {
       // selected there already (see `sameLevelCycle`). Only a cycle through a field is a data path that recurses.
       if (!stack.slice(again + 1).includes(FIELD_STEP)) return undefined;
       this.problem(codes.fragmentCycle,
-        `Fragments cannot be recursive, but ${[...stack, spread.name].filter((name) => name !== FIELD_STEP).join(' → ')} spreads itself. Recursive components need a query per level.`);
+        `Fragments cannot be recursive, but ${[...stack, spread.name].filter((name) => name !== FIELD_STEP).join(' → ')} spreads itself. Recursive components need a query per level.`,
+        undefined, { recipe: 'query-per-level' });
       return undefined;
     }
     const fragment = this.host.fragmentOf(spread);
