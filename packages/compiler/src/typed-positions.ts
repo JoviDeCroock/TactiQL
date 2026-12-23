@@ -87,6 +87,20 @@ export abstract class TypedPositions extends FragmentOwners {
   // ---------------------------------------------------------------------------
 
   /**
+   * The type a generic callee takes an input as at a call that names its type arguments (`formatAll<{ details: { summary:
+   * string } }>(formats, todo)`, `<List<Row> items={todos} />`), where that is a structural type: what it names is
+   * selected, as for a function that declares that type itself. Undefined where the call names none, or the type is
+   * loose (a type parameter, `unknown`) or the schema's own (followed where it is read).
+   */
+  protected instantiatedAt(node: CallLike, index: number, name: string | undefined): Sync.Type | undefined {
+    if (!(node as { typeArguments?: readonly Ast.Node[] }).typeArguments?.length) return undefined;
+    let type: Sync.Type | undefined = this.facts.parameterType(this.signatureOf(node), index);
+    if (name !== undefined) type = this.facts.propertyType(this.withoutNullish(type), name);
+    if (!type || this.isLoose(type) || this.facts.direct(this.withoutNullish(type)).length) return undefined;
+    return type;
+  }
+
+  /**
    * Whether an expression is handed on as a value to a place that may have a type of
    * its own: an initializer, a return value, an argument, a JSX attribute or child, an
    * object or array literal member, a cast's operand, the right side of an assignment,

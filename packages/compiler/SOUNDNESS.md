@@ -87,6 +87,7 @@ The **Takes** column says which of three things a place uses:
 | `inferredAny` | 2 | type | The instantiated signature of a generic call given schema data, with no type arguments written: where the checker inferred `any` for a type parameter that the declared signature keeps (from a reducer's `state: any`, a rest `...args: any[]`, a `Ref<any>`), the data comes back typed any, or is kept where any stands for it, and that is TACTIQL1160 (`type-inferred-any`, `return-read-fields`). The declaration's path only words the advice for a library hook that keeps state. For a value the checker's one signature is the one it inferred the call's types with. | `soundness/src/soundness/inferredAnyErrors.tsx` |
 | `checkUntypedTags` | 1 | code | Only whether the compiler finds a function for a tag typed `any` given schema data: one of the project's (`const Row: any = (props: { todo: Todo }) => ...`) is followed as before, and a tag already refused as TACTIQL1055 (what a function typed `any` returns) is passed over. Any other is TACTIQL1160 (`type-component`), as the call of it is. | `soundness/src/soundness/untypedTags.tsx` |
 | `checkUndeclaredProps` | 1 | type | The parameter type the checker's one declares, for each prop or object property that holds schema data: a type with properties and no index signature that lacks it is TACTIQL1160 (`declare-prop`). For a value of several functions the checker's one is a union's common parameter; a function that does not declare the prop cannot read it typed, and a cast to read it is judged by the checks of casts. Not probed for a value. | `soundness/src/soundness/untypedTags.tsx` |
+| `instantiatedAt` | 1 | type | The parameter type of the instantiated signature, at a call or element that writes its type arguments (`formatAll<{ text: string }>(formats, todo)`): a structural type there selects what it names, as one a function declares does. For a value the checker's one signature is the one it instantiated with those type arguments, which every function the value may be takes. | `soundness/src/soundness/structuralHanded.ts` |
 | `anyParameter` | 4 | code | The function whose parameter, or the member of its type a prop lands in, the checker types `any`: written `any`, implicit any, a type that does not resolve; for a call, a tagged template and a JSX element (an attribute, a child, a property of a spread). For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
 
 ### `resolution.ts`
@@ -218,6 +219,17 @@ hand-over, when it is in a function with queries or fragments of its own (where 
 none of them includes the function's fragment or selects what it reads. A function the compiler spreads anywhere at a
 place that is not a call of it by name (a hand-over it follows) is left alone there, unless that place is in the same
 function.
+
+A parameter typed by the plain values it reads (`(t: { text: string }) => ...`, an interface, a `Pick`, an
+intersection) of a function handed to a place that calls it with schema data (a listener `(v: E[K]) => void` of a
+`Bus<{ pick: Todo }>`, an element of a list of `(t: Todo) => string`, a method of an object typed so) is read as that
+data (`parameterDataType` in `fragment-owners.ts`): followed where the place gives it the data, or said here, as if it
+were typed with the generated type. Its message offers the plain values only where they select: the function handed
+straight (or in an object or list) to a function of the project that takes it at a type parameter of its own no other
+parameter names (a wrapper, a debounce, a registry it makes of the functions), so that its type comes from the
+function. And data handed to a generic function at a type the call writes (`formatAll<{ text: string }>(formats,
+todo)`) selects what that type names (`instantiatedAt`), as one the function declares does.
+`orphanReadsStructural.tsx` and `structuralHanded.ts` hold both.
 
 A module compiled alone (a dev server, the editor) does not see every operation, and says nothing: right on a whole
 check and silent in dev, never a false alarm. `orphanReadsErrors.tsx` holds a case of each hand-over of review 7's

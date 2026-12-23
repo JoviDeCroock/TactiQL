@@ -5969,6 +5969,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       .toEqual(Array(3).fill('write-the-function-inline'));
   });
 
+  it('reads a parameter typed by the plain values it reads as the data handed to it, or at the type the call names', async () => {
+    // Was nothing: `formatAll<{ text: string }>(formats, todo)` selected no field of what it names, and a function typed
+    // `(t: { text: string })` given todos where the place passes them read nothing of them.
+    for (const [name, value] of [['StructExplicitLiteral', 'todo 2'], ['StructExplicitInterface', 'user 2'], ['StructAlongside', 'todo 2'],
+      ['StructBound', 'user 2'], ['StructListItem', 'todo 2 true']]) {
+      expect([name, (await run('structuralHanded.ts', name)).value]).toEqual([name, value]);
+    }
+  });
+
   it('follows overloaded functions and methods into their implementation', async () => {
     expect((await run('overloads.ts', 'Overloaded')).value).toBe('todo 1');
     expect((await run('overloads.ts', 'OverloadedMethod')).value).toBe('user 2');
@@ -6633,6 +6642,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       'orphanReadsErrors.tsx:131:36', 'orphanReadsErrors.tsx:135:47', 'orphanReadsErrors.tsx:139:29',
       // Also called by name in another component: said where they are handed on (`{ get: orphTags }` is followed).
       'orphanReadsErrors.tsx:159:25', 'orphanReadsErrors.tsx:164:40', 'orphanReadsErrors.tsx:169:41', 'orphanReadsErrors.tsx:175:31',
+      // Typed by the plain values they read, given todos by the bus: read as todos (was nothing at all).
+      'orphanReadsStructural.tsx:20:22', 'orphanReadsStructural.tsx:21:22', 'orphanReadsStructural.tsx:22:22',
+      'orphanReadsStructural.tsx:24:61', 'orphanReadsStructural.tsx:26:1',
     ]);
     // A module compiled alone (dev, the editor) does not see every operation: it says nothing.
     expect(said(compile('orphanReadsErrors.tsx').diagnostics)).toEqual([]);
