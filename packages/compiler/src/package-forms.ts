@@ -3774,25 +3774,21 @@ export abstract class PackageForms extends ReturnSummaries {
           return !type.isTypeParameter() && !items.some((item) => this.withoutNullish(item).isTypeParameter());
         });
       },
-      typedCallback: (owner, callee, at) => {
+      typedCallback: (owner, callee, at, list) => {
         const found = this.functionsCalled(callee);
         if (found.unknown || found.fns.some((each) => !!each.body)) return false;
         const signatures = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(callee)));
-        return signatures.length > 0 && signatures.every((signature) => {
-          if (at >= signature.parameters.length) return false;
-          const type = this.withoutNullish(this.facts.parameterType(signature, at));
-          return type.isTypeParameter() && !!owner.typeParameters?.some((declared) => this.typeAt(declared.name).id === type.id);
-        });
+        return signatures.length > 0 && signatures.every((signature) =>
+          at < signature.parameters.length && this.ownTypeParameterAt(owner, this.facts.parameterType(signature, at), list));
       },
-      callbackParameter: (owner, call, at) => {
+      callbackParameter: (owner, call, at, list) => {
         const index = this.unwrittenParameter(owner, call.expression);
         if (index === undefined) return undefined;
+        // (Given the list: by the type written there, `show: (items: readonly T[]) => R`, see `callbackTypedByOwn`.)
+        if (list) return owner.parameters[index]!.type && this.callbackTypedByOwn(owner, owner.parameters[index]!.type!, at, true) ? index : undefined;
         const signatures = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(owner.parameters[index]!)));
-        return signatures.length && signatures.every((signature) => {
-          if (at >= signature.parameters.length) return false;
-          const type = this.facts.parameterType(signature, at);
-          return type.isTypeParameter() && !!owner.typeParameters?.some((declared) => this.typeAt(declared.name).id === type.id);
-        }) ? index : undefined;
+        return signatures.length && signatures.every((signature) =>
+          at < signature.parameters.length && this.ownTypeParameterAt(owner, this.facts.parameterType(signature, at))) ? index : undefined;
       },
       holdsNothing: (node) => {
         if (this.primitiveOnly(node)) return true;
@@ -4366,9 +4362,13 @@ export abstract class PackageForms extends ReturnSummaries {
     const typenames = typed.length ? typed : this.looseData(input.expression);
     if (!typenames.length) return false;
     const whole = this.withoutNullish(own);
-    const places = typed.length ? this.loosePlaces(this.typeAt(input.expression), own, prefix, 0)
+    let places = typed.length ? this.loosePlaces(this.typeAt(input.expression), own, prefix, 0)
       : this.looselyTyped(whole) || (this.facts.isList(whole) && !!this.listItem(whole) && this.looselyTyped(this.listItem(whole)!))
         ? [{ path: prefix, items: this.facts.isList(this.withoutNullish(this.typeAt(input.expression))) && !this.looselyTyped(whole) }] : [];
+    // Typed by plain values, and let out of that type in the body (`(t as any).text`): walked as well, what it reads selected
+    // and what it cannot follow said; the type's own fields are still selected after (see `plainLetOut`).
+    const structural = places !== 'deep' && !places.length && typed.length > 0 && this.plainLetOut(fn, parameter, input.name, whole);
+    if (structural) places = [{ path: prefix, items: false }];
     if (places !== 'deep' && !places.length) return false;
     const data = this.shortText(input.expression);
     const callee = call ? `"${this.shortText((context.node as Ast.CallExpression).expression)}"` : `<${this.shortText((context.node as Ast.JsxOpeningLikeElement).tagName)}>`;
@@ -4405,21 +4405,24 @@ export abstract class PackageForms extends ReturnSummaries {
         lead: `"${data}" ${itself ? 'is' : 'holds'} ${typenames.join(' | ')} data handed to ${callee} as ${place}, typed ${typeText}`,
         name: callee, typeText, list: list && itself, fn, ...(fix ? { fix } : {}), ...(call && context.node.kind === this.kind.CallExpression ? { call: context.node as Ast.CallExpression, input } : {}) }) || said;
     }
-    return said;
+    return said && !structural;
   }
 
   /**
-   * A function written as an argument of a call of code out of sight (`todos.map((row: unknown) => track(row))`) whose
-   * parameter the code types loosely: what the call hands it is followed into its body (`followHanded`, `followLoose`).
+   * A function written as an argument of a call of code out of sight (`todos.map((row: unknown) => track(row))`), or of a
+   * generic helper of the project that calls it with the data handed alongside, whose parameter the code types loosely: what the call hands it is followed into its body (`followHanded`, `followLoose`).
    */
   protected looseLiterals(node: Ast.CallExpression | Ast.NewExpression, inputs: readonly Input[], receiver: Ast.Node | undefined): void {
     const literals = (node.arguments ?? []).flatMap((argument, index) => {
       const literal = this.skipOuter(argument);
       return this.isFunctionLiteral(literal) && (literal as FnNode).parameters.some((parameter) => !!parameter.type) ? [{ literal: literal as FnNode, index, argument }] : [];
     });
-    if (!literals.length || !this.isExternalCallLike(node)) return;
+    if (!literals.length) return;
+    // (Or of a generic helper of the project that calls it with the data handed alongside, see `helperCalls`.)
+    const external = this.isExternalCallLike(node);
     const others = inputs.filter((other) => !other.spread && !this.isFunctionLiteral(this.skipOuter(other.expression))).map((other) => other.expression);
     for (const { literal, index, argument } of literals) {
+      if (!external && !this.helperCalls(node, { index, name: undefined })) continue;
       const loose = (at: number) => !!literal.parameters[at]?.type && this.looselyTyped(this.typeAt(literal.parameters[at]!));
       if (!literal.parameters.some((_, at) => loose(at))) continue;
       const input: Input = { index, name: undefined, expression: argument, spread: false };

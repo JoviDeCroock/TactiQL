@@ -13,6 +13,8 @@ import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
 import { codes } from './diagnostics.ts';
 import { FragmentOwners } from './fragment-owners.ts';
+import type { GenericFn } from './generic-effects.ts';
+import { letsOut } from './loose-flows.ts';
 import { keyOf, same } from './node-keys.ts';
 
 // A local value can be inspected at its expression. For an imported
@@ -51,6 +53,8 @@ export abstract class TypedPositions extends FragmentOwners {
   /** The fields to name in a plain object that stands for data of these types (in `PackageForms`). */
   protected abstract fieldsToHand(typenames: readonly string[]): string[];
   protected abstract unseenNote(fix: string, reads?: string): string;
+  /** The fields a fix writes where the compiler cannot see which are meant (in `PackageForms`). */
+  protected abstract unseenFields(): string[];
   /** What a call runs, as written: its callee, or a tagged template's tag (in `ReturnSummaries`). */
   protected abstract calleeOf(call: Ast.CallExpression | Ast.TaggedTemplateExpression): Ast.Node;
   /** What a call hands over, by parameter: JSX attributes and children are properties of the props parameter, and object literal arguments are taken apart. The receiver is the object a method is called on (in `FragmentSpreads`). */
@@ -433,16 +437,33 @@ export abstract class TypedPositions extends FragmentOwners {
     };
     this.sourceFile.forEachChild(visit);
     // A callback's parameter typed any where it is called with schema data: `todos.map((todo: any) => ...)`.
+    // A rest list of them typed any (`(...todo: any[]) => ...`) too, and `arguments` past the parameters a function names
+    // (`function () { return arguments[0].text; }`), which the checker types any.
+    const anyList = (type: Ast.Node | undefined) => !!type && ((type.kind === k.ArrayType && isAny((type as Ast.ArrayTypeNode).elementType)) ||
+      (type.kind === k.TypeReference && this.text((type as Ast.TypeReferenceNode).typeName) === 'Array' && isAny((type as Ast.TypeReferenceNode).typeArguments?.[0])));
     for (const fn of this.functions) {
       if (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression) continue;
-      const annotated = fn.parameters.filter((parameter) => isAny(parameter.type));
-      if (!annotated.length) continue;
+      const annotated = fn.parameters.filter((parameter) => parameter.dotDotDotToken ? anyList(parameter.type) : isAny(parameter.type));
+      const args = fn.kind === k.FunctionExpression ? this.argumentsUse(fn) : undefined;
+      if (!annotated.length && !args) continue;
       const contextual = this.checker.getContextualType(fn as Ast.Expression);
       const signature = contextual && !(contextual.flags & TypeFlags.Any) ? this.facts.callSignaturesOf(contextual)[0] : undefined;
       if (!signature) continue;
+      if (args) {
+        const index = signature.parameters.findIndex((_, at) => at >= fn.parameters.length && this.facts.carried(this.facts.parameterType(signature, at)).length > 0);
+        if (index >= 0) {
+          const expected = shown(this.facts.parameterType(signature, index));
+          const names = fn.parameters.map((parameter) => this.text(parameter.name));
+          while (names.length < index) names.push(`_${names.length}`);
+          this.report('error', codes.typedAny, args,
+            `"arguments" gets schema data (${expected}) at ${index}, past the parameters this function names, and is typed any, so the ` +
+              `fields read from it cannot be followed back to the query and are not fetched. Name the parameter instead, ` +
+              `\`function (${[...names, 'value'].join(', ')}) { ... }\`, and read it by its name.`,
+            { recipe: 'type-parameter' });
+        }
+      }
       for (const parameter of annotated) {
         const index = fn.parameters.indexOf(parameter);
-        if (parameter.dotDotDotToken) continue;
         const expected = this.facts.parameterType(signature, index);
         if (!this.facts.carried(expected).length) continue;
         this.report('error', codes.typedAny, parameter.type!,
@@ -451,6 +472,78 @@ export abstract class TypedPositions extends FragmentOwners {
           { recipe: 'type-parameter', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
       }
     }
+  }
+
+  /**
+   * A built-in that reads every field of the object it is given, handed by value where it is called with schema data
+   * (`todos.map(JSON.stringify)`, a generic helper of the project given it so, see `helperCalls`): TACTIQL1351, as for
+   * `todos.map((todo) => JSON.stringify(todo))`. (Was: nothing said, and only what other code read was fetched.)
+   */
+  protected checkWholeReadersHanded(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    for (const node of calls) {
+      if (node.kind !== k.CallExpression) continue;
+      const call = node as Ast.CallExpression;
+      call.arguments.forEach((argument, index) => {
+        const bare = this.skipOuter(argument);
+        if (bare.kind !== k.PropertyAccessExpression) return;
+        const owner = (bare as Ast.PropertyAccessExpression).expression;
+        const member = (bare as Ast.PropertyAccessExpression).name.text;
+        const reader = this.isGlobalObject(owner, 'JSON') && member === 'stringify' ? 'JSON.stringify'
+          : this.isGlobalObject(owner, 'Object') && ['keys', 'values', 'entries', 'getOwnPropertyNames', 'getOwnPropertyDescriptors'].includes(member) ? `Object.${member}`
+          : this.isGlobalObject(owner, 'Reflect') && member === 'ownKeys' ? 'Reflect.ownKeys' : undefined;
+        if (!reader || (!this.isExternalCallLike(call) && !this.helperCalls(call, { index, name: undefined }))) return;
+        const signature = this.signatureOf(call);
+        if (this.checker.isUnknownSignature(signature) || index >= signature.parameters.length) return;
+        const callables = this.unionMembers([this.withoutNullish(this.facts.parameterType(signature, index))]).flatMap((type) => this.facts.callSignaturesOf(type));
+        const given = callables.map((callable) => callable.parameters.length ? this.facts.parameterType(callable, 0) : undefined).find((type) => !!type && this.heldTypenames(type).length);
+        if (!given) return;
+        const typenames = this.heldTypenames(given);
+        const list = this.facts.isList(this.withoutNullish(given));
+        const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+        const fields = `{ ${this.unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} }`;
+        const fix = list ? `(${item}s) => ${reader}(${item}s.map((${item}) => (${fields})))` : `(${item}) => ${reader}(${fields})`;
+        this.report('error', codes.wholeRead, argument,
+          `"${reader}" is handed to ${this.calleeText(call)}(), which calls it with ${typenames.join(' | ')} data, and it ${reader === 'JSON.stringify' ? 'reads' : 'lists'} ` +
+            'every field the object has. The query selects the fields code reads by name, and "every field" is no selection (fields with ' +
+            `arguments, objects that refer back), so it would get only what other code happens to read. Pass a function that names the fields: \`${fix}\`.` +
+            this.unseenNote(fix, 'the code reads'),
+          { recipe: 'name-the-fields' });
+      });
+    }
+  }
+
+  /**
+   * Whether data handed to a parameter of a function of the project (or a prop, `prop`) typed by plain values (`t: { id:
+   * string }`, not loose, holding no schema type) is let out of that type in the body (see `letsOut`).
+   */
+  protected plainLetOut(fn: FnNode, parameter: Ast.ParameterDeclaration, prop: string | undefined, type: Sync.Type): boolean {
+    const k = this.kind;
+    let name: string | undefined;
+    if (prop === undefined) name = parameter.name.kind === k.Identifier ? (parameter.name as Ast.Identifier).text : undefined;
+    else if (parameter.name.kind === k.ObjectBindingPattern) {
+      const element = (parameter.name as Ast.ObjectBindingPattern).elements.find((each) => !each.dotDotDotToken &&
+        this.nameOfProperty((each.propertyName ?? each.name) as Ast.PropertyName) === prop);
+      name = element?.name?.kind === k.Identifier ? (element.name as Ast.Identifier).text : undefined;
+    }
+    if (name === undefined || !letsOut(fn as GenericFn, name, k)) return false;
+    const { TypeFlags } = this.host.backend.sync;
+    return !!(type.flags & TypeFlags.Object) && !this.facts.isList(type) && !this.facts.callSignaturesOf(type).length &&
+      !this.facts.direct(type).length && !this.heldTypenames(type).length && this.checker.getPropertiesOfType(type).length > 0;
+  }
+
+  /** The first use of `arguments` in a function's own body (not in a function within it that has its own). */
+  private argumentsUse(fn: Ast.FunctionExpression): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found || node.kind === k.FunctionExpression || node.kind === k.FunctionDeclaration || node.kind === k.MethodDeclaration ||
+        node.kind === k.GetAccessor || node.kind === k.SetAccessor || node.kind === k.Constructor) return;
+      if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'arguments' && !this.isDeclarationName(node)) found = node;
+      else node.forEachChild(visit);
+    };
+    fn.body?.forEachChild(visit);
+    return found;
   }
 
   /**

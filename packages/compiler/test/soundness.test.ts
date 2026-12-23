@@ -5222,6 +5222,43 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(exported(name)).toHaveLength(176);
   });
 
+  it('judges a function handed to a generic helper of the project where it is passed, as a library list method does', () => {
+    // Was: a helper calling `show(item)` with `show: (item: T) => unknown` counted whatever it was given as followed at the
+    // call, so a declared function, one picked from a list or record, JSON.stringify, `.bind()`, `arguments`, a rest list
+    // typed any or a parameter typed unknown selected nothing and said nothing; and given the list, `show(items)`, every
+    // function was TACTIQL1007, also those followed. `todos.map(...)` missed Object.keys, `arguments` and a rest any.
+    const name = 'handedToHelper.tsx';
+    const expected: Record<string, string> = {
+      HhDeclared: 'TACTIQL1055', HhDeclaredConst: 'TACTIQL1055', HhHeld: 'text', HhKeyed: 'TACTIQL1055', HhJson: 'TACTIQL1351',
+      HhUnknown: 'text', HhStructural: 'text', HhArguments: 'TACTIQL1160', HhRestAny: 'TACTIQL1160', HhBound: 'TACTIQL1055', HhNamed: 'text',
+      hhListDeclared: 'TACTIQL1055', hhListHeld: 'text', hhListJson: 'TACTIQL1351', hhListWritten: 'text', hhListRest: 'text',
+      hhListRestAny: 'TACTIQL1160', hhListBound: 'TACTIQL1055', hhListStructural: 'text', hhListNamed: 'text',
+      hhMapKeys: 'TACTIQL1351', hhMapArguments: 'TACTIQL1160', hhMapRestAny: 'TACTIQL1160',
+    };
+    const lines = readFileSync(file(name), 'utf8').split('\n');
+    const lineOf = (fn: string) => lines.findIndex((line) => line.startsWith(`export function ${fn}(`)) + 1;
+    const found = errors(name);
+    expect(found.filter((each) => !Object.keys(expected).some((fn) => lineOf(fn) === Number(each.split(':')[0])))).toEqual([]);
+    const docs = reportedDocuments(name);
+    const outcome = (fn: string) => {
+      const said = found.filter((each) => Number(each.split(':')[0]) === lineOf(fn)).map((each) => each.split(' ')[1]);
+      if (said.length) return [...new Set(said)].join(',');
+      const doc = Object.entries(docs).find(([op]) => op.toLowerCase() === `handedtohelper_${fn.toLowerCase()}query`)?.[1] ?? '';
+      return /\btext\b/.test(doc) ? 'text' : 'silent';
+    };
+    expect(Object.fromEntries(Object.keys(expected).map((fn) => [fn, outcome(fn)]))).toEqual(expected);
+  });
+
+  it('walks a parameter typed by plain values whose body lets the data out of that type, as one typed unknown', () => {
+    // Was: `(t as any).text`, `'text' in t`, `(t as Record<string, unknown>)[key]`, a cast to a wider type and a binding
+    // typed any, of `t: { id: string }` as a parameter or a prop, type-checked and selected `id` alone, and said nothing.
+    const name = 'structuralLetsOut.tsx';
+    expect(errors(name)).toEqual([]);
+    const docs = reportedDocuments(name);
+    expect(exported(name).filter((fn) => !/\btext\b/.test(docs[`structuralLetsOut_${fn}Query`] ?? ''))).toEqual([]);
+    expect(exported(name)).toHaveLength(8);
+  });
+
   it('selects what a function another call makes says by its type it reads, where rows go (ramda and remeda prop, library sweep G)', () => {
     // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` selected no text and said nothing (then TACTIQL1055).
     const name = 'byReferenceMade.ts';
