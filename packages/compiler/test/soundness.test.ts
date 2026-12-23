@@ -2694,6 +2694,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       PathTableRows: /\btext\b/, PathChartRows: /author \{ [^}]*\bname\b/, PathChartConstRows: /\bdone\b/,
       PathBracketsInBox: /author \{ [^}]*\bname\b/, PathTwoDeepRows: /\btext\b/, PathKeyedValues: /author \{ [^}]*\bname\b/,
       PathSearchedNameList: /author \{ [^}]*\bname\b/, PathSearchedKeyList: /\btext\b/,
+      PathEndsAtData: /author \{ [^}]*\bname\b/, PathPickedToData: /\btext\b/,
     };
     expect(Object.keys(reads).sort()).toEqual([...exported('heldPaths.tsx')].sort());
     for (const [name, read] of Object.entries(reads)) expect(flat(docs[`heldPaths_${name}Query`]!), name).toMatch(read);

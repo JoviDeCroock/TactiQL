@@ -171,3 +171,15 @@ export function PathKeyedValues() {
   const todos = startQuery().todos({ limit: 2 });
   return <>{map(keyBy(todos, 'id'), 'author.name').join()}</>;
 }
+
+// A path that ends where the data is, in an object written in the call: the library gives back what holds it, and what
+// is read of that is followed where it is read.
+export function PathEndsAtData() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{get({ row: todo }, 'row').author.name}</>;
+}
+
+export function PathPickedToData() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{pick({ row: todo }, 'row').row.text}</>;
+}

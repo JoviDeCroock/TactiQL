@@ -5487,6 +5487,12 @@ export abstract class Callbacks extends PackageForms {
       }
       return first;
     };
+    // Whether a path ends where the data is, past a holder's members (`row` of `{ row: todo }`), no field after.
+    const reachesData = (text: string): boolean => {
+      const segments = text.split('.').filter((segment) => !index(segment));
+      return routes.some((route) => route.length > 0 && segments.length === route.length &&
+        route.every((step, at) => step === '*' || step === segments[at]));
+    };
     const startsField = (text: string) => {
       const data = toData(text);
       return data !== undefined && fielded(data);
@@ -6634,6 +6640,13 @@ export abstract class Callbacks extends PackageForms {
           if (!writtenAt.has(data)) writtenAt.set(data, at);
         } else if (throughHolder(name)) unfielded.delete(name);
       }
+      // (A path that ends where the data is in an object written in the call, `get({ row: todo }, 'row')`, `pick({ row: todo },
+      // 'row')`, where the call gives back what holds the data: the library reads no field of it there, and what is read of
+      // what it gives back is followed, or said, where it is read.)
+      const givenBack = holder.length && !names.size && this.diagnostics.length === saidBefore && call &&
+        named.some(([name]) => reachesData(name)) &&
+        this.heldTypenames(this.withoutNullish(this.typeAt(node))).some((typename) => typenames.includes(typename));
+      if (givenBack) return true;
       // (An object written in the call whose data no path reaches: left to the place it is handed to, as before.)
       if (holder.length && !names.size && this.diagnostics.length === saidBefore) return false;
     }
