@@ -244,16 +244,16 @@ made that way ships that row on top of "Queries". "Server rendering" is measured
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
 | Queries | `startQuery()` | 17.7 | urql alone |
-| Queries on connect() | `connect({ url })` and its client in the `Provider`, as [Setup](setup.md) writes it | 8.9 | Queries |
+| Queries on connect() | `connect({ url })` and its client in the `Provider`, as [Setup](setup.md) writes it | 6.8 | Queries |
 | Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 16.3 | Queries |
 | Optimistic updates | `optimistic` or `patch` in a call | 2.4 | Mutations and events |
 | Lists | `insert` or `remove` in a call | 6.6 | Mutations and events |
 | Parts that come later | `<Later>` (`@defer`) | 4.2 | Queries |
 | Feeds | `startPages()`, `definePages()` | 10.4 | Queries |
 | Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 25.9 | Queries |
-| Server rendering | `<Hydrate>` | 3.9 | Queries on connect() |
+| Server rendering | `<Hydrate>` | 6.1 | Queries on connect() |
 | Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 16.8 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 25.1 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 22.9 | urql alone |
 
 A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
 that does: the compiler adds `installFeeds()` from `@tactiql/runtime/feeds` above the operations

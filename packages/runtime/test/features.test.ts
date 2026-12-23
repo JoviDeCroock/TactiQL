@@ -229,6 +229,50 @@ describe('features', () => {
     }
   }, compileLimit(1));
 
+  it('hands a client connect() made and used before <Hydrate> loaded what the server sent and streamed, asking nothing for it', async () => {
+    const { bindings } = await freshRuntime();
+    const { connect } = await import('../src/client.ts');
+    const { toDocument } = await import('../src/index.ts');
+    const { createRequest } = await import('@urql/core');
+    const query = (name: string, field: string): OperationArtifact => ({ kind: 'query', name, id: name, document: `query ${name} { ${field} { __typename id name } }`, typenames: ['User'] });
+    const [viewer, friend, streamed] = [query('EarlyViewerQuery', 'viewer'), query('EarlyFriendQuery', 'friend'), query('EarlyStreamedQuery', 'streamed')];
+    const keyOf = (artifact: OperationArtifact) => String(createRequest(toDocument(artifact), {}).key);
+    const sent = (field: string, name: string) => ({ data: JSON.stringify({ [field]: { __typename: 'User', id: field, name } }), at: Date.now() });
+    const requested: string[] = [];
+    // The setup guide's client, made in a module that runs before the chunk with <Hydrate>.
+    const api = connect({
+      url: 'http://localhost/graphql-early',
+      preferGetMethod: false,
+      fetch: async (_url, init) => {
+        const { query: text } = JSON.parse(String(init?.body)) as { query: string };
+        requested.push(/query (\w+)/.exec(text)![1]!);
+        return Response.json({ data: { viewer: { __typename: 'User', id: 'viewer', name: 'Ada' } } });
+      },
+    });
+    const Read = ({ artifact, field }: { artifact: OperationArtifact; field: string }) => h('p', null, (bindings.startQuery(artifact) as Record<string, { name: string }>)[field]!.name);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = reactDOM.createRoot(container);
+    const render = (...children: unknown[]) => root.render(h(bindings.Provider, { value: api.client }, h(bindings.QueryBoundary, { pending: 'loading' }, h(Read, { artifact: viewer, field: 'viewer' }), ...children)));
+    try {
+      render();
+      await until(() => expect(container.textContent).toBe('Ada'));
+      // A route with a <Hydrate> loads now, with what the HTML pass streamed for its tab in the page.
+      const { HydrateClient } = await import('../src/hydrate-client.ts');
+      const { tabId } = await import('../src/hydration.ts');
+      const config = { url: 'http://localhost/graphql-early' };
+      const list = ((globalThis as { [key: symbol]: unknown[] })[Symbol.for('tactiql.streamed')] ??= []);
+      list.push({ tab: tabId(config), sentAt: Date.now(), arrived: Date.now(), results: { [keyOf(streamed)]: sent('streamed', 'Cy') } });
+      render(h(HydrateClient, { results: { [keyOf(friend)]: sent('friend', 'Bea') }, sentAt: Date.now(), config },
+        h(Read, { artifact: friend, field: 'friend' }), h(Read, { artifact: streamed, field: 'streamed' })));
+      await until(() => expect(container.textContent).toBe('AdaBeaCy'));
+      expect(requested).toEqual(['EarlyViewerQuery']);
+    } finally {
+      root.unmount();
+      container.remove();
+    }
+  }, compileLimit(1));
+
   it('says which import is missing when a mutation or an event inserts or removes with lists not installed', async () => {
     vi.resetModules();
     const { installMutations } = await import('../src/mutations.ts');

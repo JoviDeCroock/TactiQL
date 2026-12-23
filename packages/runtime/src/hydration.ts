@@ -462,7 +462,7 @@ const tracking = (hydration: Hydration): Exchange => ({ forward, client }) => (o
           hydration.running.add(operation.key);
           // The rest of a first part, kept while nothing read it (between a render and its commit,
           // see `restParts`): handed to this reader, which a cache answers with the first part.
-          if (hydration.partial.has(operation.key) && hydration.restored.has(operation.key)) queueMicrotask(() => restParts(hydration));
+          if (hydration.partial.has(operation.key) && hydration.restored.has(operation.key)) queueMicrotask(() => restoring?.restParts(hydration));
         } else if (operation.kind === 'teardown') {
           hydration.running.delete(operation.key);
         }
@@ -481,20 +481,13 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
   return (operations$) => {
     const decided$ = pipe(
       operations$,
-      map((operation) => {
-        const taken = operation.kind === 'query' ? (take(hydration, operation.key) ?? stillComing(hydration, operation)) : undefined;
-        if (taken) enter(hydration, operation, taken, true);
-        const sent = taken?.result;
-        // A first part (`stream: true`): the rest follows in the HTML, for this operation.
-        if (sent?.hasNext) awaitRest(hydration, client, operation);
-        return { operation, sent };
-      }),
+      map((operation) => ({ operation, sent: restoring?.decide(hydration, client, operation) })),
       share,
     );
     const served$ = pipe(
       decided$,
       filter((decided) => decided.sent !== undefined),
-      map((decided) => resultOf(decided.operation, decided.sent!, 'hit')),
+      map((decided) => restoring!.served(decided.operation, decided.sent!)),
     );
     const forwarded$ = pipe(
       forward(
@@ -503,7 +496,7 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
           filter((decided) => decided.sent === undefined),
           map((decided) => decided.operation),
           onPush((operation) => {
-            if (hydration.withheld && operation.kind === 'query') noteWithheld(operation);
+            if (hydration.withheld && operation.kind === 'query') restoring?.noteWithheld(operation);
             if (onServer() && operation.kind === 'teardown') hydration.readers.delete(operation.key);
           }),
         ),
@@ -527,6 +520,36 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
     return merge([served$, forwarded$, pushed.source]);
   };
 };
+
+/**
+ * What hands a client's readers the results a server sent: taking one for a request (`take`,
+ * `stillComing`), the rest of a first part (`awaitRest`, `restParts`), what the HTML pass streamed
+ * (`hasStreamed`). Filled by the code that first gives a client any, all of it `<Hydrate>`'s:
+ * `restore`, `nameTab`, a tab's client (`tabClient`, `visitorClient`). Until then no client has
+ * anything restored, streamed or awaited (`restored`, `tabs` and `partial` are written only there
+ * and from here), so a request goes on as it would with it filled, and an app that never hydrates
+ * ships none of it. Read as each operation passes, never kept by a client: one `connect()` made
+ * before `<Hydrate>`'s chunk loaded takes what is restored into it.
+ */
+interface Restoring {
+  decide(hydration: Hydration, client: Client, operation: Operation): SentResult | undefined;
+  served(operation: Operation, sent: SentResult): OperationResult;
+  restParts(hydration: Hydration): void;
+  hasStreamed(hydration: Hydration, key: number): boolean;
+  noteWithheld(operation: Operation): void;
+}
+let restoring: Restoring | undefined;
+const restores = (): void => void (restoring ??= { decide, served: (operation, sent) => resultOf(operation, sent, 'hit'), restParts, hasStreamed, noteWithheld });
+
+/** The result a server sent that answers this request, handed to its readers (see `hydrating`); undefined: it goes on. */
+function decide(hydration: Hydration, client: Client, operation: Operation): SentResult | undefined {
+  const taken = operation.kind === 'query' ? (take(hydration, operation.key) ?? stillComing(hydration, operation)) : undefined;
+  if (taken) enter(hydration, operation, taken, true);
+  const sent = taken?.result;
+  // A first part (`stream: true`): the rest follows in the HTML, for this operation.
+  if (sent?.hasNext) awaitRest(hydration, client, operation);
+  return sent;
+}
 
 /** On a server, by signal: the clients with readers under it (see `readUnder`). */
 const readingUnder = new WeakMap<AbortSignal, Set<Hydration>>();
@@ -1061,6 +1084,7 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
     }
     return;
   }
+  restores();
   if (!ownsPayload(hydration, payload, tab)) return;
   // A component renders again with the same payload: it was restored the first time.
   let done = restoredPayloads.get(client);
@@ -1347,7 +1371,7 @@ function restParts(hydration: Hydration): void {
 export function isRestored(client: Client, key: number, hydrating = false): boolean {
   const hydration = hydrations.get(client);
   if (!hydration) return false;
-  return hydration.restored.has(key) || hasStreamed(hydration, key) || (hydrating && hydration.used.has(key));
+  return hydration.restored.has(key) || !!restoring?.hasStreamed(hydration, key) || (hydrating && hydration.used.has(key));
 }
 
 /** The tab changed data itself (an accepted mutation result): results fetched before it are older. */
@@ -1372,6 +1396,7 @@ export const tabId = (config: BrowserClientConfig): string => {
  * to HTML) every call makes a new one: a module-level client would share data between requests.
  */
 export function tabClient(config: BrowserClientConfig): Client {
+  restores();
   const { serverUrl, directives, ...rest } = config;
   // `<Hydrate directives>`: the values its client sends (`false`: none).
   const browser = { ...rest, ...(directives ? { directives } : {}) };
@@ -1490,6 +1515,7 @@ export function htmlPassClient(config: BrowserClientConfig, handle: string | und
  */
 export function visitorClient(config: BrowserClientConfig, handle: string | undefined): Client | undefined {
   if (!onServer() || handle === undefined) return undefined;
+  restores();
   // A handle in an HTML pass that is no visitor's request: the request's payload rendered
   // again as a prerender (Next.js does, with Cache Components: in development it validates
   // every page so, after the response). Asking there sends the query a second time for HTML
@@ -1835,6 +1861,7 @@ export function mountBoundary(client: Client, tab: string): () => void {
 export function nameTab(client: Client, tab: string, replaced = false): void {
   const hydration = hydrations.get(client);
   if (!hydration) return;
+  restores();
   const mounted = mountedBoundaries.get(tab);
   const last = lastBoundary.get(tab)?.deref();
   // Another client: one whose boundaries were never mounted beside this one's.
