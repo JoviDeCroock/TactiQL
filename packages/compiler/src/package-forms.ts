@@ -4488,7 +4488,10 @@ export abstract class PackageForms extends ReturnSummaries {
         types = this.schema.possibleTypes(composite);
       }
       if (!ok) continue;
-      this.selectPath(targets, typenames, fields, expression, name, call ?? expression);
+      // (Of a prop, at its attribute: `<Row todo={q.todo({ id })!} />` starts the read of the query where the value starts.)
+      const holder = this.skipOuterUp(expression.parent);
+      const attribute = holder.kind === this.kind.JsxExpression && holder.parent?.kind === this.kind.JsxAttribute ? holder.parent : undefined;
+      this.selectPath(targets, typenames, fields, expression, name, call ?? attribute ?? expression);
       selected = true;
     }
     const whole = effects.unresolved.find((each) => each.kind === 'whole');
