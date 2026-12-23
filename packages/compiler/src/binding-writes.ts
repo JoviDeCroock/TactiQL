@@ -98,6 +98,8 @@ export abstract class BindingWrites extends Resolution {
   /** Why what a Map, a ref or state keeps is not followed, by the node `mapValues`, `refValues` or `boundValues` gives as unknown. */
   protected keptLost = new Map<string, string>();
   private fillerNames: Set<string> | undefined;
+  /** See `namesGiven`. */
+  private givenNames: Set<string> | undefined;
   private fillSearches = new Map<string, 'none' | 'local' | 'references'>();
   /**
    * What `fillsOf` took as put into a package's object it follows (see `checkPackageFills`), with the call that made the
@@ -851,6 +853,26 @@ export abstract class BindingWrites extends Resolution {
     return false;
   }
 
+  /**
+   * The names some binding of the module has that is not made where it is declared (a parameter, `for (const rows of lists)`, a
+   * pattern, `const rows = box.rows`): it may be a list another binding of the same name holds. By the syntax alone.
+   */
+  private namesGiven(): ReadonlySet<string> {
+    if (this.givenNames) return this.givenNames;
+    const k = this.kind;
+    const names = this.givenNames = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      const { name, initializer } = node as Ast.VariableDeclaration;
+      if ((node.kind === k.Parameter || node.kind === k.BindingElement || node.kind === k.VariableDeclaration) && name?.kind === k.Identifier) {
+        const made = node.kind === k.VariableDeclaration && initializer ? this.skipOuter(initializer).kind : undefined;
+        if (made !== k.ArrayLiteralExpression && made !== k.ObjectLiteralExpression && made !== k.NewExpression) names.add((name as Ast.Identifier).text);
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    return names;
+  }
+
   /** This filter only inspects the source text. Bindings with the same spelling
    * share it; their actual writes are still resolved in their own lexical scopes. */
   private fillSearch(name: string, member: string | undefined): 'none' | 'local' | 'references' {
@@ -867,7 +889,7 @@ export abstract class BindingWrites extends Resolution {
     if (!member && takenOutText.test(text)) {
       this.fillerNames ??= new Set(Array.from(text.matchAll(FILLER_CALLS), (match) => match[1]!));
       // (Also something else of the same name: `function add(items, todo) { items.push(todo); }`, given another `items`.)
-      elsewhere = this.fillerNames.size > 0;
+      elsewhere = this.fillerNames.size > (this.fillerNames.has(name) ? 1 : 0) || (this.fillerNames.has(name) && this.namesGiven().has(name));
     }
     // Copied (`new Map(groups)`): the copy holds the same lists, and may be filled however it is named.
     const copied = !member && new RegExp(`new\\s+(Map|Set|WeakMap|WeakSet|Array)\\s*(<[^(]*>)?\\s*\\(\\s*${escaped}\\s*[,)]`).test(text);
