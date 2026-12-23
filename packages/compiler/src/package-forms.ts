@@ -1649,6 +1649,19 @@ export abstract class PackageForms extends ReturnSummaries {
   }
 
   /**
+   * A function a library made that a curried call of code out of sight is given, written in it or held in a const of this
+   * module (`fp.filter(fp.matches({ done: true }))`, `fp.map(byText)` of `const byText = fp.property('text')`). Not a value
+   * that is no function (jotai's `useSetAtom(todoAtom)` of `const todoAtom = atom(...)`).
+   */
+  protected madeStep(call: Ast.CallExpression): Ast.Node | undefined {
+    return call.arguments.find((argument) => {
+      const value = this.skipOuter(this.writtenValue(argument));
+      return value.kind === this.kind.CallExpression && this.isExternalCall(value as Ast.CallExpression) &&
+        this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(value))).length > 0;
+    });
+  }
+
+  /**
    * Schema data handed to a function made by a call of code out of sight where this module cannot tie the keys that call
    * was given to the data (`curriedSource`): made in another module or handed in, or composed (`fp.flow(...)`). TACTIQL1013,
    * naming the function and the keys it can see, with the forms that hand the keys and the data to one call. True when
@@ -1665,6 +1678,19 @@ export abstract class PackageForms extends ReturnSummaries {
     const callee = this.shortText(node.expression);
     if (source.call) {
       const keys = this.composedKeys(source.call);
+      // A step a library made from a pattern or a path (`fp.filter(fp.matches({ done: true }))`, or a const of one): what it
+      // reads is in what it was made with, so the function is written here, and handed the data in the same call.
+      const made = keys.length ? undefined : this.madeStep(source.call);
+      if (made) {
+        const head = this.shortText(source.call.expression).replace(/<[^<>]*>$/, '');
+        const fix = `${head}((item: ${typenames[0]}) => item.${this.unseenFields()[0]}, ${data})`;
+        this.report('error', codes.callbackUnbound, input.expression,
+          `Cannot see which fields "${callee}" reads on "${data}": it calls "${this.shortText(made)}", a function a library made from the ` +
+            'arguments it was given, with the data, and what it reads is in those, which the compiler does not follow. Write the ' +
+            `function here, reading the fields it needs by name, and hand it the data in the same call: ${fix}.${this.unseenNote(fix)}`,
+          { recipe: 'write-the-function' });
+        return true;
+      }
       if (!keys.length) return false;
       const first = keys[0]!;
       const step = this.shortText(first.step.expression).replace(/<[^<>]*>$/, '');

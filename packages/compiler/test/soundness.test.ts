@@ -2697,6 +2697,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [name, read] of Object.entries(reads)) expect(flat(docs[`heldPaths_${name}Query`]!), name).toMatch(read);
   });
 
+  it('reports a function a library made from a path or a pattern, wherever it is held, where it is called with schema data', () => {
+    // Each was silent (the query selected only `id`) but MadeAsProp, whose component calls it.
+    const diagnostics = compile('madeIterateesErrors.tsx').diagnostics;
+    expect(diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      ...['14:50', '19:50', '24:47', '28:50', '32:47', '37:47', '42:47', '47:50', '52:50', '57:50', '62:53', '67:51', '72:26', '76:48', '81:47',
+        '86:50', '90:53', '94:15'].map((at) => `${at} TACTIQL1055[write-the-function]`),
+      '103:16 TACTIQL1055[pass-function-written]',
+    ]);
+    expect(diagnostics.find((d) => d.line === 19)!.message).toContain("Write the function here, reading the fields it needs by name: `(item) => item.<field>`. Write each field it reads in place of <field>");
+    expect(diagnostics.find((d) => d.line === 72)!.message).toContain('hand it the data in the same call: fp.filter((item: Todo) => item.<field>, startQuery().todos({ limit: 2 })).');
+  });
+
+  it('selects what a function a library made says by its type that it reads, held in a const', () => {
+    expect(compile('madeIteratees.tsx').diagnostics).toEqual([]);
+    expect(flat(documents('madeIteratees.tsx').madeIteratees_MadeKeyHeldQuery!)).toMatch(/\btext\b/);
+  });
+
   it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
     const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
     const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;

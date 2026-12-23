@@ -3126,6 +3126,12 @@ export abstract class FragmentSpreads extends Callbacks {
     for (const input of [...inputs, ...this.nestedInputs(inputs)]) {
       const expression = this.skipOuter(input.expression);
       if (input.spread) continue;
+      // A list of functions a library made, written here or held in a const (`orderBy(todos, [property('text')])`): each one.
+      const made = !input.nested && input.name === undefined && this.isCallLike(node) ? this.madeInList(expression) : [];
+      if (made.length) {
+        if (external ??= this.isExternalCallLike(node)) for (const each of made) this.spreadPicked(node, input, each, inputs, receiver);
+        continue;
+      }
       if (expression.kind !== k.Identifier && expression.kind !== k.PropertyAccessExpression) {
         // `todos.map(cells[key])`, `list.sort(flag ? byText : byId)`, `list.sort(byKey('text'))`: each function it may be.
         if (!input.nested && input.name === undefined && this.isCallLike(node) && !this.isFunctionLiteral(expression) &&
@@ -3138,7 +3144,9 @@ export abstract class FragmentSpreads extends Callbacks {
       const entry = fn && this.host.entryFor(fn);
       if (!entry) {
         // `todos.map(helpers.byText)`: a function of the project the compiler does not follow to by name is each one it may be.
-        if (!input.nested && input.name === undefined && this.isCallLike(node) && this.mayBeProjectFunction(expression) &&
+        // (And one a library call made, held in a const, `const done = matches({ done: true })`: as the call written here.)
+        if (!input.nested && input.name === undefined && this.isCallLike(node) &&
+            (this.mayBeProjectFunction(expression) || this.madeByCall(expression)) &&
             (external ??= this.isExternalCallLike(node)) && this.rowsHandedAt(node, input).length) {
           this.spreadPicked(node, input, expression, inputs, receiver, true);
         } else if (fn && !(external ??= this.isExternalCallLike(node))) {
@@ -3419,8 +3427,9 @@ export abstract class FragmentSpreads extends Callbacks {
     }
     // A function another call made, whose type names what it reads (`prop('text')`): those fields, and nothing to say.
     // One that names a field the data lacks is not followed so: TACTIQL1055 below.
-    if (unknown && !fns.length && same(this.skipOuter(unknown), this.skipOuter(expression))) {
-      const reads = this.madeReads(expression);
+    const written = this.skipOuter(this.writtenValue(expression));
+    if (unknown && !fns.length && same(this.skipOuter(unknown), written)) {
+      const reads = this.madeReads(written);
       const typenames = [...new Set(targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
       if (reads && reads.every((name) => typenames.some((typename) => !!this.schema.field(typename, name)))) {
         for (const name of reads) this.selectPath(targets, typenames, [name], expression, this.calleeText(node));
@@ -3435,6 +3444,17 @@ export abstract class FragmentSpreads extends Callbacks {
       const count = Math.max(1, this.facts.callSignaturesOf(type)[0]?.parameters.length ?? 1);
       const names = count === 1 ? ['item'] : Array.from({ length: count }, (_, index) => String.fromCharCode(97 + index));
       const call = `(${names.join(', ')}) => cells[key](${names.join(', ')})`;
+      // Made by a library from a path or a pattern (lodash's `matches({ done: true })`, `property('text')`): what it reads is
+      // in what it was made with, so the function is written here instead, reading the fields by name.
+      if (made && this.isExternalCall(this.skipOuter(unknown) as Ast.CallExpression)) {
+        const fix = `(${names[0]}) => ${names[0]}.${this.unseenFields()[0]}`;
+        this.report('error', codes.callbackUnbound, expression,
+          `Cannot see which fields "${label}" reads: "${this.calleeText(node)}" calls it with schema data, but ${what} is a function a library ` +
+          'makes from the arguments it is given, and what it reads of the data is in those, which the compiler does not follow. ' +
+          `Write the function here, reading the fields it needs by name: \`${fix}\`.${this.unseenNote(fix)}`,
+          { recipe: 'write-the-function' });
+        return;
+      }
       this.report('error', codes.callbackUnbound, expression,
         `Cannot see which functions "${label}" may be: "${this.calleeText(node)}" calls it with schema data, and what those functions read has to be ` +
         `added to the query, but ${what} ${made ? 'is a function that call returns, which the compiler does not follow to every function it may return' : 'may be any function'}. ` +
@@ -3449,6 +3469,20 @@ export abstract class FragmentSpreads extends Callbacks {
       }
       this.followHanded(node, input, fn, entry, targets, expression);
     }
+  }
+
+  /** Whether a name holds what a library call returns (`const done = matches({ done: true })`, of this module), a cast of it too. */
+  private madeByCall(expression: Ast.Node): boolean {
+    const value = this.skipOuter(this.writtenValue(expression));
+    return value !== this.skipOuter(expression) && value.kind === this.kind.CallExpression && this.isExternalCall(value as Ast.CallExpression);
+  }
+
+  /** The functions library calls made in a list written here or held in a const of this module (`[property('text')]`). */
+  private madeInList(expression: Ast.Node): readonly Ast.Node[] {
+    const list = this.skipOuter(this.writtenValue(expression));
+    if (list.kind !== this.kind.ArrayLiteralExpression) return [];
+    return (list as Ast.ArrayLiteralExpression).elements.map((element) => this.skipOuter(element))
+      .filter((element) => element.kind === this.kind.CallExpression && this.isExternalCall(element as Ast.CallExpression));
   }
 
   /** For `spreadPicked`: a function expression written where it is given (an argument, a prop, a property), not one held by a name. */

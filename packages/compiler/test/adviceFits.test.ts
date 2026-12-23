@@ -843,6 +843,49 @@ export function $Page({ withAuthor }: { withAuthor: boolean }) {
 }
 `,
   },
+  // A predicate lodash makes from a path, held in a const.
+  K1055f: {
+    reported: ["TACTIQL1055[write-the-function]"],
+    says: "Write the function here, reading the fields it needs by name: `(item) => item.<field>`",
+    reads: ["Todo.status", "Todo.text"],
+    before: `import { matchesProperty } from 'lodash';
+import { startQuery } from './graphql';
+
+export function $Open() {
+  const open = matchesProperty('status', 'OPEN');
+  return <ul>{startQuery().todos({ limit: 10 }).filter(open).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Open() {
+  return <ul>{startQuery().todos({ limit: 10 }).filter((item) => item.status === 'OPEN').map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+`,
+  },
+  // A lodash/fp curried filter given a pattern lodash made, then the data.
+  K1055g: {
+    reported: ["TACTIQL1055[write-the-function]"],
+    says: "hand it the data in the same call: fp.filter((item: Todo) => item.<field>, todos)",
+    reads: ["Todo.status"],
+    before: `import fp from 'lodash/fp';
+import { startQuery } from './graphql';
+
+export function $Count() {
+  const todos = startQuery().todos({ limit: 10 });
+  const open = fp.matches({ status: 'OPEN' });
+  return <p>{fp.filter(open)(todos).length}</p>;
+}
+`,
+    after: `import fp from 'lodash/fp';
+import { startQuery, type Todo } from './graphql';
+
+export function $Count() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <p>{fp.filter((item: Todo) => item.status === 'OPEN', todos).length}</p>;
+}
+`,
+  },
   // The list logged in an effect.
   K1096a: {
     reported: ["TACTIQL1096[send-fields]"],

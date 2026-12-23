@@ -1335,6 +1335,15 @@ export const registry1000 = {
         reads: ['Todo.text', 'Todo.done'],
       },
       {
+        id: 'write-the-function',
+        when: "The function is one a library makes from a path or a pattern (lodash's matches, property, matchesProperty)",
+        title: 'Write the function here, reading the fields it needs by name',
+        before: 'startQuery().todos({ limit: 10 }).filter(matches({ done: true }))',
+        after: 'startQuery().todos({ limit: 10 }).filter((todo) => todo.done)',
+        setup: "import { matches } from 'lodash';\nexport function Page() {\n  return <p>{{{recipe}}.length}</p>;\n}",
+        reads: ['Todo.done'],
+      },
+      {
         id: 'keep-a-key',
         when: 'The function is kept in state, a ref or a Map that is changed or handed on',
         title: 'Keep a key, and pick the function from an object written out',

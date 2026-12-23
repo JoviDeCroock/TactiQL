@@ -5343,6 +5343,8 @@ export abstract class Callbacks extends PackageForms {
           (value as Ast.ArrayLiteralExpression).elements.length > 0 && (value as Ast.ArrayLiteralExpression).elements.every((element) => this.literalKey(element) !== undefined));
       });
       if (!parameters.length || (made && (named || composed))) {
+        // (A step a library made, with no key of its own written: what it reads is in what it was made with.)
+        if (source?.call && !composed && !named && this.madeStep(source.call)) return this.curriedRefused(input, node as Ast.CallExpression, source);
         if (source?.call && ownerParameters.length && !composed && (alias || named)) {
           parameters = [...parameters, ...ownerParameters.map((parameter) => this.checker.getTypeAtLocation(parameter).id)];
           curried = source.call;
