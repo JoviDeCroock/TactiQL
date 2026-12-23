@@ -548,6 +548,16 @@ export abstract class FragmentSpreads extends Callbacks {
       const b = this.propertyValues(conditional.whenFalse, name, depth + 1);
       return merge(a, b, a.definite && b.definite);
     }
+    if (node.kind === k.BinaryExpression) {
+      // `(long && Long) || Short`: either side; of `&&`, the right one (the left one is empty where it is the value).
+      const { left, right, operatorToken } = node as Ast.BinaryExpression;
+      if (operatorToken.kind === k.AmpersandAmpersandToken || operatorToken.kind === k.CommaToken) return this.propertyValues(right, name, depth + 1);
+      if (operatorToken.kind === k.BarBarToken || operatorToken.kind === k.QuestionQuestionToken) {
+        const a = this.isNullish(left) ? none : this.propertyValues(left, name, depth + 1);
+        const b = this.propertyValues(right, name, depth + 1);
+        return merge(a, b, b.definite && (a.definite || this.isNullish(left)));
+      }
+    }
     if (node.kind === k.NewExpression) {
       // `new Circle()`: the member of that name of the class, or of the nearest class of the project it extends,
       // and what the project writes there afterwards (`r.render = f`, `Circle.prototype.render = f`, a prototype set).
@@ -592,6 +602,9 @@ export abstract class FragmentSpreads extends Callbacks {
       const foreign = this.foreignHeld(this.declarationOf((node as Ast.PropertyAccessExpression).name), node, name, depth);
       if (foreign) return foreign;
     }
+    // A module itself (`Short` of `import * as Short`, one of `long ? Long : Short`): the function it exports under that name.
+    const exported = this.moduleFunction(node, name);
+    if (exported) return { ...none, values: [exported], definite: true };
     if (node.kind === k.Identifier) {
       const declaration = this.declarationOf(node);
       if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file) {
@@ -645,6 +658,52 @@ export abstract class FragmentSpreads extends Callbacks {
     if (!held) return undefined;
     this.typeDispatched = true;
     return held.unknown && same(held.unknown, (declaration as Ast.VariableDeclaration).name) ? { ...held, unknown: node } : held;
+  }
+
+  /**
+   * The function of the project a module exports as `name`, of an expression that is the module: a namespace import, a
+   * module re-exported under a name (`export * as Short`), `await import('./short')`. Not a variable that holds one: what
+   * it is set to says which (its type is one module's where they export the same).
+   */
+  private moduleFunction(node: Ast.Node, name: string): FnNode | undefined {
+    const k = this.kind;
+    const loaded = node.kind === k.CallExpression && (node as Ast.CallExpression).expression.kind === k.ImportKeyword;
+    if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression && !loaded) return undefined;
+    const { SymbolFlags } = this.host.backend.sync;
+    const type = this.typeAt(node);
+    const module = loaded ? this.checker.getAwaitedType(type) : type;
+    if (!((module?.getSymbol()?.flags ?? 0) & SymbolFlags.ValueModule)) return undefined;
+    if (!loaded) {
+      const named = this.symbolAt(node.kind === k.Identifier ? node : (node as Ast.PropertyAccessExpression).name);
+      const symbol = named && named.flags & SymbolFlags.Alias ? this.facts.aliased(named) : named;
+      if (!((symbol?.flags ?? 0) & SymbolFlags.ValueModule)) return undefined;
+    }
+    const member = this.facts.propertySymbol(module!, name);
+    const symbol = member && member.flags & SymbolFlags.Alias ? this.facts.aliased(member) : member;
+    const fn = this.functionFromDeclaration((symbol?.valueDeclaration ?? symbol?.declarations[0])?.resolve(), 1);
+    return fn && !isExternalPath(fn.getSourceFile().fileName) ? fn : undefined;
+  }
+
+  /**
+   * Whether a value that is a module of the project (`let m = Short`, `modules.get(key)!`) may be another one than its type
+   * names: where this module imports a second one whole that exports a function as `name` too, the checker takes the one
+   * type for both when they export the same.
+   */
+  protected mayBeOtherModule(receiver: Ast.Node, name: string): boolean {
+    const k = this.kind;
+    const { SymbolFlags, TypeFlags } = this.host.backend.sync;
+    const type = this.withoutNullish(this.typeAt(receiver));
+    const parts = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const modules = parts.filter((part) => (part.getSymbol()?.flags ?? 0) & SymbolFlags.ValueModule);
+    const own = modules[0]?.getSymbol();
+    if (!own || this.moduleFunction(this.skipOuter(receiver), name)) return false;
+    if (modules.length > 1) return true;
+    return this.sourceFile.statements.some((statement) => {
+      const bindings = statement.kind === k.ImportDeclaration ? (statement as Ast.ImportDeclaration).importClause?.namedBindings : undefined;
+      if (bindings?.kind !== k.NamespaceImport) return false;
+      const other = this.typeAt((bindings as Ast.NamespaceImport).name);
+      return other.getSymbol()?.id !== own.id && !!this.facts.propertySymbol(other, name);
+    });
   }
 
   /** Whether an expression is the name of a namespace import (`import * as instances from './instances'`). */
@@ -2875,9 +2934,13 @@ export abstract class FragmentSpreads extends Callbacks {
       }
       // A parameter typed by what it reads selects that; one typed any is TACTIQL1160 (see `spreadEach`).
       for (const { index, expression } of handed) {
-        const parameter = fn.parameters[index];
-        // (A rest parameter: TACTIQL1001 where the function reads its items, see `sinkInput`.)
-        if (!parameter || parameter.dotDotDotToken || entry?.slots.some((slot) => slot.index === index)) continue;
+        const last = fn.parameters.at(-1);
+        const parameter = fn.parameters[index] ?? (last?.dotDotDotToken ? last : undefined);
+        if (parameter?.dotDotDotToken) {
+          this.restOfTag(node, fn, parameter, expression);
+          continue;
+        }
+        if (!parameter || entry?.slots.some((slot) => slot.index === index)) continue;
         const declared = this.constraintOf(this.typeAt(parameter));
         if (declared.flags & this.host.backend.sync.TypeFlags.Any && fn.body) {
           if (this.carriedAt(expression).length) this.anyParameter({ node: call, fn, entry }, index, expression);
@@ -2887,6 +2950,28 @@ export abstract class FragmentSpreads extends Callbacks {
         if (this.carriedAt(expression).length) this.sink(expression, declared, undefined);
       }
     }
+  }
+
+  /**
+   * A substitution a tag takes through its rest parameter (`(strings, ...values: { text: string }[])`): what its type
+   * names is selected; typed so it does not say (any, unknown, a type parameter), TACTIQL1001. (Typed with a schema type:
+   * TACTIQL1001 where the function reads its items, see `sinkInput`.)
+   */
+  private restOfTag(node: Ast.TaggedTemplateExpression, fn: FnNode, parameter: Ast.ParameterDeclaration, expression: Ast.Expression): void {
+    const { TypeFlags } = this.host.backend.sync;
+    if (!fn.body || !this.carriedAt(expression).length) return;
+    const list = this.withoutNullish(this.typeAt(parameter));
+    const item = this.facts.isArray(list) ? this.facts.typeArguments(list)[0] : undefined;
+    if (item && this.facts.direct(this.withoutNullish(item)).length) return;
+    if (item && !(item.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) && !this.isLoose(item) && !(parameter.type && this.namesTypeParameter(parameter.type, fn))) {
+      this.sink(expression, item, undefined);
+      return;
+    }
+    const name = parameter.name.getText(parameter.getSourceFile());
+    this.report('error', codes.untraceable, expression,
+      `Cannot tell what "${this.shortText(node.tag)}" reads of "${this.shortText(expression)}": it takes it through its rest parameter "${name}", whose items the compiler does not follow, ` +
+        `and their type${parameter.type ? ` (${parameter.type.getText(parameter.getSourceFile())})` : ''} does not say. Hand it the values it reads (\`...\${todo.text}\`), ` +
+        `or type "${name}" with the fields it reads (...${name}: { text: string }[]).`, { recipe: 'type-the-rest' });
   }
 
   /**
@@ -3193,7 +3278,10 @@ export abstract class FragmentSpreads extends Callbacks {
       }
       if (this.carriedAt(expression).length) continue;
       if (!input.nested && this.registryHandedOut(node, input, expression)) continue;
-      const fn = this.functionFromExpression(expression);
+      // (`todos.map(format.line)` of `const format = long ? Long : Short`, one of two modules: each function it may be.)
+      const held = expression.kind === k.PropertyAccessExpression && input.name === undefined && !input.nested &&
+        this.mayBeOtherModule((expression as Ast.PropertyAccessExpression).expression, (expression as Ast.PropertyAccessExpression).name.text);
+      const fn = held ? undefined : this.functionFromExpression(expression);
       const entry = fn && this.host.entryFor(fn);
       if (!entry) {
         // `todos.map(helpers.byText)`: a function of the project the compiler does not follow to by name is each one it may be.

@@ -4731,8 +4731,11 @@ export class Compiler implements AnalysisHost {
     return this.testOnly(file);
   }
 
-  /** The project files that reach one of these files through imports, these included. */
-  importersOf(files: readonly string[]): string[] {
+  /**
+   * The project files that reach one of these files through imports, these included; with every file where one of them
+   * is seen without an import (a global file, a module that adds to another's types), unless `global` is false.
+   */
+  importersOf(files: readonly string[], global = true): string[] {
     const index = this.callerIndex();
     if (!this.reverseImports) {
       const reverse = new Map<string, Set<string>>();
@@ -4758,7 +4761,7 @@ export class Compiler implements AnalysisHost {
       }
     }
     // A global file is seen by every file without an import.
-    if (files.some((file) => index.globalFiles().includes(file))) for (const file of index.projectFiles()) reached.add(file);
+    if (global && files.some((file) => index.globalFiles().includes(file))) for (const file of index.projectFiles()) reached.add(file);
     return [...reached];
   }
 
@@ -5722,7 +5725,7 @@ export class Compiler implements AnalysisHost {
     const features = this.featuresFrom();
     const ofApi = features ? analysis.readsOfApi() : { accept: false, calls: false };
     const accepts = ofApi.accept;
-    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length && !accepts && !ofApi.calls) {
+    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length && !accepts && !ofApi.calls && !(options.verify && analysis.ownFields.size)) {
       return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 

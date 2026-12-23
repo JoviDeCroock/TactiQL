@@ -53,6 +53,13 @@ const FOLLOWED: Record<string, readonly [body: string, before?: string]> = {
   'a record read by key': [`const by: Record<string, Todo> = {}; for (const t of list) by[t.id] = { ...t, author: first.author }; return by[key]?.author?.name;`],
   'lists in a record': [`const by: Record<string, Todo[]> = {}; for (const t of list) (by[t.id] ??= []).push({ ...t, author: first.author }); return by[key]?.map((r) => r.author?.name);`],
   'a copy kept in state': [`const [s, setS] = useState<Todo | null>(null); return <b onClick={() => setS({ ...list[0]!, author: first.author })}>{s?.author?.name}</b>;`, `\n`],
+  'Object.assign in a function': ['return withAuthor(list[0]!, first).author?.name;', 'function withAuthor(t: Todo, o: Todo): Todo { return Object.assign({}, t, { author: o.author }); }\n'],
+  'Object.assign in a function, held there': ['return withAuthor(list[0]!, first.author).author?.name;', 'const withAuthor = (t: Todo, a: Todo[\'author\']) => { const next = Object.assign({}, t, { author: a }); return next; };\n'],
+  'Object.assign in a function, of a list': ['return withAuthors(list, first.author)[0]?.author?.name;', 'const withAuthors = (ts: readonly Todo[], a: Todo[\'author\']) => ts.map((t) => Object.assign({}, t, { author: a }));\n'],
+  'a list a function gives of a copy': ['return withAuthor(list[0]!, first.author)[0]!.author?.name;', 'const withAuthor = (t: Todo, a: Todo[\'author\']) => [{ ...t, author: a }];\n'],
+  'a Map a function gives of copies': ['return withAuthors(list, first.author).get(key)?.author?.name;', 'const withAuthors = (ts: readonly Todo[], a: Todo[\'author\']) => new Map(ts.map((t) => [t.id, { ...t, author: a }] as const));\n'],
+  'copies a function pushes': ['return withAuthors(list, first.author)[0]?.author?.name;', 'const withAuthors = (ts: readonly Todo[], a: Todo[\'author\']) => { const out: Todo[] = []; for (const t of ts) out.push({ ...t, author: a }); return out; };\n'],
+  'a function that calls one that copies': ['return again(list[0]!, first).author?.name;', 'const withAuthor = (t: Todo, o: Todo): Todo => Object.assign({}, t, { author: o.author });\nconst again = (t: Todo, o: Todo) => withAuthor(t, o);\n'],
 };
 const REPORTED: typeof FOLLOWED = {
   'a component': [`const t = list[0]!; const c = { ...t, author: first.author }; return <Row todo={c} />;`, `function Row({ todo }: { todo: Todo }) { return <li>{todo.author?.name}</li>; }\n`],

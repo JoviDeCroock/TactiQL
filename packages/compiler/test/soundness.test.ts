@@ -3680,9 +3680,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         'or call it with each list and what to put in, fill(list, todo), when it is a function of this module that puts in only what it is given.')],
       ['25:50 TACTIQL1001', expect.stringContaining('"rec" is filled by "addOwn" at line 18 with "startQuery().todo({ id: \'3\' })!", which "addOwn" is not given as an argument, ' +
         'so the compiler cannot tell what it is. Give "addOwn" what it puts in (addOwn(rec, todo), putting in todo as it is), or fill "rec" where it is read.')],
-      ['32:47 TACTIQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)"), where code may put other data into it. ' +
-        'Fill it where it is read (m.set(key, [...(m.get(key) ?? []), todo])), and pass on what is read of it, or fill it in a function of this module given what it puts in (fill(m, todo)).')],
-      ['31:11 TACTIQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)")')],
+      ['32:47 TACTIQL1001', expect.stringContaining(`"m" is filled by "fillAll" at groupingHelpers.ts:4:44 with "startQuery().todo({ id: '3' })!", which "fillAll" is not given as an argument, ` +
+        'so the compiler cannot tell what it is. Give "fillAll" what it puts in (fillAll(m, todo), putting in todo as it is), or fill "m" where it is read.')],
+      ['31:11 TACTIQL1001', expect.stringContaining('"m" is filled by "fillAll" at groupingHelpers.ts:4:44')],
     ]);
     const fine: [string, unknown][] = [
       ['CallbackWrittenThere', ['todo 3']], ['CallbackCallsFill', ['todo 3']], ['HelperGiven', [['todo 1'], ['todo 2'], ['todo 3']]],

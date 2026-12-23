@@ -53,6 +53,25 @@ const FOLLOWED: Programs = {
   'rows made of the data': ['const made = list.map((todo) => ({ todo, open: false })); made.push({ todo: first, open: true }); const rows = made.map((each) => each.todo);'],
   'rows made of the data, one replaced': ['const made = list.map((todo) => ({ todo, open: false })); made[0] = { todo: first, open: true }; const rows = made.map((each) => each.todo);'],
   'items sorted by a swap': ['const rows = [...list, first]; [rows[0], rows[1]] = [rows[1]!, rows[0]!];'],
+  'a function of another module that fills it': ['const rows = list.slice(); add(rows, first);', 'import { add } from \'./helpers\';\n'],
+  'a const function of another module that fills it': ['const rows = list.slice(); addConst(rows, first);', 'import { addConst } from \'./helpers\';\n'],
+  'a function of another module that hands it to one of its own': ['const rows = list.slice(); addThrough(rows, first);', 'import { addThrough } from \'./helpers\';\n'],
+  'a function of another module that sets an item': ['const rows = list.slice(); setFirst(rows, first);', 'import { setFirst } from \'./helpers\';\n'],
+  'a function of another module that puts in each of a list': ['const rows = list.slice(); addEach(rows, [first]);', 'import { addEach } from \'./helpers\';\n'],
+  'a function of another module, by a namespace': ['const rows = list.slice(); helpers.add(rows, first);', 'import * as helpers from \'./helpers\';\n'],
+  'a method of another module\'s object': ['const rows = list.slice(); box.add(rows, first);', 'import { box } from \'./helpers\';\n'],
+  'a Set another module fills': ['const seen = new Set(list); see(seen, first); const rows = [...seen];', 'import { see } from \'./helpers\';\n'],
+  'a Map another module fills': ['const by = new Map(list.map((t) => [t.id, t] as const)); putIn(by, first); const rows = [...by.values()];', 'import { putIn } from \'./helpers\';\n'],
+  'lists in a Map another module fills': ['const by = new Map<string, Todo[]>([[\'a\', [...list]]]); putInGroup(by, \'b\', first); const rows = [...by.values()].flat();', 'import { putInGroup } from \'./helpers\';\n'],
+  'a list in a record another module fills': ['const by: Record<string, Todo[]> = { a: [...list] }; add(by.a!, first); const rows = by.a!;', 'import { add } from \'./helpers\';\n'],
+  'a list under another name, filled by another module': ['const rows = list.slice(); const more = rows; add(more, first);', 'import { add } from \'./helpers\';\n'],
+  'a list another module fills from a callback': ['const rows = list.slice(); [first].forEach((t) => add(rows, t));', 'import { add } from \'./helpers\';\n'],
+  'an item set where there is none': ['const rows: Todo[] = list.slice(0, 1); rows[1] ??= first;'],
+  'an item set where it is empty': ['const rows: Todo[] = [...list]; rows[1] ||= first;'],
+  'a record\'s item set where there is none': ['const by: Partial<Record<string, Todo>> = {}; for (const t of [...list, first]) by[t.id] ??= t; const rows = Object.values(by) as Todo[];'],
+  'a list handed to a component too': ['const rows = [...list]; rows.push(first); const shown = <Count rows={rows} />;', 'function Count({ rows }: { rows: Todo[] }) { return <b>{rows.length}</b>; }\n'],
+  'a list given to a context in an object too': ['const rows = [...list]; rows.push(first); const shown = <Groups.Provider value={{ rows }}><Count /></Groups.Provider>;', 'const Groups = createContext<{ rows: Todo[] }>({ rows: [] });\nfunction Count() { return <b>{useContext(Groups).rows.length}</b>; }\n'],
+  'a list of a Map, tested and handed to a component': ['const by = new Map<string, Todo[]>(); for (const t of [...list, first]) by.set(t.id, [t]); const group = by.get(\'a\'); const shown = group ? <Count rows={group} /> : null; const rows = [...by.values()].flat();', 'function Count({ rows }: { rows: Todo[] }) { return <b>{rows.length}</b>; }\n'],
 };
 const REPORTED: Programs = {
   'a readonly list cast': ['(list as Todo[]).push(first); const rows = list;'],
@@ -78,8 +97,84 @@ const REPORTED: Programs = {
   'an item set by a pattern': ['const rows = [...list]; [rows[0], rows[1]] = [first, rows[0]!];'],
   'a member set by a pattern': ['const holder = { picked: list[0]! as Todo }; [holder.picked] = [first]; const rows = [holder.picked];'],
   'a member set by an object pattern': ['const holder = { picked: list[0]! as Todo }; ({ t: holder.picked } = { t: first }); const rows = [holder.picked];'],
+  'push bound to the list': ['const rows = [...list]; const put = rows.push.bind(rows); put(first);'],
+  'add bound to a Set': ['const seen = new Set(list); const put = seen.add.bind(seen); put(first); const rows = [...seen];'],
+  'add handed on, uncalled': ['const seen = new Set(list); [first].forEach(seen.add, seen); const rows = [...seen];'],
+  'push by its key': ['const rows = [...list]; rows[\'push\'](first);'],
+  'push by a key held in a const': ['const rows = [...list]; const key = \'push\' as const; rows[key](first);'],
+  'push taken off the prototype': ['const rows = [...list]; const { push } = Array.prototype; push.call(rows, first);'],
+  'Reflect.apply': ['const rows = [...list]; Reflect.apply(Array.prototype.push, rows, [first]);'],
+  'Reflect.set': ['const rows = [...list]; Reflect.set(rows, 1, first);'],
+  'an item set by a loop': ['const rows = [...list]; for (rows[1] of [first]);'],
+  'an item set by a pattern of a loop': ['const rows = [...list]; for ([rows[1]] of [[first]]);'],
+  'a member set by a loop': ['const holder = { cur: list[0]! as Todo }; const rows = [...list]; for (holder.cur of [first]) rows.push(holder.cur);'],
+  'a function of another module, called with .call': ['const rows = [...list]; add.call(null, rows, first);', 'import { add } from \'./helpers\';\n'],
+  'a component that puts into its prop': ['const rows = [...list]; rows.push(list[0]!); const shown = <Pin rows={rows} pin={first} />;', 'function Pin({ rows, pin }: { rows: Todo[]; pin: Todo }) { rows.push(pin); return <b />; }\n'],
+  'a list of a context': ['const rows = list; const shown = <Rows.Provider value={[...list]}><Pin pin={first} /></Rows.Provider>;', 'const Rows = createContext<Todo[]>([]);\nfunction Pin({ pin }: { pin: Todo }) { const all = useContext(Rows); all.push(pin); return <b>{all.map((t) => t.text)}</b>; }\n'],
 };
-const cases = Object.entries({ ...FOLLOWED, ...REPORTED });
+/** Another module's functions; `add` puts what it is given into the list, until it is edited. */
+const HELPERS = `import type { Todo } from './graphql';
+export function add(into: Todo[], todo: Todo) { into.push(todo); }
+export const addConst = (into: Todo[], todo: Todo) => into.push(todo);
+function inner(into: Todo[], todo: Todo) { into.push(todo); }
+export function addThrough(into: Todo[], todo: Todo) { inner(into, todo); }
+export function setFirst(into: Todo[], todo: Todo) { into[0] = todo; }
+export function addEach(into: Todo[], todos: readonly Todo[]) { for (const todo of todos) into.push(todo); }
+export const box = { add(into: Todo[], todo: Todo) { into.unshift(todo); } };
+export function see(seen: Set<Todo>, todo: Todo) { seen.add(todo); }
+export function putIn(by: Map<string, Todo>, todo: Todo) { by.set(todo.id, todo); }
+export function putInGroup(by: Map<string, Todo[]>, key: string, todo: Todo) { const at = by.get(key); if (at) at.push(todo); else by.set(key, [todo]); }
+`;
+/** Containers a function `fill(by, first)` of another module puts into, through a list it takes out of them. */
+const CONTAINERS = {
+  Map: [`const by = new Map<string, Todo[]>([['a', [...list]]]);`, 'const rows = [...by.values()].flat();', 'Map<string, Todo[]>'],
+  record: ['const by: Record<string, Todo[]> = { a: [...list] };', 'const rows = Object.values(by).flat();', 'Record<string, Todo[]>'],
+  list: ['const by = [[...list]];', 'const rows = by.flat();', 'Todo[][]'],
+} as const;
+const TAKEN_OUT: Record<string, readonly [container: keyof typeof CONTAINERS, body: string]> = {
+  'for...of its values': ['Map', 'for (const each of by.values()) each.push(extra);'],
+  'get()': ['Map', "by.get('a')?.push(extra);"],
+  'get(), in a const': ['Map', "const each = by.get('a'); if (each) each.push(extra);"],
+  'for...of its entries': ['Map', 'for (const [, each] of by) each.push(extra);'],
+  'forEach': ['Map', 'by.forEach((each) => each.push(extra));'],
+  'an entry under another name': ['Map', 'for (const [, each] of by.entries()) { const more = each; more.unshift(extra); }'],
+  'a function of its own': ['Map', 'for (const each of by.values()) inner(each, extra); function inner(into: Todo[], one: Todo) { into.push(one); }'],
+  'Object.values': ['record', 'Object.values(by).forEach((each) => each.push(extra));'],
+  'for...in': ['record', 'for (const key in by) by[key]!.push(extra);'],
+  'a let set to it': ['record', 'for (const key of Object.keys(by)) { let each; each = by[key]!; each.push(extra); }'],
+  'filter': ['list', 'by.filter((each) => each.length).forEach((each) => each.push(extra));'],
+  'a list made of it': ['list', '[by[0]!].map((each) => each.push(extra));'],
+  'a loop in a loop': ['list', 'for (const each of by) for (const one of [extra]) each.push(one);'],
+};
+/** The same, in ways the compiler does not follow: said. */
+const TAKEN_OUT_UNSEEN: typeof TAKEN_OUT = {
+  'an item set': ['Map', '[...by.values()].forEach((each) => { each[0] = extra; });'],
+  'a pattern': ['Map', 'const [each] = by.values(); each!.push(extra);'],
+  'Array.from its values': ['Map', 'Array.from(by.values(), (each) => each.push(extra));'],
+  'a pattern of names': ['record', 'const { a } = by; a!.push(extra);'],
+  'at()': ['list', 'by.at(-1)!.push(extra);'],
+  'find()': ['list', 'by.find((each) => each.length)!.push(extra);'],
+  'an object it is put in': ['list', 'const held = { each: by[0]! }; held.each.push(extra);'],
+};
+const takenOut = Object.entries({ ...TAKEN_OUT, ...TAKEN_OUT_UNSEEN });
+const fillerOf = (name: string) => `fill${takenOut.findIndex(([each]) => each === name)}`;
+const DETAIL = 'function Detail({ todo }: { todo: Todo }) { return <p>{todo.text}</p>; }\n';
+/** Right code around lists a component fills itself, and copies it keeps in state: it was refused. */
+const CLEAN: Record<string, string> = {
+  'an item of a Map handed to a child': `${DETAIL}export function Page({ id }: { id: string }) { const todos = startQuery().todos(); const byId = new Map<string, Todo>(); for (const todo of todos) byId.set(todo.id, todo); const selected = byId.get(id); return <div>{selected ? <Detail todo={selected} /> : null}</div>; }`,
+  'an item of a record handed to a child': `${DETAIL}export function Page({ id }: { id: string }) { const todos = startQuery().todos(); const byId: Record<string, Todo> = {}; for (const todo of todos) byId[todo.id] = todo; const selected = byId[id]; return <div>{selected && <Detail todo={selected} />}</div>; }`,
+  'an item of a list handed to a child': `${DETAIL}export function Page({ at }: { at: number }) { const todos = startQuery().todos(); const open: Todo[] = []; for (const todo of todos) if (!todo.done) open.push(todo); const current = open[at % open.length]; return <div>{current && <Detail todo={current} />}</div>; }`,
+  'an item of a list handed to a function': 'function line(todo: Todo) { return todo.text; }\nexport function Page() { const todos = startQuery().todos(); const open: Todo[] = []; for (const todo of todos) open.push(todo); const last = open[open.length - 1]!; return <p>{line(last)}</p>; }',
+  'a list of a Map handed to a child': `function Details({ rows }: { rows: Todo[] }) { return <p>{rows[0]!.text}</p>; }\nexport function Page({ id }: { id: string }) { const todos = startQuery().todos(); const by = new Map<string, Todo[]>(); for (const todo of todos) { const each = by.get(todo.id); if (each) each.push(todo); else by.set(todo.id, [todo]); } const selected = by.get(id); return <div>{selected ? <Details rows={selected} /> : null}</div>; }`,
+  'the first of each, by ??=': 'export function Page() { const todos = startQuery().todos(); const first: Partial<Record<string, Todo>> = {}; for (const todo of todos) first[todo.id] ??= todo; return <ul>{Object.values(first).map((todo) => <li>{todo!.text}</li>)}</ul>; }',
+  'the first of each, by ||=': 'export function Page({ id }: { id: string }) { const todos = startQuery().todos(); const first: Partial<Record<string, Todo>> = {}; for (const todo of todos) first[todo.id] ||= todo; return <ul>{first[id]?.text}</ul>; }',
+  'a copy in state, read by a field with arguments': `function Editor({ todo }: { todo: Todo }) { const [draft, setDraft] = useState(() => ({ ...todo, dirty: false })); return <form onClick={() => setDraft({ ...draft, dirty: true })}>{draft.text}{draft.comments({ first: 3 }).map((comment) => <li>{comment.body}</li>)}</form>; }\nexport function Page() { const todo = startQuery().todo({ id: 'x' }); return todo ? <Editor todo={todo} /> : null; }`,
+  'a copy in state, filtered by a type predicate': `function Editor({ todo }: { todo: Todo }) { const [draft, setDraft] = useState(() => ({ ...todo, dirty: false })); return <form onClick={() => setDraft({ ...draft, dirty: true })}>{draft.text}{draft.tags.filter((tag): tag is 'a' => tag === 'a').join()}</form>; }\nexport function Page() { const todo = startQuery().todo({ id: 'x' }); return todo ? <Editor todo={todo} /> : null; }`,
+};
+const cases = Object.entries({
+  ...FOLLOWED, ...REPORTED,
+  ...Object.fromEntries(takenOut.map(([name, [container]]) => [name, [`${CONTAINERS[container][0]} fill(by, first); ${CONTAINERS[container][1]}`, `import { fill } from './${fillerOf(name)}';\n`] as const])),
+});
 const fileOf = (name: string) => `case${cases.findIndex(([each]) => each === name)}.tsx`;
 
 describe.each<BackendName>(['typescript', 'tsrs'])('data put into a list after it is made, on %s', (backend) => {
@@ -90,12 +185,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('data put into a list after i
     mkdirSync(join(root, 'src'));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(root, name));
-    writeFileSync(join(root, 'src', 'jsx.d.ts'), `declare module 'react' { export function useState<S>(first: S | (() => S)): [S, (next: S | ((state: S) => S)) => void]; export function useMemo<T>(make: () => T, deps: readonly unknown[]): T; }
+    writeFileSync(join(root, 'src', 'jsx.d.ts'), `declare module 'react' { export function useState<S>(first: S | (() => S)): [S, (next: S | ((state: S) => S)) => void]; export function useMemo<T>(make: () => T, deps: readonly unknown[]): T;
+  export interface Context<T> { Provider(props: { value: T; children?: unknown }): JSX.Element }
+  export function createContext<T>(first: T): Context<T>; export function useContext<T>(context: Context<T>): T; }
 declare namespace JSX { interface Element { x: 1 } interface IntrinsicElements { [name: string]: any } }`);
     const helpers = join(root, 'src', 'helpers.ts');
-    writeFileSync(helpers, `import type { Todo } from './graphql';\nexport function add(into: Todo[], todo: Todo) { into.push(todo); }\n`);
+    writeFileSync(helpers, HELPERS);
     for (const [name, [body, before = '']] of cases) {
-      writeFileSync(join(root, 'src', fileOf(name)), `import { useMemo, useState } from 'react';
+      writeFileSync(join(root, 'src', fileOf(name)), `import { createContext, useContext, useMemo, useState } from 'react';
 import { startQuery, type Todo } from './graphql';
 ${before}
 export function Page() {
@@ -106,10 +203,14 @@ export function Page() {
 }
 `);
     }
+    for (const [name, [container, body]] of takenOut) {
+      writeFileSync(join(root, 'src', `${fillerOf(name)}.ts`), `import type { Todo } from './graphql';\nexport function fill(by: ${CONTAINERS[container][2]}, extra: Todo) { ${body} }\n`);
+    }
+    Object.values(CLEAN).forEach((source, index) => writeFileSync(join(root, 'src', `clean${index}.tsx`), `import { useState } from 'react';\nimport { startQuery, type Todo } from './graphql';\n${source}\n`));
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     try {
       checked = compiler.check();
-      writeFileSync(helpers, `import type { Todo } from './graphql';\nexport function add(into: Todo[], todo: Todo) { return [...into, todo]; }\n`);
+      writeFileSync(helpers, HELPERS.replace('add(into: Todo[], todo: Todo) { into.push(todo); }', 'add(into: Todo[], todo: Todo) { return [...into, todo]; }'));
       compiler.update({ changed: [helpers] });
       edited = compiler.check();
     } finally {
@@ -127,6 +228,20 @@ export function Page() {
 
   it.each(Object.keys(REPORTED))('says so where something else may read it: %s', (name) => {
     expect(errors(name)).toContainEqual(expect.stringMatching(/^TACTIQL1007 /));
+  });
+
+  it.each(Object.keys(TAKEN_OUT))('selects what is read on what another module puts into a list it takes out by %s', (name) => {
+    expect(errors(name)).toEqual([]);
+    expect(checked.operations.find((operation) => operation.file?.endsWith(`/${fileOf(name)}`) && /\btodo\(/.test(operation.document))!.document).toMatch(/\btext\b/);
+  });
+
+  it.each(Object.keys(TAKEN_OUT_UNSEEN))('says so where another module puts into a list it takes out by %s', (name) => {
+    expect(checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/${fillerOf(name)}.ts`)).map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1007']);
+  });
+
+  it.each(Object.keys(CLEAN).map((name, index) => [name, index] as const))('says nothing of %s', (_name, index) => {
+    expect(checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/clean${index}.tsx`)).map((diagnostic) => diagnostic.message)).toEqual([]);
+    expect(checked.operations.filter((operation) => operation.file?.endsWith(`/clean${index}.tsx`)).map((operation) => operation.document).join(' ')).toMatch(/\btext\b/);
   });
 
   it('says it of another module\'s function while that function puts into what it is given', () => {

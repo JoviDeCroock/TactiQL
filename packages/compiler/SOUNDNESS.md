@@ -757,6 +757,7 @@ analysis.
 | `recordSlots` | 1 | path |  |
 | `screenOf` | 1 | nodes | the kind and file of an imported name's declaration |
 | `moduleConstant` | 1 | own |  |
+| `moduleFunction` | 1 | nodes | the function a module exports by the name called, of a namespace import or `await import()`; the one the checker names, and a value that may be another module goes to `mayBeOtherModule` |
 | `guardReason` | 1 | own |  |
 | `guardContext` | 1 | nodes | a callee's declared return type syntax (a type predicate) |
 | `generatedEntry` | 1 | path |  |
@@ -1039,6 +1040,9 @@ analysis.
 | `ownLists` | 1 | own |  |
 | `heldInHook` | 1 | own |  |
 | `reportPutElsewhere` | 1 | path |  |
+| `mayFill` | 1 | nodes | what a name called with `.call` or `Reflect.apply` is declared as, up to the filling method it takes off a list (`const { push } = Array.prototype`) |
+| `methodChanged` | 1 | path | whether the member called is a field of the generated module (`draft.comments({ first: 3 })`), which changes nothing |
+| `putsOf` | 2 | nodes | the body of a function of any module a list is handed to, and of those it hands it on to, for what it puts into that parameter; the second site compares a name with the parameter |
 | `putsInto` | 1 | nodes | the body of a project function a list is handed to, in whichever file it is, for the calls that put data into that parameter |
 | `ownFunction` | 1 | own |  |
 | `propRooted` | 1 | own |  |

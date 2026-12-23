@@ -119,7 +119,7 @@ import {
   within,
 } from './analyze-functions.ts';
 import {
-  AGAIN_BINDING, COMPUTED_KEY, HELD_BINDING, IS_TEMPORARY_BINDING, KEYS_BINDING,
+  AGAIN_BINDING, COMPUTED_KEY, HELD_BINDING, IS_TEMPORARY_BINDING, KEYS_BINDING, OWN_BINDING,
   NO_KEYS, OPERATION_ENTRIES,
   PAGE_PARAM, PRESENCE, RECEIVER_BINDING, THIS_BINDING, VERIFY_BINDING,
   WATCHED_IMPORTS,
@@ -345,6 +345,25 @@ export class ModuleAnalysis extends FragmentSpreads {
   }
 
   /**
+   * The names read here of schema data that are the app's own and may be missing (`Todo & { highlight?: boolean }`; those of
+   * a structural type data is handed to, `{ text: string; highlight?: boolean }`, are found at the hand-over, see
+   * `selectExpected`): no type of the schema has a field of the name, so no query lacks it. The runtime's development guard
+   * is told, and lets them read `undefined` as production does (see `verifyDeclarations`). A name some other type has is not
+   * told: the guard could not tell that type's missing field from it.
+   */
+  private collectOwnFields(accesses: readonly Ast.Node[], bindings: readonly Ast.BindingElement[]): void {
+    const collect = (name: string | undefined, receiver: Ast.Node, value: Ast.Node | undefined) => {
+      if (name === undefined || this.schema.isFieldName(name) || this.ownFields.has(name) || !this.facts.direct(this.typeAt(receiver)).length) return;
+      if (!value || this.allowsUndefined(this.typeAt(value))) this.ownFields.add(name);
+    };
+    for (const access of accesses) {
+      if (!this.notReads.has(keyOf(access))) for (const name of this.accessNames(access)) collect(name, (access as Ast.PropertyAccessExpression).expression, access);
+    }
+    // (One with a default is typed without `undefined`.)
+    for (const binding of bindings) collect(this.nameOfProperty(binding.propertyName ?? binding.name), binding.parent, binding.initializer ? undefined : binding.name);
+  }
+
+  /**
    * TACTIQL1372: each read written in this module of a field the schema deprecates, by the schema type of what it reads
    * from, and each deprecated argument it sends. A field the compiler adds without a read here (a key field, one kept
    * for the cache) is not one; the snapshot shows those. Asks the checker nothing the reads have not asked.
@@ -438,6 +457,7 @@ export class ModuleAnalysis extends FragmentSpreads {
       }
     }
     this.checkDeprecatedReads(followed, bindings);
+    this.collectOwnFields(accesses, bindings);
     // Callbacks are found by what a callee and the values handed to it are declared as
     // (see `callbackSlot`, `passCallbacks`, `bindCallbacks`): look those names up together.
     this.prefetchSymbols(calls.flatMap((call) => {
@@ -454,6 +474,8 @@ export class ModuleAnalysis extends FragmentSpreads {
     for (const store of stores) this.storeInProperty(store);
     for (const call of calls) if (this.isCallLike(call)) this.putIntoContainer(call);
     for (const call of calls) if (call.kind === this.kind.CallExpression) this.handedPropList(call as Ast.CallExpression);
+    this.checkPutsUnseen();
+    this.diagnostics.push(...this.elementPropErrors());
     this.sinkFlows(flows);
     this.checkAnnotatedValues(collected.flows);
     this.checkErasures(casts);
@@ -532,6 +554,7 @@ export class ModuleAnalysis extends FragmentSpreads {
       emit(key, operations ? read.paths : undefined, same && !operations ? read.paths.filter((_, index) => index % 2 === 0) : undefined);
     }
     this.edits.push(...this.aliasEdits.values());
+    this.checkClassMethods();
     this.groupUntraced();
     this.groupKept();
     return this;
@@ -835,9 +858,9 @@ export class ModuleAnalysis extends FragmentSpreads {
     return `import { again as ${this.binding(AGAIN_BINDING)}, isTemporaryKey as ${this.binding(IS_TEMPORARY_BINDING)} } from ${JSON.stringify(runtime)};`;
   }
 
-  /** Whether `rewrites(..., true)` calls the runtime's `verifyArguments` (see `verifyEdit`) or `verifyHeld` (see `heldEdits`). */
+  /** Whether `rewrites(..., true)` calls the runtime's `verifyArguments` (see `verifyEdit`), `verifyHeld` (see `heldEdits`) or `ownFields`. */
   get verifies(): boolean {
-    return this.checked().length > 0 || this.checksHeld;
+    return this.checked().length > 0 || this.checksHeld || this.ownFields.size > 0;
   }
 
   /** What compiled code that `rewrites(..., true)` returned declares at the top of the module. */
@@ -846,8 +869,10 @@ export class ModuleAnalysis extends FragmentSpreads {
     const names = [
       ...(this.checked().length ? [`verifyArguments as ${this.binding(VERIFY_BINDING)}`] : []),
       ...(this.checksHeld ? [`verifyHeld as ${this.binding(HELD_BINDING)}`] : []),
+      ...(this.ownFields.size ? [`ownFields as ${this.binding(OWN_BINDING)}`] : []),
     ];
-    const imported = `import { ${names.join(', ')} } from ${JSON.stringify(runtime)};`;
+    const told = this.ownFields.size ? `${this.binding(OWN_BINDING)}(${[...this.ownFields].sort().map((name) => JSON.stringify(name)).join(', ')});` : '';
+    const imported = `import { ${names.join(', ')} } from ${JSON.stringify(runtime)};${told}`;
     return this.holdsReceiver ? `${imported}let ${this.binding(RECEIVER_BINDING)};` : imported;
   }
 

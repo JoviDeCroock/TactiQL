@@ -1,8 +1,9 @@
 /**
- * Props with an element's own beside the app's (`ComponentProps<'button'> & { todo: Todo }`): about 280 members, which
- * was more than were looked into, so the component got no fragment and each read of `todo` was an error.
+ * Data that code gets back in a way its types do not say: through the props of a JSX element, which React types `any`
+ * (`tab.props.todo.author.name`), or as an item of a tagged template's rest parameter. Each read is selected, or said; it
+ * was neither. And the members an app adds to its types of the data, which the development guard is told are its own.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -10,59 +11,99 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
-const TODOS = 'startQuery().todos({ limit: 5 })';
-const rows = `export function Page() { return <ul>{${TODOS}.map((todo) => <Row key={todo.id} todo={todo} className="row" />)}</ul>; }`;
-/** Each reads the text of the todos the page fetches (and the author's name, `Picked`), and nothing else. */
-const CASES = {
-  Extends: `interface Props extends HTMLAttributes<HTMLLIElement> { todo: Todo }
-function Row({ todo, ...rest }: Props) { return <li {...rest}>{todo.text}</li>; }
-${rows}`,
-  Intersection: `function Row(props: ComponentProps<'button'> & { todo: Todo }) { const { todo, ...rest } = props; return <button {...rest}>{todo.text}</button>; }
-${rows}`,
-  Picked: `function Row({ todo, ...rest }: ComponentProps<'button'> & { todo: Pick<Todo, 'text' | 'author'> }) { return <button {...rest}>{todo.text}{todo.author?.name}</button>; }
-${rows}`,
-  RenderCallback: `function List({ rows, cell, ...rest }: ComponentProps<'ul'> & { rows: readonly Todo[]; cell: (todo: Todo) => ReactNode }) { return <ul {...rest}>{rows.map((row) => <li key={row.id}>{cell(row)}</li>)}</ul>; }
-export function Page() { return <List rows={${TODOS}} cell={(todo) => todo.text} />; }`,
-  Generic: `function List<T>({ rows, cell, ...rest }: ComponentProps<'ul'> & { rows: readonly T[]; cell: (row: T) => ReactNode }) { return <ul {...rest}>{rows.map((row, at) => <li key={at}>{cell(row)}</li>)}</ul>; }
-export function Page() { return <List rows={${TODOS}} cell={(todo) => todo.text} />; }`,
-  PassedOn: `function Inner({ todo }: ComponentProps<'button'> & { todo: Todo }) { return <b>{todo.text}</b>; }
-function Row(props: ComponentProps<'button'> & { todo: Todo }) { return <Inner {...props} />; }
-${rows}`,
-  SeventyOfItsOwn: `interface Props { ${Array.from({ length: 70 }, (_, at) => `option${at}?: string;`).join(' ')} className?: string; todo: Todo }
-function Row({ todo, option3 }: Props) { return <li title={option3}>{todo.text}</li>; }
-${rows}`,
-};
+const TAB = 'function Tab({ todo }: { todo: Todo }) { return <b>{todo.text}</b>; }\n';
+const LABEL = 'function Tab({ label, on }: { label: string; on?: boolean }) { return <b>{label}{on}</b>; }\n';
+const page = (body: string, shown: string) => `export function Page() { const first = startQuery().todo({ id: 'x' })!; const todos = startQuery().todos({ limit: 5 }); ${body} return <div>{${shown}}</div>; }`;
 
-describe.each<BackendName>(['typescript', 'tsrs'])("props with an element's own, on %s", (backend) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-element-props-')));
+/** Reads of data through an element's props, and data in a tag's rest parameter, that the compiler does not follow: said. */
+const REPORTED: Record<string, readonly [source: string, said: RegExp]> = {
+  'each of a list of elements': [TAB + page('const tabs = todos.map((todo) => <Tab todo={todo} />);', 'tabs.map((tab) => tab.props.todo.author.name)'), /"tab\.props\.todo" comes from: it is read of the props of a JSX element/],
+  'one element': [TAB + page('const tab = <Tab todo={first} />;', 'tab.props.todo.author.name'), /props of a JSX element/],
+  'one element, taken apart': [TAB + page('const tab = <Tab todo={first} />; const { todo } = tab.props;', 'todo.author.name'), /props of a JSX element/],
+  'an element kept in state': [TAB + page('const [tab, setTab] = useState<ReactElement<any> | null>(null); const show = () => setTab(<Tab todo={first} />);', '[tab?.props.todo.author.name, show]'), /props of a JSX element/],
+  'children': [`${TAB}function Bar({ children }: { children: ReactElement<any>[] }) { return <b>{children.map((each) => each.props.todo.author.name)}</b>; }\n${page('', '<Bar>{todos.map((todo) => <Tab todo={todo} />)}</Bar>')}`, /props of a JSX element/],
+  'children of a component of another module': [`${TAB}${page('', '<Bar>{todos.map((todo) => <Tab todo={todo} />)}</Bar>')}`, /props of a JSX element/],
+  'a tag generic in its values': [`function line<T extends { text: string }>(parts: TemplateStringsArray, ...values: T[]) { return values.map((value, i) => parts[i] + value.text).join(''); }\n${page('', 'line`- ${first}`')}`, /what "line" reads of "first": it takes it through its rest parameter "values"/],
+  'a tag that casts its values': [`const line = <T,>(parts: TemplateStringsArray, ...values: T[]) => values.map((value, i) => parts[i] + (value as { text: string }).text).join('');\n${page('', 'line`- ${first}`')}`, /rest parameter "values"/],
+  'a tag of any': [`function line(parts: TemplateStringsArray, ...values: any[]) { return values.map((value, i) => parts[i] + value.text).join(''); }\n${page('', 'line`- ${first}`')}`, /rest parameter "values"/],
+  'a tag of schema data': [`function line(parts: TemplateStringsArray, ...values: Todo[]) { return values.map((value, i) => parts[i] + value.text).join(''); }\n${page('', 'line`- ${first}`')}`, /"values" is a rest parameter/],
+};
+/** Right code: nothing is said, and `text` is selected. */
+const CLEAN: Record<string, string> = {
+  'an element given plain values': LABEL + page('const tabs = todos.map((todo) => <Tab label={todo.text} />);', 'tabs.map((tab) => tab.props.label)'),
+  'an element given data, of which a plain prop is read': `function Tab({ todo, on }: { todo: Todo; on?: boolean }) { return <b>{todo.text}{on}</b>; }\n${page('const tabs = todos.map((todo) => <Tab todo={todo} on />);', 'tabs.filter((tab) => tab.props.on)')}`,
+  'children given plain values': `${LABEL}function Bar({ children }: { children: ReactElement<any>[] }) { return <b>{children.map((each) => each.props.label)}</b>; }\n${page('', '<Bar>{todos.map((todo) => <Tab label={todo.text} />)}</Bar>')}`,
+  'children of a component of another module, given plain values': LABEL + page('', '<Labels>{todos.map((todo) => <Tab label={todo.text} />)}</Labels>'),
+  "a component's own props": `${TAB}function Bar(props: { todo: Todo }) { const { todo } = props; return <b>{props.todo.text}{todo.done}</b>; }\n${page('', '[<Bar todo={first} />, <Tab todo={first} />]')}`,
+  'a tag that says what it reads': `function line(parts: TemplateStringsArray, ...values: { text: string }[]) { return values.map((value, i) => parts[i] + value.text).join(''); }\n${page('', 'line`- ${first}`')}`,
+  'a tag with a parameter for each value': `function line(parts: TemplateStringsArray, one: { text: string }, other: { done: boolean }) { return parts[0] + one.text + other.done; }\n${page('', 'line`- ${first} ${first}`')}`,
+  'a tag given plain values': `function line(parts: TemplateStringsArray, ...values: (string | number)[]) { return values.map((value, i) => parts[i] + String(value)).join(''); }\n${page('', 'line`- ${first.text}`')}`,
+};
+/** Members of the app's own read of the data: what the guard is told. */
+const OWN: Record<string, readonly [source: string, told: readonly string[]]> = {
+  'on a schema type': [`function Row({ todo }: { todo: Todo & { highlight?: boolean } }) { return <b>{todo.highlight}{todo.text}</b>; }\n${page('', '<Row todo={first} />')}`, ['highlight']],
+  'taken apart, with a default': [`function Row({ todo: { text, starred = false } }: { todo: Todo & { starred?: boolean } }) { return <b>{starred}{text}</b>; }\n${page('', '<Row todo={first} />')}`, ['starred']],
+  'on a type of the fields it reads': [`function Row({ todo }: { todo: { text: string; edited?: string } }) { return <b>{todo.edited ?? todo.text}</b>; }\n${page('', '<Row todo={first} />')}`, ['edited']],
+  'a name another type of the schema has': [`function Row({ todo }: { todo: { text: string; name?: string } }) { return <b>{todo.name}{todo.text}</b>; }\n${page('', '<Row todo={first} />')}`, []],
+  'one its type says is there': [`function Row({ todo }: { todo: Todo & { chosen: boolean } }) { return <b>{todo.chosen}{todo.text}</b>; }\n${page('', '<Row todo={first as Todo & { chosen: boolean }} />')}`, []],
+  'an option that is not data': [`function Row({ todo, options }: { todo: Todo; options: { wide?: boolean } }) { return <b>{options.wide}{todo.text}</b>; }\n${page('', '<Row todo={first} options={{}} />')}`, []],
+};
+const sources: Record<string, string> = { ...Object.fromEntries(Object.entries({ ...REPORTED, ...OWN }).map(([name, [source]]) => [name, source])), ...CLEAN };
+const fileOf = (name: string) => `case${Object.keys(sources).indexOf(name)}.tsx`;
+
+describe.each<BackendName>(['typescript', 'tsrs'])('data read through types that do not say it, on %s', (backend) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-elements-')));
   let checked: ReturnType<Compiler['check']>;
+  const code: Record<string, { verified: string; built: string }> = {};
   beforeAll(async () => {
     mkdirSync(join(root, 'src'));
-    mkdirSync(join(root, 'node_modules', '@types'), { recursive: true });
-    symlinkSync(join(import.meta.dirname, '..', 'node_modules', '@types', 'react'), join(root, 'node_modules', '@types', 'react'));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(root, name));
-    for (const [name, code] of Object.entries(CASES)) {
-      writeFileSync(join(root, 'src', `${name}.tsx`), `import type { ComponentProps, HTMLAttributes, ReactNode } from 'react';
+    writeFileSync(join(root, 'src', 'react.d.ts'), `declare module 'react' { export interface ReactElement<P = any> { type: any; props: P; key: string | null } export function useState<S>(first: S | (() => S)): [S, (next: S | ((state: S) => S)) => void]; }
+declare namespace JSX { interface Element { type: any; props: any; key: string | null } interface ElementChildrenAttribute { children: {} } interface IntrinsicElements { [name: string]: any } }`);
+    writeFileSync(join(root, 'src', 'bars.tsx'), `import type { ReactElement } from 'react';
+export function Bar({ children }: { children: ReactElement<any>[] }) { return <b>{children.map((each) => each.props.todo.author.name)}</b>; }
+export function Labels({ children }: { children: ReactElement<any>[] }) { return <b>{children.map((each) => each.props.label)}</b>; }`);
+    for (const [name, source] of Object.entries(sources)) {
+      writeFileSync(join(root, 'src', fileOf(name)), `import { useState, type ReactElement } from 'react';
 import { startQuery, type Todo } from './graphql';
-${code}
+import { ${source.includes('function Bar') ? '' : 'Bar, '}Labels } from './bars';
+${source}
 `);
     }
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     try {
       checked = compiler.check();
+      for (const name of Object.keys(OWN)) {
+        const file = join(root, 'src', fileOf(name));
+        code[name] = { verified: compiler.transform(file, undefined, { verify: true })?.code ?? '', built: compiler.transform(file)?.code ?? '' };
+      }
     } finally {
       compiler.close();
     }
-  }, compileLimit(5));
+  }, compileLimit(6));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
+  const own = (name: string) => checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/${fileOf(name)}`)).map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`);
 
-  it.each(Object.keys(CASES))('selects what the component reads: %s', (name) => {
-    const of = <T extends { file?: string }>(all: readonly T[]) => all.filter(({ file }) => file?.endsWith(`/${name}.tsx`));
-    expect(of(checked.diagnostics).map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
-    const document = of(checked.operations).map((operation) => operation.document).join('\n');
-    expect(document).toMatch(/\btext\b/);
-    expect(/\bname\b/.test(document)).toBe(name === 'Picked');
-    expect(document).not.toMatch(/\b(done|comments|tags)\b/);
+  it.each(Object.keys(REPORTED).filter((name) => name !== 'children of a component of another module'))('says what it does not follow: %s', (name) => {
+    expect(own(name)).toEqual([expect.stringMatching(REPORTED[name]![1])]);
+  });
+
+  it('says it in the module that reads the props, where another one makes the elements', () => {
+    expect(own('children of a component of another module')).toEqual([]);
+    const said = checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/bars.tsx')).map((diagnostic) => diagnostic.message);
+    expect(said).toEqual([expect.stringMatching(/"each\.props\.todo" comes from: it is read of the props of a JSX element/)]);
+  });
+
+  it.each(Object.keys(CLEAN))('says nothing of %s', (name) => {
+    expect(own(name)).toEqual([]);
+    expect(checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ')).toMatch(/\btext\b/);
+  });
+
+  it.each(Object.entries(OWN))('tells the development guard the members of the app: %s', (name, [, told]) => {
+    expect(own(name)).toEqual([]);
+    const calls = [...code[name]!.verified.matchAll(/\$tactiqlOwnFields\(([^)]*)\)/g)].map((call) => call[1]);
+    expect(calls).toEqual(told.length ? [told.map((each) => JSON.stringify(each)).join(', ')] : []);
+    expect(code[name]!.built).not.toContain('OwnFields');
   });
 });

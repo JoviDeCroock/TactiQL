@@ -61,6 +61,7 @@ export abstract class Callbacks extends PackageForms {
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** Where code of this module writes into a `const` list or object, or into its items: an assignment, update or `delete` on a path from it (`cells.done = ...`), a method that adds to it, a built-in that changes its argument, or a second name for it that is assigned (followed through `const` names). Unlike `listWrite`, a use the compiler does not recognise as a read (handing it on in an object, returning it) is no write: for what a property of it holds (`propertyValues`), where what is handed on is checked where it lands. With `own`, not a member written right on one of its names or a built-in's write onto it (`r.render = f`, `Object.setPrototypeOf(r, P)`): what `writtenMembers` follows for the binding (in `FragmentSpreads`). */
+  protected abstract mayBeOtherModule(receiver: Ast.Node, name: string): boolean;
   protected abstract assignedWrite(variable: Ast.VariableDeclaration, own?: boolean): Ast.Node | undefined;
   /** Why a list or object of functions is not followed: where it is changed, or handed on where the compiler does not follow it (see `unreadUse`) (in `FragmentSpreads`). */
   protected abstract changedAt(name: string, writer: Ast.Node, items: boolean): string;
@@ -3102,6 +3103,10 @@ export abstract class Callbacks extends PackageForms {
     // Only a concrete function or a value out of sight can remain here. When
     // looking for a stored parameter neither needs a type from the checker.
     if (out.writes) return out;
+    if (member?.name !== undefined && this.mayBeOtherModule(member.receiver, member.name)) {
+      this.unseenPart(out, node);
+      return out;
+    }
     const fn = this.functionFromExpression(node);
     if (fn) {
       out.fns.push(fn);

@@ -18,6 +18,8 @@ import type { Target, Throwing, Value } from './analyze.ts';
 export const VERIFY_BINDING = '$tactiqlVerify';
 /** What compiled development code calls the runtime's `verifyHeld` with (see `heldEdits`). */
 export const HELD_BINDING = '$tactiqlHeld';
+/** What compiled development code tells the runtime's guard the app's own optional members with (see `collectOwnFields`). */
+export const OWN_BINDING = '$tactiqlOwnFields';
 /** The binding a component takes the hidden prop with the keys of its site in (see `keyParameter`). */
 export const KEYS_BINDING = '$tactiqlKeys';
 /** The runtime's `again` and `isTemporaryKey`, which `startQuery(todo)` compiles to (see `buildKeyedPath`). */

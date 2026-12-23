@@ -7,7 +7,7 @@
  */
 import { dirname } from 'node:path';
 import type { Lost, Returned, ReturnStep } from './analysis-results.ts';
-import type { CalleeTarget, CallLike, ComputedMember, FnNode, Target, Value } from './analysis-types.ts';
+import { ANY_FIELD, type CalleeTarget, type CallLike, type ComputedMember, type FnNode, type Target, type Value } from './analysis-types.ts';
 import { consumerNameOn, dedupeTargets, dependsOnVariable, lazyValue, within } from './analyze-functions.ts';
 import { CALLED, COMPUTED, CYCLE, EMPTY, NOTHING_PASSED, RENDER_HOOK_PACKAGES, RENDER_HOOKS, REPORTED, SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
@@ -296,8 +296,18 @@ export abstract class ReturnSummaries extends BindingWrites {
       if (same(value.param.fn, fn)) out.push({ kind: 'slot', index: value.param.index, path: value.param.path, steps: [] });
       else opaque(`"${name}" returns an object it does not get through its parameters`);
     }
-    if ((value.members || value.lazy) && depth < 4) {
+    // Fields a copy of the data writes anew where the value has no members of its own (`Object.assign({}, todo, { author })`, a
+    // list of such copies, see `Target.written`): what they are written as is what the caller reads there.
+    const anew = new Set(value.targets.flatMap(({ written }) => [...written?.keys() ?? []]).filter((field) => !value.members?.has(field) && !value.lazy?.has(field) &&
+      !(field === ANY_FIELD && value.computed?.length)));
+    if ((value.members || value.lazy || anew.size) && depth < 4) {
       const members = new Map<string, readonly Returned[]>();
+      for (const field of anew) {
+        const written = this.writtenAnew(value.targets, field);
+        const summary: Returned[] = [];
+        if (written) this.returned(fn, name, written, false, node, [...path, field === ANY_FIELD ? COMPUTED : field], depth + 1, summary);
+        if (summary.length) members.set(field === ANY_FIELD ? COMPUTED : field, summary);
+      }
       // The summary of each named member needs its own type, including
       // literal members that the flow checks can leave out.
       if (value.members && value.members.size > 1) this.prefetchTypes([...value.members.values()].flat());
@@ -314,7 +324,7 @@ export abstract class ReturnSummaries extends BindingWrites {
       const computed: Returned[] = [];
       for (const { get } of value.computed ?? []) this.returned(fn, name, get(), false, node, [...path, COMPUTED], depth + 1, computed);
       if (computed.length) members.set(COMPUTED, [...(members.get(COMPUTED) ?? []), ...computed]);
-      out.push(value.page ? { kind: 'object', members, list: true } : { kind: 'object', members });
+      if (members.size || value.members || value.lazy) out.push(value.page || (anew.size && this.facts.isList(this.withoutNullish(this.typeAt(node)))) ? { kind: 'object', members, list: true } : { kind: 'object', members });
       if (value.open) opaque(`"${name}" returns an object with properties the compiler cannot follow`);
     }
     // A feed (`Pages<Todo>`) carries its pages' types; they are summarized as `pages`.

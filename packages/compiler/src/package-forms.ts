@@ -15,6 +15,7 @@ import type { Ast, Sync } from './backend.ts';
 import { FILLER_CALLS, FILLERS, isExternalPath, isLanguageLibPath, ITEM_CALLBACKS, ROW_MEMBERS, SAME_ITEMS, takesAsValue } from './builtins.ts';
 import type { ChildInstance, ChildProp } from './children-columns.ts';
 import { codes, type Diagnostic, type RecipeId } from './diagnostics.ts';
+import { dataProps, elementPropReads, type ElementPropRead } from './element-props.ts';
 import { CALL_DEPTH, checkBody, type Builtin, type Called, type EffectKey, type Effects, type GenericFn, type LooseRelations, type Relations, type Unresolved } from './generic-effects.ts';
 import type { FragmentIR, SelectionSet } from './ir.ts';
 import { holderStarts } from './loose-flows.ts';
@@ -39,6 +40,8 @@ export abstract class PackageForms extends ReturnSummaries {
   private fillers: ReadonlySet<string> | undefined;
   /** What `libraryKeys` said of a key or a field read by key, once. */
   protected readonly reportedKeys = new Set<string>();
+  /** The app's own optional members of schema data read here, by name (see `collectOwnFields`). */
+  readonly ownFields = new Set<string>();
   private setIds = new Map<SelectionSet, number>();
   private selectedExpected = new Set<string>();
   /** `genericEffects` by function, parameter and whether the data is its items; null while it is being walked. */
@@ -2675,7 +2678,7 @@ export abstract class PackageForms extends ReturnSummaries {
   }
 
   /** Whether a written type names a type parameter of `fn` or of a function around it (`Record<K, unknown>`). */
-  private namesTypeParameter(type: Ast.Node, fn: FnNode): boolean {
+  protected namesTypeParameter(type: Ast.Node, fn: FnNode): boolean {
     const names = new Set<string>();
     for (let up: Ast.Node | undefined = fn; up; up = up.parent) {
       if (this.isFnNode(up)) for (const declared of (up as FnNode).typeParameters ?? []) names.add(declared.name.text);
@@ -5530,11 +5533,33 @@ export abstract class PackageForms extends ReturnSummaries {
     const member = this.calleeMember(call.expression);
     const method = member?.name;
     if (member && (method === 'call' || method === 'apply')) {
-      // `Array.prototype.push.call(rows, todo)`
-      const run = this.calleeMember(member.receiver);
-      const put = run?.name && FILLERS.has(run.name) && /(\.prototype|^\[\])$/.test(this.text(this.skipOuter(run.receiver)))
-        ? (call as Ast.CallExpression).arguments.slice(1).find((each) => this.holdsData(this.spreadOperand(each))) : undefined;
-      if (put) this.reportPutElsewhere(this.spreadOperand(put), call.arguments[0]!, this.shortText(call));
+      if (this.isReflect(member.receiver)) {
+        // `Reflect.apply(Array.prototype.push, rows, [todo])`
+        const [run, into, ...given] = call.arguments;
+        const put = run && into && this.mayFill(run) && !this.heldFiller(run) && this.isContainerType(this.typeAt(into)) ? given.find((each) => this.holdsData(each)) : undefined;
+        if (put) this.reportPutElsewhere(put, into!, this.shortText(call));
+        return;
+      }
+      // `Array.prototype.push.call(rows, todo)`, `push.call(rows, todo)` of `const { push } = Array.prototype`.
+      const [into, ...given] = call.arguments;
+      const held = () => given.find((each) => this.holdsData(this.spreadOperand(each)));
+      if (into && this.mayFill(member.receiver) && this.isContainerType(this.typeAt(into))) {
+        const put = held();
+        if (put) this.reportPutElsewhere(this.spreadOperand(put), into, this.shortText(call));
+        return;
+      }
+      // `add.call(undefined, rows, todo)` of a function that puts what it is given into a list it is given.
+      if (method === 'call' && given.length > 1) {
+        const list = given.find((each, index) => this.isContainerType(this.typeAt(each)) && this.functionsRun(member.receiver).fns.some((fn) => this.putsOf(fn, index).length > 0));
+        const put = list && given.find((each) => !same(each, list) && this.holdsData(this.spreadOperand(each)));
+        if (put) this.reportPutElsewhere(this.spreadOperand(put), list!, this.shortText(call));
+      }
+      return;
+    }
+    if (member && (method === 'set' || method === 'defineProperty') && this.isReflect(member.receiver)) {
+      // `Reflect.set(rows, 1, todo)`
+      const [into, , put] = call.arguments;
+      if (into && put && this.isContainerType(this.typeAt(into)) && this.holdsData(put)) this.reportPutElsewhere(put, into, this.shortText(call));
       return;
     }
     if (!member || !method || !FILLERS.has(method) || !call.arguments.length) return;
@@ -5620,6 +5645,136 @@ export abstract class PackageForms extends ReturnSummaries {
    * into a list, Map or Set that something else may read, where the compiler does not follow that read to what is put in
    * (see `fillsFollowed`): TACTIQL1007 at the data.
    */
+  /** `Reflect`, as written. */
+  private isReflect(receiver: Ast.Node): boolean {
+    const inner = this.skipOuter(receiver);
+    return inner.kind === this.kind.Identifier && (inner as Ast.Identifier).text === 'Reflect';
+  }
+
+  /** Whether a function named here may be a method that fills a list, Map or Set (`Array.prototype.push`, `push` of `const { push } = Array.prototype`). */
+  private mayFill(run: Ast.Node, depth = 0): boolean {
+    const k = this.kind;
+    const inner = this.skipOuter(run);
+    const member = this.calleeMember(inner);
+    if (member?.name) return FILLERS.has(member.name);
+    if (inner.kind !== k.Identifier || depth > 4) return false;
+    const declaration = this.declarationOf(inner);
+    if (declaration?.kind === k.BindingElement) {
+      const { propertyName, name } = declaration as Ast.BindingElement;
+      const taken = this.nameOfProperty((propertyName ?? name) as Ast.PropertyName);
+      return !!taken && FILLERS.has(taken);
+    }
+    const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+    return !!initializer && this.mayFill(initializer, depth + 1);
+  }
+
+  /** The list, Map or Set of data a filling method is taken off without being called (`rows.push`, handed on or bound). */
+  private heldFiller(node: Ast.Node): Ast.Node | undefined {
+    const inner = this.skipOuter(node);
+    if (inner.kind !== this.kind.PropertyAccessExpression || !FILLERS.has((inner as Ast.PropertyAccessExpression).name.text)) return undefined;
+    const receiver = (inner as Ast.PropertyAccessExpression).expression;
+    return this.isFillableType(this.typeAt(receiver)) && this.holdsData(receiver) ? receiver : undefined;
+  }
+
+  /**
+   * Data put into a list, Map or Set some way that names no value at the put: a method taken off it (`rows.push.bind(rows)`,
+   * `todos.forEach(seen.add, seen)`) or named by a key, and a loop that assigns each item to a place in it (`for (rows[1] of todos)`).
+   */
+  protected checkPutsUnseen(): void {
+    const { text } = this.sourceFile;
+    const methods = /\.\s*(push|unshift|splice|fill|set|add)\b(?!\s*(\(|<|\?\.\s*\())/.test(text);
+    const loops = /\bfor\s*(await\s*)?\(\s*(?!const\b|let\b|var\b)[^;]*?\bof\b/.test(text);
+    const keyed = /\[[^\]\n]+\]\s*\(/.test(text);
+    if (!methods && !loops && !keyed) return;
+    const k = this.kind;
+    const visit = (node: Ast.Node): void => {
+      const by = keyed && node.kind === k.CallExpression ? this.skipOuter((node as Ast.CallExpression).expression) : undefined;
+      if (by?.kind === k.ElementAccessExpression) {
+        // `rows['push'](todo)`, or by a key that says the method.
+        const { expression, argumentExpression } = by as Ast.ElementAccessExpression;
+        const key = (this.typeAt(argumentExpression) as Sync.StringLiteralType).value;
+        const put = typeof key === 'string' && FILLERS.has(key) && this.isFillableType(this.typeAt(expression))
+          ? (node as Ast.CallExpression).arguments.find((each) => this.holdsData(this.spreadOperand(each))) : undefined;
+        if (put) this.reportPutElsewhere(this.spreadOperand(put), expression, this.shortText(node));
+      }
+      if (node.kind === k.PropertyAccessExpression && methods) {
+        const up = this.skipOuterUp(node.parent);
+        const called = up.kind === k.CallExpression && same(this.skipOuter((up as Ast.CallExpression).expression), node);
+        const list = called ? undefined : this.heldFiller(node);
+        if (list) {
+          const { name } = node as Ast.PropertyAccessExpression;
+          const named = this.shortText(this.skipOuter(list));
+          const held = [...new Set([...this.carriedAt(list), ...this.heldTypenames(this.typeAt(list))])].join(' | ');
+          const given = name.text === 'set' ? 'key, todo' : 'todo';
+          this.report('error', codes.slotNotTraceable, node,
+            `"${name.text}" is taken off "${named}" here and not called (\`${this.shortText(node)}\`), so what is put into it through that function is not followed: ` +
+              `the fields read of the ${held} data in "${named}" would not be fetched for it. Call it where the data is put in, in a function of its own: (${given}) => ${named}.${name.text}(${given}).`,
+            { recipe: 'make-new-list' });
+        }
+      } else if (node.kind === k.ForOfStatement && (node as Ast.ForOfStatement).initializer.kind !== k.VariableDeclarationList) {
+        const { initializer, expression } = node as Ast.ForOfStatement;
+        const place = this.placeIn(initializer);
+        if (place && this.holdsData(expression)) this.reportPutElsewhere(expression, (place as Ast.PropertyAccessExpression).expression, `for (${this.shortText(initializer)} of ${this.shortText(expression)})`);
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+  }
+
+  /** The reads of this module through the props of a JSX element, which React types `any` (see `element-props.ts`). */
+  private readsOfElements(): readonly ElementPropRead[] {
+    return this.elementReads ??= elementPropReads(this.sourceFile, this.kind, (node) => {
+      const type = this.withoutNullish(this.typeAt(node));
+      const props = this.facts.propertyType(type, 'props');
+      return !!props && !!(props.flags & this.host.backend.sync.TypeFlags.Any) && !!this.facts.propertySymbol(type, 'type') && !!this.facts.propertySymbol(type, 'key');
+    });
+  }
+
+  readsElementProps(): boolean {
+    return this.readsOfElements().length > 0;
+  }
+
+  private elementReads?: readonly ElementPropRead[];
+
+  private propsOfData?: ReadonlySet<string>;
+
+  /** The names of the props an element written in this module is given schema data as. */
+  dataProps(): ReadonlySet<string> {
+    return this.propsOfData ??= dataProps(this.sourceFile, this.kind, (value) => this.holdsData(value));
+  }
+
+  /**
+   * TACTIQL1001 for data read through an element's props (`tab.props.todo.text`), by the name of a prop some element is
+   * given data as: one of this module here, one of another where the whole project is checked (`given`, see `orphanReads`).
+   */
+  elementPropErrors(given?: ReadonlySet<string>): Diagnostic[] {
+    const reads = this.readsOfElements();
+    if (!reads.length) return [];
+    const own = this.dataProps();
+    const said = (names: ReadonlySet<string>, name: string | undefined) => (name === undefined ? names.size > 0 : names.has(name));
+    return reads.filter(({ name }) => (given ? !said(own, name) && said(given, name) : said(own, name))).map(({ node, name }) => {
+      const text = this.shortText(node);
+      return this.diagnostic('error', codes.untraceable, node.getStart(this.sourceFile), node.end,
+        `Cannot tell where "${text}" comes from: it is read of the props of a JSX element, which are typed any, and the compiler does not follow them to what the element is given` +
+          `${name === undefined ? '' : ` (<... ${name}={...} />)`}, so what is read of it here is not added to the query. ` +
+          'Read the data itself: keep it beside the element ({ todo, element: <Tab todo={todo} /> }), or go through the list the elements are made from.',
+        { recipe: 'read-beside-the-element' });
+    });
+  }
+
+  /** The element or member an assignment target sets, itself or in a pattern (`rows[1]`, `[rows[1]]`). */
+  private placeIn(target: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    const inner = this.skipOuter(target);
+    if (inner.kind === k.ElementAccessExpression || inner.kind === k.PropertyAccessExpression) return inner;
+    if (inner.kind !== k.ArrayLiteralExpression && inner.kind !== k.ObjectLiteralExpression) return undefined;
+    let found: Ast.Node | undefined;
+    inner.forEachChild((child) => {
+      found ??= this.placeIn(child.kind === k.PropertyAssignment ? (child as Ast.PropertyAssignment).initializer : child);
+    });
+    return found;
+  }
+
   private putElsewhere(call: Ast.CallExpression, receiver: Ast.Node, puts: readonly Ast.Node[]): void {
     const put = puts.map((each) => this.spreadOperand(each)).find((each) => this.holdsData(each));
     if (!put || !this.isContainerType(this.typeAt(receiver)) || this.fillsFollowed(receiver)) return;
@@ -5788,7 +5943,11 @@ export abstract class PackageForms extends ReturnSummaries {
     return root;
   }
 
-  /** Whether a value is what a hook keeps across renders (a ref, a state): what is put into it is said where it is read (TACTIQL1001). */
+  /**
+   * Whether a value is what a hook keeps across renders (a ref, a state): what is put into it is said where it is read
+   * (TACTIQL1001). Not what a context gives: its readers are followed to what its providers are given, and a list one of
+   * them puts data into (`useContext(Rows).push(todo)`) is the others' too.
+   */
   private heldInHook(value: Ast.Node): boolean {
     const k = this.kind;
     let root = this.chainStart(value);
@@ -5799,7 +5958,8 @@ export abstract class PackageForms extends ReturnSummaries {
       if (!initializer) return false;
       root = this.chainStart(initializer);
     }
-    return root.kind === k.CallExpression && !!this.stateHook((root as Ast.CallExpression).expression);
+    const hook = root.kind === k.CallExpression ? this.stateHook((root as Ast.CallExpression).expression) : undefined;
+    return !!hook && hook !== 'useContext';
   }
 
   /** Whether a use of a parameter is in a function its own function keeps or hands out (`return { add(todo) { rows.push(todo); } }`), not a callback a call there runs. */
@@ -5849,7 +6009,7 @@ export abstract class PackageForms extends ReturnSummaries {
     // (Another module's function: only where it is handed a list of data that can be filled and is not made here.)
     if (!own && !this.importedFrom(name)) return;
     const loose = own ? call.arguments : call.arguments.filter((argument) => this.listLike(argument) && this.isFillableType(this.typeAt(argument)) &&
-      this.carriedAt(argument).length > 0 && !this.fillsFollowed(argument));
+      this.carriedAt(argument).length > 0 && (!this.fillsFollowed(argument) || (this.isContainer(argument) && this.holdsData(call))));
     if (!loose.length) return;
     const fn = own ? this.ownFunction(call.expression) : this.calleeBodies(call)[0];
     if (!fn?.body || fn.typeParameters?.length) return;
@@ -6038,6 +6198,12 @@ export abstract class PackageForms extends ReturnSummaries {
     return !(type.flags & TypeFlags.Object);
   }
 
+  /** Whether a value of the type may be `undefined`. */
+  protected allowsUndefined(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    return (type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]).some((each) => each.flags & TypeFlags.Undefined);
+  }
+
   /**
    * Selects on schema data what a structural type can read: each of its properties
    * that is a field of the data, recursing into object-typed properties with the
@@ -6155,6 +6321,7 @@ export abstract class PackageForms extends ReturnSummaries {
       const definition = typenames.map((typename) => this.schema.field(typename, name)).find(Boolean);
       if (!definition) {
         if (name === '__typename') this.selectField(targets, typenames, name, site, undefined, property);
+        else if (!this.schema.isFieldName(name) && this.allowsUndefined(types[index]!)) this.ownFields.add(name);
         return;
       }
       if (definition.args.length && !readableWithout(definition)) {

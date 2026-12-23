@@ -41,6 +41,9 @@ interface HandedOn {
   readonly holder?: Ast.Identifier | undefined;
 }
 
+/** The members of a function that run it. */
+const CALLS_IT: ReadonlySet<string> = new Set(['call', 'apply', 'bind']);
+
 export function orphanReads(
   compiler: Compiler,
   analyses: readonly ModuleAnalysis[],
@@ -93,7 +96,7 @@ export function orphanReads(
     origins.push({ key, handed, fn });
   }
 
-  const out: Diagnostic[] = [];
+  const out: Diagnostic[] = elementReads(analyses);
   const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
   const errorsAt = new Map<string, Ast.Node[]>();
   /**
@@ -129,7 +132,9 @@ export function orphanReads(
     if (own.some((statement) => at.statements.has(statement)) || names.some((name) => at.names.has(name)) ||
       own.some((statement) => namesIn(compiler, statement).some((name) => at.declared.has(name)))) return true;
     // An error in a connected module that names what it is handed to (`"chooseSecond(depth - 1)"`: TACTIQL1055).
-    return errors.some((error) => files.has(error.file) && names.some((name) => new RegExp(`"${name}\\b`).test(error.message)));
+    // (Not where the statement it is in binds the name itself: the parameter `table` of a function that fills records.)
+    return errors.some((error) => files.has(error.file) && names.some((name) => new RegExp(`"${name}\\b`).test(error.message) &&
+      !boundWithin(compiler, statementAt(compiler, error)).has(name)));
   };
   const advice = (name: string | undefined, plain: string | undefined) =>
     (name ? `Call "${name}" by its name where the data is, or write its reads there` : 'Hold it in a const and call that by its name where the data is, or write its reads there') +
@@ -275,6 +280,16 @@ function firstRead(
     if (found) return found;
   }
   return undefined;
+}
+
+/** Reads through the props of an element that another module gives its data (`children.map((tab) => tab.props.todo.text)`). */
+function elementReads(analyses: readonly ModuleAnalysis[]): Diagnostic[] {
+  let given: Set<string> | undefined;
+  return analyses.flatMap((analysis) => {
+    if (!analysis.readsElementProps()) return [];
+    given ??= new Set(analyses.flatMap((each) => [...each.dataProps()]));
+    return analysis.elementPropErrors(given);
+  });
 }
 
 function functionLabel(compiler: Compiler, fn: Ast.Node): string | undefined {
@@ -450,6 +465,10 @@ function walkUp(compiler: Compiler, start: Ast.Node): HandedOn | undefined {
     const parent: Ast.Node | undefined = node.parent;
     if (!parent) return undefined;
     if (transparent(parent)) { node = parent; continue; }
+    // A member of the function (`<Card.Header>`, `Card.displayName`) is read, not the function handed on; but for the
+    // three that call it.
+    if (!callee && !via && parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === node &&
+      !CALLS_IT.has((parent as Ast.PropertyAccessExpression).name.text)) return undefined;
     if (parent.kind === k.CallExpression || parent.kind === k.NewExpression) {
       const call = parent as Ast.CallExpression;
       // Called in place: the function itself is followed (an IIFE), what a call made of it is called (`wrap(f)(todo)`).
@@ -616,7 +635,8 @@ function valueUses(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Ide
       if (parent.kind === k.TypeQuery || parent.kind === k.QualifiedName || parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).name === id) continue;
       if (parent.kind === k.PropertyAssignment && (parent as Ast.PropertyAssignment).name === id) continue;
       if (parent.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).name === id) continue;
-      if (parent.kind === k.FunctionDeclaration || parent.kind === k.Parameter || parent.kind === k.BindingElement) continue;
+      // (`namespace Card { ... }` beside a function `Card` gives it members.)
+      if (parent.kind === k.FunctionDeclaration || parent.kind === k.ModuleDeclaration || parent.kind === k.Parameter || parent.kind === k.BindingElement) continue;
       // `void f` discards it.
       if (parent.kind === k.VoidExpression) continue;
       out.push(id);
@@ -718,7 +738,7 @@ function errorStatements(compiler: Compiler, errors: readonly Diagnostic[], file
     for (const error of errors) {
       if (error.code === codes.orphanReads) continue;
       for (const place of [error, ...error.related ?? []]) {
-        const statement = compiler.sourceFileOf(place.file)?.statements.find((each) => place.start >= each.pos && place.start < each.end);
+        const statement = statementAt(compiler, place);
         if (!statement) continue;
         const list = byFile.get(place.file) ?? byFile.set(place.file, []).get(place.file)!;
         if (!list.includes(statement)) list.push(statement);
@@ -731,16 +751,40 @@ function errorStatements(compiler: Compiler, errors: readonly Diagnostic[], file
   for (const file of files) {
     for (const statement of byFile.get(file) ?? []) {
       statements.add(statement);
-      for (const name of namesIn(compiler, statement)) names.add(name);
+      for (const name of namesIn(compiler, statement, boundWithin(compiler, statement))) names.add(name);
       for (const name of declaredNames(compiler, statement)) declared.add(name);
     }
   }
   return { statements, names, declared };
 }
 
-/** A module, the modules it imports and those that import it. */
+/** The statement of its module a place is in. */
+function statementAt(compiler: Compiler, place: { file: string; start: number }): Ast.Node | undefined {
+  return compiler.sourceFileOf(place.file)?.statements.find((each) => place.start >= each.pos && place.start < each.end);
+}
+
+/** The names a statement of a module binds inside it, which are not the module's: parameters, and what its functions declare. */
+function boundWithin(compiler: Compiler, statement: Ast.Node | undefined): Set<string> {
+  const k = compiler.backend.ast.SyntaxKind;
+  const out = new Set<string>();
+  const visit = (node: Ast.Node, inside: boolean): void => {
+    if (inside && (node.kind === k.Parameter || node.kind === k.VariableDeclaration || node.kind === k.BindingElement || node.kind === k.FunctionDeclaration)) {
+      const name = (node as Ast.ParameterDeclaration).name as Ast.Node | undefined;
+      if (name?.kind === k.Identifier) out.add((name as Ast.Identifier).text);
+    }
+    const within = inside || isFunction(compiler, node) || node.kind === k.Constructor;
+    node.forEachChild((child) => visit(child, within));
+  };
+  if (statement) visit(statement, false);
+  return out;
+}
+
+/**
+ * A module, the modules it imports and those that import it. (Not every module of the project where it adds to another's
+ * types, `declare module './registry'`: that connects it to those that see the type, not to what they call by a name.)
+ */
 function connectedFiles(compiler: Compiler, file: string): Set<string> {
-  const out = new Set([file, ...compiler.importersOf([file])]);
+  const out = new Set([file, ...compiler.importersOf([file], false)]);
   const sources = new Set(compiler.sourceFiles());
   // The generated module and its companions (`graphql.testing.ts`), also when they are in the project's sources.
   const output = compiler.config.output;
@@ -750,7 +794,7 @@ function connectedFiles(compiler: Compiler, file: string): Set<string> {
     // read in another); not the generated module, which every module imports.
     if (!each.target || !sources.has(each.target) || each.target === output || each.target.startsWith(`${stem}.`)) continue;
     out.add(each.target);
-    for (const sibling of compiler.importersOf([each.target])) out.add(sibling);
+    for (const sibling of compiler.importersOf([each.target], false)) out.add(sibling);
   }
   return out;
 }
@@ -763,14 +807,16 @@ function topStatement(compiler: Compiler, node: Ast.Node): Ast.Node {
   return top;
 }
 
-/** The names a node refers to. */
-function namesIn(compiler: Compiler, node: Ast.Node): string[] {
+/** The names a node refers to; without those of `bound`, but where one is a member's name (`column.cell`, `{ cell: f }`). */
+function namesIn(compiler: Compiler, node: Ast.Node, bound?: ReadonlySet<string>): string[] {
   const k = compiler.backend.ast.SyntaxKind;
   const out: string[] = [];
   const visit = (each: Ast.Node): void => {
-    if (each.kind === k.Identifier) out.push((each as Ast.Identifier).text);
+    if (each.kind === k.Identifier && (!bound?.has((each as Ast.Identifier).text) || isMemberName(each))) out.push((each as Ast.Identifier).text);
     each.forEachChild(visit);
   };
+  const isMemberName = (each: Ast.Node): boolean => (each.parent?.kind === k.PropertyAccessExpression || each.parent?.kind === k.PropertyAssignment) &&
+    (each.parent as Ast.PropertyAccessExpression).name === each;
   visit(node);
   return out;
 }
@@ -910,9 +956,10 @@ function overwritten(compiler: Compiler, call: Ast.CallExpression, argument: Ast
 /**
  * Whether a member of the object a const holds may be used: some use of the const is not a read of another member by
  * its name (`formats.summary`, `formats['summary']`): it is handed on whole, spread, read by a computed key. In the
- * module and in those importing it (by the const's name, or the name a default import gives it).
+ * module and in those importing it (by the const's name, or the name a default import gives it). Under another name of
+ * the module too (`const format = long ? longer : shorter`), by the uses of that.
  */
-function memberUsed(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier, member: string): boolean {
+function memberUsed(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier, member: string, depth = 0): boolean {
   const k = compiler.backend.ast.SyntaxKind;
   const uses: Ast.Identifier[] = identifiersNamed(compiler, sourceFile, name.text).filter((id) => id !== name);
   const exportedDefault = sourceFile.statements.some((statement) => statement.kind === k.ExportAssignment &&
@@ -934,9 +981,24 @@ function memberUsed(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Id
       for (const local of locals) uses.push(...identifiersNamed(compiler, other, local));
     }
   }
-  return uses.some((id) => {
+  const whole = (id: Ast.Node): boolean => {
     const parent = id.parent;
     if (!parent) return true;
+    // One of two, or under a wrapper of the syntax: where that goes. Compared with another: read of nothing.
+    if (parent.kind === k.ParenthesizedExpression || parent.kind === k.NonNullExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression) return whole(parent);
+    if (parent.kind === k.ConditionalExpression) return (parent as Ast.ConditionalExpression).condition !== id && whole(parent);
+    if (parent.kind === k.BinaryExpression) {
+      const operator = (parent as Ast.BinaryExpression).operatorToken.kind;
+      if (operator === k.EqualsEqualsEqualsToken || operator === k.ExclamationEqualsEqualsToken) return false;
+      if (operator === k.BarBarToken || operator === k.QuestionQuestionToken || operator === k.AmpersandAmpersandToken) return whole(parent);
+    }
+    if (depth < 4 && parent.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer === id) {
+      const alias = (parent as Ast.VariableDeclaration).name;
+      const list = parent.parent as Ast.VariableDeclarationList;
+      if (alias.kind === k.Identifier && list.flags & compiler.backend.ast.NodeFlags.Const && !exported(compiler, alias as Ast.Identifier)) {
+        return memberUsed(compiler, id.getSourceFile(), alias as Ast.Identifier, member, depth + 1);
+      }
+    }
     // An import or export of it says nothing of which member is read.
     if (parent.kind === k.ImportSpecifier || parent.kind === k.ImportClause || parent.kind === k.ExportSpecifier || parent.kind === k.ExportAssignment) return false;
     if (parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === id) {
@@ -949,5 +1011,6 @@ function memberUsed(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Id
     if (parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).name === id) return false;
     if (parent.kind === k.TypeQuery) return false;
     return true;
-  });
+  };
+  return uses.some(whole);
 }

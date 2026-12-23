@@ -25,6 +25,10 @@ import { keyOf, same } from './node-keys.ts';
 import { tactiqlPackageOf } from './own-packages.ts';
 import { framed, type Lazy } from './text-reads.ts';
 
+/** What React and Preact call on a class component with its props or its state (React's `render` takes nothing). */
+const CLASS_METHODS: ReadonlySet<string> = new Set(['render', 'shouldComponentUpdate', 'getSnapshotBeforeUpdate', 'componentDidUpdate', 'getDerivedStateFromProps',
+  'componentWillReceiveProps', 'componentWillUpdate', 'UNSAFE_componentWillReceiveProps', 'UNSAFE_componentWillUpdate']);
+
 export abstract class Resolution extends ContextData {
   /**
    * For a fix that hands code out of sight plain data in place of `input`: the paths of the data's fields the code names
@@ -2236,6 +2240,26 @@ export abstract class Resolution extends ContextData {
     const k = this.kind;
     const owner = holder.store as Ast.ClassLikeDeclaration;
     const names = new Set<string>();
+    const elements = (pattern: Ast.ObjectBindingPattern): void => {
+      for (const element of pattern.elements) {
+        const key = element.propertyName ?? element.name;
+        if (key?.kind === k.Identifier) names.add((key as Ast.Identifier).text);
+      }
+    };
+    // The props React or Preact hands a method (`componentDidUpdate(prev)`, Preact's `render(props)`).
+    for (const fn of this.calledByReact(owner)) {
+      const given = fn.parameters[0]?.name;
+      if (given?.kind === k.ObjectBindingPattern) elements(given as Ast.ObjectBindingPattern);
+      if (given?.kind !== k.Identifier || !fn.body) continue;
+      const read = (at: Ast.Node): void => {
+        if (at.kind === k.PropertyAccessExpression) {
+          const inner = this.skipOuter((at as Ast.PropertyAccessExpression).expression);
+          if (inner.kind === k.Identifier && (inner as Ast.Identifier).text === (given as Ast.Identifier).text) names.add((at as Ast.PropertyAccessExpression).name.text);
+        }
+        at.forEachChild(read);
+      };
+      read(fn.body);
+    }
     const visit = (at: Ast.Node): void => {
       if (at.kind === k.PropertyAccessExpression) {
         const inner = this.skipOuter((at as Ast.PropertyAccessExpression).expression);
@@ -2246,12 +2270,7 @@ export abstract class Resolution extends ContextData {
         const initializer = (at as Ast.VariableDeclaration).initializer;
         const plain = initializer && this.skipOuter(initializer);
         if (plain?.kind === k.PropertyAccessExpression && this.skipOuter((plain as Ast.PropertyAccessExpression).expression).kind === k.ThisKeyword &&
-            (plain as Ast.PropertyAccessExpression).name.text === 'props') {
-          for (const element of ((at as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern).elements) {
-            const key = element.propertyName ?? element.name;
-            if (key?.kind === k.Identifier) names.add((key as Ast.Identifier).text);
-          }
-        }
+            (plain as Ast.PropertyAccessExpression).name.text === 'props') elements((at as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern);
       }
       at.forEachChild(visit);
     };
@@ -2259,7 +2278,7 @@ export abstract class Resolution extends ContextData {
     const extended = owner.heritageClauses?.flatMap((clause) => clause.types as readonly Ast.ExpressionWithTypeArguments[]).find((type) => type.typeArguments?.length);
     const props = extended ? this.shortText(extended.typeArguments![0]!) : 'Props';
     const fields = names.size ? `{ ${[...names].join(', ')} }` : 'props';
-    return `"${holder.name}" is a class component, and the compiler follows the props of function components only: it cannot tell which query this.props comes from, ` +
+    return `"${holder.name}" is a class component, and the compiler follows the props of function components only: it cannot tell which query the props of a class come from, ` +
       'so it cannot add the fields the class reads. ' +
       `Write it as a function component that takes its props as a parameter, function ${holder.name}(${fields}: ${props}) { ... }, with the body of render() ` +
       '(state goes to useState, componentDidMount and componentDidUpdate to useEffect).';
@@ -2357,13 +2376,18 @@ export abstract class Resolution extends ContextData {
   /**
    * The class component a diagnostic at `node` is in, when it is about `this.props`: the
    * compiler follows a function component's props parameter, and not the props React
-   * gives a class (`class Row extends Component<{ todo: Todo }>`).
+   * gives a class (`class Row extends Component<{ todo: Todo }>`), also as a parameter of a
+   * method it calls (`componentDidUpdate(prev)`).
    */
   protected classComponentReading(node: Ast.Node): KeptHolder | undefined {
     const k = this.kind;
     let owner: Ast.Node | undefined = node;
     while (owner && owner.kind !== k.ClassDeclaration && owner.kind !== k.ClassExpression) owner = owner.parent;
     if (!owner || !this.isClassComponent(owner as Ast.ClassLikeDeclaration)) return undefined;
+    // What React or Preact hands the class: its constructor's parameters, and those of the methods they call.
+    const given = new Set<Ast.Node>((owner as Ast.ClassLikeDeclaration).members.filter((member) => member.kind === k.Constructor)
+      .concat(this.calledByReact(owner as Ast.ClassLikeDeclaration) as Ast.Node[] as Ast.ClassElement[])
+      .flatMap((member) => [...(member as Ast.ConstructorDeclaration).parameters]));
     const props = (inner: Ast.Node): boolean => {
       let found = false;
       const visit = (at: Ast.Node): void => {
@@ -2375,13 +2399,14 @@ export abstract class Resolution extends ContextData {
       visit(inner);
       return found;
     };
-    let reads = props(node);
+    let reads = props(node) || this.classReads.has(keyOf(node));
     if (!reads) {
       // `const { todo } = this.props`, then `todo.text`.
       let origin: Ast.Node | undefined = this.originNodeOf(node);
+      for (let at = origin; at && at !== owner && !reads; at = at.parent) reads = given.has(at);
       while (origin && origin.kind !== k.VariableDeclaration && (origin.kind === k.BindingElement || origin.kind === k.ObjectBindingPattern || origin.kind === k.ArrayBindingPattern)) origin = origin.parent;
       const initializer = origin?.kind === k.VariableDeclaration ? (origin as Ast.VariableDeclaration).initializer : undefined;
-      reads = !!initializer && props(initializer);
+      reads ||= !!initializer && props(initializer);
     }
     if (!reads) return undefined;
     const name = (owner as Ast.ClassDeclaration).name?.text ?? 'This class';
@@ -2468,8 +2493,49 @@ export abstract class Resolution extends ContextData {
         const declaration = this.declarationOf(base.kind === k.PropertyAccessExpression ? (base as Ast.PropertyAccessExpression).name : base);
         if (!declaration || isExternalPath(declaration.getSourceFile().fileName)) return true;
       }
+      // Under another name, or through a class of the project or a library (`class Base<P> extends Component<P> {}`).
+      const base = clause.types[0];
+      if (base && ['setState', 'forceUpdate', 'props'].every((name) => this.facts.propertySymbol(this.typeAt(base), name))) return true;
     }
     return false;
+  }
+
+  /** The reads `checkClassMethods` reported, for the diagnostic of their class. */
+  private readonly classReads = new Set<string>();
+
+  /** The methods of a class component that React or Preact calls with its props or its state, where the class writes them. */
+  private calledByReact(owner: Ast.ClassLikeDeclaration): FnNode[] {
+    const k = this.kind;
+    return owner.members.flatMap((member): FnNode[] => {
+      const named = (member as Ast.MethodDeclaration | Ast.PropertyDeclaration).name as Ast.PropertyName | undefined;
+      const name = named && this.nameOfProperty(named);
+      if (!name || !CLASS_METHODS.has(name)) return [];
+      if (member.kind === k.MethodDeclaration) return [member as Ast.MethodDeclaration];
+      const written = member.kind === k.PropertyDeclaration ? (member as Ast.PropertyDeclaration).initializer : undefined;
+      const fn = written && this.skipOuter(written);
+      return fn && this.isFunctionLiteral(fn) ? [fn as FnNode] : [];
+    });
+  }
+
+  /**
+   * TACTIQL1001 for a method of a class component that reads schema data React or Preact hands it (the props of
+   * `componentDidUpdate(prev)`, of Preact's `render(props)`): no place in the project calls it, so its reads are in no
+   * query. Said once for a class, with its reads of `this.props` (`groupKept`).
+   */
+  protected checkClassMethods(): void {
+    const k = this.kind;
+    for (const [fragment, fn] of this.fragmentFns) {
+      const member = fn.parent?.kind === k.PropertyDeclaration ? fn.parent : fn;
+      const owner = member.parent;
+      if (owner?.kind !== k.ClassDeclaration && owner?.kind !== k.ClassExpression || (!fragment.set.fields.size && !fragment.set.spreads.size && !fragment.set.inline.size)) continue;
+      if (!this.calledByReact(owner as Ast.ClassLikeDeclaration).includes(fn) || !this.isClassComponent(owner as Ast.ClassLikeDeclaration)) continue;
+      const slot = this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === fragment.name);
+      const read = this.readsOf(fragment).sort((a, b) => a.start - b.start || b.end - a.end)[0];
+      const at = (read && this.nodeAt(read.start, read.end)) ?? fn.parameters[slot?.index ?? 0]?.name;
+      if (!at) continue;
+      this.classReads.add(keyOf(at));
+      this.report('error', codes.untraceable, at, `Cannot tell where "${this.text(at)}" comes from: React calls "${this.functionName(fn) ?? 'this method'}".`, { recipe: 'function-component' });
+    }
   }
 
   private holderOfIdentifier(identifier: Ast.Node, depth: number): KeptHolder | undefined {

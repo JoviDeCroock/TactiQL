@@ -12,7 +12,7 @@ import { frameMethods } from './text-reads.ts';
 const ENTRIES = [
   'againDeclarations', 'ambientImports', 'ambientOf', 'ambientVariables', 'argumentsIn', 'artifactBinding', 'binding',
   'callbacksPassed', 'calledFunctions', 'callersOf', 'carriedTypesAt', 'callsIn', 'computedOf', 'computedReadersOf', 'consumerBase', 'contextFeeds',
-  'contextFunctions', 'contextReadersOf', 'dataContext', 'dataContextOf', 'definitionOf', 'definitionUse', 'diagnostic',
+  'contextFunctions', 'contextReadersOf', 'dataContext', 'dataContextOf', 'dataProps', 'definitionOf', 'definitionUse', 'diagnostic', 'elementPropErrors',
   'dynamicLoadOf', 'enclosingFunctions', 'entryOf', 'failurePlace', 'feedOriginOf', 'feedsPassed', 'fieldWrites', 'firstReads',
   'fixtureSlotOf', 'fragmentFunction', 'functionMemberNames', 'genericEffects', 'guardSourcesOf', 'handedAt', 'heldValues',
   'importEdits', 'isFeed', 'isPages', 'isPreviousFeed', 'keyParameter', 'keyReadsProblem', 'keyRewrites', 'keyedQueries', 'keysAt',
@@ -21,7 +21,7 @@ const ENTRIES = [
   'looseEffects', 'mapUseIn', 'markFailed', 'memberFunctions', 'membersNamed', 'moduleLives', 'movableGuardFix', 'ownerOf',
   'parameterDefault', 'passedReason', 'plainReadsIn', 'propsOf', 'providedFunctionContexts', 'providesContext', 'readAt',
   'readContext', 'readsIn', 'readsLandingAt', 'readsOf', 'readsOfApi', 'renderWrites', 'resultUse', 'returnedValues', 'rewrites', 'run',
-  'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untracedTypes', 'untypedReadsIn',
+  'readsElementProps', 'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untracedTypes', 'untypedReadsIn',
   'variableOrigin', 'verifyDeclarations', 'writesList',
   // Getters.
   'insertion', 'sourceText', 'verifies',
@@ -30,7 +30,7 @@ const ENTRIES = [
 /** Public data: what the analysis computed under its own frame, read without running its code. */
 const DATA = [
   'argumentSites', 'callbackFeeds', 'diagnostics', 'edits', 'feeds', 'file', 'fixtures', 'fragments', 'getterReaders', 'importedMemos', 'laterSites',
-  'memoProblems', 'moduleName', 'namesWritten', 'operations', 'stableStarts', 'structural', 'typeDispatched',
+  'memoProblems', 'moduleName', 'namesWritten', 'operations', 'ownFields', 'stableStarts', 'structural', 'typeDispatched',
 ] as const satisfies readonly (keyof ModuleAnalysis)[];
 
 /**
