@@ -430,12 +430,44 @@ export abstract class FragmentOwners extends Provenance {
             `(\`render(rows: readonly Row[], columns: Column<Row>[])\`), or a function (\`renderTable(todos, columns)\`)`,
         };
       }
+      // `compose(f, g)` handed on, `todos.map(compose(...))`: given only functions, it returns one made of them, and that one
+      // gets the data where it is called, which the compiler does not follow back to these functions. No data can be passed
+      // to the same call: the fix is the made function written out where it is called.
+      const composed = this.composedCall(site.node);
+      if (composed) {
+        return {
+          why: `"${callee}" is given only functions and returns one made of them, which gets the data where it is called` +
+            `${composed.at ? ` (${composed.at})` : ''}, and the compiler does not follow that back to the functions given to "${callee}". ` +
+            'Write the function it makes as a function of this project that reads the fields itself, and pass that by its name ' +
+            `${composed.at ? `(\`${composed.at.replace(/\(\.\.\.\)$/, '')}(format)\`, with \`function format(...) { ... }\`)` : ''}, or read the fields ` +
+            'in a function written where the data is',
+        };
+      }
       return {
         why:
           `nothing passed to "${callee}" alongside this function carries that data. Pass the data to the same call`,
       };
     }
     return { sources };
+  }
+
+  /**
+   * A call given only functions that returns a function (`compose(f, g)`, lodash's `flow`), with where what it returns is
+   * handed on (`todos.map(...)`), for `callbackSources`' message.
+   */
+  private composedCall(node: Ast.Node): { at: string | undefined } | undefined {
+    const k = this.kind;
+    if (node.kind !== k.CallExpression) return undefined;
+    const call = node as Ast.CallExpression;
+    if (!call.arguments.length || call.arguments.some((argument) => argument.kind === k.SpreadElement ||
+      !this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(argument))).length)) return undefined;
+    if (!this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(call))).length) return undefined;
+    let outer: Ast.Node = call;
+    while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+    const parent = outer.parent;
+    const at = parent?.kind === k.CallExpression && (parent as Ast.CallExpression).arguments.some((argument) => same(argument, outer))
+      ? `${this.shortText((parent as Ast.CallExpression).expression)}(...)` : undefined;
+    return { at };
   }
 
   /**

@@ -1207,6 +1207,33 @@ export function $Cells() {
 }
 `,
   },
+  // A function composed of two callbacks and handed to map: no data can be passed to compose, so the fix is the made
+  // function written out as one of the project, passed by its name.
+  K1018d: {
+    reported: ["TACTIQL1018[type-callback-parameter]"],
+    says: 'Write the function it makes as a function of this project that reads the fields itself, and pass that by its name (`todos.map(format)`',
+    reads: ["Todo.author", "User.name"],
+    before: `import { startQuery, type Todo, type User } from './graphql';
+
+const compose = <A, B, C>(f: (b: B) => C, g: (a: A) => B) => (a: A) => f(g(a));
+
+export function $Authors() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <ul>{todos.map(compose((user: User) => user.name, (todo: Todo) => todo.author)).map((name) => <li key={name}>{name}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function format(todo: Todo) {
+  return todo.author.name;
+}
+
+export function $Authors() {
+  const todos = startQuery().todos({ limit: 10 });
+  return <ul>{todos.map(format).map((name) => <li key={name}>{name}</li>)}</ul>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {
