@@ -208,7 +208,7 @@ export interface FeedRoute {
 export type { NullableShape, OptimisticShape };
 
 import { TEMPORARY_KEY } from './again.ts';
-export { setRuntimeGuard, unguarded, verifyArguments, verifyHeld } from './guard.ts';
+export { ownFields, setRuntimeGuard, unguarded, verifyArguments, verifyHeld } from './guard.ts';
 export { compactArtifact } from './compact.ts';
 export { connect, defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
 export { afterCacheExchange } from './reasons.ts';

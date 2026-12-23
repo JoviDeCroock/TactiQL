@@ -85,6 +85,17 @@ export function isProbe(key: string): boolean {
   return PROBES.has(key) || key.startsWith('@@') || key.startsWith('__') || key.startsWith('$$') || /^\d+$/.test(key);
 }
 
+/** The members a module of the app adds to its types of the data, see `ownFields`. */
+const OWN = new Set<string>();
+
+/**
+ * Compiled code of development builds names here the optional members it reads of the data that the app added itself
+ * (`Todo & { highlight?: boolean }`) and that no type of the schema has: one that is missing was never the server's.
+ */
+export function ownFields(...names: string[]): void {
+  if (process.env.NODE_ENV !== 'production') for (const name of names) OWN.add(name);
+}
+
 /** The operation a piece of data came from, and the variables it was started with. */
 interface Run {
   artifact: OperationArtifact;
@@ -186,7 +197,7 @@ function message(key: string, origin: Origin, object?: object): string {
     (inTestRun() ? `If this read is in a test: ${testReadAdvice(artifact.name)} ` : '') +
     'Reads the compiler cannot trace usually go through `any`, a cast, or code outside the TypeScript project. ' +
     'Type the value with the generated types so the read is traced (`npx --no -- tactiql why <file>:<line>:<column>` shows where a read ends up). ' +
-    `If "${key}" is local state rather than data from the server, keep it on a plain object: { ...data, ${key}: value }. ` +
+    `If "${key}" is local state rather than data from the server, keep it on a plain object ({ ...data, ${key}: value }), or ask for it where it may be missing ('${key}' in data ? data.${key} : undefined). ` +
     // The guard only exists in development builds, where a build or test cache can hold a module compiled before.
     'Or the running code was compiled before this read was written (a stale build or test cache): restart the dev ' +
     'server, or clear the test cache (vitest --clearCache); `npx --no -- tactiql print` shows the document as the source is now.'
@@ -221,7 +232,7 @@ const HANDLER: ProxyHandler<object> = {
     const origin = origins.get(target)!;
     // A list has no fields: what is read of it by name is a probe (React's reconciler reads
     // `type` and `key` of any object child, lists too), never a field of the response.
-    if (value === undefined && !(key in target) && !Array.isArray(target) && !isProbe(key)) {
+    if (value === undefined && !(key in target) && !Array.isArray(target) && !isProbe(key) && !OWN.has(key)) {
       // Shown while the data of newer variables loads (a live query whose condition changed):
       // a field those variables include and these did not is not there yet.
       if (origin.run.stale) return undefined;

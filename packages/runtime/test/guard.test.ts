@@ -1,6 +1,6 @@
 import { stringifyVariables } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { guardData, sentVariables } from '../src/guard.ts';
+import { ownFields, guardData, sentVariables } from '../src/guard.ts';
 import { setRuntimeGuard, unguarded, verifyArguments, type OperationArtifact } from '../src/index.ts';
 
 const artifact: OperationArtifact = { kind: 'query', name: 'TodoListQuery', id: 'list' };
@@ -52,6 +52,16 @@ describe('the development guard', () => {
     expect(data.todos.length).toBe(2);
     expect(String(todo)).toBe('[object Object]');
     expect(todo.hasOwnProperty('id')).toBe(true);
+  });
+
+  it('leaves alone the members compiled code says the app added to its types of the data', () => {
+    const data = guardData(response(), artifact) as any;
+    expect(() => data.todos[0].highlighted).toThrow(/"highlighted" was read/);
+    ownFields('highlighted', 'pinned');
+    expect(data.todos[0].highlighted).toBeUndefined();
+    const { pinned = false } = data.todos[0];
+    expect(pinned).toBe(false);
+    expect(() => data.todos[0].done).toThrow(/"done" was read/);
   });
 
   it("leaves alone what React's development builds read of objects and lists, and a value an exchange made", () => {
