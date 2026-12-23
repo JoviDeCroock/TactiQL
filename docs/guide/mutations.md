@@ -627,8 +627,9 @@ export function TodoPanel() {
   the row's type: an object the server has, added to one more list (`value: label`, a label
   of the repository put on an issue, below), checked the same way. A field with arguments
   (`avatar(size)`, `comments(first)`) is written once: the new object's value whatever the
-  arguments. Other lists of the same type (other arguments, another field) show it where it
-  has every field their items read; in development, one it is missing a field for says which.
+  arguments. The same list in another query on screen shows it too, where it has every field
+  read there; in development, one it is missing a field for says which. Another list of the
+  type (other arguments, another field) shows the new object once the server's answer is in.
 - When the mutation succeeds, the object it returned (the root field's, or the one of the
   list's type in a payload wrapper) takes the value's place in the list, shown once even
   where a refetch brought it in meanwhile. Then the list is asked again (the server may
