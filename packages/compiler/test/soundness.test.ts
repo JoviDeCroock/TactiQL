@@ -2680,6 +2680,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said).toContain('Pass the arguments one by one: new SpreadView(args[0]) in place of new SpreadView(...args)');
   });
 
+  it('selects what a path names past the members and indexes of an object or list the code made around the data', () => {
+    // Each was silent: `get({ row: todo }, 'row.text')` and the rest named no field of the data, so none was selected.
+    expect(compile('heldPaths.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}`)).toEqual([]);
+    const docs = documents('heldPaths.tsx');
+    const reads: Record<string, RegExp> = {
+      PathInBox: /author \{ [^}]*\bname\b/, PathInBoxList: /\btext\b/, PathInBoxHas: /\btags\b/, PathInConstBox: /author \{ [^}]*\bname\b/,
+      PathInCastBox: /\btext\b/, PathInNestedBox: /\bdone\b/, PathAtIndex: /author \{ [^}]*\bname\b/, PathAtIndexInBox: /\btext\b/,
+      PathInWrapped: /\bdone\b/, PathInMethodImport: /author \{ [^}]*\bname\b/, PathInEs: /\btext\b/, PathAt: /\bdone\b/,
+      PathPicked: /\btext\b/, PathSortedBoxes: /\btext\b/, PathOrderedRows: /author \{ [^}]*\bname\b/, PathMappedRows: /\btext\b/,
+      PathGroupedRows: /\bdone\b/, PathUniqueRows: /\btags\b/, PathFoundRow: /\btext\b/, PathFilteredRows: /\bdone\b/,
+      PathKeyedRows: /author \{ [^}]*\bname\b/, PathConstRows: /\btext\b/, PathSearchedRows: /author \{ [^}]*\bname\b/,
+      PathTableRows: /\btext\b/, PathChartRows: /author \{ [^}]*\bname\b/, PathChartConstRows: /\bdone\b/,
+    };
+    expect(Object.keys(reads).sort()).toEqual([...exported('heldPaths.tsx')].sort());
+    for (const [name, read] of Object.entries(reads)) expect(flat(docs[`heldPaths_${name}Query`]!), name).toMatch(read);
+  });
+
   it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
     const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
     const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;

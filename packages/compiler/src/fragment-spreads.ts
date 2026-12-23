@@ -1967,6 +1967,17 @@ export abstract class FragmentSpreads extends Callbacks {
   }
 
   /**
+   * Whether a list a call made holds schema data in its items' members (`todos.map((todo) => ({ row: todo }))`, or a const of
+   * one), which a
+   * package given it reaches by the members' names (see `libraryKeys`).
+   */
+  private itemsHold(expression: Ast.Node): boolean {
+    if (this.skipOuter(this.writtenValue(expression)).kind !== this.kind.CallExpression) return false;
+    const type = this.withoutNullish(this.typeAt(expression));
+    return this.facts.isList(type) && this.listItemTypes(type).some((item) => this.typeHolds(this.withoutNullish(item)));
+  }
+
+  /**
    * A function of the project given a spread of arguments the compiler cannot read (`show(...args)` of a `let`, a parameter,
    * an item of a list; `(...rest: [Todo]) => show(...rest)`): which parameter each item lands in, and where the arguments
    * after it land, is not known, so what the function reads of schema data in them would not be fetched (TACTIQL1007). A
@@ -2584,7 +2595,7 @@ export abstract class FragmentSpreads extends Callbacks {
     // in a class component: see `untracedProjectionIn`.)
     const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression) ||
       this.looseData(input.expression).length > 0 || listed(input.expression) || (this.packageCode(node) && !!this.untracedProjectionIn(input.expression, 0)) ||
-      !!this.memberHandOut(input, node);
+      !!this.memberHandOut(input, node) || (this.itemsHold(input.expression) && this.packageCode(node));
     // (A method of a class is whatever the receiver's class or subclass declares, not what a caller passes for a parameter.)
     const byType = !registry && node.kind === this.kind.CallExpression && this.dispatchesByType((node as Ast.CallExpression).expression);
     const slot: { param?: ParamPath; fixed: readonly number[]; tagged?: true } | undefined = invoked ??

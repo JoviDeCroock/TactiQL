@@ -1,0 +1,145 @@
+import _, { at, filter, find, get, has, keyBy, map, orderBy, pick, sortBy, uniqBy } from 'lodash';
+import { get as getEs, groupBy as groupByEs } from 'lodash-es';
+import getOne from 'lodash/get';
+import { useReactTable, getCoreRowModel } from '@tanstack/react-table';
+import { BarChart, Bar } from 'recharts';
+import Keyed from 'keyed-search';
+import { startQuery, type Todo } from '../graphql';
+
+// A path handed to a library into an object or list the code made around the data (`{ row: todo }`, `[todo]`,
+// `todos.map((todo) => ({ row: todo }))`): the path past the members on the way, and past the indexes, names the fields
+// the library reads. Each was left out of the query, with nothing said.
+export function PathInBox() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(get({ row: todo }, 'row.author.name'))}</>;
+}
+
+export function PathInBoxList() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(get({ row: todo }, ['row', 'text']))}</>;
+}
+
+export function PathInBoxHas() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(has({ row: todo }, 'row.tags'))}</>;
+}
+
+export function PathInConstBox() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const box = { row: todo };
+  return <>{String(get(box, 'row.author.name'))}</>;
+}
+
+export function PathInCastBox() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(get({ row: todo } as { row: Todo }, 'row.text'))}</>;
+}
+
+export function PathInNestedBox() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(get({ outer: { row: todo } }, 'outer.row.done'))}</>;
+}
+
+export function PathAtIndex() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(get([todo], '0.author.name'))}</>;
+}
+
+export function PathAtIndexInBox() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(get([{ row: todo }], '0.row.text'))}</>;
+}
+
+export function PathInWrapped() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(_.get({ row: todo }, 'row.done'))}</>;
+}
+
+export function PathInMethodImport() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(getOne({ row: todo }, 'row.author.name'))}</>;
+}
+
+export function PathInEs() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(getEs({ row: todo }, 'row.text'))}</>;
+}
+
+export function PathAt() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{String(at({ row: todo }, ['row.done']))}</>;
+}
+
+export function PathPicked() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{JSON.stringify(pick({ row: todo }, ['row.text']))}</>;
+}
+
+export function PathSortedBoxes() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <>{sortBy([{ row: todo }], 'row.text').length}</>;
+}
+
+export function PathOrderedRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <>{orderBy(todos.map((todo) => ({ row: todo })), ['row.author.name']).length}</>;
+}
+
+export function PathMappedRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <>{map(todos.map((todo) => ({ row: todo })), 'row.text').join()}</>;
+}
+
+export function PathGroupedRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <>{Object.keys(groupByEs(todos.map((todo) => ({ row: todo })), 'row.done')).join()}</>;
+}
+
+export function PathUniqueRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <>{uniqBy(todos.map((todo) => ({ row: todo })), 'row.tags').length}</>;
+}
+
+export function PathFoundRow() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <>{find(todos.map((todo) => ({ row: todo })), ['row.text', 'x']) ? 1 : 0}</>;
+}
+
+export function PathFilteredRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <>{filter(todos.map((todo) => ({ row: todo })), { row: { done: true } }).length}</>;
+}
+
+export function PathKeyedRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <>{keyBy(todos.map((todo) => ({ row: todo })), 'row.author.name').x ? 1 : 0}</>;
+}
+
+export function PathConstRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = todos.map((todo) => ({ label: 'x', row: todo }));
+  return <>{sortBy(rows, 'row.text').length}</>;
+}
+
+export function PathSearchedRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  const keyed = new Keyed(todos.map((todo) => ({ row: todo })), { keys: ['row.author.name'] });
+  return <>{keyed.search('x').length}</>;
+}
+
+export function PathTableRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  const table = useReactTable({ data: todos.map((todo) => ({ row: todo })), columns: [{ accessorKey: 'row.text' }], getCoreRowModel: getCoreRowModel() });
+  return <>{table.getRowModel().rows.length}</>;
+}
+
+export function PathChartRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <BarChart data={todos.map((todo) => ({ row: todo }))}><Bar dataKey="row.author.name" /></BarChart>;
+}
+
+export function PathChartConstRows() {
+  const todos = startQuery().todos({ limit: 2 });
+  const rows = todos.map((todo) => ({ label: todo.id, row: todo }));
+  return <BarChart data={rows}><Bar dataKey="row.done" /></BarChart>;
+}

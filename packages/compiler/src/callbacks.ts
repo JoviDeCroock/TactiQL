@@ -5371,7 +5371,15 @@ export abstract class Callbacks extends PackageForms {
       return name === undefined ? [type] : this.genericMember([type], name);
     };
     const at = position(input.index, call ? input.name : input.name ?? undefined);
-    const own = parameters.filter((parameter) => at.some((type) => this.typeMentions(type, parameter, 0)));
+    let own = parameters.filter((parameter) => at.some((type) => this.typeMentions(type, parameter, 0)));
+    // Data in a member of an object written in the call (`get({ row: todo }, 'row.details.summary')`): the library takes the
+    // object whole at its type parameter and reaches the data by the member's name, which the paths it is given start with.
+    let holder: string[] = [];
+    if (!own.length && call && input.name !== undefined && node.kind === k.CallExpression && this.pathsThrough(node as Ast.CallExpression, input.name)) {
+      const whole = position(input.index, undefined);
+      own = parameters.filter((parameter) => whole.some((type) => this.typeMentions(type, parameter, 0)));
+      if (own.length) holder = [input.name];
+    }
     if (!own.length) return false;
     let targets = input.held?.targets ?? this.resolve(input.expression).targets;
     let rowsInside: Ast.Node | undefined;
@@ -5379,14 +5387,20 @@ export abstract class Callbacks extends PackageForms {
     let item = this.withoutNullish(given);
     for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
     let typenames = this.facts.direct(item);
+    // Where the data sits inside objects the code made around it (`[{ row: todo }]`, `todos.map((todo) => ({ row: todo }))`):
+    // the members on the way, which a path the library is given starts with (see `toData` below).
+    let inner: readonly (readonly string[])[] = [[]];
     // The rows inside objects the code made around them (react-select's groups, `options={[{ label: 'Todos', options: todos }]}`,
     // typed `readonly (Option | GroupBase<Option>)[]`): the library reaches them there, and reads them as it reads rows given whole.
-    if (!input.held && !targets.length && !typenames.length && this.madeAround(this.writtenValue(input.expression), 0)) {
+    // (And rows a call made of them, `todos.map((todo) => ({ row: todo }))`: what its members hold is found the same way.)
+    if (!input.held && !targets.length && !typenames.length && (this.madeAround(this.writtenValue(input.expression), 0) ||
+      this.skipOuter(this.writtenValue(input.expression)).kind === k.CallExpression)) {
       const made = this.resolve(input.expression);
       const inside = made.members || made.lazy ? this.heldWithin(made, this.heldTypenames(given), input.expression, 0) : [];
       if (inside.length) {
         targets = inside;
         typenames = [...new Set(inside.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
+        inner = this.heldRoutes(made, typenames, input.expression);
         // Named by the list of rows written in them (`todos`), whose items a fix maps.
         const visit = (at: Ast.Node): Ast.Node | undefined => {
           const named = at.parent?.kind === k.PropertyAssignment && same((at.parent as Ast.PropertyAssignment).name, at);
@@ -5401,6 +5415,44 @@ export abstract class Callbacks extends PackageForms {
     const rowsText = input.held?.text ?? this.shortText(rowsInside ?? input.expression);
     // Before `.map(...)` in a fix: in parentheses unless a member can follow it as written (`(todos as Todo[]).map`).
     const rowsOperand = input.held || this.isPlainOperand(rowsInside ?? input.expression) ? rowsText : `(${rowsText})`;
+    // A path the call names, as a path of the data: past the members of what holds it (`row.details.summary` of `{ row: todo }`
+    // is `details.summary`), its indexes left out (`0.details.summary` of `[todo]`, `comments.0.body`), since no field of
+    // a schema is named by digits. Undefined for a path that does not reach the data (another member of the holder).
+    // (Rows inside objects the code made for a package that reaches them itself, react-select's groups, chart.js's datasets:
+    // a key beside them names a field of the rows, so a path from the data itself is one too.)
+    const routes = holder.length ? inner.map((route) => [...holder, ...route])
+      : [[], ...inner.filter((route) => route.length > 0)];
+    const routed = routes.some((route) => route.length > 0);
+    const index = (segment: string) => /^\d+$/.test(segment);
+    const fielded = (data: string) => typenames.some((typename) => !!this.schema.field(typename, data.split('.')[0]!));
+    const toData = (text: string): string | undefined => {
+      const segments = text.split('.');
+      let first: string | undefined;
+      for (const route of routes) {
+        let reached = 0;
+        let off = false;
+        const rest: string[] = [];
+        for (const segment of segments) {
+          if (reached < route.length) {
+            if (segment === route[reached]) reached++;
+            else if (!index(segment)) {
+              off = true;
+              break;
+            }
+          } else if (!index(segment)) rest.push(segment);
+        }
+        if (off || reached < route.length || !rest.length) continue;
+        if (fielded(rest.join('.'))) return rest.join('.');
+        first ??= rest.join('.');
+      }
+      return first;
+    };
+    const startsField = (text: string) => {
+      const data = toData(text);
+      return data !== undefined && fielded(data);
+    };
+    // (A path through a member of a holder, `row` of `{ row: todo }`, that ends before the data or leaves it.)
+    const throughHolder = (text: string) => routes.some((route) => route.length > 0 && text.split('.').find((segment) => !index(segment)) === route[0]);
     // Columns the code makes (literals, a column helper's calls, `useMemo` of them) handed beside the data: they hold no
     // data, and what they name or read of it is the data's, found by the walk of the data's input in the same call.
     if (!input.held && !targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;
@@ -5661,7 +5713,7 @@ export abstract class Callbacks extends PackageForms {
         }
         // At a name position (lodash's `map(todos, 'author.name')` resolves to `iteratee?: string`, a dotted path being no
         // `keyof T`): a field path of the data, read by name, where it starts with a field. At worst fetched and not read.
-        else if (named && typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) {
+        else if (named && startsField(text)) {
           addName(text);
           if (sure) {
             certainKeys.add(text);
@@ -5710,7 +5762,7 @@ export abstract class Callbacks extends PackageForms {
         // A list of strings at a key or name position may be a path (`_.get(todo, ['author', 'name'])`): that too.
         const texts = elements.map((each) => this.literalKey(each));
         if ((key || namedList) && texts.length > 1 && texts.every((text) => text !== undefined) &&
-          (key || typenames.some((typename) => this.schema.field(typename, texts[0]!)))) addName([...path, ...texts].join('.'));
+          (key || startsField(texts.join('.')))) addName([...path, ...texts].join('.'));
         return;
       }
       if (value.kind === k.ObjectLiteralExpression) {
@@ -5771,7 +5823,7 @@ export abstract class Callbacks extends PackageForms {
               // literals names, nothing for one that cannot carry a field name, and a string known only when the program
               // runs is `unaccounted` (said at the end).
               const prop = this.childProp(call ? undefined : node as Ast.JsxOpeningLikeElement, '', type, new Set(), name, initializer);
-              const sorted = childColumns([{ component: '', props: [prop] }], (field) => typenames.some((typename) => !!this.schema.field(typename, field)));
+              const sorted = childColumns([{ component: '', props: [prop] }], (path) => typenames.some((typename) => !!this.schema.field(typename, path.split('.')[0]!)));
               for (const { path: field } of sorted.keys) {
                 plainNamed.add(name);
                 const named = [...path, field].join('.');
@@ -5882,7 +5934,7 @@ export abstract class Callbacks extends PackageForms {
           if (members.every((member) => member.isStringLiteralType())) {
             for (const member of members) {
               const text = (member as Sync.StringLiteralType).value;
-              if (typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) addName(text);
+              if (startsField(text)) addName(text);
             }
           } else unknown.push({ value, where: [] });
           return;
@@ -6342,7 +6394,9 @@ export abstract class Callbacks extends PackageForms {
       if (!opaque.length && !unknown.length) {
         const instances = this.childInstances(node as Ast.JsxOpeningLikeElement, this.facts.parameterType(declared, 0),
           (name) => name === input.name || position(0, name).some((each) => mentionsTied(each)));
-        const columns = childColumns(instances, (name) => typenames.some((typename) => !!this.schema.field(typename, name)));
+        // (Inside a holder the code made, `row.details.summary` of `{ row: todo }`: the path past its members, see `toData`.)
+        const columns = childColumns(instances, (name) => routed || name.split('.').some(index) ? startsField(name)
+          : typenames.some((typename) => !!this.schema.field(typename, name.split('.')[0]!)));
         // (A key of the child's type parameter that names no field: TACTIQL1019 or TACTIQL1013 at it, or the rows' own.)
         for (const { path, prop } of columns.unfielded) {
           this.unfieldedKey(typenames, path.split('.'), 0, prop.value, this.shortText((node as Ast.JsxOpeningLikeElement).tagName), input.expression, item);
@@ -6481,6 +6535,38 @@ export abstract class Callbacks extends PackageForms {
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
     // Keys a call leaves out of what it returns (lodash's `omit(todo, ['comments'])`, see `leftOutArguments`): the fields
     // they name are not read, so neither selected nor said.
+    // The paths named, as paths of the data (see `toData`): one past a holder's member, or with an index in it, read where it lands.
+    if (routed || [...names.keys(), ...unfielded.keys()].some((name) => name.split('.').some(index))) {
+      const named = [...names];
+      const written = [...writtenAt];
+      const certain = [...certainKeys];
+      names.clear();
+      writtenAt.clear();
+      certainKeys.clear();
+      for (const [name, at] of named) {
+        const data = toData(name);
+        if (data !== undefined && !names.has(data)) names.set(data, at);
+      }
+      for (const [name, at] of written) {
+        const data = toData(name);
+        if (data !== undefined && !writtenAt.has(data)) writtenAt.set(data, at);
+      }
+      for (const name of certain) {
+        const data = toData(name);
+        if (data !== undefined) certainKeys.add(data);
+      }
+      for (const [name, at] of [...unfielded]) {
+        const data = toData(name);
+        if (data !== undefined && startsField(name)) {
+          unfielded.delete(name);
+          if (!names.has(data)) names.set(data, at);
+          certainKeys.add(data);
+          if (!writtenAt.has(data)) writtenAt.set(data, at);
+        } else if (throughHolder(name)) unfielded.delete(name);
+      }
+      // (An object written in the call whose data no path reaches: left to the place it is handed to, as before.)
+      if (holder.length && !names.size && this.diagnostics.length === saidBefore) return false;
+    }
     const leftOut = call && node.kind === k.CallExpression ? this.leftOutArguments(node as Ast.CallExpression, declaration) : [];
     const outside = (at: Ast.Node) => !leftOut.some((argument) => argument.pos <= at.pos && at.end <= argument.end);
     // (Untraced rows: what the call names of them would not be fetched. Said where they are lost, as a read of them is; with
@@ -6602,6 +6688,41 @@ export abstract class Callbacks extends PackageForms {
       this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name), certainKeys.has(name) ? item : undefined);
     }
     return true;
+  }
+
+  /**
+   * For `libraryKeys`: the ways from a value the code made to the data of `typenames` it holds, a few members down, as
+   * `heldWithin` finds the data (`[['row']]` for `{ row: todo }` and for `todos.map((todo) => ({ row: todo }))`).
+   */
+  /**
+   * For `libraryKeys`: whether a call names a path written out that starts at the member `name` of an object handed to it
+   * (`get({ row: todo }, 'row.text')`, `get({ row: todo }, ['row', 'text'])`, `[{ row: todo }]` with `'0.row.text'`).
+   */
+  private pathsThrough(call: Ast.CallExpression, name: string): boolean {
+    const k = this.kind;
+    const starts = (text: string) => text.split('.').find((segment) => !/^\d+$/.test(segment)) === name;
+    const visit = (value: Ast.Node, depth: number): boolean => {
+      const node = this.skipOuter(value);
+      const text = this.literalKey(node);
+      if (text !== undefined) return starts(text);
+      if (depth > 2) return false;
+      if (node.kind === k.ArrayLiteralExpression) return (node as Ast.ArrayLiteralExpression).elements.some((each) => visit(each, depth + 1));
+      if (node.kind === k.ObjectLiteralExpression) {
+        return (node as Ast.ObjectLiteralExpression).properties.some((property) =>
+          property.kind === k.PropertyAssignment && visit((property as Ast.PropertyAssignment).initializer, depth + 1));
+      }
+      return false;
+    };
+    return call.arguments.some((argument) => visit(argument, 0));
+  }
+
+  private heldRoutes(value: Value, typenames: readonly string[], at: Ast.Node, depth = 0, path: readonly string[] = []): string[][] {
+    const found: string[][] = this.compatible(value.targets, typenames).length ? [[...path]] : [];
+    if (depth > 3) return found;
+    for (const name of new Set([...(value.members?.keys() ?? []), ...(value.lazy?.keys() ?? [])])) {
+      found.push(...this.heldRoutes(this.memberOf(value, name, at, undefined), typenames, at, depth + 1, [...path, name]));
+    }
+    return found;
   }
 
   /**

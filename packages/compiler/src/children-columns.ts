@@ -75,9 +75,9 @@ export interface ChildColumns<N> {
   blocking?: ChildProp<N> | undefined;
 }
 
-/** The props sorted by the rules above; `namesField` says whether a name is a field of the rows. */
-export function childColumns<N>(instances: readonly ChildInstance<N>[], namesField: (name: string) => boolean): ChildColumns<N> {
-  const names = (literal: string | undefined) => literal !== undefined && namesField(literal.split('.')[0]!);
+/** The props sorted by the rules above; `namesField` says whether a path (`author.name`) starts at a field of the rows. */
+export function childColumns<N>(instances: readonly ChildInstance<N>[], namesField: (path: string) => boolean): ChildColumns<N> {
+  const names = (literal: string | undefined) => literal !== undefined && namesField(literal);
   // A plain string prop of a component is a key where one child's string there names a field and another child has it too.
   const plainKeys = new Set<string>();
   for (const [index, instance] of instances.entries()) {
