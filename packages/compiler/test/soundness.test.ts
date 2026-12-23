@@ -1644,7 +1644,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(at('TACTIQL1013')).toEqual([8]);
     expect(at('TACTIQL1160')).toEqual([17, 18]);
     expect(diagnostics.find((diagnostic) => diagnostic.line === 17)!.message).toContain('types value as unknown');
-    expect(diagnostics.find((diagnostic) => diagnostic.line === 15)!.message).toContain('{ text: t.text }');
+    expect(diagnostics.find((diagnostic) => diagnostic.line === 15)!.message).toContain('{ <field>: t.<field> }');
   });
 
   it('one diagnostic for each store of slices, middleware, setState, subscribe and getState', () => {
@@ -3088,7 +3088,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
       ['10:52', '14:55', '21:20'].map((at) => `${at} TACTIQL1013 type-key`));
     expect(failures(result.diagnostics)[0]!.message).toBe(
-      '"map" reads "zzzz" of "startQuery().todos({ limit: 1 })" by key, and "zzzz" is no field of Todo: it reads undefined at run time. Name a field of Todo there (\'text\').');
+      '"map" reads "zzzz" of "startQuery().todos({ limit: 1 })" by key, and "zzzz" is no field of Todo: it reads undefined at run time. Name a field of Todo there (for example \'text\').');
     const operations = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     // The chart's other keys are selected, and the rows' own names say nothing.
     expect(rootFields(operations.noFieldKey_ChartKeyQuery!, 'todos')).toEqual(['done']);
@@ -4169,9 +4169,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // its stringify is a library typed to read any field, TACTIQL1352 (was nothing before the library rule).
     expect(errors('wholeReadImported.ts')).toEqual(['7:35 TACTIQL1352']);
     const said = (line: number) => compile('wholeReadErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
-    expect(said(29)).toContain('Name the fields: Object.assign(target, { id: todo.id, text: todo.text }).');
+    expect(said(29)).toContain('Name the fields: Object.assign(target, { <field>: todo.<field> }). Write each field the code reads in place of <field>');
     expect(said(45)).toContain('"{ item: todo }" holds Todo data handed whole to JSON.stringify()');
-    expect(said(45)).toContain('JSON.stringify({ item: { id: todo.id, text: todo.text } })');
+    expect(said(45)).toContain('JSON.stringify({ item: { <field>: todo.<field> } })');
     // A copy (structuredClone(), Object.assign() into an object made there) is followed where it is read, and so are the
     // values of a literal listed; console.log(), an interpolation, named fields and a local JSON stay quiet.
     expect(errors('wholeReadQuiet.ts')).toEqual([]);
@@ -4315,7 +4315,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const indexed = compile('getterTable.tsx').diagnostics.find((diagnostic) => diagnostic.line === 11)!;
     expect(indexed.recipe).toBe('return-the-fields');
     expect(indexed.message).toContain('"todos[index]" is Todo data that "rowGetter" returns to "Table", whose type for it (any) lets it read any field');
-    expect(indexed.message).toContain('Return the fields it needs as a plain object: ({ text: todos[index]?.text, done: todos[index]?.done })');
+    // (Which fields the table reads is not seen: the fix holds <field>, not fields of Todo that would pass for the answer.)
+    expect(indexed.message).toContain('Return the fields it needs as a plain object: ({ <field>: todos[index]?.<field> }). Write each field "Table" reads in place of <field>');
     // The fix: a plain object of the fields, which selects them.
     expect(reportedDocuments('getterTable.tsx').getterTable_PlainQuery).toMatch(/\btext\b/);
   });
@@ -4488,7 +4489,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('handlerBeside.tsx')).toEqual(['8:31 TACTIQL1352']);
     const handler = compile('handlerBeside.tsx').diagnostics.find((diagnostic) => diagnostic.line === 8)!;
     expect(handler.message).toContain('Cannot tell which fields "Form" reads on "todo"');
-    expect(handler.message).toContain('{ text: todo.text');
+    expect(handler.message).toContain('{ <field>: todo.<field> }');
     const docs = reportedDocuments('handlerBeside.tsx');
     expect(docs.handlerBeside_FieldsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(docs.handlerBeside_RenderedQuery).toMatch(/\btext\b/);

@@ -32,6 +32,11 @@ interface Case {
   reported: string[];
   /** Text the before's message holds: the change the after makes. */
   says?: string;
+  /**
+   * The after applies `says` as it is written: `says`, with each of these replaced, is in the after. A fix that holds
+   * `<field>` (the compiler cannot see which fields are read) is applied by writing the fields the program reads there.
+   */
+  applied?: Record<string, string>;
   /** Warnings the after keeps (another matter than the advice). */
   kept?: string[];
   /** Type.field the after selects. */
@@ -693,7 +698,8 @@ export function $List({ kind }: { kind: string }) {
   // A handler in props spread from a function out of sight.
   K1055c: {
     reported: ["TACTIQL1055[pass-callback-explicitly]"],
-    says: "Pick<Todo, 'text' | 'status'>",
+    says: "Pick<Todo, '<field>'>",
+    applied: { "'<field>'": "'text' | 'status'" },
     reads: ["Todo.status", "Todo.text"],
     before: `import { startQuery, type Todo } from './graphql';
 
@@ -839,7 +845,8 @@ export function $Debug() {
   // One todo that may be null shown in console.table.
   K1096b: {
     reported: ["TACTIQL1096[send-fields]"],
-    says: "todo && { text: todo.text }",
+    says: "todo && { <field>: todo.<field> }",
+    applied: { '<field>: todo.<field>': 'text: todo.text' },
     reads: ["Todo.text"],
     before: `import { startQuery } from './graphql';
 
@@ -962,7 +969,8 @@ export function $Fields() {
   // The list stored as JSON.
   K1351c: {
     reported: ["TACTIQL1351[name-the-fields]"],
-    says: "JSON.stringify(todos.map((todo) => ({ id: todo.id, text: todo.text })))",
+    says: "JSON.stringify(todos.map((todo) => ({ <field>: todo.<field> })))",
+    applied: { '<field>: todo.<field>': 'id: todo.id, text: todo.text' },
     reads: ["Todo.text"],
     before: `import { useEffect } from 'react';
 import { startQuery } from './graphql';
@@ -1026,7 +1034,8 @@ export function $Chart() {
   // Analytics given a whole todo.
   K1352b: {
     reported: ["TACTIQL1352[hand-the-fields]"],
-    says: "{ id: todo.id, text: todo.text }",
+    says: "{ id: todo.id, <field>: todo.<field> }",
+    applied: { '<field>: todo.<field>': 'text: todo.text' },
     reads: ["Todo.id", "Todo.text"],
     before: `import { startQuery } from './graphql';
 
@@ -1050,7 +1059,7 @@ export function $Open() {
   // TanStack Table's columns made by a function out of sight.
   K1352e: {
     reported: ["TACTIQL1001[write-the-function-inline]", "TACTIQL1352[functions-in-sight]"],
-    says: "(todos as Todo[]).map((todo) => ({ text: todo.text, status: todo.status }))",
+    says: "(todos as Todo[]).map((todo) => ({ <field>: todo.<field> }))",
     reads: ["Todo.status", "Todo.text"],
     before: `import { useReactTable, getCoreRowModel, type ColumnDef } from '@tanstack/react-table';
 import { startQuery, type Todo } from './graphql';
@@ -1073,6 +1082,103 @@ export function $Grid({ view }: { view: string }) {
   const todos = startQuery().todos({ limit: 20 });
   const table = useReactTable({ data: todos.map((todo) => ({ text: todo.text, status: todo.status })), columns: columnsFor(view), getCoreRowModel: getCoreRowModel() });
   return <ul>{table.getRowModel().rows.map((row) => <li key={row.id}>{String(row.getValue('text'))}</li>)}</ul>;
+}
+`,
+  },
+  // A lodash template, whose paths the compiler does not read: no fields of the type stand in for the ones it reads.
+  K1352f: {
+    reported: ["TACTIQL1352[hand-the-fields]"],
+    says: '{ id: todo.id, <field>: todo.<field> }',
+    applied: { '<field>: todo.<field>': 'author: { name: todo.author.name }' },
+    reads: ["Todo.author", "User.name"],
+    before: `import { template } from 'lodash';
+import { startQuery } from './graphql';
+
+const render = template('<%= author.name %>');
+
+export function $Card() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{render(todo)}</p>;
+}
+`,
+    after: `import { template } from 'lodash';
+import { startQuery } from './graphql';
+
+const render = template('<%= author.name %>');
+
+export function $Card() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{render({ id: todo.id, author: { name: todo.author.name } })}</p>;
+}
+`,
+  },
+  // A form's defaults given the todo inside an object (TanStack Form's useForm, its type cut down): the fix keeps the
+  // object's shape, so it type-checks where the object was.
+  K1352g: {
+    reported: ["TACTIQL1352[hand-the-fields]"],
+    says: '{ entry: todo && { <field>: todo.<field> } }',
+    applied: { '<field>: todo.<field>': 'text: todo.text' },
+    reads: ["Todo.text"],
+    before: `import { startQuery } from './graphql';
+
+declare function useDraft<TFormData>(options: { defaultValues: TFormData }): { submit(): void };
+
+export function $Edit() {
+  const todo = startQuery().todo({ id: '1' });
+  const draft = useDraft({ defaultValues: { entry: todo } });
+  return <button onClick={() => draft.submit()}>{todo?.text}</button>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+declare function useDraft<TFormData>(options: { defaultValues: TFormData }): { submit(): void };
+
+export function $Edit() {
+  const todo = startQuery().todo({ id: '1' });
+  const draft = useDraft({ defaultValues: { entry: todo && { text: todo.text } } });
+  return <button onClick={() => draft.submit()}>{todo?.text}</button>;
+}
+`,
+  },
+  // JSON.stringify keeps the keys a list names at every depth: the fix writes those paths out, and prints the same text.
+  K1351e: {
+    reported: ["TACTIQL1351[name-the-fields]"],
+    says: "JSON.stringify({ id: todo.id, author: { id: todo.author.id, name: todo.author.name } }, ['id', 'author', 'name'])",
+    applied: {},
+    reads: ["Todo.author", "Todo.id", "User.id", "User.name"],
+    before: `import { startQuery } from './graphql';
+
+export function $Export() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <pre>{JSON.stringify(todo, ['id', 'author', 'name'])}</pre>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Export() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <pre>{JSON.stringify({ id: todo.id, author: { id: todo.author.id, name: todo.author.name } }, ['id', 'author', 'name'])}</pre>;
+}
+`,
+  },
+  // A replacer function drops one key: which of the rest are meant the compiler cannot see.
+  K1351f: {
+    reported: ["TACTIQL1351[name-the-fields]"],
+    says: '{ <field>: viewer.<field> }',
+    applied: { '<field>: viewer.<field>': 'id: viewer.id, name: viewer.name' },
+    reads: ["User.id", "User.name"],
+    before: `import { startQuery } from './graphql';
+
+export function $Viewer() {
+  const viewer = startQuery().viewer;
+  return <pre>{JSON.stringify(viewer, (key, value) => (key === 'status' ? undefined : value))}</pre>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Viewer() {
+  const viewer = startQuery().viewer;
+  return <pre>{JSON.stringify({ id: viewer.id, name: viewer.name }, (key, value) => (key === 'status' ? undefined : value))}</pre>;
 }
 `,
   },
@@ -1139,10 +1245,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('advice applied as written, o
   };
 
   it.each(Object.keys(CASES))('%s', (key) => {
-    const { reported, says, kept, reads } = CASES[key]!;
+    const { reported, says, applied, kept, reads } = CASES[key]!;
     const before = of(key, 'B');
     expect(shown(before.diagnostics)).toEqual([...reported].sort());
     if (says) expect(before.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toContain(says.replaceAll('$', `${key}B`));
+    // Applied as written: the fix is in the after, with the fields the program reads where it holds <field>.
+    if (says && applied) {
+      const written = Object.entries(applied).reduce((text, [from, to]) => text.replaceAll(from, to), says);
+      expect(written).not.toContain('<field>');
+      expect(filesOf(key, 'A').map(({ text }) => text).join('\n')).toContain(written.replaceAll('$', `${key}A`));
+    }
     const after = of(key, 'A');
     expect(shown(after.diagnostics), after.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toEqual(kept ?? []);
     expect(selected(after.operations.map((operation) => operation.document))).toEqual(expect.arrayContaining(reads));

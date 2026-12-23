@@ -6,7 +6,7 @@
  * chain is declared as abstract members in the layers below, or here when no other layer calls
  * it.
  */
-import { getNamedType, isCompositeType, type GraphQLField } from 'graphql';
+import { getNamedType, getNullableType, isCompositeType, isListType, type GraphQLField } from 'graphql';
 import { basename } from 'node:path';
 import type { Entry, FixtureSite, Member, Passed, Slot } from './analysis-results.ts';
 import type { CalleeTarget, CallLike, FnNode, GetterReader, Input, ParamPath, PropertyValues, SinkContext, Target, Value } from './analysis-types.ts';
@@ -255,7 +255,7 @@ export abstract class Callbacks extends PackageForms {
     const index = this.fixedDataParameters(declared)[0];
     const signature = index === undefined ? undefined : this.facts.callSignaturesOf(callable)[0];
     const typename = signature ? this.facts.carried(this.facts.parameterType(signature, index!))[0] : undefined;
-    return typename ? `Pick<${typename}, ${this.fieldsToShow([typename]).map((field) => `'${field}'`).join(' | ')}>` : 'a type with the fields it reads';
+    return typename ? `Pick<${typename}, ${this.unseenFields().map((field) => `'${field}'`).join(' | ')}>` : 'a type with the fields it reads';
   }
 
   /**
@@ -4445,13 +4445,8 @@ export abstract class Callbacks extends PackageForms {
     };
     const report = (expression: Ast.Node, typenames: readonly string[], reader: string, lists: boolean, before = '') => {
       const name = this.shortText(expression);
-      const type = this.schema.schema.getType(typenames[0]!);
-      const fields = type && 'getFields' in type ? Object.values((type as { getFields(): Record<string, GraphQLField<unknown, unknown>> }).getFields()) : [];
-      // Of a part of the type (`omit(todo, ['text'])`), the fields it has.
-      const part = this.withoutNullish(this.typeAt(expression));
-      const has = (field: string) => !this.partOfSchemaType(part).length || !!this.checker.getPropertyOfType(part, field);
-      const shown = fields.filter((field) => !field.args.length && !isCompositeType(getNamedType(field.type)) && has(field.name)).slice(0, 2).map((field) => field.name);
-      const named = shown.length ? shown : ['id'];
+      // Which fields are meant the compiler cannot see: the fix writes `unseenFields` in their place, not fields of the type.
+      const named = this.unseenFields();
       // The fields named on the data itself: in a literal that holds or copies it (`{ todo: one }`, `{ ...todo }`), there.
       const fieldsOf = (value: Ast.Node) => {
         const text = this.shortText(value);
@@ -4491,7 +4486,9 @@ export abstract class Callbacks extends PackageForms {
       const readingText = reading ? this.sourceFile.text.slice(reading.getStart(this.sourceFile), reading.end) : '';
       let remade: string | undefined;
       if (reading && !holds && !before && readingText.length <= 160 && !readingText.includes('\n')) {
-        const paths = this.namedPaths(reading, expression, typenames);
+        // (`JSON.stringify(todo, ['id', 'author', 'email'])` keeps the keys its list names at every depth: those paths.)
+        const replacer = this.replacerPaths(reading, expression, typenames);
+        const paths = replacer ?? this.namedPaths(reading, expression, typenames);
         const text = this.shortText(expression);
         const operand = this.isPlainOperand(literal) ? text : `(${text})`;
         const type = this.typeAt(expression);
@@ -4518,7 +4515,8 @@ export abstract class Callbacks extends PackageForms {
       this.report('error', codes.wholeRead, expression,
         `"${name}" ${holds ? 'holds' : 'is'} ${typenames.join(' | ')} data handed whole to ${reader}, which ${lists ? 'lists' : 'reads'} every field the object has. The query ` +
           'selects the fields code reads by name, and "every field" is no selection (fields with arguments, objects that refer back), so it would get ' +
-          `only what other code happens to read. Name the fields: ${remade ?? (lists ? `read them by name (${fix})` : `${reader.replace(/\(\)$/, '')}(${before}${fix})`)}.`,
+          `only what other code happens to read. Name the fields: ${remade ?? (lists ? `read them by name (${fix})` : `${reader.replace(/\(\)$/, '')}(${before}${fix})`)}.` +
+          this.unseenNote(remade ?? fix, 'the code reads'),
         { recipe: lists ? 'read-fields-by-name' : 'name-the-fields' });
     };
     // The arguments' types and their symbols in two round trips to the checker, not one per argument (`libraryCopy` asks
@@ -4662,6 +4660,34 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /**
+   * The paths `JSON.stringify(data, ['id', 'author', 'email'])` keeps of data of `typenames`: each key its list names, at
+   * every depth (`id`, `author.id`, `author.email`), so a fix that writes them out gives the same text. Not into a list of
+   * objects, nor a field that takes arguments. Undefined where `reading` is no such call with `data` first.
+   */
+  private replacerPaths(reading: Ast.CallExpression, data: Ast.Node, typenames: readonly string[]): string[] | undefined {
+    const k = this.kind;
+    const [first, second] = reading.arguments;
+    if (!first || !second || this.shortText(reading.expression) !== 'JSON.stringify' ||
+      data.getStart(this.sourceFile) < first.getStart(this.sourceFile) || data.end > first.end) return undefined;
+    const list = this.skipOuter(second);
+    if (list.kind !== k.ArrayLiteralExpression) return undefined;
+    const keys = (list as Ast.ArrayLiteralExpression).elements.map((element) => this.literalKey(element));
+    if (keys.some((key) => key === undefined)) return undefined;
+    const out: string[] = [];
+    const walk = (types: readonly string[], prefix: string, depth: number): void => {
+      for (const key of keys as string[]) {
+        const field = types.map((typename) => this.schema.field(typename, key)).find((each) => !!each);
+        if (!field || field.args.length) continue;
+        const named = getNamedType(field.type);
+        if (!isCompositeType(named)) out.push(`${prefix}${key}`);
+        else if (depth < 4 && !isListType(getNullableType(field.type))) walk([named.name], `${prefix}${key}.`, depth + 1);
+      }
+    };
+    walk(typenames, '', 0);
+    return out;
+  }
+
+  /**
    * TACTIQL1352 for a library call whose result is built from schema data's type but typed so nothing ties it to the
    * data's fields (see `libraryCopy`): what is read of the result is not followed. Not where an error is already said
    * of the call.
@@ -4677,13 +4703,14 @@ export abstract class Callbacks extends PackageForms {
     const operand = this.isPlainOperand(this.skipOuter(argument)) ? text : `(${text})`;
     // (The paths read of the copy where the code names them, `get(omitBy(todo, f), 'author.name')`: see `namedPaths`.)
     const named = this.namedPaths(call, argument, typenames);
-    const fields = named.length ? named : this.fieldsToShow(typenames);
+    const fields = named.length ? named : this.unseenFields();
+    const fix = `{ ${this.plainFields(typenames, operand, fields).join(', ')} }`;
     const callee = this.calleeText(call);
     this.report('error', codes.libraryAny, argument,
       `"${text}" is ${typenames.join(' | ')} data handed to "${callee}", whose result is built from it but typed ` +
         `${this.checker.typeToString(this.withoutNullish(this.checker.getReturnTypeOfSignature(this.signatureOf(call))))}, which ties no field ` +
         'of it to the data: the compiler cannot see which fields are read of the result, and a field read would be missing at run time. ' +
-        `Hand it the fields that are read of the copy as a plain object: { ${this.plainFields(typenames, operand, fields).join(', ')} }.`,
+        `Hand it the fields that are read of the copy as a plain object: ${fix}.${this.unseenNote(fix, 'the code reads')}`,
       { recipe: 'copy-the-fields' });
   }
 
@@ -5908,7 +5935,7 @@ export abstract class Callbacks extends PackageForms {
         this.report('error', codes.untraceable, at,
           `"${this.text(at)}" ${what} that "${callee}" calls "${this.shortText(fn)}" with, handed on ` +
             'here where the compiler does not follow it, so what is read of it would not be fetched. Read its fields in the function ' +
-            `(${item ? this.text(at) : 'row'}.${this.keyExample(typenames).slice(1, -1)}), or give the library plain rows made from the query's data ` +
+            `(for example ${item ? this.text(at) : 'row'}.${this.keyExample(typenames).slice(1, -1)}), or give the library plain rows made from the query's data ` +
             '(the guide\'s "Tables" section).',
           { recipe: 'plain-rows' });
       };
@@ -6293,7 +6320,7 @@ export abstract class Callbacks extends PackageForms {
             this.report('error', codes.computedKey, prop.value,
               `Cannot tell which field "${tag}" and its children read on "${rowsText}": ${prop.text} names one by a value ` +
                 'not known until the program runs, and only the fields the code names are fetched. Write the field name out ' +
-                `(${prop.name}="${this.keyExample(typenames).slice(1, -1)}") where the compiler can see it.`,
+                `(for example ${prop.name}="${this.keyExample(typenames).slice(1, -1)}") where the compiler can see it.`,
               { recipe: 'type-key' });
           }
           for (const { path, prop } of columns.keys) {
@@ -6303,7 +6330,7 @@ export abstract class Callbacks extends PackageForms {
           }
         } else if (blocking && instances.some((instance) => !instance.parent)) {
           const keys = columns.keys.map(({ path }) => path);
-          const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : this.fieldsToShow(typenames);
+          const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : this.unseenFields();
           const text = rowsText;
           const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
           const why = blocking.opaque === 'function' ? 'is a function it calls with a row, and what that reads of it the compiler does not see'
@@ -6329,7 +6356,7 @@ export abstract class Callbacks extends PackageForms {
             `"${text}" is ${typenames.join(' | ')} data handed to "${tag}" as <${tag} ${input.name ?? 'data'}>, which with its children reads it by keys ` +
               `of their own, and ${blocking.text} ${why}, so the compiler cannot see every field they read.${loose} Only the fields the code names are ` +
               `fetched, and a field they read would be missing at run time. ${change} plain rows of the fields they read: ` +
-              `${rowsOperand}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+              `${rowsOperand}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).${this.unseenNote(fields.join(), 'they read')}`,
             { recipe: typed ? 'type-the-row' : 'rows-for-the-children' });
           return true;
         }
@@ -6360,8 +6387,8 @@ export abstract class Callbacks extends PackageForms {
           (rendered.length
             ? `If "${name}" holds a label, give it at ${rendered.map((each) => `"${each}"`).join(' or ')} instead, which ${rendered.length > 1 ? 'take' : 'takes'} what React renders and names no field. ` +
               'Otherwise hand it plain rows that name the fields: '
-            : `Write ${single ? `"${name}"` : `each name in "${name}"`} as a field of ${of} (${this.keyExample(typenames)}), or hand it plain rows that name the fields: `) +
-          `${rowsOperand}.map((${item}) => ({ ${this.fieldsToShow(typenames).map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+            : `Write ${single ? `"${name}"` : `each name in "${name}"`} as a field of ${of} (for example ${this.keyExample(typenames)}), or hand it plain rows that name the fields: `) +
+          `${rowsOperand}.map((${item}) => ({ ${this.unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} })).${this.unseenNote(this.unseenFields().join())}`,
         { recipe: rendered.length ? 'label-where-rendered' : 'plain-rows-that-name-the-fields' });
     };
     // (A value not seen here that also holds a function the library calls or a string at a key position (AG Grid's `columnDefs`
@@ -6390,7 +6417,7 @@ export abstract class Callbacks extends PackageForms {
         `Cannot tell which fields "${callee}" reads on "${text}": "${this.shortText(value)}" may hold functions it calls with the data ` +
           `(${members.slice(0, 3).join(', ')}${members.length > 3 ? ', ...' : ''}), and the compiler cannot see the ones it holds${keys.length ? `, nor which fields the strings it holds name (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', ...' : ''})` : ''}, ` +
           'so what they read is not fetched and would be missing at run time. Write the value in the call, or in a const of this module that nothing ' +
-          `changes, where the compiler follows each function${keys.length ? ' and sees each string' : ''}; or hand plain rows of the fields they read: ${rowsOperand}.map((${item}) => ({ ${this.fieldsToShow(typenames).map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+          `changes, where the compiler follows each function${keys.length ? ' and sees each string' : ''}; or hand plain rows of the fields they read: ${rowsOperand}.map((${item}) => ({ ${this.unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} })).${this.unseenNote(this.unseenFields().join(), 'they read')}`,
         { recipe: 'functions-in-sight' });
     }
     // (Not one that also holds functions: said with them above, or by `registryHandedOut`, one cause, one diagnostic.)
@@ -6404,7 +6431,7 @@ export abstract class Callbacks extends PackageForms {
       this.report('error', codes.computedKey, value,
         `Cannot tell which field "${callee}" reads on "${rowsText}": ${named} ` +
           'not known until the program runs, and only the fields the code names are fetched. Pass the field name written out ' +
-          `(${this.keyExample(typenames)}) where the compiler can see it, or a value typed as the field names it may be.`,
+          `(for example ${this.keyExample(typenames)}) where the compiler can see it, or a value typed as the field names it may be.`,
         { recipe: 'type-key' });
     }
     // An element out of sight (a package's, or one declared without a body) given the data whole, where nothing beside
@@ -6440,13 +6467,13 @@ export abstract class Callbacks extends PackageForms {
       typenames.some((typename) => !!this.schema.field(typename, name))) : [];
     if (recordAt && defaulted.length && !this.reportedKeys.has(keyOf(recordAt))) {
       this.reportedKeys.add(keyOf(recordAt));
-      const fields = this.fieldsToShow(typenames);
+      const fields = this.unseenFields();
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       this.report('error', codes.libraryAny, recordAt,
         `Cannot tell whether "${callee}" reads ${defaulted.map((name) => `"${name}"`).join(' and ')} on "${rowsText}": the keys written beside it ` +
           `leave ${defaulted.length > 1 ? 'those fields' : 'that field'} of ${typenames.join(' | ')} out, and a package may read a key left out by its default ` +
           `name, where the compiler cannot see it. Name ${defaulted.length > 1 ? 'them' : 'it'} there too, or hand it plain rows of the fields it shows: ` +
-          `${rowsOperand}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+          `${rowsOperand}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).${this.unseenNote(fields.join())}`,
         { recipe: 'plain-rows-for-the-library' });
     }
     const whole = !call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
@@ -6459,14 +6486,15 @@ export abstract class Callbacks extends PackageForms {
         const text = rowsText;
         const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
         const tag = this.shortText((node as Ast.JsxOpeningLikeElement).tagName);
-        const fields = this.fieldsToShow(typenames);
+        const fields = this.unseenFields();
         this.report('error', codes.libraryAny, at,
           `Cannot tell which fields "${tag}" reads on "${text}": it is given ${typenames.join(' | ')} data whole, and nothing beside it names a field ` +
             'where the compiler can see it (a field name written out, a function it follows), so only the fields the code names are fetched, ' +
-            `and a field it shows would be missing at run time. ${keyPlace ? `Name the fields written out (${this.keyExample(typenames)}), or hand it` : 'Hand it'} ` +
+            `and a field it shows would be missing at run time. ${keyPlace ? `Name the fields written out (for example ${this.keyExample(typenames)}), or hand it` : 'Hand it'} ` +
             (this.facts.isList(this.withoutNullish(rowsInside ? this.typeAt(rowsInside) : given))
               ? `plain rows of the fields it shows: ${rowsOperand}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`
-              : `a plain object of the fields it shows: { ${fields.map((field) => `${field}: ${text}.${field}`).join(', ')} }.`),
+              : `a plain object of the fields it shows: { ${fields.map((field) => `${field}: ${text}.${field}`).join(', ')} }.`) +
+            this.unseenNote(fields.join(), 'it shows or reads'),
           { recipe: 'plain-rows-for-the-library' });
       }
     }
@@ -6483,9 +6511,9 @@ export abstract class Callbacks extends PackageForms {
         const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
         const named = asked.flatMap((each) => each.keys).filter((key): key is string => key !== undefined)
           .map((key) => key.split('.')[0]!).filter((field) => typenames.some((typename) => !!this.schema.field(typename, field)));
-        const fields = [...new Set([...named, ...this.fieldsToShow(typenames)])];
+        const fields = named.length ? [...new Set(named)] : this.unseenFields();
         const operand = list ? item : this.isPlainOperand(this.skipOuter(input.expression)) ? rowsText : `(${rowsText})`;
-        const object = `{ ${fields.map((field) => `${field}: ${operand}.${field}`).join(', ')} }`;
+        const object = (list ? undefined : this.handedObject(input.expression, typenames, fields)) ?? `{ ${fields.map((field) => `${field}: ${operand}.${field}`).join(', ')} }`;
         // (The member and its arguments where what it is called on is not a name: `useFormik(...).getFieldProps('text')`.)
         const textOf = (member: Ast.CallExpression): string => {
           const callee = this.skipOuter(member.expression);
@@ -6498,7 +6526,7 @@ export abstract class Callbacks extends PackageForms {
           `Cannot tell which fields "${callee}" reads on "${rowsText}": ${calls} ${asked.length > 1 ? 'ask' : 'asks'} its result for a value by a name ` +
             `typed string, which nothing ties to ${typenames.join(' | ')}, and ${asked.length > 1 ? 'get' : 'gets'} back the value of that name, so the ` +
             'compiler cannot see which field is read. Only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
-            `Hand it the fields it needs as ${list ? `plain rows: ${rowsOperand}.map((${item}) => (${object}))` : `a plain object: ${object}`}.`,
+            `Hand it the fields it needs as ${list ? `plain rows: ${rowsOperand}.map((${item}) => (${object}))` : `a plain object: ${object}`}.${this.unseenNote(object)}`,
           {
             recipe: list ? 'map-to-fields' : 'hand-the-fields',
             related: asked.map((each) => this.host.locate(this.file, each.at.getStart(this.sourceFile), each.at.end, `asked by a name here: "${textOf(each.at)}"`)),
@@ -6515,15 +6543,16 @@ export abstract class Callbacks extends PackageForms {
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       // (The paths the code names around the call, `fp.map('author.name')(todos)`, kept where they are: see `namedPaths`.)
       const named = this.namedPaths(node, input.expression, typenames);
-      const fields = named.length ? named : this.fieldsToShow(typenames);
+      const fields = named.length ? named : this.unseenFields();
       const fix = list
         ? `${rowsOperand}.map((${item}) => ({ ${this.plainFields(typenames, item, fields).join(', ')} }))`
-        : `{ ${this.plainFields(typenames, this.isPlainOperand(this.skipOuter(input.expression)) ? rowsText : `(${rowsText})`, fields).join(', ')} }`;
+        : this.handedObject(input.expression, typenames, fields) ??
+          `{ ${this.plainFields(typenames, this.isPlainOperand(this.skipOuter(input.expression)) ? rowsText : `(${rowsText})`, fields).join(', ')} }`;
       this.report('error', codes.libraryAny, input.expression,
         `Cannot tell which fields "${callee}" reads on "${rowsText}": it is given ${typenames.join(' | ')} data whole where its type takes any item, ` +
           'nothing in the call names a field or reads one where the compiler can see it, and what it returns does not give the data back, ' +
           'so only the fields the code names are fetched, and a field it reads would be missing at run time. ' +
-          `Hand it the fields it needs as ${list ? 'plain rows' : 'a plain object'}: ${fix}.`,
+          `Hand it the fields it needs as ${list ? 'plain rows' : 'a plain object'}: ${fix}.${this.unseenNote(fix)}`,
         { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
       return true;
     }

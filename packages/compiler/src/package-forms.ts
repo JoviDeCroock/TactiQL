@@ -25,6 +25,8 @@ import type { Lazy } from './text-reads.ts';
 
 /** For a field read from a particular instance, site is the call that made it. */
 type GetterParameter = ParamPath & { site?: number };
+/** What a fix writes in place of a field the compiler cannot see is read (see `unseenFields`). */
+const UNSEEN_FIELD = '<field>';
 
 export abstract class PackageForms extends ReturnSummaries {
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
@@ -858,12 +860,13 @@ export abstract class PackageForms extends ReturnSummaries {
   /** TACTIQL1352 at data given to a form that goes out of sight, at `where`. */
   private formLeaves(at: Ast.Node, typenames: readonly string[], callee: string, where: string): void {
     const text = this.shortText(at);
-    const fields = this.fieldsToShow(typenames);
+    const fields = this.unseenFields();
     const object = this.isPlainOperand(this.skipOuter(at)) ? text : `(${text})`;
+    const fix = `{ ${fields.map((field) => `${field}: ${object}.${field}`).join(', ')} }`;
     this.report('error', codes.libraryAny, at,
       `Cannot tell which fields "${callee}" reads on "${text}": ${where}, so a field read there would be missing at run time. ` +
         'Read the form only where it is made, by the paths written out to its methods and what they give back, or hand it the fields it needs ' +
-        `as a plain object: { ${fields.map((field) => `${field}: ${object}.${field}`).join(', ')} }.`,
+        `as a plain object: ${fix}.${this.unseenNote(fix)}`,
       { recipe: 'hand-the-fields' });
   }
 
@@ -883,7 +886,7 @@ export abstract class PackageForms extends ReturnSummaries {
     this.reportedKeys.add(`form:${keyOf(at)}`);
     this.report('error', codes.computedKey, at,
       `"${this.shortText(at)}" is a path of the form's data known only when the program runs, so the compiler cannot tell which field of "${text}" it ` +
-        `reads. Write the path out where the form takes it (${this.keyExample(typenames)}), or pick it from paths written out ('a' or 'b' by a condition).`,
+        `reads. Write the path out where the form takes it (for example ${this.keyExample(typenames)}), or pick it from paths written out ('a' or 'b' by a condition).`,
       { recipe: 'type-key' });
   }
 
@@ -1806,15 +1809,15 @@ export abstract class PackageForms extends ReturnSummaries {
       return `${madeText.slice(0, at)}${object}${madeText.slice(at + (source.end - source.getStart(this.sourceFile)))}`;
     })() : undefined;
     const fix = remade ?? (!itself
-      ? `an object of the fields it needs, read by name from "${text}"`
+      ? (list ? undefined : this.handedObject(input.expression, carried, fields)) ?? `an object of the fields it needs, read by name from "${text}"`
       : list
         ? `${base}.map((${item}) => ({ ${this.plainFields(carried, item, fields).join(', ')} }))`
         : `{ ${this.plainFields(carried, this.isPlainOperand(this.skipOuter(input.expression)) ? base : `(${base})`, fields).join(', ')} }`);
     this.report('error', codes.libraryAny, input.expression,
       `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data ${input.spread ? 'spread into an object ' : ''}handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
         'cannot see which it reads: only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
-        (remade ? `Hand "${this.shortText(source!)}" in as a plain object of the fields read: ${remade}.`
-          : `Hand it the fields it needs as ${list && itself ? 'plain rows' : 'a plain object'}: ${fix}.`),
+        (remade ? `Hand "${this.shortText(source!)}" in as a plain object of the fields read: ${remade}.${this.unseenNote(remade)}`
+          : `Hand it the fields it needs as ${list && itself ? 'plain rows' : 'a plain object'}: ${fix}.${this.unseenNote(fix)}`),
       { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
     return true;
   }
@@ -1932,7 +1935,7 @@ export abstract class PackageForms extends ReturnSummaries {
           if (!typenames.length || this.reportedKeys.has(`returned:${keyOf(returned)}`)) continue;
           this.reportedKeys.add(`returned:${keyOf(returned)}`);
           const text = this.shortText(returned);
-          const fields = this.fieldsToShow(typenames);
+          const fields = this.unseenFields();
           const list = this.facts.isList(this.withoutNullish(this.typeAt(returned)));
           const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
           const plain = list ? `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
@@ -1940,7 +1943,7 @@ export abstract class PackageForms extends ReturnSummaries {
           this.report('error', codes.libraryAny, returned,
             `"${text}" is ${typenames.join(' | ')} data that ${what} returns to "${callee}", whose type for it (${this.checker.typeToString(loose)}) ` +
               'lets it read any field, and the compiler cannot see which it reads: only the fields the code names are fetched, so a field it ' +
-              `reads would be missing at run time. Return the fields it needs as a plain object: ${plain}.`,
+              `reads would be missing at run time. Return the fields it needs as a plain object: ${plain}.${this.unseenNote(plain, `"${callee}" reads`)}`,
             { recipe: 'return-the-fields' });
         }
       }
@@ -1964,21 +1967,60 @@ export abstract class PackageForms extends ReturnSummaries {
     return !this.checker.getPropertiesOfType(type).length && !this.facts.direct(type).length;
   }
 
-  /** Two fields of the data's type to show in a fix (scalars without arguments, the key last). */
-  protected fieldsToShow(typenames: readonly string[]): string[] {
-    const type = this.schema.schema.getType(typenames[0]!);
-    const fields = type && 'getFields' in type ? Object.values((type as { getFields(): Record<string, GraphQLField<unknown, unknown>> }).getFields()) : [];
-    const shown = fields.filter((field) => !field.args.length && !isCompositeType(getNamedType(field.type)) && field.name !== 'id').slice(0, 2).map((field) => field.name);
-    return shown.length ? shown : ['id'];
+  /**
+   * What a fix writes for the fields that code out of sight reads, where the compiler cannot see which: `<field>`, never
+   * fields of the type. Picked from the type, they would pass for the answer, and applied as written the field really read
+   * would be missing at run time with nothing said (`template('<%= author.email %>')` handed `{ id: todo.id, name: todo.name }`).
+   * Said with `unseenNote`.
+   */
+  protected unseenFields(): string[] {
+    return [UNSEEN_FIELD];
   }
 
   /**
-   * The fields a message shows in an object to hand to code out of sight in place of the whole: `fieldsToShow`, with the
-   * id first where the type has one, since such code (analytics, a store) tells the objects apart by it.
+   * The fields a fix writes in an object to hand to code out of sight in place of the whole, where it cannot see which it
+   * reads: the id where the type has one, since such code (analytics, a store) tells the objects apart by it, and
+   * `unseenFields`.
    */
   protected fieldsToHand(typenames: readonly string[]): string[] {
-    const shown = this.fieldsToShow(typenames);
-    return shown.includes('id') || !typenames.every((typename) => this.schema.field(typename, 'id')) ? shown : ['id', ...shown.slice(0, 1)];
+    return typenames.every((typename) => this.schema.field(typename, 'id')) ? ['id', UNSEEN_FIELD] : [UNSEEN_FIELD];
+  }
+
+  /** The sentence after a fix that holds `unseenFields`, saying what to write there; nothing for one that names the fields. */
+  protected unseenNote(fix: string, reads = 'it reads'): string {
+    return fix.includes(UNSEEN_FIELD) ? ` Write each field ${reads} in place of ${UNSEEN_FIELD}: the compiler cannot see which they are.` : '';
+  }
+
+  /**
+   * The value a fix hands in place of `expression`, data of `typenames` itself or an object literal that holds it
+   * (`useForm({ defaultValues: { entry: todo } })`): a plain object of `fields` where the data is, the rest as written, so
+   * what it prints has the shape of what it replaces (`{ entry: { ... } }`). Undefined for anything else.
+   */
+  protected handedObject(expression: Ast.Node, typenames: readonly string[], fields: readonly string[], depth = 0): string | undefined {
+    const k = this.kind;
+    const value = this.skipOuter(expression);
+    if (this.facts.carried(this.withoutNullish(this.typeAt(value))).length) {
+      const text = this.shortText(value);
+      const object = `{ ${this.plainFields(typenames, this.isPlainOperand(value) ? text : `(${text})`, fields).join(', ')} }`;
+      // (Data that may be null stays null: `todo && { ... }`.)
+      return depth && this.isPlainOperand(value) && this.mayBeNullish(value) ? `${text} && ${object}` : object;
+    }
+    if (value.kind !== k.ObjectLiteralExpression || depth > 3) return undefined;
+    let found = false;
+    const properties = (value as Ast.ObjectLiteralExpression).properties.map((property) => {
+      const held = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name as Ast.Node : undefined;
+      const inner = held && this.carriedAt(held).length ? this.handedObject(held, typenames, fields, depth + 1) : undefined;
+      if (inner === undefined) return this.shortText(property);
+      found = true;
+      return `${this.shortText((property as Ast.PropertyAssignment).name)}: ${inner}`;
+    });
+    return found ? `{ ${properties.join(', ')} }` : undefined;
+  }
+
+  /** `unseenNote` within a sentence. */
+  protected unseenAside(fix: string, reads = 'it reads'): string {
+    return fix.includes(UNSEEN_FIELD) ? ` (with each field ${reads} in place of ${UNSEEN_FIELD}, which the compiler cannot see)` : '';
   }
 
   /** For `libraryKeys`: a field of the data's type, to show in a message. */
@@ -2056,7 +2098,7 @@ export abstract class PackageForms extends ReturnSummaries {
     this.reportedKeys.add(`${keyOf(written)}:${path.join('.')}`);
     this.report('error', codes.computedKey, written,
       `"${callee}" reads "${path.join('.')}" of "${this.shortText(site)}" by key, and "${path[at]}" is no field of ${types.join(' or ')}: ` +
-        `it reads undefined at run time. Name a field of ${types.join(' or ')} there (${this.keyExample(types)}).`,
+        `it reads undefined at run time. Name a field of ${types.join(' or ')} there (for example ${this.keyExample(types)}).`,
       { recipe: 'type-key' });
   }
 
@@ -4333,7 +4375,7 @@ export abstract class PackageForms extends ReturnSummaries {
     const { expression, typenames, targets, lead, name, typeText, list, fn, call, input } = at;
     const where = (node: Ast.Node) => node.getSourceFile().fileName === this.file ? `line ${this.lineOf(node)}` : this.host.position(node);
     const typed = `${typenames.join(' | ')}${list ? '[]' : ''}`;
-    const instead = at.fix ? `hand it the fields it needs as a plain object: ${at.fix}` : 'hand it plain objects of the fields it needs';
+    const instead = at.fix ? `hand it the fields it needs as a plain object: ${at.fix}${this.unseenAside(at.fix)}` : 'hand it plain objects of the fields it needs';
     let said = false;
     let selected = false;
     // What the body reads of the data (narrowed by `in`, cast): selected, as a read of a parameter typed so would be.
@@ -4734,11 +4776,8 @@ export abstract class PackageForms extends ReturnSummaries {
       // the key typed as the fields it reads, is this one's too (none of them then an object to serialize).
       if (this.diagnostics.some((diagnostic) => diagnostic.code === codes.wideKey && diagnostic.start === own && diagnostic.end === expression.end)) continue;
       const name = this.text(expression);
-      // A field of the type to show in the fix: the first scalar without arguments that is not a key.
-      const type = this.schema.schema.getType(targets[0]!.set.type);
-      const fields = type && 'getFields' in type ? Object.values((type as { getFields(): Record<string, GraphQLField<unknown, unknown>> }).getFields()) : [];
-      const field = fields.find((candidate) => !candidate.args.length && !this.host.identityOf(targets[0]!.set.type).includes(candidate.name) &&
-        !isCompositeType(getNamedType(candidate.type)))?.name ?? 'name';
+      // Which fields are meant the compiler cannot see: the fix holds `unseenFields`, not a field of the type.
+      const field = this.unseenFields()[0]!;
       const list = this.facts.isList(this.checker.getNonNullableType(this.typeAt(expression)));
       const operand = this.isPlainOperand(expression) ? name : `(${name})`;
       // A Map or Set of them (`holder.map = new Map([[todo.id, todo]])`): made again of what is meant.
@@ -4770,7 +4809,7 @@ export abstract class PackageForms extends ReturnSummaries {
       }
       if (keyed) {
         this.report('error', codes.computedKey, expression,
-          `"${name}" is passed where any key can be read, so the compiler cannot tell which fields to fetch. Pass an object with the fields it needs, such as ${fix}.`,
+          `"${name}" is passed where any key can be read, so the compiler cannot tell which fields to fetch. Pass an object with the fields it needs, such as ${fix}.${this.unseenNote(fix)}`,
           { recipe: 'read-by-name' });
         continue;
       }
@@ -4779,7 +4818,7 @@ export abstract class PackageForms extends ReturnSummaries {
           `what is sent depends on what the other readers of the definition "${shared}" read (only its key fields when none reads one).`
         : `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) ` +
           'reads no field the compiler can see.';
-      this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`,
+      this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.${this.unseenNote(fix, 'you mean')}`,
         { recipe: 'send-fields' });
     }
   }
