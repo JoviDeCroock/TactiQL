@@ -1290,6 +1290,23 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /**
+   * The file of another module of the project whose default export is an object written in the export
+   * (`export default { summary: ... }`), where `name` is a member of what `receiver` is; undefined otherwise.
+   */
+  private defaultExportedObject(receiver: Ast.Node, name: string): string | undefined {
+    const k = this.kind;
+    const symbol = this.facts.propertySymbol(this.withoutNullish(this.typeAt(receiver)), name);
+    const handle = symbol?.declarations?.[0];
+    if (!handle || isExternalPath(handle.path) || handle.path === this.file) return undefined;
+    const declared = handle.resolve();
+    let object = declared?.parent;
+    if (declared?.kind !== k.PropertyAssignment || object?.kind !== k.ObjectLiteralExpression) return undefined;
+    while (object.parent && this.isWrapper(object.parent)) object = object.parent;
+    return object.parent?.kind === k.ExportAssignment && !(object.parent as Ast.ExportAssignment).isExportEquals
+      ? basename(declared.getSourceFile().fileName) : undefined;
+  }
+
+  /**
    * The const a component is picked from by a key (`steps[i]`, `widgets.done`, also through a const, `const Step =
    * steps[i]!`) where it is a list or object written out in this module and typed with an annotation: its name, the
    * type written, and the value. Undefined for anything else.
@@ -1699,6 +1716,19 @@ export abstract class Callbacks extends PackageForms {
         `instead (\`const ${typed.name} = ${typed.list ? `[(${parameter}) => ...]` : `{ ${typed.key}: (${parameter}) => ... }`}\`), or call each function by ` +
         `a key written out (\`${typed.name}[${typed.list ? '0' : `'${typed.key}'`}](${args})\`).`,
         { recipe: 'call-function-list' });
+      return;
+    }
+    // A member of an object another module exports as default, written in the export (`export default { summary: (t) => ... }`):
+    // the compiler takes the functions of an object of another module from the const it is declared in.
+    const member = this.calleeMember(calleeNode);
+    const exported = member?.receiver && member.name ? this.defaultExportedObject(member.receiver, member.name) : undefined;
+    if (exported) {
+      const name = this.text(member!.receiver);
+      this.report('error', codes.callbackUnbound, calleeNode,
+        `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
+        `query, but "${name}" is the object ${exported} exports as default, written in the export, and the compiler takes the functions of ` +
+        `another module's object from the const it is declared in. Declare it in a const there and export that: \`const ${name} = { ... }; export default ${name};\`.`,
+        { recipe: 'const-before-export' });
       return;
     }
     const own = returned.kind === this.kind.CallExpression && !this.isExternalCall(returned as Ast.CallExpression)

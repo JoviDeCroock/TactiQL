@@ -1351,6 +1351,13 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'const-before-export',
+        when: 'The functions are members of an object another module exports as default, written in the export',
+        title: 'Declare the object in a const, and export that',
+        before: 'export default { summary: (todo: Todo) => todo.text };',
+        after: 'const formats = { summary: (todo: Todo) => todo.text };\nexport default formats;',
+      },
+      {
         id: 'drop-the-holder-type',
         when: 'A component is picked from a list or object written out whose const is typed (`ComponentType<P>[]`)',
         title: 'Drop the type of the list, so the components written in it are what it holds',

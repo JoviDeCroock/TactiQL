@@ -966,6 +966,8 @@ analysis.
 | `builtPackage` | 1 | nodes | the parameter type syntax of a callee declared in a `.d.ts` (a message only). A workspace package's `dist/` resolves to a project file, in the import closure |
 | `actionGiven` | 3 | nodes | a bound method's parameters |
 | `typedHolder` | 1 | own | a `const` of this module that holds functions under a type of its own (`Record<string, ...>`), its type syntax and first key (a message only) |
+| `typedComponentHolder` | 2 | own | a `const` of this module a component is picked from by a key, through a `const` the tag names: its type syntax and its value (a message only) |
+| `defaultExportedObject` | 2 | nodes | the declaration of a member of what a call's receiver is, and whether it is written in an object another module exports as default (a message only) |
 | `refHolding` | 1 | nodes | a const's initializer (`useRef`) |
 | `blindCallee` | 1 | nodes | the parameter type syntax of a callee's declaration |
 | `selectIndexedParameter` | 1 | identity |  |

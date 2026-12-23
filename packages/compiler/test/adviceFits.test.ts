@@ -332,6 +332,42 @@ export function $Wizard({ i }: { i: number }) {
 }
 `,
   },
+  // A function of an object another module exports as default, written in the export: the object declared in a const.
+  K1055x: {
+    reported: ["TACTIQL1055[const-before-export]"],
+    says: '`const formats = { ... }; export default formats;`',
+    applied: { '`const formats = { ... }; export default formats;`': 'export default formats;' },
+    reads: ["Todo.author", "User.name"],
+    before: {
+      'Formats.ts': `import type { Todo } from './graphql';
+
+export default { owner: (t: Todo) => t.author.name };
+`,
+      '.tsx': `import formats from './$Formats';
+import { startQuery } from './graphql';
+
+export function $Owner() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{formats.owner(todo)}</p>;
+}
+`,
+    },
+    after: {
+      'Formats.ts': `import type { Todo } from './graphql';
+
+const formats = { owner: (t: Todo) => t.author.name };
+export default formats;
+`,
+      '.tsx': `import formats from './$Formats';
+import { startQuery } from './graphql';
+
+export function $Owner() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <p>{formats.owner(todo)}</p>;
+}
+`,
+    },
+  },
   // A child picker is handed the state's setter.
   K1001c: {
     reported: ["TACTIQL1001[keep-the-id]"],
