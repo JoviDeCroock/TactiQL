@@ -2437,6 +2437,55 @@ export function $Seen() {
 }
 `,
   },
+  // Object.assign() onto an object made at module level: the data's copy, not a list to make or ids to keep.
+  K1351m: {
+    reported: ["TACTIQL1001[copy-into-new]", "TACTIQL1007[copy-into-new]"],
+    says: 'Object.assign({}, todo.author) or { ...todo.author }',
+    omits: 'list.push(todo)',
+    reads: ["User.name"],
+    before: `import { startQuery, type User } from './graphql';
+
+const draft: Partial<User> = {};
+
+export function $Draft() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const copy = Object.assign(draft, todo.author);
+  return <p>{copy.name}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Draft() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const copy = { ...todo.author };
+  return <p>{copy.name}</p>;
+}
+`,
+  },
+  // The same made in the component: the same copy, not grouping or ids.
+  K1351n: {
+    reported: ["TACTIQL1001[copy-into-new]", "TACTIQL1007[copy-into-new]"],
+    says: 'Object.assign({}, todo.author) or { ...todo.author }',
+    omits: 'Object.groupBy',
+    reads: ["User.name"],
+    before: `import { startQuery, type User } from './graphql';
+
+export function $Draft() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const draft: Partial<User> = {};
+  const copy = Object.assign(draft, todo.author);
+  return <p>{copy.name}</p>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Draft() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const copy = Object.assign({}, todo.author);
+  return <p>{copy.name}</p>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

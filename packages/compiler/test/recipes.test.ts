@@ -213,6 +213,9 @@ const alsoReported: Record<string, string[]> = {
   'TACTIQL1343/narrow-key': ['TACTIQL1096'],
   // A function without a body is given the data (TACTIQL1007) and returns data (TACTIQL1001).
   'TACTIQL1001/use-followed-code': ['TACTIQL1007'],
+  // Object.assign() onto an object made before it: what is assigned (TACTIQL1007) and the result read (TACTIQL1001), one fix.
+  'TACTIQL1001/copy-into-new': ['TACTIQL1007'],
+  'TACTIQL1007/copy-into-new': ['TACTIQL1001'],
   // A context made inside a function: what its hook gives (TACTIQL1001) and its provider given the data (TACTIQL1055), one fix.
   'TACTIQL1001/context-at-module-level': ['TACTIQL1055'],
   'TACTIQL1055/context-at-module-level': ['TACTIQL1001'],

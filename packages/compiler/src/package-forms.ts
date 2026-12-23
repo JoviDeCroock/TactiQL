@@ -6508,8 +6508,11 @@ export abstract class PackageForms extends ReturnSummaries {
         const carried = value ? this.carriedAt(value) : [];
         if (!value || (!carried.length && !this.mayHoldSchema(value))) continue;
         if (parameter && (value === source || value.parent.kind === k.SpreadAssignment) && this.facts.direct(this.typeAt(value)).length) continue;
+        // Data handed whole (`Object.assign(draft, todo.details)`): its copy is followed, an object made in the call.
+        const whole = value === source;
         this.report('error', codes.slotNotTraceable, value,
-          `Cannot see what reads the ${carried.length ? carried.join(' | ') + ' ' : ''}data assigned here: ${where}. ${this.storageHint()}`, { recipe: 'keep-the-id' });
+          `Cannot see what reads the ${carried.length ? carried.join(' | ') + ' ' : ''}data assigned here: ${where}. ` +
+          (whole ? this.copyHint(source) : this.storageHint()), { recipe: whole ? 'copy-into-new' : 'keep-the-id' });
       }
     }
   }

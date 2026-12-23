@@ -218,6 +218,15 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'copy-into-new',
+        when: 'Object.assign() puts data, handed whole, onto an object made before the call, and the result is read',
+        title: 'Copy the data into an object made in the call',
+        before: 'const draft: Partial<User> = {};\nconst copy = Object.assign(draft, todo.author);',
+        after: 'const copy = Object.assign({}, todo.author);',
+        setup: "export function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  {{recipe}}\n  return <p>{copy.name}</p>;\n}",
+        reads: ['User.name'],
+      },
+      {
         id: 'fill-where-read',
         when: 'A list, map or set is handed to code that fills it where the compiler does not follow',
         title: 'Fill it where it is read, with what is put in',
@@ -785,6 +794,15 @@ export const registry1000 = {
         after: 'const pass = (todo: Todo) => title(todo);',
         setup: "function title(todo: Todo) {\n  return todo.text;\n}\nexport function Page() {\n  {{recipe}}\n  return <p>{pass(startQuery().todo({ id: '1' })!)}</p>;\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'copy-into-new',
+        when: 'Object.assign() puts data, handed whole, onto an object made before the call',
+        title: 'Copy the data into an object made in the call',
+        before: 'const draft: Partial<User> = {};\nconst copy = Object.assign(draft, todo.author);',
+        after: 'const copy = Object.assign({}, todo.author);',
+        setup: "export function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  {{recipe}}\n  return <p>{copy.name}</p>;\n}",
+        reads: ['User.name'],
       },
       {
         id: 'keep-the-id',

@@ -310,6 +310,15 @@ export abstract class Resolution extends ContextData {
           'Keep the data in a local of the function that reads it (const list: Todo[] = [], filled with list.push(todo)), or pass it as an argument';
       }
     }
+    // `Object.assign(draft, todo.details)` onto an object made before it: not a list to fill, the data to copy.
+    let call: Ast.Node = node;
+    while (call.parent && this.isWrapper(call.parent)) call = call.parent;
+    const assigned = call.parent?.kind === k.CallExpression ? call.parent as Ast.CallExpression : undefined;
+    const member = assigned && same(assigned.arguments[0], call) && assigned.arguments.length === 2 ? this.calleeMember(assigned.expression) : undefined;
+    if (member?.name === 'assign' && this.isGlobalObject(member.receiver, 'Object')) {
+      return `"${text}" is an object made before Object.assign() puts data into it, and reads of what it holds cannot be followed back to that data. ` +
+        this.copyHint(assigned!.arguments[1]!);
+    }
     if (inner.kind === k.Identifier) {
       const declaration = this.declarationOf(inner);
       const elsewhere = declaration && declaration.getSourceFile().fileName !== this.file;
@@ -388,6 +397,13 @@ export abstract class Resolution extends ContextData {
     return `"${label}" is filled in a step the compiler does not follow: it follows set, add, push and assignments by key on "${label}" itself, ` +
       `or on a list read from it by key (${label}${callee === 'Map' || callee === 'WeakMap' ? '.get(key)!' : '[key]!'}.push(todo)), not a list taken out of it otherwise ` +
       `(by iteration, values() or a callback). Fill it with ${form}`;
+  }
+
+  /** For data handed whole to `Object.assign(target, data)` onto an object made before it: the copy that is followed. */
+  protected copyHint(data: Ast.Node): string {
+    const text = this.text(data);
+    return `Copy it into an object made where it is used instead, Object.assign({}, ${text}) or { ...${text} }, and read the copy: ` +
+      'the compiler follows that to the fields read from it';
   }
 
   /** `[]`, `Array<Todo>()` or `{}`, cast or not (`[] as Todo[]`, the seed of a `reduce`): typed to hold schema data, it holds none. */
@@ -2860,7 +2876,9 @@ export abstract class Resolution extends ContextData {
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.');
     // Lost right in the expression, whose reason is already given: nothing to add.
     const inside = at && at.file === this.file && at.start >= node.getStart(this.sourceFile) && at.end <= node.end;
-    if (!at || (inside && (why || (at.start === node.getStart(this.sourceFile) && at.end === node.end)))) {
+    // (Object.assign() onto an object made before it: the reason names the call, which is no code out of sight.)
+    const copied = why !== undefined && whyRecipe(why) === 'copy-into-new';
+    if (!at || copied || (inside && (why || (at.start === node.getStart(this.sourceFile) && at.end === node.end)))) {
       // Read where it is, from what a call returned somewhere else (`const rows = getRows()`): that call is what to change.
       const origin = why ? this.originNodeOf(node) : undefined;
       const call = origin && (origin.kind === this.kind.CallExpression || origin.kind === this.kind.NewExpression) &&
