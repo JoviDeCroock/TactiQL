@@ -682,8 +682,9 @@ export function TodoPanel() {
   count: TACTIQL1360, a warning) or two (`{ before, after }`: TACTIQL1360 too, as which
   one is the new row cannot be told; an object read from a query as the value, like a label the
   repository has, is the server's already and needs none), where the value writes a field
-  with arguments, which no result carries, or the list reads one below the row (its
-  author's `avatar(size)`: TACTIQL1360 too),
+  with arguments or the list reads one, which no result carries (`comments(first: 2)`, or its
+  author's `avatar(size)` below it: TACTIQL1360 too; one read without them, `comments()`,
+  the result carries as the list reads it),
   and where an insert `at: 'end'` goes into a list its
   `first` bounds that shows all of it (its next answer would not have the row). An insert
   at the end of a `{ previous }` feed asks nothing again without it, where its result has the

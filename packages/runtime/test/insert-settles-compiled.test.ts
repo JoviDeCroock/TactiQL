@@ -27,7 +27,8 @@ type Query { todos(tag: String!): [Todo!]! page(tag: String!): TodoConnection! v
 type TodoConnection { edges: [TodoEdge!]! }
 type TodoEdge { rank: Int! node: Todo! }
 type Two { before: Todo! after: Todo! }
-type Todo { id: ID! text: String! author: User! watchers: [User] details: Details! }
+type Todo { id: ID! text: String! author: User! watchers: [User] details: Details! comments(first: Int): [Comment!]! }
+type Comment { body: String! }
 type User { id: ID! email: String! avatar(size: Int!): String! }
 type Details { summary: String! labels: [Label!]! }
 type Label { title: String! }
@@ -86,6 +87,8 @@ const cases: Record<string, Case> = {
   // Finding 10: a field with arguments the list reads below the item: no result carries it, so the list is asked.
   AuthorAvatar: { value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'd@test', avatar: 'draft.png' } }", show: "todo.text + '/' + todo.author.avatar({ size: 2 })", draft: 'draft/draft.png', server: 'server/server2.png', asks: 'TACTIQL1360' },
   WatcherAvatarNull: { value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'd@test' }, watchers: null }", show: "todo.text + '/' + (todo.watchers?.map((watcher) => watcher?.avatar({ size: 3 })).join(',') ?? 'none')", draft: 'draft/none', server: 'server/w3.png', asks: 'TACTIQL1360' },
+  // A field with arguments the list reads without them (`comments()`): the result carries it as the list reads it.
+  CommentsUnargued: { value: "{ id: temporaryId(), text: 'draft', comments: [] }", show: "todo.text + '/' + todo.comments().map((comment) => comment.body).join(',')", draft: 'draft/', server: 'server/serverComment', selects: ['addTodo.comments.body'] },
   // Finding 11: an edge's own field insert.edge gives, which no result carries; a result with two objects of the list's type.
   EdgeRank: { into: "query.page({ tag: 'TAG' })", rows: "query.page({ tag: 'TAG' }).edges", key: 'todo.node.id', edge: '{ rank: 1 }', value: "{ id: temporaryId(), text: 'draft' }", show: "todo.node.text + '/' + todo.rank", draft: 'draft/1', server: 'server/10', asks: 'TACTIQL1363' },
   TwoObjects: { method: 'both', value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'draft@test' } }", show: authorEmail, draft: 'draft/draft@test', server: 'server/server@test', asks: 'TACTIQL1360' },
@@ -93,8 +96,9 @@ const cases: Record<string, Case> = {
 
 /** The server's object for the row, and a row the list may have already. */
 const avatar = (name: string) => ({ size }: { size: number }) => `${name}${size}.png`;
-const serverTodo = { id: 's1', text: 'server', author: { id: 'u2', email: 'server@test', avatar: avatar('server') }, watchers: [{ id: 'w1', email: 'w@test', avatar: avatar('w') }], details: { summary: 'serverSummary', labels: [{ title: 'serverLabel' }] } };
-const existing = { id: 'e1', text: 'existing', author: { id: 'u7', email: 'e@test', avatar: avatar('e') }, watchers: [{ id: 'w9', email: 'e@test', avatar: avatar('e') }], details: { summary: 'eSummary', labels: [{ title: 'eLabel' }] } };
+const comments = (body: string) => () => [{ body }];
+const serverTodo = { id: 's1', text: 'server', author: { id: 'u2', email: 'server@test', avatar: avatar('server') }, watchers: [{ id: 'w1', email: 'w@test', avatar: avatar('w') }], comments: comments('serverComment'), details: { summary: 'serverSummary', labels: [{ title: 'serverLabel' }] } };
+const existing = { id: 'e1', text: 'existing', author: { id: 'u7', email: 'e@test', avatar: avatar('e') }, watchers: [{ id: 'w9', email: 'e@test', avatar: avatar('e') }], comments: comments('eComment'), details: { summary: 'eSummary', labels: [{ title: 'eLabel' }] } };
 
 const files: Record<string, string> = {};
 for (const [id, each] of Object.entries(cases)) {

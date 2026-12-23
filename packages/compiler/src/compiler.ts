@@ -1900,14 +1900,16 @@ export class Compiler implements AnalysisHost {
    * of each field the list reads, however the value gives it (a literal, a binding, a helper's return,
    * null). An object with key fields given as query data gets its key alone (see `merge`). The operation
    * with the merged selection (the operation itself where nothing is merged), and per insert the fields
-   * with arguments the list reads of its items, at any depth (`author.avatar`), which no result carries.
+   * with arguments the list reads of its items, at any depth (`author.avatar`), which no result carries,
+   * and the fields the object then selects without arguments (`comments`, read as `comments()`).
    */
-  private insertedSelection(operation: OperationIR): { operation: OperationIR; unselected: Map<InsertCheck, string[]> } {
+  private insertedSelection(operation: OperationIR): { operation: OperationIR; unselected: Map<InsertCheck, string[]>; carried: Map<InsertCheck, Set<string>> } {
     const unselected = new Map<InsertCheck, string[]>();
+    const carried = new Map<InsertCheck, Set<string>>();
     const checks = (operation.inserts ?? []).filter((check) => !check.event && !check.removes && !check.existing);
     const rootField = [...operation.set.fields.values()][0];
     const returned = rootField && this.schema.mutationType ? this.schema.field(this.schema.mutationType, rootField.name) : undefined;
-    if (!checks.length || !rootField?.set || !returned || isListType(getNullableType(returned.type))) return { operation, unselected };
+    if (!checks.length || !rootField?.set || !returned || isListType(getNullableType(returned.type))) return { operation, unselected, carried };
     const copy = (set: SelectionSet): SelectionSet => ({
       type: set.type,
       fields: new Map([...set.fields].map(([key, field]) => [key, { ...field, set: field.set && copy(field.set) }])),
@@ -1981,10 +1983,11 @@ export class Compiler implements AnalysisHost {
       skipped = [];
       if (sources.length) within(object, sources, object.type === check.type || !this.schema.isAbstract(object.type) ? object.type : check.type, check.values);
       if (skipped.length) unselected.set(check, [...new Set(skipped)]);
+      carried.set(check, new Set([...object.fields.values()].filter((field) => !field.args.length).map((field) => field.key)));
     }
     const set = createSelectionSet(operation.set.type);
     for (const [key, field] of operation.set.fields) set.fields.set(key, field === rootField ? { ...field, set: top } : field);
-    return { operation: { ...operation, set }, unselected };
+    return { operation: { ...operation, set }, unselected, carried };
   }
 
   private insertDiagnostics(operation: OperationIR): { diagnostics: Diagnostic[]; readers: string[]; counted: Map<InsertCheck, { what: string; reader: string; given?: true }> } {
@@ -5228,11 +5231,11 @@ export class Compiler implements AnalysisHost {
       : undefined;
     const carries = (type: string) => carriedByResult === undefined || carriedByResult.some((each) => each === type || this.schema.possibleTypes(type).includes(each));
     /**
-     * The fields the value writes that no result carries (a field with arguments, which it selects under no key the value has),
-     * and those the list reads below them (`author.avatar`, see `insertedSelection`).
+     * The fields the value writes that no result carries (a field with arguments, which it selects under no key the value has,
+     * unless the list reads it without them: `comments()`), and those the list reads below them (`author.avatar`, see `insertedSelection`).
      */
     const uncarried = (check: InsertCheck) => [...new Set([
-      ...check.values.flatMap((value) => [...value.fields.keys()].filter((name) => !!this.schema.field(value.type, name)?.args.length)),
+      ...check.values.flatMap((value) => [...value.fields.keys()].filter((name) => !!this.schema.field(value.type, name)?.args.length && !insertedInto?.carried.get(check)?.has(name))),
       ...insertedInto?.unselected.get(check) ?? [],
     ])].sort();
     /**
