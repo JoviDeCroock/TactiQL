@@ -1693,6 +1693,11 @@ export function overlayCount(client: Client): number {
   return stores.get(client)?.overlays.length ?? 0;
 }
 
+/** How many temporary keys of answered inserts a client's overlays still follow to the server's (`aliases`). For tests. */
+export function aliasCount(client: Client): number {
+  return stores.get(client)?.aliases.size ?? 0;
+}
+
 // ---------------------------------------------------------------------------
 // Views and requests
 // ---------------------------------------------------------------------------
@@ -3175,6 +3180,51 @@ export function confirm(
   if (pending) unblock(store, overlay);
   update(store);
   recheck(store, overlay, shown);
+  letGoOfRemoved(store);
+}
+
+/**
+ * A removal the server confirmed, with the confirmed overlays that write nothing but objects it removes (the insert that
+ * showed the row, an optimistic value of it): where together they change nothing on any key they hold, with the
+ * mutations still running and without them, they are let go, and the alias of the insert's temporary key with them.
+ * What a screen that inserts and removes with `refetch: false` keeps does not grow with the rows it took away. Only
+ * overlays that ask nothing again: an answer on its way lets them go by its data.
+ */
+function letGoOfRemoved(store: Store): void {
+  // None asks a key it holds again (`refetch: false`), or has asked one: the answers let those go by their data.
+  const quiet = (overlay: Overlay) => !overlay.asked.size && ![...overlay.held].some((key) => overlay.asks(key));
+  const removals = store.overlays.filter((overlay) => overlay.confirmed && quiet(overlay) && (overlay.removed.size || overlay.scoped.length));
+  if (!removals.length) return;
+  let data: Map<number, unknown> | undefined;
+  let dropped = false;
+  for (const removal of removals) {
+    const gone = new Set([...removal.removed.keys(), ...removal.scoped.map((each) => each.entity)]);
+    const about = (overlay: Overlay) =>
+      overlay !== removal && overlay.confirmed && overlay.held.size > 0 && quiet(overlay) && !overlay.removed.size && !overlay.scoped.length &&
+      (overlay.inserts.length > 0 || overlay.entities.size > 0) &&
+      overlay.inserts.every((inserted) => gone.has(inserted.entity)) && [...overlay.entities.keys()].every((key) => gone.has(key));
+    const group = [removal, ...store.overlays.filter(about)];
+    if (group.length < 2) continue;
+    if (!data) {
+      data = new Map();
+      for (const view of store.views) for (const [key, value] of view.shown()) data.set(key, value);
+      for (const record of store.retired) for (const [key, value] of record.data) if (!data.has(key)) data.set(key, value);
+    }
+    const unchanged = [...new Set(group.flatMap((overlay) => [...overlay.held]))].every((key) => {
+      if (!data!.has(key)) return false;
+      const value = data!.get(key);
+      const without = (overlays: Overlay[]) => overlays.filter((overlay) => !group.includes(overlay));
+      const all = applicable(store, key);
+      const confirmed = applicable(store, key, undefined, true);
+      return equal(patchWith(store, key, value, all), patchWith(store, key, value, without(all))) &&
+        equal(patchWith(store, key, value, confirmed), patchWith(store, key, value, without(confirmed)));
+    });
+    if (!unchanged) continue;
+    for (const overlay of group) overlay.held.clear();
+    dropped = true;
+  }
+  // `update` drops the overlays that hold no key, and the aliases of the inserts among them.
+  if (dropped) update(store);
 }
 
 /**

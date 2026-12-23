@@ -1293,7 +1293,13 @@ function follow(store: Store, owner: Overlay, inserted: Inserted, to: Inserted, 
   const found = keyOf(to.value, fields, to.type);
   if (!found) return;
   const value = unguarded(inserted.value);
-  for (const name in found.keys) if (isTemporaryKey(value[name])) serverKeysOf(store.client).set(value[name] as string, found.keys[name]);
+  const known = serverKeysOf(store.client);
+  for (const name in found.keys) {
+    if (!isTemporaryKey(value[name])) continue;
+    known.set(value[name] as string, found.keys[name]);
+    // The latest ones: the oldest goes (see `SERVER_KEYS`).
+    if (known.size > SERVER_KEYS) known.delete(known.keys().next().value!);
+  }
   const alias: Alias = { owner, typename: found.typename, key: found.key, keys: found.keys };
   store.aliases.set(inserted.entity, alias);
   for (const other of store.overlays) if (other !== owner) aliased(other, inserted.entity, alias);
@@ -1316,12 +1322,18 @@ function aliased(overlay: Overlay, from: string, alias: Alias): void {
 }
 
 /**
- * By client: each temporary key an insert's answer replaced, with the server's value of that key field. Kept as long as
- * the client: a row read before the answer (a closure, a component's state) names the object by its temporary key later.
+ * By client: each temporary key an insert's answer replaced, with the server's value of that key field, for the latest
+ * `SERVER_KEYS` inserts: a row read before the answer (a closure, a component's state) names the object by its
+ * temporary key later. A string cannot be held weakly, so how long one may is a number: a long-lived screen that inserts
+ * keeps no more.
  */
 const serverKeys = new WeakMap<Client, Map<string, unknown>>();
+const SERVER_KEYS = 256;
 
 const serverKeysOf = (client: Client): Map<string, unknown> => serverKeys.get(client) ?? serverKeys.set(client, new Map()).get(client)!;
+
+/** How many temporary keys a client sends as the server's (see `serverKeys`). For tests. */
+export const serverKeyCount = (client: Client): number => serverKeys.get(client)?.size ?? 0;
 
 /** A copy of `value` with each string `keys` has replaced by its value there, through arrays and plain objects (not a `File`). */
 function swapped(value: unknown, keys: ReadonlyMap<string, unknown>): unknown {

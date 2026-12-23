@@ -691,7 +691,8 @@ export function TodoPanel() {
   request, and what it asks again after it is what it would ask had it been called after the answer.
   Several waiting on one insert go in the order they were called; one that names two new rows
   waits for both; a row inserted into a new row's list waits for that one first. A key kept from
-  before the answer (in a closure, in state) is sent as the server's key at once. When the insert
+  before the answer (in a closure, in state) is sent as the server's key at once, for the
+  client's latest 256 inserts: the key of an older one is sent as it is. When the insert
   fails, or its answer has no object to take the key from (`{ todo: null, errors }`, a `Boolean`),
   the waiting mutation is not sent: what it showed is taken back and its call rejects with an
   `Error` that says which insert, so `useAction` holds it like any failure. The wait belongs to
@@ -701,7 +702,9 @@ export function TodoPanel() {
 - `refetch: false` beside an insert says the server puts the object where `at` put it: the
   list is not asked again, and the row stays there until the list is next asked
   (`refetch(query)`, a poll, new variables, a page loaded). A message sent, a comment
-  added: one request. In development, that next answer is checked, and a console warning
+  added: one request. A row inserted so and later removed so (both answered) leaves nothing
+  behind: a screen that never asks its list again (a chat) does not grow with the rows it
+  took away. In development, that next answer is checked, and a console warning
   says where the server's list has the object when it is elsewhere (a filter, another
   order): leave `refetch: false` out there. The list is asked anyway where nothing can take
   the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
