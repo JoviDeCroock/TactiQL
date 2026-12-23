@@ -38,6 +38,20 @@ export interface Features {
    * apart): filled by `normalizedCache()` of `@tactiql/runtime/graphcache`.
    */
   normalized?: NormalizedCache;
+  /**
+   * What a client made by `connect(options)` (createClient in hydration.ts) holds of a server's
+   * answers: filled as createClient makes its first client. Any other client holds none, so a
+   * view of it reads nothing restored (see hydration-reads.ts).
+   */
+  hydration?: HydrationReads;
+}
+
+/** The reads of a client's hydration record (hydration.ts): what a server rendered and streamed for it. */
+export interface HydrationReads {
+  isRestored(client: object, key: number, hydrating?: boolean): boolean;
+  streams(client: object): boolean;
+  canAnswer(client: object): boolean;
+  answerWith(client: object, result: object): boolean;
 }
 
 /** The normalized cache's part of the runtime (see graphcache.ts). */

@@ -237,15 +237,15 @@ against the same app with the query alone.
 | Feature | What turns it on | KB gzip | On top of |
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
-| Queries | `startQuery()` | 21.3 | urql alone |
+| Queries | `startQuery()` | 19.7 | urql alone |
 | Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 14.9 | Queries |
 | Optimistic updates | `optimistic` or `patch` in a call | 2.3 | Mutations and events |
 | Lists | `insert` or `remove` in a call | 6.6 | Mutations and events |
-| Feeds | `startPages()`, `definePages()` | 10.5 | Queries |
+| Feeds | `startPages()`, `definePages()` | 10.4 | Queries |
 | Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 24.4 | Queries |
-| Server rendering | `<Hydrate>` | 10.7 | Queries |
-| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 20.4 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 26.1 | urql alone |
+| Server rendering | `<Hydrate>` | 12.5 | Queries |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 18.8 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 26.3 | urql alone |
 
 A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
 that does: the compiler adds `installFeeds()` from `@tactiql/runtime/feeds` above the operations

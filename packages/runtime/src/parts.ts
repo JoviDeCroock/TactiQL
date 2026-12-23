@@ -22,7 +22,7 @@ declare const process: { env: { NODE_ENV?: string } };
 import { queryError } from './errors.ts';
 import { notePartKeys, unguarded } from './guard.ts';
 import { carried } from './client.ts';
-import { answerWith, canAnswer } from './hydration.ts';
+import { answerWith, canAnswer } from './hydration-reads.ts';
 import { toDocument, type OperationArtifact, type PartRetry } from './index.ts';
 import { heldWhen, letGo } from './ledger.ts';
 import { because, isPartError, isRestoredPart, listen, markPartError, restComing } from './reasons.ts';

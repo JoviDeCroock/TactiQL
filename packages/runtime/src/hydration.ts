@@ -36,6 +36,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 // `@tactiql/next` puts Next.js's request store here (see `request.ts`).
 import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@tactiql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
+import { features } from './features.ts';
 import { canonicalDirectives, copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, forTactiqlClient, madeByTactiql, noteRun, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
 import { documentCache, replacedFor } from './views.ts';
@@ -640,6 +641,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   setDirectiveValues(client, directives);
   hydrations.set(client, hydration);
   clientsOf.set(hydration, client);
+  // Views and parts read the record through the slot (hydration-reads.ts): a client has one only from here.
+  features.hydration ??= { isRestored, streams, canAnswer, answerWith };
   // On a server, every reader, also one urql gives a request already on its way (its operation goes no further).
   const execute = client.executeRequestOperation.bind(client);
   client.executeRequestOperation = (operation) => {

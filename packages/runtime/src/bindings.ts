@@ -53,7 +53,8 @@ import {
   type CompiledFeedDefinition,
   networkAnswer,
 } from './client.ts';
-import { isRestored, sharedRender, streams } from './hydration.ts';
+import { sharedRender } from './hydration.ts';
+import { isRestored, streams } from './hydration-reads.ts';
 import { answeredSince, holdOnScreen, lastWrite, now as tickNow, shownAgain } from './ledger.ts';
 import { answerOnItsWay, answerOrAsk, because, becauseUnless, sentWhenShown, currentReason, isPartError, isRestoredPart, peeking, readingNow, refreshing as refreshingKey, restComing, restoredBySsr, tagOf, tagRequests, watchRefreshing, whenRead, type RequestCause } from './reasons.ts';
 import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
