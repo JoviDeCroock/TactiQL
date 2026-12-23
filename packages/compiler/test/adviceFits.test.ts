@@ -20,7 +20,7 @@ import { runtimeStub } from './projectRuntime.ts';
 const SDL = `
 type Query { todos(limit: Int, offset: Int, status: Status): [Todo!]! todo(id: ID!): Todo viewer: User! openCount: Int! }
 type Todo { id: ID! text: String! status: Status! author: User! comments(first: Int): [Comment!]! }
-type User { id: ID! name: String! avatar(size: Int!): String! status: String }
+type User { id: ID! name: String! avatar(size: Int!): String! status: String pinned: Todo }
 type Comment { id: ID! body: String! author: User! }
 enum Status { OPEN DONE }
 `;
@@ -1376,6 +1376,27 @@ export function $Echo() {
     return () => window.removeEventListener('todo', on);
   }, [todo]);
   return <p>{text}</p>;
+}
+`,
+  },
+  // A key that can name every field of the viewer: the names it shows are an example, and leave out "avatar", which
+  // takes arguments and so cannot be read by a key (TACTIQL1002).
+  K1343c: {
+    reported: ["TACTIQL1002[pass-arguments]", "TACTIQL1343[narrow-key]"],
+    says: "Type the key as the names of the fields it reads (for example 'id' | 'name' | 'status')",
+    reads: ["User.id", "User.name", "User.status"],
+    before: `import { startQuery, type User } from './graphql';
+
+export function $Cell({ k }: { k: keyof User }) {
+  const viewer = startQuery().viewer;
+  return <td>{String(viewer[k])}</td>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+export function $Cell({ k }: { k: 'id' | 'name' | 'status' }) {
+  const viewer = startQuery().viewer;
+  return <td>{String(viewer[k])}</td>;
 }
 `,
   },

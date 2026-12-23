@@ -4651,7 +4651,8 @@ export abstract class PackageForms extends ReturnSummaries {
       const fields = wide.fields.filter((field) => field !== '__typename');
       this.report('warning', codes.wideKey, call,
         `"${this.text(call)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(wide.key)}" (${fields.join(', ')}), so each is selected wherever ` +
-        `this is read. Type the key as the fields it reads (${fields.slice(0, 3).map((field) => `'${field}'`).join(' | ')}), or read each field by name.`,
+        `this is read. Type the key as the names of the fields it reads (for example ${fields.filter((field) =>
+          typenames.every((type) => !this.schema.field(type, field)?.args.length)).slice(0, 3).map((field) => `'${field}'`).join(' | ')}), or read each field by name.`,
         { recipe: 'narrow-key' });
     }
     return true;
@@ -4803,7 +4804,7 @@ export abstract class PackageForms extends ReturnSummaries {
         this.report('warning', codes.serializedData, expression,
           `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) reads no field the compiler ` +
             `can see. "${name}" is taken by "${narrowed.key}", which can name object fields (TACTIQL1343, line ${narrowed.line}): type "${narrowed.key}" as the ` +
-            `fields it reads (${narrowed.narrow}), so that "${name}" is never an object.`,
+            `names of the fields it reads (for example ${narrowed.narrow}), so that "${name}" is never an object.`,
           { recipe: 'send-fields' });
         continue;
       }

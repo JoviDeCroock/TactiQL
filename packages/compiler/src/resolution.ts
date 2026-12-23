@@ -922,13 +922,15 @@ export abstract class Resolution extends ContextData {
     }));
     // One field it can name costs what reading it by name does (`todo[k]` with `k: 'author'` is `todo.author`).
     if (fields.length <= 1 || (!heavy.length && fields.length <= WIDE_KEY)) return;
-    const light = fields.filter((key) => !heavy.includes(key));
-    const narrow = (light.length ? light.slice(0, 3) : fields.slice(0, 1)).map((key) => `'${key}'`).join(' | ');
+    // (The example names leave out fields that take arguments, which no key can read: TACTIQL1002.)
+    const plain = fields.filter((key) => typenames.every((typename) => !this.schema.field(typename, key)?.args.length));
+    const light = plain.filter((key) => !heavy.includes(key));
+    const narrow = (light.length ? light.slice(0, 3) : (plain.length ? plain : fields).slice(0, 1)).map((key) => `'${key}'`).join(' | ');
     this.narrowedKeys.set(keyOf(at), { key: this.text(expression), narrow, line: this.lineOf(at) });
     this.report('warning', codes.wideKey, at,
       `"${this.text(at)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(expression)}" (${fields.join(', ')}), so each is selected wherever this is read` +
       (heavy.length ? `, ${heavy.map((name) => `"${name}"`).join(', ')} with ${heavy.length === 1 ? 'its' : 'their'} key fields and what is read from ${heavy.length === 1 ? 'it' : 'them'}, a list for every item` : '') +
-      `. Type the key as the fields it reads (${narrow}), or read each field by name.`,
+      `. Type the key as the names of the fields it reads (for example ${narrow}), or read each field by name.`,
       { recipe: 'narrow-key' });
   }
 
