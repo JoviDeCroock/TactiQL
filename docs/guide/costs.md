@@ -238,14 +238,14 @@ against the same app with the query alone.
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
 | Queries | `startQuery()` | 17.7 | urql alone |
-| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 16.1 | Queries |
-| Optimistic updates | `optimistic` or `patch` in a call | 2.3 | Mutations and events |
+| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 16.3 | Queries |
+| Optimistic updates | `optimistic` or `patch` in a call | 2.4 | Mutations and events |
 | Lists | `insert` or `remove` in a call | 6.6 | Mutations and events |
 | Parts that come later | `<Later>` (`@defer`) | 4.2 | Queries |
 | Feeds | `startPages()`, `definePages()` | 10.4 | Queries |
-| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 25.7 | Queries |
+| Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 25.9 | Queries |
 | Server rendering | `<Hydrate>` | 12.8 | Queries |
-| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 16.7 | urql alone |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 16.8 | urql alone |
 | Live queries, no view library | `api.live()` with `signals: true` | 25.1 | urql alone |
 
 A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
