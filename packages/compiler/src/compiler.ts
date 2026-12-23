@@ -5518,10 +5518,12 @@ export class Compiler implements AnalysisHost {
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
     // Live queries a hot update disposes with the module (see `TransformOptions.hot`).
     const lives = options.hot ? analysis.moduleLives() : [];
-    // A module that reads `api.accept` without an operation of its own still installs the store of mutations.
+    // A module that reads `api.accept` or one of the api's calls (`api.preload`) without an operation
+    // of its own still installs what runs them.
     const features = this.featuresFrom();
-    const accepts = !!features && analysis.readsAccept();
-    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length && !accepts) {
+    const ofApi = features ? analysis.readsOfApi() : { accept: false, calls: false };
+    const accepts = ofApi.accept;
+    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length && !accepts && !ofApi.calls) {
       return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
@@ -5571,6 +5573,11 @@ export class Compiler implements AnalysisHost {
     if (features && analysis.operations.some((operation) => operation.optimistic || operation.patch)) {
       const install = analysis.binding('$tactiqlPatches');
       declarations = `import { installPatches as ${install} } from ${JSON.stringify(`${features}/patches`)};${install}();` + declarations;
+    }
+    // `api.preload()`, `api.pages()`, `api.watch()` and `api.setDirectives()` run outside a render: what runs them does.
+    if (ofApi.calls) {
+      const install = analysis.binding('$tactiqlApiCalls');
+      declarations = `import { installApiCalls as ${install} } from ${JSON.stringify(`${features}/api-calls`)};${install}();` + declarations;
     }
     // A query with parts (a deferred fragment spread, for `<Later>`) is answered in parts: what follows them does.
     if (features && [...linkedOf.values()].some((linked) => linked.parts?.length)) {

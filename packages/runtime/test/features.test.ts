@@ -229,6 +229,31 @@ describe('features', () => {
     }
   }, compileLimit(1));
 
+  it('says which import is missing when the api\'s calls outside a render run with them not installed; an api made before calls them once they are', async () => {
+    await freshRuntime();
+    const { connect } = await import('../src/client.ts');
+    const requested: (string | null)[] = [];
+    // Made before the module with the call loads: connect() in a module that runs first, the preload in a route loader.
+    const api = connect(serve(requested));
+    const issue = { arity: 0, artifact: parent, variables: () => [{}, undefined], read: (data: unknown) => data };
+    const line = "import { installApiCalls } from '@tactiql/runtime/api-calls'; installApiCalls();";
+    const calls = [
+      ['api.preload()', () => api.preload(issue)],
+      ['api.pages()', () => api.pages(issue)],
+      ['api.watch()', () => api.watch(issue, () => {})],
+      ['api.setDirectives()', () => api.setDirectives({})],
+    ] as const;
+    for (const [call, run] of calls) {
+      expect(run).toThrow(`${call} needs @tactiql/runtime/api-calls, which is not loaded`);
+      expect(run).toThrow(line);
+    }
+    expect(requested).toEqual([]);
+    // Installed now, as the module that calls it does: the api made before preloads through it.
+    (await import('../src/api-calls.ts')).installApiCalls();
+    await api.preload(issue);
+    expect(requested).toEqual([null]);
+  });
+
   it('hands a client connect() made and used before <Hydrate> loaded what the server sent and streamed, asking nothing for it', async () => {
     const { bindings } = await freshRuntime();
     const { connect } = await import('../src/client.ts');

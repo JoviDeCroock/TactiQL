@@ -1,7 +1,11 @@
-// What a query with parts needs, installed above it as the compiler writes it (features.ts).
+// What a query with parts needs, installed above it as the compiler writes it (features.ts),
+// and what runs `api.preload()`, which the compiler installs in each server module that calls it
+// (they all import this one).
+import { installApiCalls } from '@tactiql/runtime/api-calls';
 import { installLater } from '@tactiql/runtime/later';
 
 installLater();
+installApiCalls();
 
 // `defineQuery((query, limit: number) => query.todos({ limit }))` as the compiler emits it,
 // read by `Status` (a fragment on the todo) and by `Count`.

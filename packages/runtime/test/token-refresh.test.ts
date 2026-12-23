@@ -12,6 +12,10 @@ import { authExchange } from '@urql/exchange-auth';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition, type WatchState } from '../src/client.ts';
 import { connect } from '../src/signals.ts';
+import { installApiCalls } from '../src/api-calls.ts';
+
+// Not compiled: it installs what runs `api.watch()` as compiled code does where it calls it.
+installApiCalls();
 
 const viewer: CompiledDefinition = {
   arity: 0,

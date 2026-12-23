@@ -715,7 +715,7 @@ analysis.
 | `knownObject` | 1 | own |  |
 | `checkHoist` | 1 | nodes | whether an imported binding is a const, and its kind |
 | `foreignName` | 1 | identity |  |
-| `readsAccept` | 2 | nodes | the kind of the declaration of a member named `accept` (a signature, or code) |
+| `readsOfApi` | 2 | nodes | the kind of the declaration of a member named `accept` (a signature, or code), and whether the generated module declares a call of the api |
 | `readsArgument` | 1 | nodes | an imported const's initializer (through `argumentLocal`) |
 | `pageParamText` | 1 | own |  |
 | `pageParamEdits` | 1 | nodes | an imported const's initializer (through `argumentLocal`) |

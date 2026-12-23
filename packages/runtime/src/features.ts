@@ -12,6 +12,7 @@
  */
 import type { createPages } from './pages.ts';
 import type { Calls } from './calls.ts';
+import type { ApiCalls } from './client.ts';
 import type { Lists } from './list-overlays.ts';
 import type { Parts } from './parts.ts';
 import type { MutationStore } from './views.ts';
@@ -42,6 +43,11 @@ export interface Features {
    * apart): filled by `normalizedCache()` of `@tactiql/runtime/graphcache`.
    */
   normalized?: NormalizedCache;
+  /**
+   * The api's calls outside a render: `api.preload()`, `api.pages()`, `api.watch()`,
+   * `api.setDirectives()`. Filled by `installApiCalls()` of `@tactiql/runtime/api-calls`.
+   */
+  api?: ApiCalls;
   /** `<Later>`'s parts: what follows a response in parts (parts.ts). Filled by `installLater()` of `@tactiql/runtime/later`. */
   parts?: Parts;
   /**

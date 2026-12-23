@@ -75,6 +75,10 @@
       "types": "./dist/later.d.ts",
       "default": "./dist/later.js"
     },
+    "./api-calls": {
+      "types": "./dist/api-calls.d.ts",
+      "default": "./dist/api-calls.js"
+    },
     "./graphcache": {
       "types": "./dist/graphcache.d.ts",
       "default": "./dist/graphcache.js"

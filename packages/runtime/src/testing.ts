@@ -28,6 +28,7 @@ import { installLists } from './lists.ts';
 import { installMutations } from './mutations.ts';
 import { installPatches } from './patches.ts';
 import { installLater } from './later.ts';
+import { installApiCalls } from './api-calls.ts';
 import { isPeek, isSentByServer, keptPatches, listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
@@ -37,6 +38,7 @@ installMutations();
 installLists();
 installPatches();
 installLater();
+installApiCalls();
 
 /**
  * Any part of a schema type: each field optional, a field with arguments given as its

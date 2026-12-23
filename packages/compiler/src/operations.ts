@@ -29,6 +29,11 @@ import { printArguments } from './print.ts';
 import { refetchProblem } from './schema.ts';
 import { framed } from './text-reads.ts';
 
+/** The api's calls the runtime loads with `installApiCalls()` (see `readsOfApi`). */
+const API_CALLS: ReadonlySet<string> = new Set(['preload', 'pages', 'watch', 'setDirectives']);
+/** The api's members a module installs a part of the runtime for: `accept`, and its calls. */
+const API_MEMBERS: readonly string[] = ['accept', ...API_CALLS];
+
 export abstract class Operations extends Hoisting {
   /** Rewrites of field-with-arguments calls into reads of their response key; see `rewrites()` for all of them. */
   readonly edits: Edit[] = [];
@@ -183,35 +188,43 @@ export abstract class Operations extends Hoisting {
   }
 
   /**
-   * Whether the module reads `accept` off what `connect(client)` returns (`api.accept(result)`,
-   * `const { accept } = api`): the runtime's store of mutations applies the result, and is
-   * installed in the module that reads it (see `compileModule`). Also off a type made of the
-   * api's (`Pick<typeof api, 'accept'>`), or one the project writes for what it is handed
-   * (`{ accept(result: unknown): void }`), which an api may be: a store too many costs its bytes,
-   * one too few throws. Only reads named `accept` ask the checker. One it cannot see
-   * (`api['accept']`) throws at run time, naming the import.
+   * Which members the module reads off what `connect(client)` returns that the runtime loads where
+   * they are used, each installed in the module that reads it (see `compileModule`). `accept`
+   * (`api.accept(result)`, `const { accept } = api`): the store of mutations applies the result.
+   * Also off a type made of the api's (`Pick<typeof api, 'accept'>`), or one the project writes for
+   * what it is handed (`{ accept(result: unknown): void }`), which an api may be: a store too many
+   * costs its bytes, one too few throws. `calls`: `preload`, `pages`, `watch` or `setDirectives`,
+   * read off the api or a type made of its (their names are common: `book.pages` is no call). Only
+   * reads with these names ask the checker. One it cannot see (`api['accept']`) throws at run time,
+   * naming the import.
    */
-  readsAccept(): boolean {
-    if (!this.sourceFile.text.includes('accept')) return false;
+  readsOfApi(): { accept: boolean; calls: boolean } {
+    const found = { accept: false, calls: false };
+    const text = this.sourceFile.text;
+    if (!API_MEMBERS.some((name) => text.includes(name))) return found;
     const k = this.kind;
-    let found = false;
-    const isAccept = (holder: Sync.Type) =>
-      this.facts.isApi(holder) || !!this.checker.getPropertyOfType(this.withoutNullish(holder), 'accept')?.declarations.some((handle) => {
+    const ofApi = (holder: Sync.Type, name: string) =>
+      this.facts.isApi(holder) || !!this.checker.getPropertyOfType(this.withoutNullish(holder), name)?.declarations.some((handle) => {
         if (handle.path === this.host.generatedPath) return true;
-        if (isExternalPath(handle.path)) return false;
+        if (name !== 'accept' || isExternalPath(handle.path)) return false;
         const kind = handle.resolve()?.kind;
         return kind === k.MethodSignature || kind === k.PropertySignature;
       });
+    const note = (name: string, holder: () => Sync.Type) => {
+      const which = name === 'accept' ? 'accept' : API_CALLS.has(name) ? 'calls' : undefined;
+      if (which && !found[which] && ofApi(holder(), name)) found[which] = true;
+    };
     const visit = (node: Ast.Node): void => {
-      if (found) return;
+      if (found.accept && found.calls) return;
       if (node.kind === k.PropertyAccessExpression) {
         const access = node as Ast.PropertyAccessExpression;
-        if (access.name.text === 'accept' && isAccept(this.typeAt(access.expression))) found = true;
+        note(access.name.text, () => this.typeAt(access.expression));
       } else if (node.kind === k.BindingElement && node.parent?.kind === k.ObjectBindingPattern) {
         const element = node as Ast.BindingElement;
-        if (this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName) === 'accept' && isAccept(this.typeAt(node.parent))) found = true;
+        const name = this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName);
+        if (name !== undefined) note(name, () => this.typeAt(node.parent!));
       }
-      if (!found) node.forEachChild(visit);
+      node.forEachChild(visit);
     };
     visit(this.sourceFile);
     return found;

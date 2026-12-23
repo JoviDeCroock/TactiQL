@@ -1089,6 +1089,248 @@ function split(definition: CompiledDefinition | CompiledFeedDefinition, rest: re
   return definition.arity ? [rest[0], rest[1]] : [undefined, rest[0]];
 }
 
+/** What `connect()` runs a definition's operation with (`api.fetch()`, each page of `api.pages()`). */
+type Run = (artifact: OperationArtifact, variables: Record<string, unknown>, options: FetchOptions | undefined, reason?: 'call' | 'page') => Promise<unknown>;
+
+/**
+ * The api's calls outside a render: `api.preload()`, `api.pages()`, `api.watch()` and
+ * `api.setDirectives()`. Loaded by `installApiCalls()` of `@tactiql/runtime/api-calls`, which
+ * compiled code calls in each module that reads one of them off an api; an app that calls none
+ * does not ship them. Found at the call: an api made before the module that calls one loads
+ * calls it once it is in.
+ */
+export interface ApiCalls {
+  preload: typeof preload;
+  pages: typeof pages;
+  watch: typeof watch;
+  setDirectives: typeof setDirectives;
+}
+
+export const apiCalls: ApiCalls = { preload, pages, watch, setDirectives };
+
+function apiCallsFor(call: string): ApiCalls {
+  if (!features.api) throw notInstalled(call, '@tactiql/runtime/api-calls', 'installApiCalls()');
+  return features.api;
+}
+
+function preload(client: Client, value: unknown, rest: readonly unknown[]): Promise<void> {
+  notWhileRendering('preload()', 'or in a route loader: api.preload(definition, arg)');
+  const compiled = isFeedDefinition(value) ? value : definition(value, 'preload');
+  refuseInSharedCache(client, compiled.artifact.name);
+  const [arg, options] = split(compiled, rest) as [unknown, PreloadOptions | undefined];
+  const signal = options?.signal;
+  if (signal?.aborted) return Promise.reject(abortReason(signal));
+  let variables: Record<string, unknown>;
+  try {
+    [variables] = firstVariables(client, compiled, compiled.arity ? arg : undefined, callDirectives(options));
+  } catch {
+    // The definition's default threw: there is nothing to send. The render that runs
+    // it throws the same error to its boundary; a route loader must not throw instead.
+    return Promise.resolve();
+  }
+  // Nothing would be sent for this argument: there is nothing to preload.
+  if (skippedBy(compiled.artifact, variables)) return Promise.resolve();
+  const query = toDocument(compiled.artifact);
+  const context = withTypenames(compiled.artifact, undefined);
+  const { key } = createRequest(query, variables);
+  rememberPreload(client, compiled.artifact, key, variables);
+  // After a failure the cache is not read (see `readCache`): it may hold an older result.
+  const failedBefore = !!networkErrors.get(client)?.has(key);
+  const why = { reason: 'call', cause: { name: compiled.artifact.name }, detail: 'preload' } as const;
+  // Its read of the cache is the call's too: the log says `(call: preload) [cache]` when it finds it.
+  const cached = because(why, () => readCache(client, query, variables, context));
+  // What a cache has of the query in part is not in the cache (see `cachePartial`), nor the first
+  // payloads of a response in parts it kept (`hasNext`: a stream torn down midway, see parts.ts).
+  if (cached && cached.data != null && !cached.error && !cachePartial(cached) && !cached.hasNext) {
+    // Found: the next render reads it, even one whose policy asks the network.
+    recordPreload(client, key, now());
+    trackDefinition(client, key);
+    return Promise.resolve();
+  }
+  // Not in the cache, or kept there with an error: ask the network, whatever the
+  // client's default policy is (a preload exists to fetch; `cache-only` would not).
+  // On a server that streams, an operation with parts is in with its first part (see `firstPartResult`).
+  const inParts = !!compiled.artifact.parts?.length && streams(client);
+  if (inParts) followParts(client);
+  const request = (inParts ? firstPartResult : firstResult)(because(why, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal, () => true)
+    .then(
+      // A result with any error is not kept as a preload: the render asks again, whatever
+      // its policy, and follows the first-load rule (a failure throws to its boundary).
+      // The cache may hold a failure with data, or an older one when this one had none;
+      // when it holds nothing, the render asks as its policy says.
+      (answer) => {
+        const result = carried(client, answer);
+        optimism.fetched(client, key, result);
+        // Not read again now: a render subscribed to this request would get the read's answer (see `readCache`).
+        const kept = result.data != null || cached?.data != null || failedBefore;
+        if (!result.error) recordPreload(client, key, now());
+        else if (kept) recordPreload(client, key, 'failed');
+        else consumePreload(client, key);
+      },
+      (error: unknown) => {
+        consumePreload(client, key);
+        // Cancelled: the caller hears of it. Otherwise a preload never rejects.
+        if (signal?.aborted) throw error;
+      },
+    );
+  // `<Hydrate>` waits for what is on its way, cancelled or not; one cancelled brings it nothing.
+  trackDefinition(client, key, request, true);
+  return request;
+}
+
+function pages(client: Client, run: Run, value: unknown, rest: readonly unknown[]): AsyncIterable<unknown> {
+  const compiled = feedDefinition(value, 'pages');
+  const [arg, options] = split(compiled, rest) as [unknown, FetchOptions | undefined];
+  const signal = signalOf(options);
+  // One request per page, each when the loop asks for it: leaving the loop (break, return,
+  // a throw) requests nothing more, and nothing stays subscribed (see `firstResult`).
+  const iterate = async function* (): AsyncGenerator<unknown, void, undefined> {
+    let param: unknown;
+    // Every page in the values the loop started with: page two never in another country than page one.
+    const values = valuesSentBy(client, compiled.artifact, callDirectives(options));
+    for (let index = 0; ; index++) {
+      const [variables, resolved] = pageWith(compiled, param, arg, values);
+      // Page one is what a client's `startPages(definition, arg)` renders first: `<Hydrate>` sends it.
+      const fetched = run(compiled.artifact, variables, options, index ? 'page' : 'call');
+      if (index === 0 && !skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key, fetched);
+      const page = compiled.read(await fetched, resolved, arg);
+      yield page;
+      if (signal?.aborted) throw abortReason(signal);
+      // A `{ previous }` feed's loop goes on toward the list's start: each page earlier than the one before.
+      const after = chainOfDefinition(compiled).next(page, resolved);
+      if (after == null) return;
+      param = after;
+    }
+  };
+  return iterate();
+}
+
+function watch(client: Client, value: unknown, rest: readonly unknown[]): Watching {
+  const compiled = definition(value, 'watch');
+  const [first, listener] = split(compiled, rest);
+  if (typeof listener !== 'function') throw new Error('tactiql: watch() takes a listener function after the definition and its argument.');
+  const { artifact } = compiled;
+  const query = toDocument(artifact);
+  const context = withTypenames(artifact, undefined);
+  const asked = requestPolicyOf(client, createRequest(query, {}), undefined);
+  let state: WatchState<unknown> = { data: undefined, loading: true, error: undefined };
+  let stopped = false;
+  type Watched = { key: number; param: unknown; variables: Record<string, unknown>; raw: unknown; shown: unknown; kept: Watched | undefined; stop: () => void };
+  let current: Watched | undefined;
+
+  let emitted = false;
+  const emit = (next: WatchState<unknown>) => {
+    emitted = true;
+    state = next;
+    (listener as (state: WatchState<unknown>) => void)(state);
+  };
+  /** What the listener gets of the raw data: optimistic values applied, read by the definition. */
+  const show = (watched: Watched) => {
+    const patched = optimism.patch(client, watched.key, watched.raw, artifact.nullable);
+    watched.shown = patched;
+    return compiled.read(guardData(patched, artifact, watched.variables), watched.param);
+  };
+
+  const start = (arg: unknown) => {
+    const previous = current;
+    previous?.stop();
+    const [variables, param] = definitionVariables(client, compiled, arg);
+    const { key } = createRequest(query, variables);
+    // The previous argument's data the listener keeps until this one's is in: the overlays patch it meanwhile.
+    const kept = previous?.raw !== undefined ? previous : previous?.kept;
+    const watched: Watched = { key, param, variables: sentVariables(variables), raw: undefined, shown: undefined, kept, stop: () => {} };
+    current = watched;
+    if (skippedBy(artifact, variables)) {
+      // Nothing is sent for this argument: the definition reads the empty root.
+      watched.stop = () => {};
+      emit({ data: compiled.read(guardData(emptyRoot(artifact), artifact, watched.variables), param), loading: false, error: undefined });
+      return;
+    }
+    // Loading: said first, when it starts, and again for each argument after one was in.
+    if (!emitted || state.loading === false || state.error) {
+      emit({ data: state.data, loading: true, error: undefined });
+      // The listener stopped the watch, or watches another argument now: nothing to ask for.
+      if (stopped || current !== watched) return;
+    }
+    let loading = true;
+    const unwatch = optimism.watch(client, {
+      typenames: artifact.typenames,
+      // What a mutation's result must carry for the query not to be asked again (see refetch-rule.ts).
+      places: artifact,
+      shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : watched.kept ? [[watched.kept.key, watched.kept.raw] as const] : []),
+      loading: (shownKey) => shownKey === key && loading,
+      // What the listener gets next, in place of kept data or of nothing: sent before a
+      // mutation that settles meanwhile, it may answer with data from before it.
+      replacing: () => (watched.raw === undefined ? [key] : []),
+      changed: () => {
+        const on = watched.raw !== undefined ? watched : watched.kept;
+        if (current !== watched || !on) return;
+        if (optimism.patch(client, on.key, on.raw, artifact.nullable) !== on.shown) emit({ ...state, data: show(on) });
+      },
+      reexecute: () => {
+        void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => answerOrAsk(client, key, () => networkAnswer(client.query(query, variables, { ...context, requestPolicy: 'network-only' }))))
+          .then((result) => optimism.answered(client, key, result));
+        return true;
+      },
+    });
+    // A watch of `connect(signal)` that follows a new client says so (`client`).
+    const subscription = becauseUnless({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)).subscribe((answer) => {
+      if (missedElsewhere(answer, asked)) return;
+      // What a cache has of the query in part is no answer: the rest is on its way (see `cachePartial`).
+      if (cachePartial(answer) && answer.operation.context.requestPolicy !== 'cache-only') return;
+      const result = carried(client, answerOf(answer));
+      if (stopped || current !== watched) return;
+      optimism.received(client, key, result);
+      loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
+      if (result.data != null && !(result.error && watched.raw !== undefined)) watched.raw = result.data;
+      const data = watched.raw !== undefined ? show(watched) : state.data;
+      emit({ data, loading, error: result.error });
+      // The kept data is not shown any more: the overlays held over it alone may go.
+      if (watched.raw !== undefined && watched.kept) {
+        watched.kept = undefined;
+        optimism.moved(client);
+      }
+    });
+    watched.stop = () => {
+      subscription.unsubscribe();
+      unwatch();
+    };
+    // A cached result is delivered at once, and the listener may have stopped or moved on then.
+    if (stopped || current !== watched) watched.stop();
+  };
+
+  // `api.setDirectives()`: the argument watched now, asked again with the new values.
+  let watching = first;
+  const unheard = onDirectivesChange(client, () => {
+    if (!stopped) because({ reason: 'directives', cause: { name: artifact.name } }, () => start(watching));
+  });
+  const stop = (() => {
+    stopped = true;
+    unheard();
+    current?.stop();
+    current = undefined;
+  }) as Watching;
+  stop.update = (arg) => {
+    watching = arg;
+    if (!stopped) start(arg);
+  };
+  // The first state is what `start` finds: loading, or the value of an argument that sends nothing.
+  start(first);
+  return stop;
+}
+
+function setDirectives(client: Client, values: DirectiveValues): void {
+  // One api for every visitor: a change would reach all of them.
+  if (isSharedClient(client)) {
+    throw new Error(
+      'tactiql: api.setDirectives() of a shared api (connect({ shared: true })) would change what every visitor\'s requests ' +
+        'are sent with. Its values are fixed at connect; give one call others with its directives option: ' +
+        'startQuery({ directives: { inContext: { country } } }).',
+    );
+  }
+  changeDirectives(client, values);
+}
+
 const apis = new WeakMap<Client, Api>();
 
 /**
@@ -1115,7 +1357,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
   if (api) return api;
   tagRequests(client);
 
-  const run = async (artifact: OperationArtifact, variables: Record<string, unknown>, options: FetchOptions | undefined, reason: 'call' | 'page' = 'call') => {
+  const run: Run = async (artifact, variables, options, reason = 'call') => {
     refuseInSharedCache(client, artifact.name);
     const signal = signalOf(options);
     if (signal?.aborted) throw abortReason(signal);
@@ -1159,70 +1401,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
   api = {
     client,
 
-    preload(value, ...rest) {
-      notWhileRendering('preload()', 'or in a route loader: api.preload(definition, arg)');
-      const compiled = isFeedDefinition(value) ? value : definition(value, 'preload');
-      refuseInSharedCache(client, compiled.artifact.name);
-      const [arg, options] = split(compiled, rest) as [unknown, PreloadOptions | undefined];
-      const signal = options?.signal;
-      if (signal?.aborted) return Promise.reject(abortReason(signal));
-      let variables: Record<string, unknown>;
-      try {
-        [variables] = firstVariables(client, compiled, compiled.arity ? arg : undefined, callDirectives(options));
-      } catch {
-        // The definition's default threw: there is nothing to send. The render that runs
-        // it throws the same error to its boundary; a route loader must not throw instead.
-        return Promise.resolve();
-      }
-      // Nothing would be sent for this argument: there is nothing to preload.
-      if (skippedBy(compiled.artifact, variables)) return Promise.resolve();
-      const query = toDocument(compiled.artifact);
-      const context = withTypenames(compiled.artifact, undefined);
-      const { key } = createRequest(query, variables);
-      rememberPreload(client, compiled.artifact, key, variables);
-      // After a failure the cache is not read (see `readCache`): it may hold an older result.
-      const failedBefore = !!networkErrors.get(client)?.has(key);
-      const why = { reason: 'call', cause: { name: compiled.artifact.name }, detail: 'preload' } as const;
-      // Its read of the cache is the call's too: the log says `(call: preload) [cache]` when it finds it.
-      const cached = because(why, () => readCache(client, query, variables, context));
-      // What a cache has of the query in part is not in the cache (see `cachePartial`), nor the first
-      // payloads of a response in parts it kept (`hasNext`: a stream torn down midway, see parts.ts).
-      if (cached && cached.data != null && !cached.error && !cachePartial(cached) && !cached.hasNext) {
-        // Found: the next render reads it, even one whose policy asks the network.
-        recordPreload(client, key, now());
-        trackDefinition(client, key);
-        return Promise.resolve();
-      }
-      // Not in the cache, or kept there with an error: ask the network, whatever the
-      // client's default policy is (a preload exists to fetch; `cache-only` would not).
-      // On a server that streams, an operation with parts is in with its first part (see `firstPartResult`).
-      const inParts = !!compiled.artifact.parts?.length && streams(client);
-      if (inParts) followParts(client);
-      const request = (inParts ? firstPartResult : firstResult)(because(why, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal, () => true)
-        .then(
-          // A result with any error is not kept as a preload: the render asks again, whatever
-          // its policy, and follows the first-load rule (a failure throws to its boundary).
-          // The cache may hold a failure with data, or an older one when this one had none;
-          // when it holds nothing, the render asks as its policy says.
-          (answer) => {
-            const result = carried(client, answer);
-            optimism.fetched(client, key, result);
-            // Not read again now: a render subscribed to this request would get the read's answer (see `readCache`).
-            const kept = result.data != null || cached?.data != null || failedBefore;
-            if (!result.error) recordPreload(client, key, now());
-            else if (kept) recordPreload(client, key, 'failed');
-            else consumePreload(client, key);
-          },
-          (error: unknown) => {
-            consumePreload(client, key);
-            // Cancelled: the caller hears of it. Otherwise a preload never rejects.
-            if (signal?.aborted) throw error;
-          },
-        );
-      // `<Hydrate>` waits for what is on its way, cancelled or not; one cancelled brings it nothing.
-      trackDefinition(client, key, request, true);
-      return request;
-    },
+    preload: (value, ...rest) => apiCallsFor('api.preload()').preload(client, value, rest),
 
     async fetch(value, ...rest) {
       const compiled = definition(value, 'fetch');
@@ -1242,158 +1421,11 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
       return (read as CompiledDefinition['read'])(await run(artifact as OperationArtifact, sentWith(client, artifact as OperationArtifact, values, callDirectives(options)), options), captured);
     },
 
-    pages(value, ...rest) {
-      const compiled = feedDefinition(value, 'pages');
-      const [arg, options] = split(compiled, rest) as [unknown, FetchOptions | undefined];
-      const signal = signalOf(options);
-      // One request per page, each when the loop asks for it: leaving the loop (break, return,
-      // a throw) requests nothing more, and nothing stays subscribed (see `firstResult`).
-      const iterate = async function* (): AsyncGenerator<unknown, void, undefined> {
-        let param: unknown;
-        // Every page in the values the loop started with: page two never in another country than page one.
-        const values = valuesSentBy(client, compiled.artifact, callDirectives(options));
-        for (let index = 0; ; index++) {
-          const [variables, resolved] = pageWith(compiled, param, arg, values);
-          // Page one is what a client's `startPages(definition, arg)` renders first: `<Hydrate>` sends it.
-          const fetched = run(compiled.artifact, variables, options, index ? 'page' : 'call');
-          if (index === 0 && !skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key, fetched);
-          const page = compiled.read(await fetched, resolved, arg);
-          yield page;
-          if (signal?.aborted) throw abortReason(signal);
-          // A `{ previous }` feed's loop goes on toward the list's start: each page earlier than the one before.
-          const after = chainOfDefinition(compiled).next(page, resolved);
-          if (after == null) return;
-          param = after;
-        }
-      };
-      return iterate();
-    },
+    pages: (value, ...rest) => apiCallsFor('api.pages()').pages(client, run, value, rest),
 
-    watch(value, ...rest) {
-      const compiled = definition(value, 'watch');
-      const [first, listener] = split(compiled, rest);
-      if (typeof listener !== 'function') throw new Error('tactiql: watch() takes a listener function after the definition and its argument.');
-      const { artifact } = compiled;
-      const query = toDocument(artifact);
-      const context = withTypenames(artifact, undefined);
-      const asked = requestPolicyOf(client, createRequest(query, {}), undefined);
-      let state: WatchState<unknown> = { data: undefined, loading: true, error: undefined };
-      let stopped = false;
-      type Watched = { key: number; param: unknown; variables: Record<string, unknown>; raw: unknown; shown: unknown; kept: Watched | undefined; stop: () => void };
-      let current: Watched | undefined;
+    watch: (value, ...rest) => apiCallsFor('api.watch()').watch(client, value, rest),
 
-      let emitted = false;
-      const emit = (next: WatchState<unknown>) => {
-        emitted = true;
-        state = next;
-        (listener as (state: WatchState<unknown>) => void)(state);
-      };
-      /** What the listener gets of the raw data: optimistic values applied, read by the definition. */
-      const show = (watched: Watched) => {
-        const patched = optimism.patch(client, watched.key, watched.raw, artifact.nullable);
-        watched.shown = patched;
-        return compiled.read(guardData(patched, artifact, watched.variables), watched.param);
-      };
-
-      const start = (arg: unknown) => {
-        const previous = current;
-        previous?.stop();
-        const [variables, param] = definitionVariables(client, compiled, arg);
-        const { key } = createRequest(query, variables);
-        // The previous argument's data the listener keeps until this one's is in: the overlays patch it meanwhile.
-        const kept = previous?.raw !== undefined ? previous : previous?.kept;
-        const watched: Watched = { key, param, variables: sentVariables(variables), raw: undefined, shown: undefined, kept, stop: () => {} };
-        current = watched;
-        if (skippedBy(artifact, variables)) {
-          // Nothing is sent for this argument: the definition reads the empty root.
-          watched.stop = () => {};
-          emit({ data: compiled.read(guardData(emptyRoot(artifact), artifact, watched.variables), param), loading: false, error: undefined });
-          return;
-        }
-        // Loading: said first, when it starts, and again for each argument after one was in.
-        if (!emitted || state.loading === false || state.error) {
-          emit({ data: state.data, loading: true, error: undefined });
-          // The listener stopped the watch, or watches another argument now: nothing to ask for.
-          if (stopped || current !== watched) return;
-        }
-        let loading = true;
-        const unwatch = optimism.watch(client, {
-          typenames: artifact.typenames,
-          // What a mutation's result must carry for the query not to be asked again (see refetch-rule.ts).
-          places: artifact,
-          shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : watched.kept ? [[watched.kept.key, watched.kept.raw] as const] : []),
-          loading: (shownKey) => shownKey === key && loading,
-          // What the listener gets next, in place of kept data or of nothing: sent before a
-          // mutation that settles meanwhile, it may answer with data from before it.
-          replacing: () => (watched.raw === undefined ? [key] : []),
-          changed: () => {
-            const on = watched.raw !== undefined ? watched : watched.kept;
-            if (current !== watched || !on) return;
-            if (optimism.patch(client, on.key, on.raw, artifact.nullable) !== on.shown) emit({ ...state, data: show(on) });
-          },
-          reexecute: () => {
-            void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => answerOrAsk(client, key, () => networkAnswer(client.query(query, variables, { ...context, requestPolicy: 'network-only' }))))
-              .then((result) => optimism.answered(client, key, result));
-            return true;
-          },
-        });
-        // A watch of `connect(signal)` that follows a new client says so (`client`).
-        const subscription = becauseUnless({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)).subscribe((answer) => {
-          if (missedElsewhere(answer, asked)) return;
-          // What a cache has of the query in part is no answer: the rest is on its way (see `cachePartial`).
-          if (cachePartial(answer) && answer.operation.context.requestPolicy !== 'cache-only') return;
-          const result = carried(client, answerOf(answer));
-          if (stopped || current !== watched) return;
-          optimism.received(client, key, result);
-          loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
-          if (result.data != null && !(result.error && watched.raw !== undefined)) watched.raw = result.data;
-          const data = watched.raw !== undefined ? show(watched) : state.data;
-          emit({ data, loading, error: result.error });
-          // The kept data is not shown any more: the overlays held over it alone may go.
-          if (watched.raw !== undefined && watched.kept) {
-            watched.kept = undefined;
-            optimism.moved(client);
-          }
-        });
-        watched.stop = () => {
-          subscription.unsubscribe();
-          unwatch();
-        };
-        // A cached result is delivered at once, and the listener may have stopped or moved on then.
-        if (stopped || current !== watched) watched.stop();
-      };
-
-      // `api.setDirectives()`: the argument watched now, asked again with the new values.
-      let watching = first;
-      const unheard = onDirectivesChange(client, () => {
-        if (!stopped) because({ reason: 'directives', cause: { name: artifact.name } }, () => start(watching));
-      });
-      const stop = (() => {
-        stopped = true;
-        unheard();
-        current?.stop();
-        current = undefined;
-      }) as Watching;
-      stop.update = (arg) => {
-        watching = arg;
-        if (!stopped) start(arg);
-      };
-      // The first state is what `start` finds: loading, or the value of an argument that sends nothing.
-      start(first);
-      return stop;
-    },
-
-    setDirectives(values) {
-      // One api for every visitor: a change would reach all of them.
-      if (isSharedClient(client)) {
-        throw new Error(
-          'tactiql: api.setDirectives() of a shared api (connect({ shared: true })) would change what every visitor\'s requests ' +
-            'are sent with. Its values are fixed at connect; give one call others with its directives option: ' +
-            'startQuery({ directives: { inContext: { country } } }).',
-        );
-      }
-      changeDirectives(client, values);
-    },
+    setDirectives: (values) => apiCallsFor('api.setDirectives()').setDirectives(client, values),
 
     accept(result, options) {
       optimism.storeFor('api.accept()').accept(client, result, options);
