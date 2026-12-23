@@ -900,7 +900,8 @@ analysis.
 | `boundValues` | 1 | identity |  |
 | `findVariableNames` | 2 | identity |  |
 | `dynamicLoadOf` | 1 | path |  |
-| `unreadUse` | 1 | nodes | the declaration a callee names, for a parameter of a function (`visit(column)`) whose callers' functions are followed |
+| `unreadUse` | 2 | nodes | the declaration a callee names, for a parameter of a function (`visit(column)`) whose callers' functions are followed, and for one a list is spread into (`show(...args)`) |
+| `restHandedOn` | 1 | own | whether a spread names a rest parameter of a function of this module |
 | `tagComponent` | 2 | mixed | the props parameter of a component another file declares; the declaration a tag names when it has no function, for whether it is a class or a function without a body (nodes) declared in a package (path) |
 | `returnsItem` | 1 | own |  |
 | `parameterTag` | 1 | own |  |
@@ -989,6 +990,8 @@ analysis.
 | `whyAny` | 2 | nodes | a declaration's initializer and annotation, and an ambient module's declarations (a message only) |
 | `anyParameter` | 4 | nodes | the parameters and body of the function a call runs |
 | `whyAnyType` | 1 | nodes | the declaration a type name resolves to: an import, a type alias (a message only) |
+| `functionGiven` | 1 | mixed | the declaration a name handed to a generic call resolves to: whether a package declares it (path), and the function a const of the project holds, in whichever file it is (nodes), for `any` written in its parameters |
+| `inferredAny` | 1 | path | whether the callee a generic call resolves to is declared by a package, for the advice (keep an id in what a hook keeps) |
 | `anyStands` | 1 | path | whether the object type the data sits under is declared by a package, the language or the generated module, whose members it does not look under |
 | `checkGeneratedImports` | 2 | nodes | whether the module an entry is imported from is the generated module (path), and that module's declaration handed to `unresolvedRuntime`. The generated module is in M's import closure, so rewriting it compiles M again |
 | `unresolvedRuntime` | 1 | nodes | the generated module's SourceFile (`generated.resolve()`) and whether the specifiers of its `import type` statements resolve (a message only) |
