@@ -99,7 +99,7 @@ export abstract class Selections extends Operations {
               `"${fieldName}" takes arguments, and "${this.text(byKey.key)}" may name it, but a read by key passes none. Read "${fieldName}" by name, ` +
                 `${this.text(byKey.receiver)}.${fieldName}(${optional ? '' : `{ ${required.join(', ')} }`}), ` +
                 (byKey.others.length
-                  ? `and read by the key only the other fields, typed as their names (for example ${byKey.others.slice(0, 3).map((name) => `'${name}'`).join(' | ')}).`
+                  ? `and read by the key only the other fields, typed as their names (for example ${this.keyTypeExample(set.type, byKey.others)}).`
                   : 'and read no field by that key.'),
               { recipe: 'read-by-name' });
             this.rejectedFields.add(keyOf(access));
@@ -175,6 +175,15 @@ export abstract class Selections extends Operations {
     const others = members.flatMap((member) => member.flags & TypeFlags.StringLiteral ? [(member as Sync.StringLiteralType).value] : [])
       .filter((name) => name !== '__typename' && !!this.schema.field(typename, name) && !this.schema.field(typename, name)!.args.length);
     return { key, receiver, others: [...new Set(others)].sort() };
+  }
+
+  /**
+   * Up to three of the names a key reads, as an example of the type to give it: scalars that are not deprecated where there
+   * are any (a key typed 'author' | 'details' would be reported again, TACTIQL1343).
+   */
+  private keyTypeExample(typename: string, names: readonly string[]): string {
+    const examples = this.schema.keyExamples([typename], names);
+    return (examples.length ? examples : names).slice(0, 3).map((name) => `'${name}'`).join(' | ');
   }
 
   /** Calling a field whose arguments are all optional is a certain fix: `todo.comments()`. */

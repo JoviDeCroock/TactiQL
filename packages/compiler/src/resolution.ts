@@ -1099,7 +1099,9 @@ export abstract class Resolution extends ContextData {
     // (The example names leave out fields that take arguments, which no key can read: TACTIQL1002.)
     const plain = fields.filter((key) => typenames.every((typename) => !this.schema.field(typename, key)?.args.length));
     const light = plain.filter((key) => !heavy.includes(key));
-    const narrow = (light.length ? light.slice(0, 3) : (plain.length ? plain : fields).slice(0, 1)).map((key) => `'${key}'`).join(' | ');
+    // (And deprecated ones, where others are: an example typed so would be reported again, TACTIQL1372.)
+    const examples = this.schema.keyExamples(typenames, light);
+    const narrow = (examples.length ? examples.slice(0, 3) : light.length ? light.slice(0, 3) : (plain.length ? plain : fields).slice(0, 1)).map((key) => `'${key}'`).join(' | ');
     this.narrowedKeys.set(keyOf(at), { key: this.text(expression), narrow, line: this.lineOf(at) });
     this.report('warning', codes.wideKey, at,
       `"${this.text(at)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(expression)}" (${fields.join(', ')}), so each is selected wherever this is read` +

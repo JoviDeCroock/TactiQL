@@ -4742,10 +4742,11 @@ export abstract class PackageForms extends ReturnSummaries {
     }
     if (wide) {
       const fields = wide.fields.filter((field) => field !== '__typename');
+      const examples = this.schema.keyExamples(typenames, fields);
       this.report('warning', codes.wideKey, call,
         `"${this.text(call)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(wide.key)}" (${fields.join(', ')}), so each is selected wherever ` +
-        `this is read. Type the key as the names of the fields it reads (for example ${fields.filter((field) =>
-          typenames.every((type) => !this.schema.field(type, field)?.args.length)).slice(0, 3).map((field) => `'${field}'`).join(' | ')}), or read each field by name.`,
+        `this is read. Type the key as the names of the fields it reads (for example ${(examples.length ? examples
+          : fields.filter((field) => typenames.every((type) => !this.schema.field(type, field)?.args.length))).slice(0, 3).map((field) => `'${field}'`).join(' | ')}), or read each field by name.`,
         { recipe: 'narrow-key' });
     }
     return true;

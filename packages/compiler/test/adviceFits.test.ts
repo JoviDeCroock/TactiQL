@@ -18,10 +18,11 @@ import { Compiler, generatedFiles, resolveConfig, type BackendName, type CheckRe
 import { runtimeStub } from './projectRuntime.ts';
 
 const SDL = `
-type Query { todos(limit: Int, offset: Int, status: Status): [Todo!]! todo(id: ID!): Todo viewer: User! openCount: Int! }
+type Query { todos(limit: Int, offset: Int, status: Status): [Todo!]! todo(id: ID!): Todo viewer: User! openCount: Int! tasks: [Task!]! }
 type Todo { id: ID! text: String! status: Status! author: User! comments(first: Int): [Comment!]! }
 type User { id: ID! name: String! avatar(size: Int!): String! status: String pinned: Todo }
 type Comment { id: ID! body: String! author: User! }
+type Task { id: ID! title: String! done: Boolean! owner: User! size(unit: String!): Int! old: String @deprecated(reason: "Use title.") }
 enum Status { OPEN DONE }
 `;
 
@@ -2356,6 +2357,31 @@ export function $Rows() {
   const todos = startQuery().todos({ limit: 2 });
   const rows = [...todos];
   return <ul>{rows.map((row, i) => <li key={i}>{row.text}</li>)}</ul>;
+}
+`,
+  },
+  // A key that can name every field of a task: both examples name scalars that are not deprecated, not "owner" (an
+  // object, reported again) or "old" (deprecated, TACTIQL1372 again), and leave out "size", which takes arguments.
+  K1343t: {
+    reported: ["TACTIQL1002[read-by-name]", "TACTIQL1343[narrow-key]", "TACTIQL1372[read-replacement]"],
+    says: "(for example 'done' | 'id' | 'title')",
+    reads: ["Task.done", "Task.id", "Task.title"],
+    before: `import { useState } from 'react';
+import { startQuery, type Task } from './graphql';
+
+export function $Column() {
+  const tasks = startQuery().tasks;
+  const [k] = useState<keyof Task>('title');
+  return <p>{tasks.map((t) => String(t[k])).join()}</p>;
+}
+`,
+    after: `import { useState } from 'react';
+import { startQuery } from './graphql';
+
+export function $Column() {
+  const tasks = startQuery().tasks;
+  const [k] = useState<'done' | 'id' | 'title'>('title');
+  return <p>{tasks.map((t) => String(t[k])).join()}</p>;
 }
 `,
   },

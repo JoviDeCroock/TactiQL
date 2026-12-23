@@ -161,6 +161,20 @@ export class SchemaModel {
     return !!type && isCompositeType(type);
   }
 
+  /**
+   * Of these field names, those a message may give as an example of the names a key should be typed as: fields of every one
+   * of the types that are a scalar or an enum, take no arguments and are not deprecated. A key typed so costs what reading
+   * each by name does; an object, a list, a field with arguments or a deprecated one would be reported again.
+   */
+  keyExamples(typenames: readonly string[], names: readonly string[]): string[] {
+    return names.filter((name) => name !== '__typename' && typenames.length > 0 && typenames.every((typename) => {
+      const field = this.field(typename, name);
+      if (!field || field.args.length || field.deprecationReason != null) return false;
+      const type = getNullableType(field.type);
+      return !isListType(type) && !this.isComposite(getNamedType(type).name);
+    }));
+  }
+
   isAbstract(name: string): boolean {
     const type = this.type(name);
     return !!type && isAbstractType(type);
