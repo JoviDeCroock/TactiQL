@@ -29,7 +29,7 @@ import { installMutations } from './mutations.ts';
 import { installPatches } from './patches.ts';
 import { installLater } from './later.ts';
 import { installApiCalls } from './api-calls.ts';
-import { isPeek, isSentByServer, keptPatches, listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
+import { isPeek, isSentByServer, keptPatches, listen, nameOf, seesForwards, tagOf, type Listener, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
 // Fixtures and logs of feeds that no compiled code started yet (see features.ts).
@@ -410,58 +410,127 @@ export function lineOf(entry: RequestEntry): string {
 }
 
 /**
- * Every operation tactiql starts on the client from now on, why (`reason`, `cause`), and
- * what answered it (`outcome`): hooks, feeds, live queries, `api.*`, and what urql's
- * cache asks again by itself. Given `print` (`console.log`), it prints one line per entry
- * instead of keeping them, once its reason can no longer change (a microtask after the
- * operation, or at its answer), in the order of the ids: the printed lines are the kept
- * log's. Development and tests: it keeps variables.
+ * What a request log (`requestLog()`) has seen of its client's operations: its entries by tag,
+ * the answers that came before their entry, what is not printed yet, and which entries went
+ * out. The listeners of the log (`heard`, `onOperation`) and its own methods share it.
  */
-export function requestLog(client: Client, print?: (line: string) => void): RequestLog {
-  const log = [] as unknown as RequestLog;
+class Seen {
+  readonly client: Client;
+  readonly print: ((line: string) => void) | undefined;
+  readonly log = [] as unknown as RequestLog;
   /** Entries by `context.tactiql.id`. */
-  const byId = new Map<number, RequestEntry>();
+  readonly byId = new Map<number, RequestEntry>();
   /** Tags whose entries `clear()` removed: their operations are not logged again, nor linked to. */
-  const cleared = new Set<number>();
+  readonly cleared = new Set<number>();
   /**
    * Outcomes of answers that came before their entry: a cache answers an operation as it
    * passes the exchanges, before the log hears of the operation.
    */
-  const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
+  readonly early = new Map<number, NonNullable<RequestEntry['outcome']>>();
   /** Of those, the ones a server's render sent (their entry's `detail` says so). */
-  const earlyFromServer = new Set<number>();
+  readonly earlyFromServer = new Set<number>();
   /** By tag: reads answered with what a screen that left showed, and the patches over it (`keptPatches`). */
-  const kept = new Map<number, number>();
-  let next = 0;
+  readonly kept = new Map<number, number>();
+  next = 0;
   /**
    * Printing: the entries not printed yet, in order. One is printed once its reason can no
    * longer change: a microtask after it was seen (the cache's refetches of a mutation are
    * attributed in one queued before it), or at its outcome, whichever is first; never
    * before an earlier one, so the lines keep the order of the ids.
    */
-  const unprinted: { entry: RequestEntry; ready: boolean }[] = [];
-  const printReady = () => {
+  readonly unprinted: { entry: RequestEntry; ready: boolean }[] = [];
+  /** The lines of `parts`, in arrival order. */
+  readonly partLines: string[] = [];
+  /** Per entry of a response in parts: its parts by graphql-js 17's `id`, once its first payload said it has more. */
+  readonly inParts = new WeakMap<RequestEntry, Map<string, RequestPart>>();
+  /** Keys a server's render sent a result of (`payload.sent`, or seen below the cache), until the client hands it out. */
+  readonly sentNext = new Set<number>();
+  /** Network answers handed to a read of the cache, by their data (or error): given to their request once. */
+  readonly handed = new WeakSet<object>();
+  /** The request key of each entry of a query (or a page). */
+  readonly keyOf = new Map<RequestEntry, number>();
+  /** Entries a teardown of their key cancelled (see the teardown): an answer that comes all the same says so. */
+  readonly torn = new WeakSet<RequestEntry>();
+  /** Entries of the cache's own asks (see `RequestTag.reasked`), and of queries that asked the network (`network-only`). */
+  readonly reasked = new WeakSet<RequestEntry>();
+  readonly asking = new WeakSet<RequestEntry>();
+  /** Tags `afterCacheExchange()` saw forwarded before their entry was made, entries it saw forwarded, and each tag's latest entry when it was sent again. */
+  readonly out = new Set<number>();
+  readonly wentOut = new WeakSet<RequestEntry>();
+  readonly repeated = new Map<number, RequestEntry>();
+
+  constructor(client: Client, print: ((line: string) => void) | undefined) {
+    this.client = client;
+    this.print = print;
+  }
+
+  printReady(): void {
+    const { unprinted, print } = this;
     while (unprinted[0]?.ready) print!(lineOf(unprinted.shift()!.entry));
-  };
-  const settle = (entry: RequestEntry) => {
-    const waiting = unprinted.find((each) => each.entry === entry);
+  }
+
+  settle(entry: RequestEntry): void {
+    const waiting = this.unprinted.find((each) => each.entry === entry);
     if (!waiting) return;
     waiting.ready = true;
-    printReady();
-  };
-  /** The lines of `parts`, in arrival order. */
-  const partLines: string[] = [];
-  /** Per entry of a response in parts: its parts by graphql-js 17's `id`, once its first payload said it has more. */
-  const inParts = new WeakMap<RequestEntry, Map<string, RequestPart>>();
-  const partLine = (entry: RequestEntry, what: string) => {
+    this.printReady();
+  }
+
+  partLine(entry: RequestEntry, what: string): void {
     const line = `${entry.kind} ${entry.operation}: ${what}`;
-    partLines.push(line);
-    print?.(line);
-  };
-  /** Keys a server's render sent a result of (`payload.sent`, or seen below the cache), until the client hands it out. */
-  const sentNext = new Set<number>();
-  const partName = (part: RequestPart) => `${part.label}${part.path.length ? ` at ${part.path.join('.')}` : ''}${part.outcome === 'failed' ? ' failed' : ''}`;
-  const stopListening = listen(client, {
+    this.partLines.push(line);
+    this.print?.(line);
+  }
+
+  /** A tag's detail names operations by their tags (`asks #12 again`): here, by their entries. */
+  named(detail: string): string {
+    return detail.replace(/#(\d+)/g, (whole, id: string) => {
+      const entry = this.byId.get(Number(id));
+      return entry ? `#${entry.id}` : whole;
+    });
+  }
+
+  latest(id: number): RequestEntry | undefined {
+    return this.repeated.get(id) ?? this.byId.get(id);
+  }
+
+  /** The first entry of this key before `id` that asked the network and is waiting for its answer. */
+  waitingFor(key: number, id: number): RequestEntry | undefined {
+    const { asking, keyOf } = this;
+    return [...this.byId.values()].find((entry) => entry.id < id && !entry.outcome && asking.has(entry) && keyOf.get(entry) === key);
+  }
+
+  /** A new entry for the operation, kept (or printed once ready). */
+  add(operation: Operation, tag: NonNullable<ReturnType<typeof tagOf>>, again?: string): RequestEntry {
+    const { byId, keyOf, print, log, unprinted } = this;
+    const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
+    const detail = [tag.detail ? this.named(tag.detail) : undefined, again].filter(Boolean).join(', ');
+    const entry: RequestEntry = {
+      id: ++this.next,
+      kind: operation.kind === 'query' && tag.page ? 'page' : (operation.kind as RequestEntry['kind']),
+      operation: nameOf(operation),
+      variables: operation.variables as Record<string, unknown>,
+      reason: tag.reason,
+      ...(tag.cause ? { cause: tag.cause } : {}),
+      ...(after !== undefined ? { after } : {}),
+      ...(detail ? { detail } : {}),
+    };
+    if (operation.kind === 'query' && again) keyOf.set(entry, operation.key);
+    if (!print) log.push(entry);
+    else {
+      unprinted.push({ entry, ready: false });
+      queueMicrotask(() => this.settle(entry));
+    }
+    return entry;
+  }
+}
+
+const partName = (part: RequestPart) => `${part.label}${part.path.length ? ` at ${part.path.join('.')}` : ''}${part.outcome === 'failed' ? ' failed' : ''}`;
+
+/** What a request log hears of the exchanges (reasons.ts): parts of answers, answers, and what the cache forwarded. */
+function heard(seen: Seen): Listener {
+  const { client, print, byId, cleared, early, earlyFromServer, kept, inParts, sentNext, handed, keyOf, torn, reasked, out, wentOut, repeated } = seen;
+  return {
     payload(operation, payload) {
       // What a server's render sent (hydration.ts): no request of this tab, so no entry's parts;
       // the result the client hands out next for the key is it (a cache passes it on as its own).
@@ -475,7 +544,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         if (!payload.hasNext) return;
         inParts.set(entry, (byPartId = new Map()));
         (entry.parts ??= []);
-        partLine(entry, 'first part');
+        seen.partLine(entry, 'first part');
       }
       for (const announced of payload.pending ?? []) {
         const part: RequestPart = { label: announced.label ?? '', path: announced.path };
@@ -487,19 +556,19 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         if (each.id !== undefined) continue;
         const part: RequestPart = { label: each.label ?? '', path: each.path ?? [], outcome: each.data == null && each.errors?.length ? 'failed' : 'arrived' };
         entry.parts!.push(part);
-        partLine(entry, partName(part));
+        seen.partLine(entry, partName(part));
       }
       for (const done of payload.completed ?? []) {
         const part = byPartId.get(done.id);
         if (!part || part.outcome) continue;
         part.outcome = done.errors?.length ? 'failed' : 'arrived';
-        partLine(entry, partName(part));
+        seen.partLine(entry, partName(part));
       }
-      if (payload.hasNext === false) partLine(entry, 'complete');
+      if (payload.hasNext === false) seen.partLine(entry, 'complete');
       // The stream ended after a payload that said more comes (a connection cut).
       if (payload.ended) {
         const missing = entry.parts!.filter((part) => !part.outcome).map(partName);
-        partLine(entry, `ended${missing.length ? ` without ${missing.join(', ')}` : ''}`);
+        seen.partLine(entry, `ended${missing.length ? ` without ${missing.join(', ')}` : ''}`);
       }
     },
     skipped(mutation, operation, variables, rule) {
@@ -526,7 +595,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
           if (earlier.id >= before || earlier.outcome || !reasked.has(earlier) || keyOf.get(earlier) !== key) continue;
           earlier.outcome = 'cache';
           (earlier as { detail?: string }).detail = `${earlier.detail ? `${earlier.detail}, ` : ''}${detail}`;
-          if (print) settle(earlier);
+          if (print) seen.settle(earlier);
         }
       };
       // Graphcache hands a network answer to the newest operation of its key: here a read of
@@ -535,11 +604,11 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       // answer pass: it is given once.
       if (network && result.operation.context.requestPolicy === 'cache-only' && !handed.has(result.data ?? result.error!)) {
         handed.add(result.data ?? result.error!);
-        const sent = waitingFor(key, entry?.id ?? next + 1);
+        const sent = seen.waitingFor(key, entry?.id ?? seen.next + 1);
         if (sent) {
           sent.outcome = result.data == null ? 'failed' : 'network';
-          if (print) settle(sent);
-          replaced(entry?.id ?? next + 1, `answered by #${sent.id}'s request`);
+          if (print) seen.settle(sent);
+          replaced(entry?.id ?? seen.next + 1, `answered by #${sent.id}'s request`);
           return;
         }
       }
@@ -555,13 +624,13 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       } else if (!entry.outcome || entry.outcome === 'cancelled') {
         // The cache's own ask of a key whose request was on its way (see `RequestTag.reasked`):
         // that request is the one the network answered; this one got what the cache wrote.
-        const sent = outcome === 'network' && tag.reasked ? waitingFor(key!, entry.id) : undefined;
+        const sent = outcome === 'network' && tag.reasked ? seen.waitingFor(key!, entry.id) : undefined;
         if (key !== undefined && (network || tag.reasked)) replaced(entry.id, tag.reasked && !sent ? `answered as #${entry.id}` : `answered by #${(sent ?? entry).id}'s request`);
         if (sent) {
           sent.outcome = 'network';
           entry.outcome = 'cache';
           (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}answered by #${sent.id}'s request`;
-          if (print) settle(sent);
+          if (print) seen.settle(sent);
         } else if (server) {
           // What a server's render sent reached an operation that went out: its own answer settles it.
           if (wentOut.has(entry)) return;
@@ -571,7 +640,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
           // Where tactiql sees what the cache forwards, an operation it never saw go out was answered by the cache.
           entry.outcome = outcome === 'network' && key !== undefined && seesForwards(client) && !wentOut.has(entry) ? 'cache' : outcome;
         }
-        if (print) settle(entry);
+        if (print) seen.settle(entry);
       }
     },
     // Seen as the ask passes, before the log heard of it (tactiql looks first): its entry is there a microtask later.
@@ -581,7 +650,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         if (!entry || entry.outcome) return;
         entry.outcome = 'cancelled';
         entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}the cache sent nothing: not asked, two queries undo each other's data`;
-        if (print) settle(entry as RequestEntry);
+        if (print) seen.settle(entry as RequestEntry);
       });
     },
     // What the cache forwarded, as `afterCacheExchange()` saw it: a request. An operation sent
@@ -590,10 +659,10 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     forwarded(operation) {
       const tag = tagOf(operation);
       if (!tag || cleared.has(tag.id)) return;
-      const entry = latest(tag.id);
+      const entry = seen.latest(tag.id);
       if (!entry) return void out.add(tag.id);
       if (entry.outcome === undefined || entry.outcome === 'cancelled') return void wentOut.add(entry);
-      const again = add(operation, tag, 'sent again');
+      const again = seen.add(operation, tag, 'sent again');
       wentOut.add(again);
       repeated.set(tag.id, again);
     },
@@ -604,7 +673,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       // out under an operation of its own: the next result of the key the client gives is it.
       if (isSentByServer(result)) return void (result.operation.kind === 'query' && sentNext.add(result.operation.key));
       const tag = tagOf(result.operation);
-      const entry = tag && !cleared.has(tag.id) ? latest(tag.id) : undefined;
+      const entry = tag && !cleared.has(tag.id) ? seen.latest(tag.id) : undefined;
       if (!entry || !wentOut.has(entry)) return;
       // Once the answer came out of the cache (`result`, which tells the cache's own asks apart):
       // an entry it gave to another operation's reader is still this request's.
@@ -613,7 +682,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         const writable = entry as { outcome?: RequestEntry['outcome']; detail?: string };
         if (writable.outcome === 'cancelled' && torn.delete(entry)) writable.detail = `${entry.detail ? `${entry.detail}, ` : ''}answered after urql let go of its key: read by nothing`;
         writable.outcome = result.data == null ? 'failed' : 'network';
-        if (print) settle(entry);
+        if (print) seen.settle(entry);
       });
     },
     // Logged as the cache's before it was known to be a mutation's (Graphcache asks while it writes the result).
@@ -622,99 +691,73 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (!entry) return;
       entry.reason = tag.reason;
       entry.cause = tag.cause;
-      if (tag.detail) entry.detail = named(tag.detail);
+      if (tag.detail) entry.detail = seen.named(tag.detail);
       const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
       if (after !== undefined) entry.after = after;
     },
-  });
-  /** Network answers handed to a read of the cache, by their data (or error): given to their request once. */
-  const handed = new WeakSet<object>();
-  /** A tag's detail names operations by their tags (`asks #12 again`): here, by their entries. */
-  const named = (detail: string) => detail.replace(/#(\d+)/g, (whole, id: string) => {
-    const entry = byId.get(Number(id));
-    return entry ? `#${entry.id}` : whole;
-  });
-  /** The request key of each entry of a query (or a page). */
-  const keyOf = new Map<RequestEntry, number>();
-  /** Entries a teardown of their key cancelled (see the teardown): an answer that comes all the same says so. */
-  const torn = new WeakSet<RequestEntry>();
-  /** Entries of the cache's own asks (see `RequestTag.reasked`), and of queries that asked the network (`network-only`). */
-  const reasked = new WeakSet<RequestEntry>();
-  const asking = new WeakSet<RequestEntry>();
-  /** Tags `afterCacheExchange()` saw forwarded before their entry was made, entries it saw forwarded, and each tag's latest entry when it was sent again. */
-  const out = new Set<number>();
-  const wentOut = new WeakSet<RequestEntry>();
-  const repeated = new Map<number, RequestEntry>();
-  const latest = (id: number) => repeated.get(id) ?? byId.get(id);
-  /** The first entry of this key before `id` that asked the network and is waiting for its answer. */
-  const waitingFor = (key: number, id: number) =>
-    [...byId.values()].find((entry) => entry.id < id && !entry.outcome && asking.has(entry) && keyOf.get(entry) === key);
-  /** A new entry for the operation, kept (or printed once ready). */
-  const add = (operation: Operation, tag: NonNullable<ReturnType<typeof tagOf>>, again?: string): RequestEntry => {
-    const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
-    const detail = [tag.detail ? named(tag.detail) : undefined, again].filter(Boolean).join(', ');
-    const entry: RequestEntry = {
-      id: ++next,
-      kind: operation.kind === 'query' && tag.page ? 'page' : (operation.kind as RequestEntry['kind']),
-      operation: nameOf(operation),
-      variables: operation.variables as Record<string, unknown>,
-      reason: tag.reason,
-      ...(tag.cause ? { cause: tag.cause } : {}),
-      ...(after !== undefined ? { after } : {}),
-      ...(detail ? { detail } : {}),
-    };
-    if (operation.kind === 'query' && again) keyOf.set(entry, operation.key);
-    if (!print) log.push(entry);
-    else {
-      unprinted.push({ entry, ready: false });
-      queueMicrotask(() => settle(entry));
-    }
-    return entry;
   };
-  const subscription = subscribe((operation: Operation) => {
-    const tag = tagOf(operation);
-    // A call site's look at the cache ahead of its hook's own read is no request (see `peeking`).
-    if (!tag || cleared.has(tag.id) || isPeek(operation)) return;
-    if (operation.kind === 'teardown') {
-      const entry = byId.get(tag.id);
-      if (entry && !entry.outcome) {
-        entry.outcome = 'cancelled';
-        torn.add(entry);
-      }
-      // urql's teardown of a key ends every request of it, also one that went out under another
-      // operation (the cache's own ask): urql's fetchExchange aborts each fetch of the key, and
-      // the client hands no answer of it on. One whose answer comes all the same (an exchange that
-      // goes on after a teardown) is a request after all once it comes (see `answered`).
-      for (const [other, key] of keyOf) {
-        if (key !== operation.key || other.outcome) continue;
-        (other as { outcome?: RequestEntry['outcome'] }).outcome = 'cancelled';
-        torn.add(other);
-        if (print) settle(other);
-      }
-      return;
+}
+
+/** An operation the client sends to its exchanges: a new entry, or the end of the entries of its key (a teardown). */
+function onOperation(seen: Seen, operation: Operation): void {
+  const { print, byId, cleared, early, earlyFromServer, keyOf, torn, reasked, asking, out, wentOut } = seen;
+  const tag = tagOf(operation);
+  // A call site's look at the cache ahead of its hook's own read is no request (see `peeking`).
+  if (!tag || cleared.has(tag.id) || isPeek(operation)) return;
+  if (operation.kind === 'teardown') {
+    const entry = byId.get(tag.id);
+    if (entry && !entry.outcome) {
+      entry.outcome = 'cancelled';
+      torn.add(entry);
     }
-    if (byId.has(tag.id)) return;
-    const entry = add(operation, tag);
-    if (out.delete(tag.id)) wentOut.add(entry);
-    const answered = early.get(tag.id);
-    if (answered) {
-      entry.outcome = answered;
-      early.delete(tag.id);
-      if (earlyFromServer.delete(tag.id)) (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}sent by the server's render`;
+    // urql's teardown of a key ends every request of it, also one that went out under another
+    // operation (the cache's own ask): urql's fetchExchange aborts each fetch of the key, and
+    // the client hands no answer of it on. One whose answer comes all the same (an exchange that
+    // goes on after a teardown) is a request after all once it comes (see `answered`).
+    for (const [other, key] of keyOf) {
+      if (key !== operation.key || other.outcome) continue;
+      (other as { outcome?: RequestEntry['outcome'] }).outcome = 'cancelled';
+      torn.add(other);
+      if (print) seen.settle(other);
     }
-    byId.set(tag.id, entry);
-    if (operation.kind === 'query') keyOf.set(entry, operation.key);
-    if (tag.reasked) reasked.add(entry);
-    // tactiql asks for what the cache dropped (see reasons.ts, `dropped`): that ask of the cache sent nothing.
-    const dropped = tag.cause?.name === 'dropped' && tag.after !== undefined ? byId.get(tag.after) : undefined;
-    if (dropped && !dropped.outcome) {
-      const writable = dropped as { outcome?: RequestEntry['outcome']; detail?: string };
-      writable.outcome = 'cancelled';
-      writable.detail = `${dropped.detail ? `${dropped.detail}, ` : ''}the cache sent nothing: asked as #${entry.id}`;
-      if (print) settle(dropped);
-    }
-    if (operation.context.requestPolicy === 'network-only' && !tag.reasked) asking.add(entry);
-  })(client.operations$);
+    return;
+  }
+  if (byId.has(tag.id)) return;
+  const entry = seen.add(operation, tag);
+  if (out.delete(tag.id)) wentOut.add(entry);
+  const answered = early.get(tag.id);
+  if (answered) {
+    entry.outcome = answered;
+    early.delete(tag.id);
+    if (earlyFromServer.delete(tag.id)) (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}sent by the server's render`;
+  }
+  byId.set(tag.id, entry);
+  if (operation.kind === 'query') keyOf.set(entry, operation.key);
+  if (tag.reasked) reasked.add(entry);
+  // tactiql asks for what the cache dropped (see reasons.ts, `dropped`): that ask of the cache sent nothing.
+  const dropped = tag.cause?.name === 'dropped' && tag.after !== undefined ? byId.get(tag.after) : undefined;
+  if (dropped && !dropped.outcome) {
+    const writable = dropped as { outcome?: RequestEntry['outcome']; detail?: string };
+    writable.outcome = 'cancelled';
+    writable.detail = `${dropped.detail ? `${dropped.detail}, ` : ''}the cache sent nothing: asked as #${entry.id}`;
+    if (print) seen.settle(dropped);
+  }
+  if (operation.context.requestPolicy === 'network-only' && !tag.reasked) asking.add(entry);
+}
+
+/**
+ * Every operation tactiql starts on the client from now on, why (`reason`, `cause`), and
+ * what answered it (`outcome`): hooks, feeds, live queries, `api.*`, and what urql's
+ * cache asks again by itself. Given `print` (`console.log`), it prints one line per entry
+ * instead of keeping them, once its reason can no longer change (a microtask after the
+ * operation, or at its answer), in the order of the ids: the printed lines are the kept
+ * log's. Development and tests: it keeps variables.
+ */
+export function requestLog(client: Client, print?: (line: string) => void): RequestLog {
+  const seen = new Seen(client, print);
+  const { log, byId, cleared, early, earlyFromServer, kept, unprinted, partLines, wentOut } = seen;
+  const stopListening = listen(client, heard(seen));
+  const subscription = subscribe((operation: Operation) => onOperation(seen, operation))(client.operations$);
   // An answer older than one shown already was dropped before any cache stored it (see ledger.ts).
   const stopSuperseded = onSuperseded(client, (operation) => {
     const tag = tagOf(operation);
@@ -729,12 +772,12 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     }
     entry.outcome = 'superseded';
     entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}answered after a request sent later: not shown`;
-    if (print) settle(entry as RequestEntry);
+    if (print) seen.settle(entry as RequestEntry);
   });
   Object.defineProperties(log, {
     clear: { value: () => {
       // The ids start again: a step of a test reads `after 1` for the first entry after it.
-      next = 0;
+      seen.next = 0;
       log.splice(0);
       unprinted.splice(0);
       for (const id of byId.keys()) cleared.add(id);
@@ -750,7 +793,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       stopSuperseded();
       // What was seen is printed as it is now.
       for (const each of unprinted) each.ready = true;
-      if (print) printReady();
+      if (print) seen.printReady();
     } },
     // Where tactiql sees what the cache forwards, an entry without an outcome went to the network only when it saw it go.
     // A subscription goes to the server once sent (no cache answers one), with or without an event yet.

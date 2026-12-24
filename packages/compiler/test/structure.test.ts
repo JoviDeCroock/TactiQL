@@ -28,7 +28,6 @@ const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
   'runtime/src/bindings.ts createBindings': 1250,
   'runtime/src/list-overlays.ts pass': 400,
   'runtime/src/signals.ts live': 600,
-  'runtime/src/testing.ts requestLog': 400,
 };
 
 const sources = readdirSync(packages).filter((name) => existsSync(join(packages, name, 'src'))).flatMap((name) =>
