@@ -492,12 +492,11 @@ describe('a prerender (Next.js Cache Components)', () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
-    // Calls from tactiql's code (urql's development build stamps its debug events with Date.now(); its production build does not).
+    // Calls from tactiql's code and urql's.
     const ours: string[] = [];
     const record = (what: string, real: () => number) => () => {
-      const stack = new Error().stack!.split('\n').slice(2);
-      const caller = stack.find((frame) => !frame.includes('node_modules') && !frame.includes('visitor.test.ts'));
-      if (caller?.includes('/runtime/src/')) ours.push(`${what} at ${caller.trim()}`);
+      const caller = new Error().stack!.split('\n').slice(2).find((frame) => !/visitor\.test\.ts|vitest|tinyspy/.test(frame));
+      if (caller && /\/runtime\/src\/|urql/.test(caller)) ours.push(`${what} at ${caller.trim()}`);
       return real();
     };
     const [realNow, realRandom] = [Date.now.bind(Date), Math.random.bind(Math)];

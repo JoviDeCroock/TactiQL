@@ -594,6 +594,12 @@ function aborted(signal: AbortSignal, under: Hydration[]): void {
 }
 
 /**
+ * An exchange whose debug events go nowhere. urql's development build stamps each with `Date.now()`, which stops a
+ * prerender of Next.js (see clock.ts); they are for the browser's devtools, and a server has none.
+ */
+const withoutDebugEvents = (exchange: Exchange): Exchange => (input) => exchange({ ...input, dispatchDebug: () => {} });
+
+/**
  * A urql client with the exchanges of hydration around the user's: one in front that sees
  * every query, and one before the exchange that sends (the last one of `exchanges`,
  * `fetchExchange` by default). On a server (no `window`) it records what it fetches, for
@@ -654,7 +660,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   };
   const exchanges: Exchange[] = [tracking(hydration), ...withAfterCache(forTactiqlClient(options.exchanges ?? [cacheExchange, fetchExchange]))];
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
-  const client = new Client({ ...options, exchanges });
+  const client = new Client({ ...options, exchanges: process.env.NODE_ENV !== 'production' && onServer() ? exchanges.map(withoutDebugEvents) : exchanges });
   madeByTactiql(client);
   // urql's document cache lets go of a query's result after a mutation of its types: what a view that left showed answers its next mount (see optimistic.ts `Retired`).
   if ((options.exchanges ?? [cacheExchange]).includes(cacheExchange)) documentCache(client);
