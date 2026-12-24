@@ -147,7 +147,7 @@ The **Takes** column says which of three things a place uses:
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
-| `resolveCall` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
+| `projectResult` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
 
 ### `analysis/bindings/list-fills.ts`
 
@@ -1114,7 +1114,7 @@ analysis.
 | `checkPages` | 1 | identity |  |
 | `foreignDataIn` | 1 | identity |  |
 | `readsFromRoot` | 1 | identity |  |
-| `resolveCall` | 3 | nodes | the body of the function a call runs, and a declaration's kind |
+| `projectResult` | 3 | nodes | the body of the function a call runs, and a declaration's kind |
 | `resolveMember` | 3 | mixed | whether a member named `current` or `value` is declared in a package or a declaration file (React's `RefObject`): a property of that name of the project's own type is no ref (path); the declaration of the name a `current` is read of, a ref followed only where it is this module's own (`heldRef`), or checked for a change in place (`refChangedInPlace`); the declaration of a `let` whose value the checker narrows to null, for whether it starts as null and for the type it is declared with (`takenForNull`) |
 | `listOfObjects` | 1 | path |  |
 | `indexHolds` | 1 | path |  |

@@ -61,59 +61,8 @@ export abstract class ResolvedCalls extends PresenceTests {
     // `computed(() => ...)`: a signal of what the function returns.
     const computed = this.computedCallback(call);
     if (computed) return this.computedValue(computed);
-    const operation = this.operationFor(call);
-    const pages = operation && this.operationMeta.get(operation)?.pages;
-    // A definition is not data: what runs it is (see `definitionUse`).
-    if (pages?.kind === 'definition') return EMPTY;
-    // `await api.query((query) => ...)`: what the function returns.
-    if (pages?.kind === 'adhoc') return this.union(this.returnsOf(pages.page));
-    if (pages) {
-      return {
-        targets: EMPTY.targets,
-        feed: operation,
-        lazy: new Map([['pages', lazyValue(() => this.pageValue(pages))]]),
-        // Only its pages are data: passed whole, nothing says what is read from them.
-        why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
-          'functions for what it does with the feed: onMore={() => feed.loadMore()}',
-      };
-    }
-    if (operation && this.operationMeta.get(operation)?.keyed) {
-      const path = this.keyedPath(operation);
-      return path ? { targets: [{ set: path.entity, root: operation }] } : { targets: EMPTY.targets, why: REPORTED };
-    }
-    if (operation?.operation === 'query') return { targets: [{ set: operation.set, root: operation }] };
-    if (operation) return this.executorResult(call, operation);
-
-    // `startQuery(issue, n)`, `await api.fetch(issue, n)`: what the definition's callback
-    // returns, read through consumer fragments its operation spreads.
-    const use = this.definitionUse(call);
-    // `fetch(def)` after `const { fetch } = api`: reported where the method was taken (TACTIQL1120).
-    if (!use && this.takenMethods.size && this.isTakenMethod(call.expression)) return { targets: EMPTY.targets, why: REPORTED };
-    if (use) {
-      if (use.kind === 'preload' || use.kind === 'watch') return EMPTY;
-      // A feed definition read by a kind that does not read its pages is reported (see `checkDefinitionUses`).
-      if (this.mismatchedUse(use)) return { targets: EMPTY.targets, why: REPORTED };
-      // Not bound where its readers find it, which is reported (see `checkLive`).
-      if (use.kind === 'live') return { targets: EMPTY.targets, why: REPORTED };
-      if (!use.fn) return { targets: EMPTY.targets, why: REPORTED };
-      if (use.kind === 'pages') {
-        // `startPages(feedDefinition, arg)`: its pages are what the page function returns, read through consumer fragments.
-        const fn = use.fn;
-        return {
-          targets: EMPTY.targets,
-          definition: true,
-          lazy: new Map([['pages', lazyValue(() => this.pagesOfResult(this.callResult(call, fn) ?? EMPTY))]]),
-          why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
-            'functions for what it does with the feed: onMore={() => feed.loadMore()}',
-        };
-      }
-      // `api.pages(feedDefinition, arg)`: an async iterable of pages, read with `for await`.
-      if (use.kind === 'iterate') return this.pagesOfResult(this.callResult(call, use.fn) ?? EMPTY);
-      const result = this.callResult(call, use.fn) ?? EMPTY;
-      if (use.kind !== 'start') return result;
-      for (const target of result.targets) if (this.consumers.has(target.root as FragmentIR) && target.set === target.root.set) this.wholeResults.add(target.root as FragmentIR);
-      return { ...result, definition: true };
-    }
+    const started = this.startedResult(call);
+    if (started) return started;
 
     const callee = this.skipOuter(call.expression);
     let receiver: Ast.Node | undefined;
@@ -167,125 +116,14 @@ export abstract class ResolvedCalls extends PresenceTests {
       return this.union(this.returnsOf(callee as FnNode));
     }
 
-    // What `.bind()` made (`f.bind(self, a)(b)`, `const g = f.bind(self); g(todo)`): what each function `f` may be returns,
-    // given the arguments bound and then the call's. A function with its own `this` parameter is not followed here.
-    {
-      const bound = this.boundOf(call.expression);
-      if (bound) {
-        const fns = this.followedFunctions(bound.fn);
-        const args = [...bound.args, ...call.arguments];
-        const results = fns && !fns.some((fn) => this.hasOwnThis(fn)) ? fns.map((fn) => this.callResult(call, fn, args)) : [];
-        if (results.length && results.every((result) => !!result)) return this.mergeLost(results as Value[]);
-        if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) return EMPTY;
-        return {
-          targets: EMPTY.targets,
-          why: `"${this.text(call.expression)}" runs what .bind() made of "${this.text(bound.fn)}", and the compiler follows what it returns only ` +
-            `where it sees every function it may be, none with a \`this\` parameter. Call "${this.text(bound.fn)}" by its name where its result is read`,
-        };
-      }
-    }
-
-    // A callee that does not name the function the checker resolves it to, a value (`read` of `const read = flag ? fa : fb`,
-    // `fns.get(key)!`, `pick(flag)`): what each function it may be returns, not what the first of them does.
-    {
-      const values = this.valueCallees(call);
-      if (values) {
-        const results = values.unknown ? [] : values.fns.map((fn) => this.callResult(call, this.implementationOf(fn) ?? fn));
-        if (results.length && results.every((result) => !!result)) return this.mergeLost(results as Value[]);
-        if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) return EMPTY;
-        const text = this.text(call.expression);
-        const factory = values.unknown ? this.contextFactoryWhy(call.expression) : undefined;
-        if (factory) return { targets: EMPTY.targets, why: factory };
-        const one = !values.unknown && values.fns.length === 1 ? values.fns[0]! : undefined;
-        const named = one && this.functionName(one);
-        if (one && named) {
-          // One function it may be (`const handleSubmit = useHandleSubmit(...)`): say which, and what to write instead.
-          let around: Ast.Node | undefined = one.parent;
-          while (around && !this.isFnNode(around)) around = around.parent;
-          const writer = around && this.functionName(around);
-          return {
-            targets: EMPTY.targets,
-            why: writer
-              ? `"${text}" is ${text === named ? 'the function of that name' : `"${named}"`}, a function written in "${writer}" (${this.host.position(one)}), and the compiler follows what such a ` +
-                `function returns of the data it is given only where it is called by name in the function that writes it. Write "${named}" ` +
-                `at module level, with what it uses of "${writer}" as parameters, and call it by name: ${named}(data, ...)`
-              : `"${text}" is "${named}" (${this.host.position(one)}), and the compiler follows what a call returns only where the function is ` +
-                `called by name. Call "${named}" by its name where its result is read`,
-          };
-        }
-        return {
-          targets: EMPTY.targets,
-          why: `"${text}" may be ${values.unknown ? 'any function of its type' : `any of ${values.fns.map((fn) => `"${this.functionName(fn) ?? this.foreignText(fn)}"`).join(', ')}`}, ` +
-            'and the compiler follows what a call returns only where it is called by name, through a const, a property of a const object, or a conditional. ' +
-            `Call each function by its name where its result is read`,
-        };
-      }
-    }
+    const bound = this.boundResult(call);
+    if (bound) return bound;
+    const value = this.valueCalleeResult(call);
+    if (value) return value;
 
     // A project function: what it returns says where the data comes from.
-    const signature = this.signatureOf(call);
-    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
-    if (declaration && !isExternalPath(declaration.path)) {
-      const fn = declaration.resolve();
-      // An overload signature runs its implementation.
-      const body = fn && this.isFnNode(fn) ? this.implementationOf(fn) : undefined;
-      const result = body ? this.callResult(call, body) : undefined;
-      if (result) return result;
-      // A function whose code is out of sight (a function-typed value, a declaration), or
-      // that sees no schema data in what it returns, can return data from anywhere,
-      // unless it is declared to return what it is given (`<T>(items: T[]) => T`), or
-      // a promise of it (`async <T>(make: () => Promise<T>) => await make()`).
-      const typenames = this.carriedAt(call);
-      if (!typenames.length && !this.typeHolds(this.typeAt(call))) return EMPTY;
-      // A test's helper that makes a fixture of `mock()` (`makeTodo('x')`): data of no query.
-      if (body && this.isMockValue(call)) return EMPTY;
-      if (!body && this.fieldCalledApart(call)) return { targets: EMPTY.targets, why: REPORTED };
-      const declared = fn ? this.facts.declaredSignature(fn) : undefined;
-      const returned = declared ? this.checker.getReturnTypeOfSignature(declared) : undefined;
-      // The ids of its own type parameters.
-      const own = new Set<number>(declared?.typeParameters ?? []);
-      const awaited = returned && !this.isGenericData(returned, own) ? this.checker.getAwaitedType(returned) : undefined;
-      if (!returned || !(this.isGenericData(returned, own) || (awaited && awaited.id !== returned.id && this.isGenericData(awaited, own)))) {
-        const callee = this.text(call.expression);
-        const name = this.calleeName(call);
-        const declared = name && this.declarationOf(name);
-        // A function passed in (a prop, a parameter): any caller may pass any function.
-        const passed = declared && (declared.kind === k.Parameter || declared.kind === k.BindingElement || declared.kind === k.PropertySignature);
-        // (A field with arguments taken out in braces: said there, TACTIQL1002.)
-        if (passed && this.rejectedFields.has(keyOf(declared))) return { targets: EMPTY.targets, why: REPORTED };
-        // A method an interface or type declares (`getter.get()` of `Getter<Todo>`): which object's runs is not followed to what it returns.
-        const member = !body && !passed && (fn?.kind === k.MethodSignature || fn?.kind === k.PropertySignature) ? fn : undefined;
-        const calleeNode = this.skipOuter(call.expression);
-        if (member && calleeNode.kind === k.PropertyAccessExpression && this.reportAddedMember(calleeNode as Ast.PropertyAccessExpression)) {
-          return { targets: EMPTY.targets, why: REPORTED };
-        }
-        return {
-          targets: EMPTY.targets,
-          why: body && (body as Ast.FunctionDeclaration).asteriskToken
-            ? `"${callee}" is a generator, and the compiler does not follow what it yields to where it is read. Have it return a ` +
-              'list made with array methods instead (`return rows.map((row) => ...)`), or read the fields where the data is'
-            : body
-            ? this.contextFactoryWhy(call.expression) ?? `"${callee}" returns schema data from somewhere the compiler cannot follow`
-            : member
-              ? `"${callee}" is a method of a type of the project (${this.foreignText(member)}), and the compiler does not follow which object's ` +
-                'method runs to what it returns. Pass the data itself (a parameter typed with it) instead of an object whose method returns it, ' +
-                'or call a function of the project by its name'
-            : passed
-              ? `"${callee}" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. ` +
-                'Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead'
-              : call.arguments.some((arg) => this.carriedAt(arg).length > 0)
-                ? `the code of "${callee}" is out of sight, so the compiler cannot tell what it returns of what it is given. Transform the data ` +
-                  'with code the compiler follows instead (array methods such as toSorted, filter and map; a loop; Map.groupBy), or hand ' +
-                  `"${callee}" plain values read from it (${this.plainValuesExample(call)}, with each field "${callee}" reads in place of <field>)`
-                : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere. ` +
-                  // (What to do first by what it returns: schema data, `loadTodo()`, is to come from a query or a parameter;
-                  // anything else, `columns={makeColumns()}`, from a function whose code is in sight.)
-                  (this.returnsSchemaData(call)
-                    ? `Read the data from startQuery() where it is used or receive it as a parameter, or ${WRITE_IN_SIGHT}`
-                    : `${WRITE_IN_SIGHT[0]!.toUpperCase()}${WRITE_IN_SIGHT.slice(1)}, or read the data from startQuery() where it is used or receive it as a parameter`),
-        };
-      }
-    }
+    const returned = this.projectResult(call);
+    if (returned) return returned;
 
     // A context that carries schema data: what is read from it is added to its providers' queries.
     const read = this.contextRead(call);
@@ -313,6 +151,189 @@ export abstract class ResolvedCalls extends PresenceTests {
     const library = this.libraryResult(call, receiver);
     // `useMemo(() => todo, [])`: the value may be the one an earlier render computed.
     return library.targets.length && RENDER_HOOKS.has(this.hookName(callee) ?? '') ? { targets: lateTargets(library.targets) } : library;
+  }
+
+  /** What a call that starts a query, pages or a mutation gives, or that runs a definition; undefined for any other call. */
+  private startedResult(call: Ast.CallExpression): Value | undefined {
+    const operation = this.operationFor(call);
+    const pages = operation && this.operationMeta.get(operation)?.pages;
+    // A definition is not data: what runs it is (see `definitionUse`).
+    if (pages?.kind === 'definition') return EMPTY;
+    // `await api.query((query) => ...)`: what the function returns.
+    if (pages?.kind === 'adhoc') return this.union(this.returnsOf(pages.page));
+    if (pages) {
+      return {
+        targets: EMPTY.targets,
+        feed: operation,
+        lazy: new Map([['pages', lazyValue(() => this.pageValue(pages))]]),
+        // Only its pages are data: passed whole, nothing says what is read from them.
+        why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
+          'functions for what it does with the feed: onMore={() => feed.loadMore()}',
+      };
+    }
+    if (operation && this.operationMeta.get(operation)?.keyed) {
+      const path = this.keyedPath(operation);
+      return path ? { targets: [{ set: path.entity, root: operation }] } : { targets: EMPTY.targets, why: REPORTED };
+    }
+    if (operation?.operation === 'query') return { targets: [{ set: operation.set, root: operation }] };
+    if (operation) return this.executorResult(call, operation);
+
+    // `startQuery(issue, n)`, `await api.fetch(issue, n)`: what the definition's callback
+    // returns, read through consumer fragments its operation spreads.
+    const use = this.definitionUse(call);
+    // `fetch(def)` after `const { fetch } = api`: reported where the method was taken (TACTIQL1120).
+    if (!use && this.takenMethods.size && this.isTakenMethod(call.expression)) return { targets: EMPTY.targets, why: REPORTED };
+    if (use) {
+      if (use.kind === 'preload' || use.kind === 'watch') return EMPTY;
+      // A feed definition read by a kind that does not read its pages is reported (see `checkDefinitionUses`).
+      if (this.mismatchedUse(use)) return { targets: EMPTY.targets, why: REPORTED };
+      // Not bound where its readers find it, which is reported (see `checkLive`).
+      if (use.kind === 'live') return { targets: EMPTY.targets, why: REPORTED };
+      if (!use.fn) return { targets: EMPTY.targets, why: REPORTED };
+      if (use.kind === 'pages') {
+        // `startPages(feedDefinition, arg)`: its pages are what the page function returns, read through consumer fragments.
+        const fn = use.fn;
+        return {
+          targets: EMPTY.targets,
+          definition: true,
+          lazy: new Map([['pages', lazyValue(() => this.pagesOfResult(this.callResult(call, fn) ?? EMPTY))]]),
+          why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
+            'functions for what it does with the feed: onMore={() => feed.loadMore()}',
+        };
+      }
+      // `api.pages(feedDefinition, arg)`: an async iterable of pages, read with `for await`.
+      if (use.kind === 'iterate') return this.pagesOfResult(this.callResult(call, use.fn) ?? EMPTY);
+      const result = this.callResult(call, use.fn) ?? EMPTY;
+      if (use.kind !== 'start') return result;
+      for (const target of result.targets) if (this.consumers.has(target.root as FragmentIR) && target.set === target.root.set) this.wholeResults.add(target.root as FragmentIR);
+      return { ...result, definition: true };
+    }
+    return undefined;
+  }
+
+  /**
+   * What `.bind()` made (`f.bind(self, a)(b)`, `const g = f.bind(self); g(todo)`): what each function `f` may be returns,
+   * given the arguments bound and then the call's. A function with its own `this` parameter is not followed here.
+   */
+  private boundResult(call: Ast.CallExpression): Value | undefined {
+    const bound = this.boundOf(call.expression);
+    if (!bound) return undefined;
+    const fns = this.followedFunctions(bound.fn);
+    const args = [...bound.args, ...call.arguments];
+    const results = fns && !fns.some((fn) => this.hasOwnThis(fn)) ? fns.map((fn) => this.callResult(call, fn, args)) : [];
+    if (results.length && results.every((result) => !!result)) return this.mergeLost(results as Value[]);
+    if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) return EMPTY;
+    return {
+      targets: EMPTY.targets,
+      why: `"${this.text(call.expression)}" runs what .bind() made of "${this.text(bound.fn)}", and the compiler follows what it returns only ` +
+        `where it sees every function it may be, none with a \`this\` parameter. Call "${this.text(bound.fn)}" by its name where its result is read`,
+    };
+  }
+
+  /**
+   * What a call returns whose callee does not name the function the checker resolves it to, a value (`read` of
+   * `const read = flag ? fa : fb`, `fns.get(key)!`, `pick(flag)`): what each function it may be returns, not what the first of them does.
+   */
+  private valueCalleeResult(call: Ast.CallExpression): Value | undefined {
+    const values = this.valueCallees(call);
+    if (!values) return undefined;
+    const results = values.unknown ? [] : values.fns.map((fn) => this.callResult(call, this.implementationOf(fn) ?? fn));
+    if (results.length && results.every((result) => !!result)) return this.mergeLost(results as Value[]);
+    if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) return EMPTY;
+    const text = this.text(call.expression);
+    const factory = values.unknown ? this.contextFactoryWhy(call.expression) : undefined;
+    if (factory) return { targets: EMPTY.targets, why: factory };
+    const one = !values.unknown && values.fns.length === 1 ? values.fns[0]! : undefined;
+    const named = one && this.functionName(one);
+    if (one && named) {
+      // One function it may be (`const handleSubmit = useHandleSubmit(...)`): say which, and what to write instead.
+      let around: Ast.Node | undefined = one.parent;
+      while (around && !this.isFnNode(around)) around = around.parent;
+      const writer = around && this.functionName(around);
+      return {
+        targets: EMPTY.targets,
+        why: writer
+          ? `"${text}" is ${text === named ? 'the function of that name' : `"${named}"`}, a function written in "${writer}" (${this.host.position(one)}), and the compiler follows what such a ` +
+            `function returns of the data it is given only where it is called by name in the function that writes it. Write "${named}" ` +
+            `at module level, with what it uses of "${writer}" as parameters, and call it by name: ${named}(data, ...)`
+          : `"${text}" is "${named}" (${this.host.position(one)}), and the compiler follows what a call returns only where the function is ` +
+            `called by name. Call "${named}" by its name where its result is read`,
+      };
+    }
+    return {
+      targets: EMPTY.targets,
+      why: `"${text}" may be ${values.unknown ? 'any function of its type' : `any of ${values.fns.map((fn) => `"${this.functionName(fn) ?? this.foreignText(fn)}"`).join(', ')}`}, ` +
+        'and the compiler follows what a call returns only where it is called by name, through a const, a property of a const object, or a conditional. ' +
+        `Call each function by its name where its result is read`,
+    };
+  }
+
+  /** What a call of a function of the project returns, or why that is not followed; undefined for a library's, or where it returns what it is given. */
+  private projectResult(call: Ast.CallExpression): Value | undefined {
+    const k = this.kind;
+    const signature = this.signatureOf(call);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    if (!declaration || isExternalPath(declaration.path)) return undefined;
+    const fn = declaration.resolve();
+    // An overload signature runs its implementation.
+    const body = fn && this.isFnNode(fn) ? this.implementationOf(fn) : undefined;
+    const result = body ? this.callResult(call, body) : undefined;
+    if (result) return result;
+    // A function whose code is out of sight (a function-typed value, a declaration), or
+    // that sees no schema data in what it returns, can return data from anywhere,
+    // unless it is declared to return what it is given (`<T>(items: T[]) => T`), or
+    // a promise of it (`async <T>(make: () => Promise<T>) => await make()`).
+    const typenames = this.carriedAt(call);
+    if (!typenames.length && !this.typeHolds(this.typeAt(call))) return EMPTY;
+    // A test's helper that makes a fixture of `mock()` (`makeTodo('x')`): data of no query.
+    if (body && this.isMockValue(call)) return EMPTY;
+    if (!body && this.fieldCalledApart(call)) return { targets: EMPTY.targets, why: REPORTED };
+    const declared = fn ? this.facts.declaredSignature(fn) : undefined;
+    const returned = declared ? this.checker.getReturnTypeOfSignature(declared) : undefined;
+    // The ids of its own type parameters.
+    const own = new Set<number>(declared?.typeParameters ?? []);
+    const awaited = returned && !this.isGenericData(returned, own) ? this.checker.getAwaitedType(returned) : undefined;
+    if (!returned || !(this.isGenericData(returned, own) || (awaited && awaited.id !== returned.id && this.isGenericData(awaited, own)))) {
+      const callee = this.text(call.expression);
+      const name = this.calleeName(call);
+      const declared = name && this.declarationOf(name);
+      // A function passed in (a prop, a parameter): any caller may pass any function.
+      const passed = declared && (declared.kind === k.Parameter || declared.kind === k.BindingElement || declared.kind === k.PropertySignature);
+      // (A field with arguments taken out in braces: said there, TACTIQL1002.)
+      if (passed && this.rejectedFields.has(keyOf(declared))) return { targets: EMPTY.targets, why: REPORTED };
+      // A method an interface or type declares (`getter.get()` of `Getter<Todo>`): which object's runs is not followed to what it returns.
+      const member = !body && !passed && (fn?.kind === k.MethodSignature || fn?.kind === k.PropertySignature) ? fn : undefined;
+      const calleeNode = this.skipOuter(call.expression);
+      if (member && calleeNode.kind === k.PropertyAccessExpression && this.reportAddedMember(calleeNode as Ast.PropertyAccessExpression)) {
+        return { targets: EMPTY.targets, why: REPORTED };
+      }
+      return {
+        targets: EMPTY.targets,
+        why: body && (body as Ast.FunctionDeclaration).asteriskToken
+          ? `"${callee}" is a generator, and the compiler does not follow what it yields to where it is read. Have it return a ` +
+            'list made with array methods instead (`return rows.map((row) => ...)`), or read the fields where the data is'
+          : body
+          ? this.contextFactoryWhy(call.expression) ?? `"${callee}" returns schema data from somewhere the compiler cannot follow`
+          : member
+            ? `"${callee}" is a method of a type of the project (${this.foreignText(member)}), and the compiler does not follow which object's ` +
+              'method runs to what it returns. Pass the data itself (a parameter typed with it) instead of an object whose method returns it, ' +
+              'or call a function of the project by its name'
+          : passed
+            ? `"${callee}" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. ` +
+              'Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead'
+            : call.arguments.some((arg) => this.carriedAt(arg).length > 0)
+              ? `the code of "${callee}" is out of sight, so the compiler cannot tell what it returns of what it is given. Transform the data ` +
+                'with code the compiler follows instead (array methods such as toSorted, filter and map; a loop; Map.groupBy), or hand ' +
+                `"${callee}" plain values read from it (${this.plainValuesExample(call)}, with each field "${callee}" reads in place of <field>)`
+              : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere. ` +
+                // (What to do first by what it returns: schema data, `loadTodo()`, is to come from a query or a parameter;
+                // anything else, `columns={makeColumns()}`, from a function whose code is in sight.)
+                (this.returnsSchemaData(call)
+                  ? `Read the data from startQuery() where it is used or receive it as a parameter, or ${WRITE_IN_SIGHT}`
+                  : `${WRITE_IN_SIGHT[0]!.toUpperCase()}${WRITE_IN_SIGHT.slice(1)}, or read the data from startQuery() where it is used or receive it as a parameter`),
+      };
+    }
+    return undefined;
   }
 
   /**

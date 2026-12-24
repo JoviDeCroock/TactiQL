@@ -17,7 +17,6 @@ const LONG_FILES: Readonly<Record<string, number>> = {
 };
 
 const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
-  'compiler/src/analysis/resolution/resolved-calls.ts resolveCall': 300,
   'runtime/src/bindings.ts createBindings': 1250,
   'runtime/src/signals/live.ts live': 600,
 };
