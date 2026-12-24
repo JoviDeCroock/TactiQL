@@ -895,7 +895,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 `getReferencesToSymbolInFile` gave. Sites are counted per method, as in [The table](#the-table).
 
 Those handles are not always in M's own file. `referencesTo(symbol)` answers in M's file, but
-`usesOf`, `unreadUse` (its `through`) and `propUse` pass the file of the binding they start from,
+`usesOf`, `unreadUse` (its `unreadThrough`) and `propUse` pass the file of the binding they start from,
 and that binding may be another module's: the parameter of an imported function, or the props of
 an imported component, that M hands a value to. Then the references resolved are that file's
 nodes, and M's analysis has read that file's text: a **nodes** read, by the definition above,
@@ -1155,7 +1155,8 @@ analysis.
 | `boundValues` | 1 | identity |  |
 | `findVariableNames` | 2 | identity |  |
 | `dynamicLoadOf` | 1 | path |  |
-| `unreadUse` | 2 | nodes | the declaration a callee names, for a parameter of a function (`visit(column)`) whose callers' functions are followed, and for one a list is spread into (`show(...args)`) |
+| `unreadArgument` | 1 | nodes | the declaration a callee names, for a parameter of a function (`visit(column)`) whose callers' functions are followed |
+| `unreadSpread` | 1 | nodes | the declaration a callee names, for a parameter of a function a list is spread into (`show(...args)`) whose callers' functions are followed |
 | `restHandedOn` | 1 | own | whether a spread names a rest parameter of a function of this module |
 | `tagComponent` | 2 | mixed | the props parameter of a component another file declares; the declaration a tag names when it has no function, for whether it is a class or a function without a body (nodes) declared in a package (path) |
 | `returnsItem` | 1 | own |  |
