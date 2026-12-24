@@ -1,0 +1,927 @@
+/**
+ * The codes from TACTIQL1135 that the registry keeps after TACTIQL1100's: contexts, live queries, server components,
+ * untyped schema data, lists read with their parent, Graphcache and the program's files: what each means and the
+ * recipes that fix it.
+ */
+import type { CodeInfo } from './diagnostics.ts';
+import { FEED, NEXT, page } from './registry-setups.ts';
+
+/**
+ * The registry's entries for TACTIQL1135 to TACTIQL1265, in the registry's order (34 codes): what
+ * each code means and how to fix it. `entries` in diagnostics.ts joins this file with the other
+ * registry-*.ts files.
+ */
+export const registry1135 = {
+  TACTIQL1135: {
+    title: 'A value every query computes for itself is not exported',
+    rule: 'Export it',
+    explanation:
+      'A module-level const, signal or context a fragment reads in a field argument or guard is computed again where each ' +
+      'query that includes the fragment starts, in the module of that query, which imports it. A binding its module does ' +
+      'not export cannot be imported there.',
+    recipes: [
+      {
+        id: 'export',
+        title: 'Export it, so every query that renders the child can compute it',
+        before: "const currency = signal<Currency>('USD');",
+        after: "export const currency = signal<Currency>('USD');",
+      },
+    ],
+  },
+  TACTIQL1136: {
+    title: 'A context read is not of a module-level context',
+    rule: 'Create contexts once, at the top of a module',
+    explanation:
+      'A context the compiler follows (a value every query computes for itself, or schema data passed through a provider) ' +
+      'is read where the query starts with the same useContext() call, so it must be one object the compiler can name: a ' +
+      'module-level const made with createContext(). A context made in a component, passed as a prop or picked at runtime ' +
+      'cannot be read there.',
+    recipes: [
+      {
+        id: 'module-level-context',
+        title: 'Create the context once, at the top of a module',
+        before: "function useSizeContext() {\n  return createContext(32);\n}\nfunction Avatar({ user }: { user: User }) {\n  const Size = useSizeContext();\n  return <img src={user.avatar({ size: useContext(Size) }) ?? ''} />;\n}",
+        after: "export const Size = createContext(32);\nfunction Avatar({ user }: { user: User }) {\n  return <img src={user.avatar({ size: useContext(Size) }) ?? ''} />;\n}",
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} />;\n}",
+        reads: ['User.avatar'],
+      },
+    ],
+  },
+  TACTIQL1137: {
+    title: 'A context is provided between the query and a read of it',
+    rule: 'Provide the context above the component that starts the query',
+    explanation:
+      'A context read in a fragment\'s field argument or guard is computed where the query starts, from the context there. ' +
+      'A provider of the same context between that component and the reader gives the reader another value, so the ' +
+      'response would hold the field for the wrong one. The compiler reports the providers it sees on the way (components ' +
+      'between, a hook\'s caller, a function or component the element is handed to as children or another prop, one inside ' +
+      'the provider of the data around its reader, however far down and in whichever module; with a `value`, without one or with its props spread); the development ' +
+      'check catches the others at the read, naming the context.',
+    recipes: [
+      {
+        id: 'provide-above',
+        when: 'A provider of the context is between the component that starts the query and the reader',
+        title: 'Provide the context above the component that starts the query',
+        before: "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return <Locale value=\"fr\">{todo && <Note todo={todo} />}</Locale>;\n}",
+        after: "function TodoPage() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Note todo={todo} />;\n}\n" +
+          'export function Page() {\n  return <Locale value="fr"><TodoPage /></Locale>;\n}',
+        setup: "import { createContext, useContext } from 'react';\nexport const Locale = createContext('en');\n" +
+          'function Note({ todo }: { todo: Todo }) {\n  return <i>{todo.note({ locale: useContext(Locale) })}</i>;\n}\n{{recipe}}',
+        reads: ['Todo.note'],
+      },
+      {
+        id: 'pass-as-prop',
+        when: 'The reader can take the value as a prop instead of reading the context',
+        title: 'Or pass the value as a prop',
+        before: 'function Note({ todo }: { todo: Todo }) {\n  return <i>{todo.note({ locale: useContext(Locale) })}</i>;\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return <Locale value=\"fr\">{todo && <Note todo={todo} />}</Locale>;\n}",
+        after: 'function Note({ todo, locale }: { todo: Todo; locale: string }) {\n  return <i>{todo.note({ locale })}</i>;\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Note todo={todo} locale=\"fr\" />;\n}",
+        setup: "import { createContext, useContext } from 'react';\nexport const Locale = createContext('en');\n{{recipe}}",
+        reads: ['Todo.note'],
+      },
+    ],
+  },
+  TACTIQL1138: {
+    title: 'A context is read where a query starts outside components',
+    rule: 'Pass the value as the definition\'s argument',
+    explanation:
+      'A value read from a context in a fragment\'s field argument is computed where the query starts. A definition ' +
+      '(defineQuery) runs outside components (api.preload, api.fetch, a route loader), and so do api.query(), mutations ' +
+      'and subscriptions sent from a handler: no context can be read there. Module-level consts and signals are fine.',
+    recipes: [
+      {
+        id: 'definition-argument',
+        title: 'Make the value part of the definition\'s argument, and read the field in the definition',
+        before: "const viewer = defineQuery((query) => query.viewer);\nfunction Avatar({ user }: { user: User }) {\n  return <img src={user.avatar({ size: useContext(Size) }) ?? ''} />;\n}\n" +
+          'export function Page() {\n  const user = startQuery(viewer);\n  return user && <Avatar user={user} />;\n}',
+        after: 'const avatar = defineQuery((query, size: number) => query.viewer?.avatar({ size }));\n' +
+          "export function Page() {\n  const size = useContext(Size);\n  const src = startQuery(avatar, size);\n  return <img src={src ?? ''} />;\n}",
+        setup: "import { createContext, useContext } from 'react';\nconst Size = createContext(32);\n{{recipe}}",
+        reads: ['User.avatar'],
+      },
+    ],
+  },
+  TACTIQL1139: {
+    title: 'Schema data passed through a context cannot be followed',
+    rule: 'Provide query data from a module-level context',
+    explanation:
+      'What components read from a context holding schema data is added to the query of every provider of that context. ' +
+      'That needs every provider in sight with a value the compiler can trace (query data, an object literal or useMemo ' +
+      'holding it, a fragment prop), and a default that holds no data (null or undefined): a reader with no provider above ' +
+      'it gets the default. A context used as a value (passed on, put in a list, given to createElement) may be provided ' +
+      'where the compiler cannot see it.',
+    recipes: [
+      {
+        id: 'provide-query-data',
+        when: 'A provider\'s value is not query data the compiler can follow (state, a call, a prop that is not a fragment)',
+        title: 'Provide query data, or an object literal or useMemo holding it',
+        before: 'const [viewer] = useState<User | null>(null);',
+        after: 'const viewer = startQuery().viewer;',
+        setup: "import { createContext, useContext, useState } from 'react';\n" +
+          'const Session = createContext<{ viewer: User | null } | null>(null);\n' +
+          'function Name() {\n  return <b>{useContext(Session)?.viewer?.name}</b>;\n}\n' +
+          'export function Page() {\n  {{recipe}}\n  return <Session value={{ viewer }}><Name /></Session>;\n}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'give-context-default',
+        when: 'The context\'s default value holds schema data, which a reader outside every provider would read',
+        title: 'Give the context a default without data: null or undefined',
+        before: 'const Session = createContext<{ viewer: User | null }>({ viewer: guest });',
+        after: 'const Session = createContext<{ viewer: User | null } | null>(null);',
+        setup: "import { createContext, useContext } from 'react';\ndeclare const guest: User;\n{{recipe}}\n" +
+          'function Name() {\n  return <b>{useContext(Session)?.viewer?.name}</b>;\n}\n' +
+          'export function Page() {\n  const viewer = startQuery().viewer;\n  return <Session value={{ viewer }}><Name /></Session>;\n}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'provide-read-context',
+        when: 'The context is used as a value (put in a list, passed on, given to createElement), so it may be provided out of sight',
+        title: 'Provide the context in JSX and read it with useContext, by its name',
+        before: 'const providers = [Session];\nexport function Page() {\n  const viewer = startQuery().viewer;\n  const [Provider] = providers;\n  return <Provider value={{ viewer }}><Name /></Provider>;\n}',
+        after: 'export function Page() {\n  const viewer = startQuery().viewer;\n  return <Session value={{ viewer }}><Name /></Session>;\n}',
+        setup: "import { createContext, useContext } from 'react';\n" +
+          'const Session = createContext<{ viewer: User | null } | null>(null);\n' +
+          'function Name() {\n  return <b>{useContext(Session)?.viewer?.name}</b>;\n}\n{{recipe}}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'import-by-name',
+        when: 'The context is reached through a namespace import, where its providers and readers are not looked for',
+        title: 'Import the context by its name',
+        before: "import * as Contexts from '../context/viewer';\nexport function Page() {\n  const viewer = startQuery().viewer;\n  return <Contexts.ViewerContext value={{ viewer, signOut() {} }}><Name /></Contexts.ViewerContext>;\n}",
+        after: "import { ViewerContext } from '../context/viewer';\nexport function Page() {\n  const viewer = startQuery().viewer;\n  return <ViewerContext value={{ viewer, signOut() {} }}><Name /></ViewerContext>;\n}",
+        setup: "import { useContext } from 'react';\nimport { ViewerContext as Viewer } from '../context/viewer';\n" +
+          'function Name() {\n  return <b>{useContext(Viewer)?.viewer?.name}</b>;\n}\n{{recipe}}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'write-consumer-function',
+        when: 'The child of a <Context.Consumer> is a function the compiler cannot follow to its code',
+        title: 'Write the function in place, or read the context with useContext',
+        before: '<Author.Consumer>{renderers[kind]!}</Author.Consumer>',
+        after: '<Author.Consumer>{(user) => user?.name}</Author.Consumer>',
+        setup: "import { createContext } from 'react';\nconst Author = createContext<User | null>(null);\n" +
+          'declare const renderers: Record<string, (user: User | null) => string | undefined>;\n' +
+          'function Byline({ kind }: { kind: string }) {\n  return {{recipe}};\n}\n' +
+          'export function Page() {\n  const viewer = startQuery().viewer;\n  return <Author value={viewer}><Byline kind="short" /></Author>;\n}',
+        reads: ['User.name'],
+      },
+    ],
+  },
+  TACTIQL1145: {
+    title: 'A live query is not bound to a module-level const',
+    rule: 'Bind a live query to a module-level const',
+    explanation:
+      'What is read from a live query is added to its definition\'s operation, so the compiler finds every reader by the name ' +
+      'that holds it: a module-level const, followed into every module that imports it. A live query made in a component, a ' +
+      'function or a list has no such name, and what is read from it would not be fetched. With a client per request (a ' +
+      'server render), the query belongs in that request: api.fetch(), api.watch(), or startQuery() in a component.',
+    recipes: [
+      {
+        id: 'module-level-const',
+        title: 'Bind it to a module-level const, with the argument as a signal',
+        before: 'function Detail({ id }: { id: string }) {\n  const todo = api.live(todoQuery, id);\n}',
+        after: 'export const selected = signal(\'1\');\nexport const todo = api.live(todoQuery, selected);',
+      },
+    ],
+  },
+  TACTIQL1146: {
+    title: 'The argument of a live query is neither a value nor a signal',
+    rule: 'Pass a value or the signal itself',
+    explanation:
+      'api.live() runs the definition again when a signal argument changes. Reading the signal (selected.value) when the module ' +
+      'loads passes the value it has then, and the query never follows it; a function is not called for its value.',
+    recipes: [
+      {
+        id: 'pass-signal',
+        when: 'The argument reads a signal\'s value when the module loads',
+        title: 'Pass the signal itself',
+        before: 'export const todo = api.live(todoQuery, selected.value);',
+        after: 'export const todo = api.live(todoQuery, selected);',
+      },
+      {
+        id: 'computed-argument',
+        when: 'The argument is a function, or computes a value from signals once',
+        title: 'Derive the argument in computed()',
+        before: 'export const todo = api.live(todoQuery, () => ({ id: selected.value }));',
+        after: 'export const todo = api.live(todoQuery, computed(() => ({ id: selected.value })));',
+      },
+    ],
+  },
+  TACTIQL1147: {
+    title: 'api.live() needs signals: true',
+    rule: 'Turn the option on',
+    explanation:
+      'Live queries are signals of @preact/signals-core. Only with signals: true in tactiql.config.ts does the generated module take ' +
+      'connect from @tactiql/runtime/signals, whose api has live(); without it, an app that does not use signals never loads them.',
+    recipes: [
+      {
+        id: 'turn-option',
+        title: 'Turn the option on',
+        before: 'export default defineConfig({ schema: \'./schema.graphql\' });',
+        after: 'export default defineConfig({ schema: \'./schema.graphql\', signals: true });',
+      },
+    ],
+  },
+  TACTIQL1148: {
+    title: 'A live query is handed somewhere the compiler cannot follow',
+    rule: 'Read it in a component, an effect or a computed',
+    explanation:
+      'Every read of a live query\'s data is added to its definition\'s operation. The compiler follows its data into components, ' +
+      'hooks, effects, computed signals and functions of the project, in any module; a live query put in an object, stored in a ' +
+      'variable that can change, returned, read under a computed key or passed to a function of a package is out of its sight, ' +
+      'and what is read there would not be fetched.',
+    recipes: [
+      {
+        id: 'read-where-followed',
+        when: 'The live query is handed whole to code the compiler cannot follow',
+        title: 'Read the data where it is used',
+        before: 'register({ todo });',
+        after: 'effect(() => register({ text: todo.data.value?.text }));',
+      },
+      {
+        id: 'hand-on-needed',
+        when: 'Other code needs some of its data',
+        title: 'Hand on only what is needed, in a computed',
+        before: 'export const current = { todo };',
+        after: 'export const author = computed(() => ({ name: todo.data.value?.author?.name }));',
+      },
+    ],
+  },
+  TACTIQL1149: {
+    title: 'A field argument computed from the live query that fetches it',
+    rule: 'Read it with a second definition',
+    explanation:
+      'A live query computes its variables before it sends its request, and again when a signal they read changes. A field ' +
+      'argument read from its own data (or its loading and error signals) would be needed before the data is there, and would ' +
+      'change the request each time the answer changes it: a query cannot depend on its own result. Fetch the field in a second ' +
+      'query that takes the value as its argument, run on the first one\'s data. (A condition on them is not an error: the field ' +
+      'is fetched whatever it says.)',
+    recipes: [
+      {
+        id: 'second-definition',
+        title: 'A second definition, run on the first one\'s data',
+        before: 'current.data.value?.comments({ first: current.data.value?.tags.length })',
+        after:
+          'export const commentsQuery = defineQuery((query, { id, first }: { id: string; first: number }) => query.todo({ id })?.comments({ first }));\n' +
+          'export const comments = api.live(commentsQuery, computed(() => ({ id: selected.value, first: current.data.value?.tags.length ?? 0 })));',
+      },
+    ],
+  },
+  TACTIQL1150: {
+    title: 'A feed definition is run for one result, or a definition read page by page',
+    rule: 'Read a feed definition with startPages(), api.pages(), api.preload() or api.live(), and a definition of one result with the others',
+    explanation:
+      'definePages() defines a list read page by page: startPages(definition, arg) reads it in a component, api.pages() in a ' +
+      'loop, api.preload() its first page and api.live() as signals. startQuery(), api.fetch() and api.watch() run a definition ' +
+      'of defineQuery() for one result, and its callback has no next page. Each takes the kind it reads.',
+    recipes: [
+      {
+        id: 'start-pages',
+        when: 'A component runs a feed definition with startQuery()',
+        title: 'Read a feed definition page by page',
+        before: 'const feed = startQuery(todoFeed, filter);',
+        after: 'const feed = startPages(todoFeed, filter);',
+        setup: "const todoFeed = definePages((query, after: string | null = null, status: Status | null = null) => query.todoPages({ first: 10, after, status }), " + NEXT + ');\n' +
+          'export function Feed({ filter }: { filter: Status | null }) {\n  {{recipe}}\n  return <p>{feed.loading ? "Loading" : "Loaded"}</p>;\n}',
+      },
+      {
+        id: 'pages-loop',
+        when: 'Code outside components runs a feed definition with api.fetch() or api.watch()',
+        title: 'Read every page outside components',
+        before: 'const page = await api.fetch(todoFeed, filter);',
+        after: 'for await (const page of api.pages(todoFeed, filter)) {\n  for (const edge of page.edges) console.log(edge.node.text);\n}',
+        setup: "const todoFeed = definePages((query, after: string | null = null, status: Status | null = null) => query.todoPages({ first: 10, after, status }), " + NEXT + ');\n' +
+          'export async function load(client: Client, filter: Status | null) {\n  const api = connect(client);\n  {{recipe}}\n}',
+      },
+    ],
+  },
+  TACTIQL1185: {
+    title: 'A hook in a server component',
+    topic: 'server-components',
+    rule: 'Await data in server components; start queries in client ones',
+    explanation:
+      'With serverComponents on, a module is a server component unless it, or a module on every import path to it, ' +
+      "starts with 'use client' (React's rule). Server components run once per request and have no hooks or state: " +
+      'startQuery(), startPages(), startMutation(), startSubscription() and useAction() cannot run there. The check is by ' +
+      'function: one a route exports or re-exports, a server action (the exports of a \'use server\' module, or a function ' +
+      'whose body starts with \'use server\', whoever imports it), or one a server component calls or renders through the ' +
+      'project\'s functions and components. In a Next.js project the routes are the route files by their place (page, layout, route, proxy, ' +
+      'instrumentation, ..., under app/ with the pageExtensions and distDir of next.config.*), whoever else imports them; ' +
+      'elsewhere, the modules nothing in the project imports but tests, and the files serverComponents.entries names. ' +
+      'Values on the way are followed: a constant object\'s member (tabs.a, tabs[key]), cond ? A : B, a component passed as ' +
+      'a prop or an argument and rendered where it is received, what a higher-order function returns or renders, memo(A), ' +
+      'forwardRef(A), createElement(A), what a library function is handed (items.map(Row)), and lazy loading (await import(), ' +
+      'lazy(() => import()), next/dynamic without ssr: false). Not followed: a component ' +
+      'kept where only the run decides (a let assigned later, an array or a Map filled at run time); React reports that one.',
+    recipes: [
+      {
+        id: 'await-in-server',
+        when: 'The server component only shows the data',
+        title: 'Await the definition in the server component, and pass the data on as props',
+        before: 'export default function Page({ id }) {\n  const todo = startQuery(todoById, id);',
+        after: 'export default async function Page({ params }) {\n  const todo = await getApi().fetch(todoById, (await params).id);',
+      },
+      {
+        id: 'use-client',
+        when: 'The component needs live data, mutations or state',
+        title: 'Make the module a client component',
+        before: "import { startQuery } from './graphql';",
+        after: "'use client';\nimport { startQuery } from './graphql';",
+      },
+    ],
+  },
+  TACTIQL1186: {
+    title: 'A client made once for every request of a server',
+    topic: 'server-components',
+    rule: 'Make the client per request, with cache()',
+    explanation:
+      'A server module is loaded once per process, so a client made at its top level serves every request: its cache ' +
+      'hands one user\'s data to the next, and <Hydrate> sends it to every browser. Make a client per request with ' +
+      "React's cache(), which keeps one per request.",
+    recipes: [
+      {
+        id: 'cache-per-request',
+        title: "Wrap it in React's cache()",
+        before: 'export const api = connect({ url: process.env.API_URL! });',
+        after: "import { cache } from 'react';\nexport const getApi = cache(() => connect({ url: process.env.API_URL! }));",
+      },
+    ],
+  },
+  TACTIQL1270: {
+    title: "A client flagged as the visitor's made where no visitor is known",
+    topic: 'auth',
+    rule: "Flag only a client made per request from the visitor's cookies or headers",
+    explanation:
+      "connect({ ..., clientComponentsAsVisitor: true }) says the client's options (fetchOptions, fetch, exchanges) are the " +
+      "signed-in visitor's of this request: <Hydrate> lends them to the server's HTML pass, which sends client components' " +
+      'queries with them. A client made at a module\'s top level serves every request, and one made in a function that ' +
+      'neither reads cookies() or headers() nor takes a request rarely holds a visitor\'s credentials: often the server\'s ' +
+      'own token, which must never be lent to what a browser asked for. At run time <Hydrate> refuses such a client when it ' +
+      'sees it in two requests or in a prerender; this finds it before. Read the visitor where the client is made, or drop ' +
+      'the flag (an api with the server\'s own token never has it).',
+    recipes: [
+      {
+        id: 'per-request',
+        when: 'The client is made once, when the module loads, for every request',
+        title: 'Make it per request, from the request\'s cookies',
+        before: "export const api = connect({\n  url,\n  fetchOptions: { headers: { authorization: `Bearer ${token}` } },\n  clientComponentsAsVisitor: true,\n});",
+        after:
+          "import { cache } from 'react';\nimport { cookies } from 'next/headers';\n\nexport const getApi = cache(async () => {\n" +
+          "  const token = (await cookies()).get('session')?.value;\n  return connect({\n    url,\n" +
+          "    fetchOptions: { headers: token ? { authorization: `Bearer ${token}` } : {} },\n    clientComponentsAsVisitor: true,\n  });\n});",
+      },
+      {
+        id: 'drop-flag',
+        when: 'The client is made in a function that reads no request: often one with the server\'s own token',
+        title: "An api with the server's own token: no flag",
+        before: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } }, clientComponentsAsVisitor: true }),\n);",
+        after: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } } }),\n);",
+      },
+    ],
+  },
+  TACTIQL1160: {
+    title: 'Schema data typed any',
+    rule: 'Never type schema data any',
+    explanation:
+      'The compiler fetches the fields code reads from schema data, which it knows by its type. Typed any (an annotation on ' +
+      'the const that holds it, a cast, a parameter typed any that gets it), a value is no longer schema data to the type ' +
+      'checker: the fields read from it after that cannot be followed back to the query, and only its key fields are ' +
+      'fetched. Keep the type the generated module gives it, or leave the annotation out and let it be inferred. The same ' +
+      'holds for what a function typed any returns where it is handed schema data (directly, or as what a function it is ' +
+      'given returns): an import that does not resolve, a name its module does not export, a package declared without ' +
+      'types, a value annotated any. A JSX element is a call of its component: a tag typed so that is given schema data ' +
+      'is the same, and so is data handed as a prop its component\'s props do not have (or a property of an object an ' +
+      'argument\'s type does not have), which inside the component is not schema data to the type checker. A parameter or prop is typed any when the checker types it so: written `any`, with no type (implicit ' +
+      'any), or typed by a name that does not resolve. Any inside the type counts as any: a list of any (any[], [any]), Promise<any>, a type ' +
+      'argument (useState<any[]>), a narrowing to one (Array.isArray makes a readonly list of the generated module any[]). ' +
+      'Data handed to code out of sight that takes any or unknown and whose result is not ' +
+      'used (JSON.stringify, a library) is another matter: TACTIQL1096.',
+    recipes: [
+      {
+        id: 'type-context-value',
+        when: 'A provider gives query data to a context that types it or a member of its value as any',
+        title: 'Keep the query type in the context value',
+        before: 'const Session = createContext<any>(null);',
+        after: 'const Session = createContext<User | null>(null);',
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}\n" +
+          'function Name() {\n  return <b>{useContext(Session)?.name}</b>;\n}\n' +
+          'export function Page() {\n  const viewer = startQuery().viewer;\n  return <Session.Provider value={viewer}><Name /></Session.Provider>;\n}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'remove-any',
+        when: 'Schema data is cast to any or to a type with any in it (any[], [any], Promise<any>), or a variable that holds it is annotated so',
+        title: 'Leave out the annotation or the cast',
+        before: 'const todos: any = startQuery().todos({ limit: 10 });',
+        after: 'const todos = startQuery().todos({ limit: 10 });',
+        setup: 'export function Page() {\n  {{recipe}}\n  return <ul>{todos.map((todo: Todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'remove-never-cast',
+        when: 'Schema data is cast to never on its way into a library function',
+        title: 'Pass the data without the cast',
+        before: 'const groups: Partial<Record<string, Todo[]>> = Object.groupBy(todos as never, (todo: Todo) => String(todo.done));',
+        after: 'const groups: Partial<Record<string, Todo[]>> = Object.groupBy(todos, (todo) => String(todo.done));',
+        setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n  return <ul>{(groups.true ?? []).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'type-callee',
+        when: 'A function typed any is handed schema data and what it returns is used',
+        title: 'Give the function a type that says what it returns',
+        before: 'const keep: any = (make: () => unknown) => make();\nconst first = keep(() => todos[0]);',
+        after: 'const keep = <T,>(make: () => T): T => make();\nconst first = keep(() => todos[0]);',
+        setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n  return <p>{first?.text}</p>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'type-component',
+        when: 'A component typed any (an import that does not resolve, a name its module does not export, a package declared without types) is given schema data',
+        title: 'Render a component with a type',
+        before: 'declare const Row: any;',
+        after: 'function Row({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row todo={todo} />;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'declare-prop',
+        when: 'Schema data is handed as a prop the component\'s props do not have, or as a property the parameter\'s type does not have',
+        title: 'Declare the prop with the generated type',
+        before: 'function Row({ label, todo }: { label: string }) {\n  return <li>{label}: {todo.text}</li>;\n}',
+        after: 'function Row({ label, todo }: { label: string; todo: Todo }) {\n  return <li>{label}: {todo.text}</li>;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row label=\"Todo\" todo={todo} />;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'return-read-fields',
+        when: 'A parameter types the result of a callback that returns query data as any',
+        title: 'Read the fields before returning from the callback',
+        before: 'function text(get: () => any) { return get().text; }\nexport function Page() {\n  const todo = startQuery().todo({ id: "1" });\n  return todo && <p>{text(() => todo)}</p>;\n}',
+        after: 'function text(get: () => string) { return get(); }\nexport function Page() {\n  const todo = startQuery().todo({ id: "1" });\n  return todo && <p>{text(() => todo.text)}</p>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'type-parameter',
+        when: 'A parameter that gets schema data is typed any',
+        title: 'Type the parameter with the generated type',
+        before: 'function describe(todo: any) {\n  return todo.text;\n}',
+        after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'type-inferred-any',
+        when: 'A generic call (a hook such as useReducer, a helper) is handed schema data beside a function whose parameter is typed any, so it infers any for the data and gives it back typed so',
+        title: 'Type the parameter that made the call infer any',
+        before: 'function reduce(state: any, action: \'keep\') {\n  return state;\n}',
+        after: 'function reduce(state: Todo, action: \'keep\') {\n  return state;\n}',
+        setup: "import { useReducer } from 'react';\n{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  const [state] = useReducer(reduce, todo);\n  return <p>{state.text}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'annotate-parameter',
+        when: 'A parameter with no type (implicit any) gets schema data',
+        title: 'Give the parameter the type of what it is handed',
+        before: 'function describe(todo) {\n  return todo.text;\n}',
+        after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'fix-type',
+        when: 'A parameter that gets schema data is typed with a name that does not resolve (a misspelt type, an import its module does not export), which the checker types any',
+        title: 'Fix the name of the type, or its import',
+        before: 'function describe(todo: Todos) {\n  return todo.text;\n}',
+        after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'narrowed-any',
+        when: 'Schema data is narrowed to a type with any in it: Array.isArray on a list of the generated module (readonly), a predicate x is any[]',
+        title: 'Read the list as it is typed, without narrowing it',
+        before: 'return <ul>{Array.isArray(todos) && todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;',
+        after: 'return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;',
+        setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+    ],
+  },
+  TACTIQL1215: {
+    title: 'Schema data typed unknown is cast or narrowed back',
+    rule: 'Type the parameter with what it reads',
+    explanation:
+      'A parameter or variable typed unknown (or object) says nothing about the fields it holds, so the caller passing schema ' +
+      'data selects none of them for it. Casting it back (value as Todo) or narrowing it with a type predicate tells the type ' +
+      'checker what it is, but fetches nothing: no query knows which fields are read after the cast, and they are not in the ' +
+      'response. Type it with the generated type, or with the fields it reads, so the caller selects them.',
+    recipes: [
+      {
+        id: 'type-with-reads',
+        title: 'Type the parameter with the fields it reads',
+        before: 'function describe(todo: unknown) {\n  return (todo as Todo).text;\n}',
+        after: "function describe(todo: Pick<Todo, 'text'>) {\n  return todo.text;\n}",
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+    ],
+  },
+  TACTIQL1161: {
+    title: 'A helper is given a result of a definition that may not be an object, away from where it starts',
+    rule: 'Ask about the const startQuery() returned',
+    explanation:
+      'errorsOf(), isStale(), isRefreshing() and refetch() find what they ask about by the value startQuery() returned. Called on the name a ' +
+      'const declares with startQuery(definition, arg), they are compiled against that call, whatever the definition returns. ' +
+      'Anywhere else (a prop, what a hook returned, another variable) they get only the value, and a string, a number or null ' +
+      'cannot tell which query it came from: the helper would find nothing.',
+    recipes: [
+      {
+        id: 'call-on-const',
+        when: 'The helper is given a copy of the result, or a name declared with let',
+        title: 'Call the helper on the const declared with startQuery()',
+        before: 'export function Page() {\n  let name = startQuery(viewerName, { partial: true });\n  const shown = name;\n  return <p>{shown}{errorsOf(shown).length}</p>;\n}',
+        after: 'export function Page() {\n  const name = startQuery(viewerName, { partial: true });\n  return <p>{name}{errorsOf(name).length}</p>;\n}',
+        setup: 'const viewerName = defineQuery((query) => query.viewer?.name);\n{{recipe}}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'return-object',
+        when: 'The result is handed on before the helper is called',
+        title: 'Make the definition return an object',
+        before: 'const viewerName = defineQuery((query) => query.viewer?.name);\nexport function Page() {\n  let name = startQuery(viewerName, { partial: true });\n  const shown = name;\n  return <p>{shown}{errorsOf(shown).length}</p>;\n}',
+        after: 'const viewerName = defineQuery((query) => ({ name: query.viewer?.name }));\nexport function Page() {\n  let result = startQuery(viewerName, { partial: true });\n  const shown = result;\n  return <p>{shown.name}{errorsOf(shown).length}</p>;\n}',
+        reads: ['User.name'],
+      },
+    ],
+  },
+  TACTIQL1165: {
+    title: 'A list read with its parent has no way to read its entity again',
+    topic: 'pagination',
+    rule: 'Give a nested list a way to read its parent again',
+    explanation:
+      'With startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next), the first page is part of the ' +
+      "parent's query and later pages are read through a query of their own, which reads the entity again by its key: node(id:) " +
+      'when the type implements Node, the Query field the config names for the type, or the refetchFrom the call gives. Without ' +
+      "any of them, later pages replay the path each parent's query took to the entity, with the values its request was sent " +
+      'with: plain fields from the root, nullable ones too, with literal arguments or variables of the parent, and a type condition ' +
+      'only on the entity itself. A parent that reaches it through a list, under @include or @skip, or under an earlier type ' +
+      'condition has no path to replay: the error names that step.',
+    recipes: [
+      {
+        id: 'config-refetch',
+        when: 'The type has a Query field that takes its key fields as arguments',
+        title: 'Name the Query field that reads the type by its key in the config',
+        before: "export default defineConfig({ schema: 'schema.graphql' });",
+        after: "export default defineConfig({ schema: 'schema.graphql', refetch: { Board: 'board' } });",
+      },
+      {
+        id: 'refetch-from',
+        when: 'The parent is read some other way, or the config cannot name one field for every place',
+        title: 'Give the call a way to read the parent again: refetchFrom',
+        before: 'const feed = startPages(board, (board, after: string | null = null) => board.todoPages({ first: 10, after }), ' + NEXT + ');',
+        after: 'const feed = startPages(board, (board, after: string | null = null) => board.todoPages({ first: 10, after }), ' + NEXT + ', {\n' +
+          '  refetchFrom: (query) => query.board({ name: board.name }),\n});',
+        setup: 'export function Lists({ board }: { board: Board }) {\n  {{recipe}}\n  return <p>{feed.pages.length}</p>;\n}\n' +
+          // Through a list: no path to replay (one by a root field with literal arguments has one).
+          'export function Page() {\n  return <>{startQuery().boards.map((board) => <Lists key={board.name} board={board} />)}</>;\n}',
+        reads: ['Board.todoPages', 'Board.name'],
+      },
+    ],
+  },
+  TACTIQL1166: {
+    title: 'refetchFrom does not lead to the entity the list belongs to',
+    topic: 'pagination',
+    rule: 'refetchFrom returns the entity the list belongs to',
+    explanation:
+      'refetchFrom is a function written in the call, from the query root to the object the list belongs to, of the type startPages() ' +
+      'is given: the query of later pages is built from it. Values it captures become variables, known when the list starts.',
+    recipes: [
+      {
+        id: 'return-entity',
+        title: 'Return the entity, read by a root field from the query it is given',
+        before: 'refetchFrom: (query) => query.viewer as never,',
+        after: 'refetchFrom: (query) => query.board({ name: board.name }),',
+        setup: 'export function Lists({ board }: { board: Board }) {\n' +
+          '  const feed = startPages(board, (board, after: string | null = null) => board.todoPages({ first: 10, after }), ' + NEXT + ', {\n    {{recipe}}\n  });\n' +
+          "  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const board = startQuery().board({ name: 'home' });\n  return board && <Lists board={board} />;\n}",
+        reads: ['Board.todoPages'],
+      },
+    ],
+  },
+  TACTIQL1167: {
+    title: 'A list read with its parent captures what the parent cannot know',
+    topic: 'pagination',
+    rule: 'A nested list captures only what its parent can supply',
+    explanation:
+      "The first page of a list read with its parent is part of the parent's query, so every value the page function captures is a " +
+      'fragment argument: a prop, a literal, or a value every query computes for itself. State of the component is known only after ' +
+      'the parent sent its query.',
+    recipes: [
+      {
+        id: 'own-query',
+        title: 'Make a list filtered by local state a query of its own',
+        before: 'const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after, status }), ' + NEXT + ');',
+        after: 'const feed = startPages((query, after: string | null = null) => query.todoPages({ first: 10, after, status }), ' + NEXT + ');',
+        setup: "import { useState } from 'react';\n" + FEED.replace('{{recipe}}', "const [status] = useState<'OPEN' | 'DONE'>('OPEN');\n  {{recipe}}"),
+        reads: ['Query.todoPages'],
+      },
+    ],
+  },
+  TACTIQL1168: {
+    title: 'The page parameter of a list read with its parent has no constant default',
+    topic: 'pagination',
+    rule: 'Give a nested list\'s page parameter a literal default',
+    explanation:
+      "The first page is part of the parent's query with the page parameter at its default, so the default is written into that " +
+      'document: it must be a literal.',
+    recipes: [
+      {
+        id: 'literal-default',
+        title: 'Give the page parameter a literal default',
+        before: 'const feed = startPages(user, (user, after: string | null = start()) => user.todoPages({ first: 10, after }), ' + NEXT + ');',
+        after: 'const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after }), ' + NEXT + ');',
+        setup: 'declare function start(): string | null;\n' + FEED,
+        reads: ['User.todoPages'],
+      },
+    ],
+  },
+  TACTIQL1169: {
+    title: 'The first argument of startPages() is not schema data the function received',
+    topic: 'pagination',
+    rule: 'Read it from data the function received',
+    explanation:
+      "Given schema data first, startPages() reads the list's first page from where that data comes from: a parameter or prop typed " +
+      'with a schema type, data from startQuery() in the same function, or the query root. Its key must be known where the call is.',
+    recipes: [
+      {
+        id: 'pass-received',
+        title: 'Pass the data the component received',
+        before: 'const feed = startPages(current, (other, after: string | null = null) => other.todoPages({ first: 10, after }), ' + NEXT + ');',
+        after: 'const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after }), ' + NEXT + ');',
+        setup: 'declare const current: User;\n' + FEED,
+        reads: ['User.todoPages'],
+      },
+    ],
+  },
+  TACTIQL1170: {
+    title: 'The page function of a list read with its parent reads other data',
+    topic: 'pagination',
+    rule: 'Read the page parameter, props and literals',
+    explanation:
+      "The page function is compiled twice: into the parent's selection of its first parameter, and into the query of later pages " +
+      'under that entity. Data from anywhere else is in neither place.',
+    recipes: [
+      {
+        id: 'pass-as-prop',
+        when: 'The other data is an argument of its own (first: viewer.todos.length)',
+        title: 'Read what it needs of other data outside the page function, and pass the value in as a prop',
+        before: 'export function Feed({ user, viewer }: { user: User; viewer: User }) {\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: viewer.todos.length, after }), ' + NEXT + ');\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} viewer={user} />;\n}',
+        after: 'export function Feed({ user, first }: { user: User; first: number }) {\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first, after }), ' + NEXT + ');\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} first={10} />;\n}',
+        reads: ['User.todoPages'],
+      },
+      {
+        id: 'own-query',
+        when: 'It is combined with the page parameter, as where the list starts (after: after ?? viewer.name)',
+        title: 'Start the list as a query of its own, with the value as a prop',
+        before: 'export function Feed({ user, viewer }: { user: User; viewer: User }) {\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after: after ?? viewer.name }), ' + NEXT + ');\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} viewer={user} />;\n}',
+        after: 'export function Feed({ start }: { start: string }) {\n  const feed = startPages((query, after: string | null = null) => query.viewer?.todoPages({ first: 10, after: after ?? start }),\n' +
+          '    (page) => (page?.pageInfo.hasNextPage ? page.pageInfo.endCursor : null));\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed start={user.name} />;\n}',
+        reads: ['User.todoPages', 'PageInfo.endCursor', 'User.name'],
+      },
+    ],
+  },
+  TACTIQL1171: {
+    title: "The config's refetch names a field that does not fit the schema",
+    rule: 'Name a Query field that takes the type\'s key fields',
+    explanation:
+      'Each entry of refetch names, for a type, a Query field that returns it and whose arguments are fields of the type (its key ' +
+      'fields), so that an object of the type can be read again from what a query read of it.',
+    recipes: [
+      {
+        id: 'name-key-field',
+        title: 'Name a field that takes the key fields as arguments',
+        before: "refetch: { Board: 'boards' }",
+        after: "refetch: { Board: 'board' }",
+      },
+    ],
+  },
+  TACTIQL1175: {
+    title: 'Nothing is read from a query (warning)',
+    rule: 'Read something from every query you start',
+    explanation:
+      'The component calls startQuery() but reads no field of what it returns and hands it to nothing the compiler ' +
+      'follows, so the query asks the server for nothing ({ __typename }) on every render. A read the compiler cannot ' +
+      'trace is an error of its own; this warning is for a query with no reads at all.',
+    recipes: [
+      {
+        id: 'read-fields',
+        when: 'The component means to show data of the query',
+        title: 'Read the fields the component shows, or hand the data to a component that reads them',
+        before: 'const query = startQuery();\nreturn <Header />;',
+        after: 'const viewer = startQuery().viewer;\nreturn viewer && <Header viewer={viewer} />;',
+        setup: 'function Header({ viewer }: { viewer?: User }) {\n  return <h1>{viewer?.name}</h1>;\n}\nexport function Page() {\n  {{recipe}}\n}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'remove-call',
+        when: 'The query is not needed',
+        title: 'Remove the call',
+        before: 'startQuery();\nreturn <p>Hello</p>;',
+        after: 'return <p>Hello</p>;',
+        setup: 'export function Page() {\n  {{recipe}}\n}',
+      },
+    ],
+  },
+  TACTIQL1235: {
+    title: 'The source of a nested feed may be null or undefined',
+    topic: 'pagination',
+    rule: 'Start a nested list where its parent is there',
+    explanation:
+      "Given schema data first, startPages() reads the list's first page from it and later pages by its key, so it has to be " +
+      'there when the feed starts: a list of no object has no first page. A value that may be missing (data of a query whose ' +
+      'field is nullable, a prop typed User | null) is narrowed first. startPages() is a hook, so it is not called after an early ' +
+      'return: the feed starts in a component rendered once the value is there.',
+    recipes: [
+      {
+        id: 'narrow-in-component',
+        title: 'Start the feed in a component that gets the parent once it is there',
+        before: 'export function Page() {\n  const user = startQuery().viewer;\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after }), ' + NEXT + ');\n  return <p>{feed.pages.length}</p>;\n}',
+        after: FEED.replace('{{recipe}}', 'const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after }), ' + NEXT + ');'),
+        reads: ['User.todoPages'],
+      },
+    ],
+  },
+  TACTIQL1245: {
+    title: 'connect() is given the value of a signal of clients, once',
+    topic: 'auth',
+    rule: 'Pass connect() the signal, not its value',
+    explanation:
+      'connect(signal) follows a signal of clients: when it holds another client (sign-in, sign-out, another account), its live ' +
+      'queries and watches ask the new one, and its other calls use the client current when called. Reading the signal ' +
+      '(session.value) when the module loads passes the client it holds then, and the api never follows it: after a sign-in it ' +
+      'still has no client, and after a sign-out it keeps the last user\'s.',
+    recipes: [
+      {
+        id: 'pass-signal',
+        title: 'Pass the signal itself',
+        before: 'export const api = connect(session.value);',
+        after: 'export const api = connect(session);',
+        setup: 'import { signal } from \'@preact/signals\';\nconst session = signal<Client | null>(null);\n{{recipe}}',
+      },
+    ],
+  },
+  TACTIQL1250: {
+    title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
+    rule: 'Update Graphcache to 8.1 or later',
+    explanation:
+      'graphql.cache.ts gives Graphcache each interface and union with its object types (possibleTypes), so it matches ' +
+      'fragments by the schema. Graphcache reads that option since 8.1.0; an older one ignores it without a word, keeps ' +
+      'guessing which fragments match ("Heuristic Fragment Matching") and can answer a narrowed field as missing.',
+    recipes: [
+      {
+        id: 'update-graphcache',
+        when: 'The installed Graphcache predates possibleTypes (8.1.0)',
+        title: 'Update Graphcache',
+        before: '"@urql/exchange-graphcache": "^7.0.0"',
+        after: '"@urql/exchange-graphcache": "^9.0.0"',
+      },
+      {
+        id: 'stop-generating',
+        when: 'Graphcache has to stay at a version before 8.1.0',
+        title: 'Or stop generating the options (the config)',
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\ngraphcache: false,",
+      },
+    ],
+  },
+  TACTIQL1251: {
+    title: 'Graphcache in a project whose config does not say so (warning)',
+    rule: "Say graphcache: true when the app's client runs on Graphcache",
+    explanation:
+      "TactiQL compiles for urql's document cache unless the config says otherwise; installing Graphcache changes nothing. The two " +
+      'caches ask different queries again after a mutation, so in an app on Graphcache "tactiql print" would name the wrong ones, and ' +
+      'graphql.cache.ts (its keys and possibleTypes, from the schema) is not written. What the app shows is right either way: at ' +
+      'run time TactiQL goes by the cache the client has.',
+    recipes: [
+      {
+        id: 'say-graphcache',
+        when: "A module of the app imports Graphcache and the config has no graphcache setting",
+        title: 'Opt in to the normalized cache (the config)',
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\ngraphcache: true,",
+      },
+    ],
+  },
+  TACTIQL1260: {
+    title: 'An import names a file in other case',
+    rule: "Write the file's name as it is on disk",
+    explanation:
+      'On a case-insensitive volume (macOS, Windows by default) `./todorow` finds `TodoRow.tsx`, and bundlers build it. The type ' +
+      'checker then knows the module by whichever spelling it saw first: the names of its fragments, and so the ids of the ' +
+      'operations, depend on it (a dev server or watcher starts the checker again when the module with the import changes). ' +
+      'On a case-sensitive volume (Linux, CI) the import does not resolve at all. The compiler does not ' +
+      'guess which spelling is meant: write the one on disk.',
+    recipes: [
+      {
+        id: 'file-name-case',
+        when: 'An import spells the file in another case than the file on disk',
+        title: "Write the file's name as it is on disk",
+        before: "import { TodoRow } from '../todos/todorow';",
+        after: "import { TodoRow } from '../todos/TodoRow';",
+      },
+    ],
+  },
+  TACTIQL1261: {
+    title: 'Graphcache with persisted.stripDocuments',
+    rule: 'Keep the documents for Graphcache; send ids with @urql/exchange-persisted',
+    explanation:
+      'Graphcache writes a result into its normalized cache by walking the query document of the operation. `stripDocuments` ' +
+      'removes the document text from compiled operations (clients send ids only), so Graphcache has nothing to walk. ' +
+      "`'production'` strips in production builds only: the app works in development and breaks once deployed. To send ids " +
+      'and keep the documents, use @urql/exchange-persisted with generateHash: persistedHash: it sends the id first and the ' +
+      'text when the server does not know it.',
+    recipes: [
+      {
+        id: 'persisted-exchange',
+        when: 'The client uses Graphcache and the config strips documents',
+        title: 'Keep the documents and send ids with @urql/exchange-persisted',
+        before: "persisted: { manifest: 'persisted-operations.json', stripDocuments: true }",
+        after: "persisted: { manifest: 'persisted-operations.json' }\n// client: persistedExchange({ generateHash: persistedHash }) before fetchExchange",
+      },
+    ],
+  },
+  TACTIQL1262: {
+    title: 'One file in the program under two names',
+    rule: 'Link a folder into the project once',
+    explanation:
+      "The tsconfig's `include` walks into symlinked folders: a folder linked into the project twice puts each of its files " +
+      'in the program twice, once under each name, and the compiler analyzes each copy on its own, with fragments named ' +
+      'after it. A bundler takes the module by its real path and runs one copy, whose names and keys need not be the ' +
+      "ones the other copy's readers were compiled with. The compiler does not pick one: keep one link, or leave the " +
+      "second out of the tsconfig's `include`.",
+    recipes: [
+      {
+        id: 'exclude-link',
+        when: 'A folder is linked into the project twice (src/a and src/b both link to vendor/shared)',
+        title: "Leave the second link out of the tsconfig's include, and import its modules through the first",
+        before: '"include": ["src"]',
+        after: '"include": ["src"],\n"exclude": ["src/b"]',
+      },
+    ],
+  },
+  TACTIQL1263: {
+    title: 'An import leaves a linked folder',
+    rule: 'Import it by a path that does not climb out of the linked folder',
+    explanation:
+      "A module in a folder linked into the project is in the program by the link's path, and the type checker resolves its " +
+      'relative imports from there. A bundler takes the module by its real path (Vite, Rolldown, esbuild, webpack and ' +
+      'Rspack do by default) and resolves them from the real folder. An import that climbs out of the folder (`../format`) ' +
+      'can name a file on each side: the compiler would follow the reads of one and the app run the other. Import it by ' +
+      "a path both resolve alike: an alias of the tsconfig's `paths`, or a module inside the linked folder.",
+    recipes: [
+      {
+        id: 'import-by-alias',
+        when: 'The file the program means is in the project, under an alias of `paths`',
+        title: "Import it through the tsconfig's paths",
+        before: "import { format } from '../format';",
+        after: "import { format } from '~/format';",
+      },
+    ],
+  },
+  TACTIQL1265: {
+    title: 'A module that must be compiled is not in the program',
+    rule: "Add the module to the tsconfig's include",
+    explanation:
+      'A bundler handed the compiler a module that imports a name from TactiQL that runs only compiled (`startQuery`, ' +
+      '`startMutation`, `startSubscription`, `startPages`, `defineQuery`, `definePages`, `connect` with `.query()` or ' +
+      "`.subscription()`), or `mock()`, whose fixtures the compiler checks, and the TypeScript program of the config's " +
+      'tsconfig does not hold it: the compiler cannot compile it or follow its reads. Add it to that tsconfig\'s `include`. A ' +
+      "module that belongs to another tsconfig (a test's) is compiled when the config's `tsconfig` names one whose " +
+      '`include` holds the app and the module. Everything else TactiQL exports (a provider, the fixture client and the ' +
+      "testing entry's helpers, `isRefreshing`, the error classes) runs as written, and so does a type import.",
+    recipes: [
+      {
+        id: 'include-module',
+        when: "The module is outside the folders the tsconfig's include names",
+        title: "Add the module's folder to the tsconfig's include",
+        before: '"include": ["src"]',
+        after: '"include": ["src", "test"]',
+      },
+      {
+        id: 'config-tsconfig',
+        when: 'The module belongs to another tsconfig, one that includes the app too',
+        title: "Name that tsconfig in the config's tsconfig",
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\ntsconfig: 'tsconfig.test.json',",
+      },
+    ],
+  },
+} as const satisfies Record<string, CodeInfo>;

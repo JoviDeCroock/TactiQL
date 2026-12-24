@@ -13,8 +13,6 @@ const FUNCTION = 250;
 
 const LONG_FILES: Readonly<Record<string, number>> = {
   'compiler/src/build.ts': 1250,
-  'compiler/src/diagnostics/registry-1000.ts': 1550,
-  'compiler/src/diagnostics/registry-1100.ts': 1550,
   'compiler/src/reports/fixture.ts': 1100,
   'compiler/src/reports/snapshot.ts': 1200,
   'compiler/src/reports/why.ts': 1600,
