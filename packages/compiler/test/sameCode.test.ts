@@ -50,6 +50,7 @@ const OTHER: Record<string, readonly [string, string]> = {
   'code put in a comment': [page('  todo.id;\n  return <b>{n}</b>;'), page('  // todo.id;\n  return <b>{n}</b>;')],
   'a return cut off by its line': [jsx('<b>{n}</b>'), page('  return\n  <b>{n}</b>;')],
   'a directive for the checker': [jsx('<b>{n}</b>'), page('  return <b>{n}</b>;', '/** @jsxImportSource preact */\n')],
+  'a comment for the compiler': [jsx('<b>{n}</b>'), page('  // tactiql-ignore TACTIQL1372\n  return <b>{n}</b>;')],
   'an export': [jsx('<b>{n}</b>'), jsx('<b>{n}</b>').replace('export function', 'function')],
   'a type': [jsx('<b>{n}</b>'), jsx('<b>{n}</b>').replace('n: number', 'n: string')],
 };

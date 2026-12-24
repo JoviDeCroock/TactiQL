@@ -21,6 +21,9 @@ export function sameCode(before: Ast.SourceFile, after: Ast.SourceFile, kind: Ba
   // A directive for the checker in the comments a file starts with: `/** @jsxImportSource preact */`, `/// <reference>`.
   const first = (file: Ast.SourceFile) => file.text.slice(0, file.statements[0]?.getStart(file) ?? file.text.length);
   if (first(before) !== first(after) && /@|\/\/\//.test(first(before) + first(after))) return false;
+  // A comment for the compiler: `// tactiql-ignore TACTIQL1372`.
+  const ignores = (file: Ast.SourceFile) => file.text.match(/tactiql-ignore[^\n\r]*/g)?.join('\n');
+  if (ignores(before) !== ignores(after)) return false;
 
   /** Nodes whose own layout says nothing: statements, functions, and what JSX is written in. Of any other the text is one. */
   const open = new Set<Ast.SyntaxKind>([
