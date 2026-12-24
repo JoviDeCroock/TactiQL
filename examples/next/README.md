@@ -137,7 +137,8 @@ pnpm --filter tactiql-example-next test:e2e   # next dev and next start, heavy
 - [`e2e/next.test.ts`](e2e/next.test.ts): the app under `next dev` and `next build && next
   start`, with Turbopack and with webpack, its client bundle run in happy-dom: hydration,
   clicks, and what each page sends from the server and from the browser (for the inbox, its
-  page one by the server only, in dev and in production).
+  page one by the server only, in dev and in production). The file starts the run and names
+  each describe; its tests are in [`e2e/next`](e2e/next), a module per subject.
 - [`e2e/countries.test.ts`](e2e/countries.test.ts): a second app, [`e2e/countries`](e2e/countries)
   (a schema of its own whose prices depend on the country `@inContext` names, sent through the
   config's `operationDirectives`), under `next build && next start` with Turbopack and with

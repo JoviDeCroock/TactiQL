@@ -5,13 +5,15 @@
  * builds (a route that reads more, modules with a hook, reads the compiler cannot follow). Every
  * path it writes is in `../generated.ts`, which the run removes as it starts and ends.
  */
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { expect, it } from 'vitest';
 import { GENERATED } from '../generated';
 import { LATER_ROUTES } from './fixtures/later';
 import { PAGE_ROUTES } from './fixtures/pages';
 import { VISITOR_ROUTES } from './fixtures/visitors';
-import { root } from './harness';
+import { root, tactiqlBin } from './harness';
 
 /**
  * Routes of the test only (not of the example), written before anything builds and removed
@@ -264,4 +266,14 @@ export default async function ${way[0]!.toUpperCase() + way.slice(1)}Page() {
     );
   }
   return { remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** What tactiql check says of the fixtures. */
+export function notesOnTheFixtures(): void {
+  // A server component's list always comes from a definition (api.fetch(definition)): the request
+  // per row in /e2e/again is noted there too, by tactiql check of the page and its row alone.
+  it('TACTIQL1349 on a server component\'s list whose rows (client components) call startQuery(todo): a request per row', () => {
+    const check = spawnSync(process.execPath, [tactiqlBin, 'check', `${FIXTURES_DIR}/again/page.tsx`, `${FIXTURES_DIR}/again/Row.tsx`], { cwd: root, encoding: 'utf8' });
+    expect(check.stdout + check.stderr).toContain('TACTIQL1349');
+  });
 }
