@@ -7,14 +7,14 @@ const second = () => startQuery().todos({ limit: 2 })[1]!;
 // The tuple kept whole and indexed.
 export async function Indexed() {
   const mutation = startMutation();
-  const action = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const action = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return action[0](second());
 }
 
 // The tuple destructured later.
 export async function Later() {
   const mutation = startMutation();
-  const action = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const action = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   const [remove] = action;
   return remove(second());
 }
@@ -22,22 +22,22 @@ export async function Later() {
 // A hook of the project returning run in an object, alone, as a tuple, or the whole tuple.
 function useInObject() {
   const mutation = startMutation();
-  const [remove, pending] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove, pending] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return { remove, pending };
 }
 function useAlone() {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return remove;
 }
 function useTuple() {
   const mutation = startMutation();
-  const [remove, pending] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove, pending] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return [remove, pending] as const;
 }
 function useWhole() {
   const mutation = startMutation();
-  return useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  return useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
 }
 
 export async function InObject() {

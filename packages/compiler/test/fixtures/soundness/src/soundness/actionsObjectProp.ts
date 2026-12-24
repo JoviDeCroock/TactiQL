@@ -10,7 +10,7 @@ function deep({ todo, more }: { todo: Todo; more: { actions: { remove: (todo: To
 }
 function useRemove() {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return { remove };
 }
 function useActions() {

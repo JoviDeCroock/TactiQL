@@ -22,7 +22,7 @@ export function Nested() {
 // An action's run called with a copy: what the action reads is selected on the data copied.
 function useRemove() {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return { remove };
 }
 export async function Action() {

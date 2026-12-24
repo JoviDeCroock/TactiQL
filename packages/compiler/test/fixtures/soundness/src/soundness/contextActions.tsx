@@ -10,7 +10,7 @@ import { Remove, TodoActions } from './contextActionsProvider';
 const Local = createContext<(todo: Todo) => Promise<boolean | undefined>>(async () => undefined);
 export function LocalProvider({ children }: { children: ReactNode }) {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return <Local value={remove}>{children}</Local>;
 }
 export async function LocalReader() {

@@ -63,7 +63,7 @@ export function HiddenArguments(p: { on: boolean }, paging: Paging, f: () => voi
 
 export async function HiddenAction(p: { on: boolean }, f: () => void) {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   const second = startQuery().todos({ limit: 2 })[1]!;
   [1].forEach(f);
   return p.on ? remove(second) : null;
@@ -116,7 +116,7 @@ export function AmbientTakenOut() {
 // An action next to a nested feed of the same hook: run is called with a node of the feed.
 function useFeedAndAction(user: User) {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : todo.text }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : todo.text }, { refetch: false }));
   const feed = startPages(
     user,
     (user, after: string | null = null) => user.todoPages({ first: 2, after }),
@@ -139,7 +139,7 @@ function useFeedAction(user: User) {
     (user, after: string | null = null) => user.todoPages({ first: 2, after }),
     (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
   );
-  return [feed, useAction((todo: Todo) => mutation.deleteTodo({ id: todo.author?.name ?? '' }))] as const;
+  return [feed, useAction((todo: Todo) => mutation.deleteTodo({ id: todo.author?.name ?? '' }, { refetch: false }))] as const;
 }
 
 export async function FeedActionTuple() {

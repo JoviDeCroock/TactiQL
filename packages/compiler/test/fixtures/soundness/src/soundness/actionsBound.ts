@@ -3,7 +3,7 @@ import { startMutation, startQuery, useAction, type Todo } from '../graphql';
 // An action's run bound to another `this` is the same function: what it reads of the data is selected.
 function useRemove() {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return { remove };
 }
 export async function Bound() {

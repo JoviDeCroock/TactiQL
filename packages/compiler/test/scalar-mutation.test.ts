@@ -38,6 +38,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a mutation that returns no o
     }
   });
 
+  it('compiles the call as it is written: the field alone, without arguments and options', () => {
+    expect(compiler.transform(path, page('await mutation.clearCompleted();'))!.code).toMatch(/await mutation\(\$\w+, "clearCompleted"\);/);
+  });
+
   it('is none with what it changes, or `refetch: false`', () => {
     for (const options of ["{ refetch: ['Todo'] }", '{ refetch: false }', "{ remove: { __typename: 'Todo', id } }", 'options']) {
       expect(said(page(`await mutation.deleteTodo({ id }, ${options});`)), options).toEqual([]);

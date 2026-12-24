@@ -33,7 +33,7 @@ export function Local() {
 function useTupleFeedAction(user: User) {
   const mutation = startMutation();
   const feed = feedOf(user);
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.author?.name ?? '' }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.author?.name ?? '' }, { refetch: false }));
   return [feed, remove] as const;
 }
 

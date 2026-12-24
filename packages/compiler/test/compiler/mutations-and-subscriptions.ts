@@ -78,7 +78,7 @@ export function mutationsAndSubscriptions(suite: Suite): void {
       export function EditTodo({ mutation, input }: { mutation: $Mutation; input: { text: string } }) {
         const save = () => mutation($tactiql_mutations_save_addTodoMutation, "addTodo", (($tactiql) => ({ text: $tactiql.text, done: $tactiql.done }))(input)).then((todo) => todo.text);
         const rename = (id: string) => mutation($tactiql_mutations_rename_updateTodoMutation, "updateTodo", { id: id, text: input.text });
-        const clear = () => mutation($tactiql_mutations_clear_clearCompletedMutation, "clearCompleted");
+        const clear = () => mutation($tactiql_mutations_clear_clearCompletedMutation, "clearCompleted", undefined, { refetch: false });
         return [save, rename, clear];
       }
       "
