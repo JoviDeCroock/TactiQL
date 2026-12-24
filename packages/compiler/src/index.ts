@@ -84,8 +84,10 @@ export {
 export type { QuestionScope } from './reports/scope.ts';
 export { BECAUSE_KINDS, BECAUSE_NOTES, becauseOfNote, fieldModules, guardedFields, operationFields, queryOpportunities, readIndex } from './reports/fields.ts';
 export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields, QueryOpportunities, ReadBecause, ReadIndex } from './reports/fields.ts';
-export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './reports/fixture.ts';
-export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './reports/fixture.ts';
+export { screenFixtureOf } from './reports/screen-fixture.ts';
+export { fixtureCode, fixtureOf, fixturesOf } from './reports/fixture.ts';
+export type { ScreenFixture, ScreenFixtureOptions } from './reports/screen-fixture.ts';
+export type { Fixture } from './reports/fixture.ts';
 export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite, WhyUntyped } from './reports/why.ts';
 export { compactPlaces, countsAsReturned, pagedArguments, queryPlaces, selectionsOn } from './link/query-places.ts';
 export { eventLines, laterMount, laterMountLine, patchAsks, patchLines, patchReaches, type LaterMount, type PatchAsk, type PatchCall, type PatchReach } from './link/list-asks.ts';
