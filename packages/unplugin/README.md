@@ -2,10 +2,13 @@
 
 The compiler for esbuild, Rollup, Rolldown, webpack and Rspack: `@tactiql/unplugin/esbuild`, `/rollup`, `/rolldown`, `/webpack`, `/rspack`.
 
-For a source build, [pack the packages](https://github.com/JoviDeCroock/TactiQL/blob/main/docs/guide/setup.md#manual-installation) and install this adapter with its matching compiler. In an npm app, run the following command after packing.
+Install it with the compiler and the CLI, and add the runtime for the app. In a React app, with Node.js 22.18 or later:
 
 ```sh
-npm install -D ./vendor/tactiql/tactiql-unplugin.tgz ./vendor/tactiql/tactiql-compiler.tgz
+npm install @tactiql/runtime @urql/core urql
+npm install -D @tactiql/cli @tactiql/compiler @tactiql/unplugin
 ```
+
+[Without Vite](https://github.com/JoviDeCroock/TactiQL/blob/main/docs/guide/setup.md#without-vite) in the guide shows the config for each bundler.
 
 The documentation is the [TactiQL guide](https://github.com/JoviDeCroock/TactiQL/tree/main/docs/guide).

@@ -2,10 +2,12 @@
 
 The compiler in Vite: compiles modules in dev (with HMR across fragments) and in builds, and in Vitest.
 
-From your npm app with Vite installed, use the [TactiQL checkout](https://github.com/JoviDeCroock/TactiQL) at `../TactiQL` to install the plugin and its matching compiler, runtime and CLI.
+In a React and Vite app, with Node.js 22.18 or later:
 
 ```sh
-node ../TactiQL/scripts/install.mjs
+npm install @tactiql/runtime @urql/core urql
+npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
+npx --no -- tactiql init
 ```
 
 `tactiql init` adds it to `vite.config.ts`: `plugins: [tactiql(), react()]`.

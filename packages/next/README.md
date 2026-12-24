@@ -2,11 +2,14 @@
 
 `withTactiql()`: the compiler in Next.js, with Turbopack and webpack, for server and client components.
 
-From your npm app with Next.js installed, use the [TactiQL checkout](https://github.com/JoviDeCroock/TactiQL) at `../TactiQL` to install the adapter and its matching plugins, compiler, runtime and CLI.
+In a Next.js app, with Node.js 22.18 or later:
 
 ```sh
-node ../TactiQL/scripts/install.mjs
+npm install @tactiql/next @tactiql/runtime @urql/core urql
+npm install -D @tactiql/cli @tactiql/compiler
 ```
+
+With `schema.graphql` next to `package.json`, run `npx --no -- tactiql init`, wrap your config in `withTactiql()`, and for the App Router set `serverComponents: true` in `tactiql.config.ts`. [Next.js](https://github.com/JoviDeCroock/TactiQL/blob/main/docs/guide/setup.md#nextjs) in the guide has the details.
 
 Keep the adapter in `dependencies` so `next start` can load your Next.js config
 after `npm ci --omit=dev`.
