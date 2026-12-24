@@ -44,6 +44,15 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'drop-the-annotation',
+        when: 'An object the code writes is annotated with a schema type, and it holds data of a query or is handed on',
+        title: 'Drop the annotation, so the compiler follows each value written in the object',
+        before: "const edge: TodoEdge = { __typename: 'TodoEdge', cursor: 'c', node: todo };\nreturn <p>{edge.node.text}</p>;",
+        after: "const edge = { __typename: 'TodoEdge', cursor: 'c', node: todo };\nreturn <p>{edge.node.text}</p>;",
+        setup: onTodo('{{recipe}}'),
+        reads: ['Todo.text'],
+      },
+      {
         id: 'pass-by-itself',
         when: 'The compiler followed the value to data of a type it cannot be, with nothing in the code saying it is',
         title: 'Pass each value on by itself, as a property of its own',

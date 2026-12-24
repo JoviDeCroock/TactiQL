@@ -564,6 +564,97 @@ export abstract class Resolution extends ContextData {
     return this.isFunctionLiteral(node);
   }
 
+  /**
+   * An object the code writes of plain values and annotates with a schema type (`const start: PageInfo = { __typename:
+   * 'PageInfo', hasNextPage: true }`, or `make(3)` of a function of this module that returns only such objects): it holds no
+   * data of a query, so nothing is fetched for what is read of it. True when the receiver is one: each value of the object is
+   * a string, number, boolean, null or undefined, and the const that holds it is only read by member (`start.endCursor`), so
+   * nothing hands it on or writes data into it. A reason when it is such an object but that is not so, for the message;
+   * undefined for any other value.
+   */
+  protected ownObject(receiver: Ast.Node): true | string | undefined {
+    const k = this.kind;
+    const parens = (node: Ast.Node): Ast.Node => {
+      while (node.kind === k.ParenthesizedExpression) node = (node as Ast.ParenthesizedExpression).expression;
+      return node;
+    };
+    const { TypeFlags } = this.host.backend.sync;
+    const flags = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike | TypeFlags.EnumLike |
+      TypeFlags.Null | TypeFlags.Undefined;
+    /** Why an object literal is not one of plain values; undefined when it is. */
+    const plain = (object: Ast.ObjectLiteralExpression): string | undefined => {
+      for (const property of object.properties) {
+        const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+        if (!value) return `it has \`${this.shortText(property)}\`, which is no plain value`;
+        const type = this.typeAt(value);
+        const parts = type.flags & TypeFlags.Union ? (type as Sync.UnionType).getTypes() : [type];
+        if (!parts.every((part) => part.flags & flags)) return `\`${this.shortText(property)}\` is no string, number or boolean`;
+      }
+      return undefined;
+    };
+    /** `make(3)`: a function of this module, with a declared return type, that returns objects written in its returns. */
+    const made = (call: Ast.Node): { fn: FnNode; why: string | undefined } | undefined => {
+      if (call.kind !== k.CallExpression || (call as Ast.CallExpression).arguments.some((argument) => argument.kind === k.SpreadElement)) return undefined;
+      const callee = parens((call as Ast.CallExpression).expression);
+      const declaration = callee.kind === k.Identifier ? this.declarationOf(callee) : undefined;
+      if (!declaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+      const initializer = declaration.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      const fn = declaration.kind === k.FunctionDeclaration ? declaration as FnNode
+        : initializer && this.isFunctionLiteral(parens(initializer)) ? parens(initializer) as FnNode : undefined;
+      if (!fn?.type || !fn.body || (fn as Ast.FunctionDeclaration).asteriskToken ||
+        fn.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword)) return undefined;
+      const returns = this.returnsOf(fn).map(parens);
+      if (!returns.length || returns.some((returned) => returned.kind !== k.ObjectLiteralExpression)) return undefined;
+      return { fn, why: returns.map((returned) => plain(returned as Ast.ObjectLiteralExpression)).find((why) => why !== undefined) };
+    };
+    const node = parens(receiver);
+    const direct = made(node);
+    if (direct) {
+      return direct.why === undefined ? true : `"${this.shortText(node)}" returns an object it writes, annotated as ${this.text(direct.fn.type!)}, ` +
+        `but ${direct.why}, so it may hold data of a query. Drop the return type of "${this.text((node as Ast.CallExpression).expression)}": ` +
+        'an object of the code\'s own is followed through each value written in it';
+    }
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !variable.initializer) return undefined;
+    const initializer = parens(variable.initializer);
+    const call = initializer.kind === k.ObjectLiteralExpression ? undefined : made(initializer);
+    if (!call && !(initializer.kind === k.ObjectLiteralExpression && variable.type)) return undefined;
+    const name = (variable.name as Ast.Identifier).text;
+    const what = call ? `what "${this.shortText(initializer)}" returns, annotated as ${this.text(call.fn.type!)}` : `annotated as ${this.text(variable.type!)}`;
+    const drop = call ? `Drop the return type of "${this.text((initializer as Ast.CallExpression).expression)}"` : 'Drop the annotation';
+    const refuse = (why: string) => `"${name}" is an object this code writes, ${what}, but ${why}, so it may hold data of a query. ${drop}: ` +
+      'an object of the code\'s own is followed through each value written in it';
+    if (!this.isConstName(variable.name)) return refuse('it is not a const');
+    const why = call ? call.why : plain(initializer as Ast.ObjectLiteralExpression);
+    if (why) return refuse(why);
+    // Only read by member (`start.endCursor`), so nothing hands it on or writes into it. (By name: a use of the name in an inner
+    // scope that declares it again is taken for a use of it, which refuses more, never less.)
+    let scope: Ast.Node | undefined = variable.parent;
+    while (scope && scope.kind !== k.Block && scope.kind !== k.SourceFile && !this.isFnNode(scope)) scope = scope.parent;
+    let use: Ast.Node | undefined;
+    const visit = (child: Ast.Node): void => {
+      if (use) return;
+      if (child.kind === k.Identifier && (child as Ast.Identifier).text === name && !same(child, variable.name) && !this.isDeclarationName(child)) {
+        const access = child.parent;
+        const read = access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, child);
+        const written = read && !!access.parent && ((this.isAssignment(access.parent) && same(access.parent.left, access)) ||
+          access.parent.kind === k.PrefixUnaryExpression || access.parent.kind === k.PostfixUnaryExpression || access.parent.kind === k.DeleteExpression);
+        if (!read || written) use = written ? access! : child;
+        return;
+      }
+      child.forEachChild(visit);
+    };
+    scope?.forEachChild(visit);
+    if (!use) return true;
+    const at = use.parent ?? use;
+    return refuse(`it is ${use.kind === k.PropertyAccessExpression ? 'written' : 'handed on'} at ${this.host.position(use)} (\`${this.shortText(at)}\`)`);
+  }
+
   /** What `signal(x)` of `@preact/signals` holds: `x`, directly or through a `const` of this module. */
   protected signalHeld(expression: Ast.Node, depth = 0): Ast.Node | undefined {
     const k = this.kind;
@@ -1113,7 +1204,10 @@ export abstract class Resolution extends ContextData {
       const partial = (this.inRounds && this.cycles !== cycles) || (this.heldPartials !== heldPartials && this.statesResolving.size > 0);
       if (partial && !base.targets.length) return this.unknownYet !== unknownYet && this.saysNothingYet(base) ? CYCLE : base.why ? { targets: EMPTY.targets, why: base.why } : EMPTY;
       if (!base.targets.length) {
-        this.untraceable(receiver, base.why, access, name, base.lost);
+        // An object the code writes of plain values, annotated with a schema type: nothing to fetch (see `ownObject`).
+        const own = base.why ? undefined : this.ownObject(receiver);
+        if (own === true) return EMPTY;
+        this.untraceable(receiver, own ?? base.why, access, name, base.lost);
         // What is read from data whose error is reported already only repeats it.
         return base.why === REPORTED ? { targets: EMPTY.targets, why: REPORTED } : EMPTY;
       }

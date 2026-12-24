@@ -6730,6 +6730,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said.find((diagnostic) => diagnostic.line === 38)!.message).toContain('Give it a name of its own in each member');
   });
 
+  it('reads an object the code writes of plain values and annotates with a schema type as its own, and says where it may hold data', async () => {
+    // Was (Saleor): TACTIQL1001 at each read of it, nothing to fetch.
+    const values: Record<string, unknown> = {};
+    for (const fn of exported('ownObjects.tsx')) values[fn] = (await runProgram('ownObjects.tsx', 'ownObjects.tsx', fn)).value;
+    expect(values).toEqual({ OoInline: 'cfalseuser 0', OoMade: 'c3d1user 0' });
+    const said = failures(compile('ownObjectsErrors.tsx').diagnostics);
+    expect(said.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`)).toEqual([
+      '7:14 TACTIQL1001[drop-the-annotation]', '12:14 TACTIQL1001[drop-the-annotation]', '20:21 TACTIQL1001[drop-the-annotation]',
+      '25:14 TACTIQL1001[drop-the-annotation]', '11:24 TACTIQL1007[keep-the-id]',
+    ]);
+    expect(said[2]!.message).toContain('"start" is an object this code writes, annotated as PageInfo, but it is handed on at ownObjectsErrors.tsx:19:11');
+  });
+
   it('follows a reduce whose seed is Array<Todo>() or new Array<Todo>(), as [] as Todo[]', async () => {
     // Was (Saleor): TACTIQL1001 at the seed.
     expect((await run('emptyListSeeds.ts', 'SeedsCalled')).value).toEqual(['todo 1', 'todo 2']);
