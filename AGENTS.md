@@ -12,8 +12,9 @@ Run everything from the repository root.
 ```sh
 pnpm install --frozen-lockfile
 pnpm build                                 # tsc -b; needed before a single CLI, plugin, example or runtime file
-pnpm test:changed                          # while working: builds, runs what your change can break (--list says why)
-pnpm test                                  # before a merge: type check, then every test
+pnpm test:changed                          # while working: builds, runs the quick tests your change can break, a minute of them (--list says why)
+pnpm test:ci                               # before a merge: every check, on GitHub, for the commit you are on; about four minutes
+pnpm test                                  # the type check and the suite on this machine: slow, for when there is no GitHub
 pnpm exec vitest run <file> -t '<name>'    # one file or one test (after pnpm build)
 pnpm test:compiler                         # compiler only, no build needed
 pnpm --filter tactiql-example-next test:e2e  # Next e2e, not in `pnpm test`; see below
@@ -66,7 +67,7 @@ A method that moves to another file takes its row to that file's heading, with t
 - New soundness fixtures go in `packages/compiler/test/fixtures/soundness/src/soundness/`, not in
   the shared app (`fixtures/app`), which every CLI and whole-project test compiles.
 - Tests under `examples/next` must also pass `next build`'s type check, not only `tsc`.
-- Run the Next e2e when `packages/next`, the runtime's server or hydration modules, the plugins or
+- Run the Next e2e (`pnpm test:ci` does) when `packages/next`, the runtime's server or hydration modules, the plugins or
   `examples/next` change.
 - After a change under `packages/compiler/src`, run `scaling.test.ts`, `editRequests.test.ts` and
   `checkerRequests.test.ts` (in `packages/compiler/test/`) whole. They count what the compiler

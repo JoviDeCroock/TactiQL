@@ -3,7 +3,7 @@ import { fileOf } from './file.ts';
 import { quickOf, timings } from './plan.ts';
 
 /** How long `pnpm test:changed` may take on a quiet machine, builds aside. */
-const SECONDS = 120;
+const SECONDS = 60;
 
 /**
  * For `pnpm test:changed`: the quickest tests a change can break, as many as fit in SECONDS, and the test files the
@@ -15,7 +15,7 @@ export default class QuickSequencer extends BaseSequencer {
     const files = specifications.map((specification) => fileOf(specification.moduleId));
     const { run, left } = quickOf(files, SECONDS * Number(this.ctx.config.maxWorkers), edited);
     if (left.length) {
-      this.ctx.logger.log(`\nNot run here, too slow to fit in ${SECONDS / 60} minutes with the others (${left.length} of ${files.length} files):`);
+      this.ctx.logger.log(`\nNot run here, too slow to fit in ${SECONDS} seconds with the others (${left.length} of ${files.length} files):`);
       for (const file of left) this.ctx.logger.log(`  ${file} (${Math.round(timings[file]?.seconds ?? 0)} s)`);
       this.ctx.logger.log('A pull request runs every test, and so does `pnpm test:ci` for a commit without one. Here: `pnpm test:changed --all`.');
     }

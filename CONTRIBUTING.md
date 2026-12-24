@@ -2,7 +2,7 @@
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm test                               # type check, then every test
+pnpm test:changed                       # the quick tests your change can break
 pnpm --filter tactiql-example-todos dev   # an example app
 ```
 
@@ -12,8 +12,9 @@ Coding agents: [AGENTS.md](AGENTS.md) has the rules for working in this reposito
 
 | Command | Runs |
 | --- | --- |
-| `pnpm test` | the type check, then every test: before a merge |
-| `pnpm test:changed [base]` | the tests a change since `base` (default `origin/main`) can break, after a build: the test files changed, the tests importing a changed module, the tests reading a changed fixture, example, README, guide or doc by path (also through a helper, or by a name they build the path from), the tests reading a changed source module as text (they join their package's `src` directory and name it), and the CLI and config contract tests every time. `--list` prints what it would run, and why; `--audit`, the files a change to which runs no test; `--changed=a,b` takes those files as the change in place of git's |
+| `pnpm test:ci` | every check of CI on GitHub's machines, for the commit you are on: before a merge without a pull request (a pull request runs the same). It pushes the commit to a branch `ci/<commit>`, says how each job ended, prints the log of one that failed and removes the branch. About four minutes, and nothing runs here |
+| `pnpm test` | the type check, then every test, on this machine: twenty minutes and more |
+| `pnpm test:changed [base]` | the quick tests a change since `base` (default `origin/main`) can break, after a build: of all it selects, the quickest that take a minute together on a quiet machine, and the test files the change edits. It names those it leaves to CI; `--all` runs them here too. It selects the test files changed, the tests importing a changed module, the tests reading a changed fixture, example, README, guide or doc by path (also through a helper, or by a name they build the path from), the tests reading a changed source module as text (they join their package's `src` directory and name it), and the CLI and config contract tests every time. `--list` prints what it would run, and why; `--audit`, the files a change to which runs no test; `--changed=a,b` takes those files as the change in place of git's |
 | `pnpm test:compiler` | the compiler's tests (no build needed: they import its sources) |
 | `pnpm test:runtime` | build the runtime, then run its tests |
 | `pnpm test:cli` | a build, then the CLI's tests |
@@ -34,7 +35,7 @@ from the beginning. Omit `TACTIQL_MATRIX_RESUME` to run every group. CI always d
 
 A test that runs a package as built (the CLI's `bin/tactiql.js`, a package's `dist`, an import of `@tactiql/<name>`, an example's app, a project with a vite or vitest config it runs) is not one `vitest related` finds from the package's sources: `pnpm test:changed` names it for a change to any module that build is made of, following its imports into the other packages, and also names a test that mentions a package in a way it cannot follow (`--unfollowed` lists those).
 
-A change to how tests run (a vitest config, a package's `package.json` or tsconfig, the lockfile) concerns every test: `pnpm test:changed` names it, and `pnpm test` is the run for it, as before a merge. The Next end-to-end test (`pnpm --filter tactiql-example-next test:e2e`) is not part of `pnpm test`: run it when `packages/next`, the runtime's server or hydration modules, the plugins or `examples/next` change. A `next build` or `next dev` of `examples/next` with a `NEXT_DIST_DIR` of its own reads a tsconfig of its own, `tsconfig.dist-<dir>.json`, which `next.config.ts` writes and git ignores: Next.js adds the build directory's types to the tsconfig it reads, and the tracked `tsconfig.json` stays as committed.
+A change to how tests run (a vitest config, a package's `package.json` or tsconfig, the lockfile) concerns every test: `pnpm test:changed` names it, and `pnpm test:ci` is the run for it, as before a merge. The Next end-to-end test (`pnpm --filter tactiql-example-next test:e2e`) is not part of `pnpm test`: run it when `packages/next`, the runtime's server or hydration modules, the plugins or `examples/next` change. A `next build` or `next dev` of `examples/next` with a `NEXT_DIST_DIR` of its own reads a tsconfig of its own, `tsconfig.dist-<dir>.json`, which `next.config.ts` writes and git ignores: Next.js adds the build directory's types to the tsconfig it reads, and the tracked `tsconfig.json` stays as committed.
 
 Vitest defaults to four workers or half the available cores, whichever is smaller. Set `TACTIQL_TEST_WORKERS` to a count or percentage. The runner caps it at half the cores, with a minimum of one worker. Use `TACTIQL_TEST_WORKERS=2` when sharing a machine. Each worker limits Go and Rayon to one thread of work so nested compilers and bundlers share the CPU.
 
@@ -42,9 +43,16 @@ Timeouts allow ten times a test's quiet run time, with a one-minute minimum. Sca
 
 ## Checking a release
 
-[CI](.github/workflows/ci.yml) runs three jobs in separate checkouts. Run them one
-at a time if you share a checkout. The Next.js tests temporarily edit routes that
-the other tests read.
+[CI](.github/workflows/ci.yml) runs everything below for each pull request and each
+push to `main`, and for a commit when you run `pnpm test:ci`. It answers within five
+minutes: the suite and the Next.js tests are spread over sixteen runners by the
+seconds each test took (`scripts/ci/plan.ts`), and a slow file is cut into parts. Each
+test runs on one of them. A new test needs nothing. When one shard takes much
+longer than the others, record the times of a green run and commit them:
+`node scripts/ci/timings.ts <run id>`.
+
+To run the checks on your machine, run them one at a time if you share a checkout.
+The Next.js tests temporarily edit routes that the other tests read.
 
 - Run `TACTIQL_REQUIRE_INSTALL=1 pnpm test` with access to the npm registry. This
   makes the packed install test fail if the registry is unreachable. It exercises
