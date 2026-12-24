@@ -168,7 +168,8 @@ const $lazy = (load) => {
   };
 };
 const $libs = {
-  react: { lazy: $lazy, memo: (component) => component, forwardRef: (render) => (props) => render(props, 'no ref'), Suspense: (props) => props.children, useMemo: (compute) => compute() },
+  react: { lazy: $lazy, memo: (component) => component, forwardRef: (render) => (props) => render(props, 'no ref'), Suspense: (props) => props.children, useMemo: (compute) => compute(),
+    useCallback: (callback) => callback, useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}] },
   // A package's function, as it runs: lodash's get of one key.
   lodash: { get: (object, key) => object?.[key] },
   'preact/compat': { lazy: $lazy },
@@ -6747,6 +6748,25 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was (Saleor): TACTIQL1001 at the seed.
     expect((await run('emptyListSeeds.ts', 'SeedsCalled')).value).toEqual(['todo 1', 'todo 2']);
     expect((await run('emptyListSeeds.ts', 'SeedsMade')).value).toEqual(['user 2', 'user 1']);
+  });
+
+  it('says what to write instead where it refuses a closure, a function a hook writes, a record, a nested reduce, a picked function', async () => {
+    // Was (Saleor): each said only that it cannot trace the data, or called a styles hook a store.
+    const said = failures(compile('insteadErrors.tsx').diagnostics);
+    expect(said.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`)).toEqual([
+      '5:94 TACTIQL1001[hand-the-data]', '6:115 TACTIQL1001[hand-the-data]', '9:136 TACTIQL1001[write-at-module-level]',
+      '17:76 TACTIQL1001[write-at-module-level]', '20:80 TACTIQL1001[take-a-list]', '23:119 TACTIQL1001[one-list]',
+      '24:103 TACTIQL1001[pass-as-parameter]', '21:57 TACTIQL1007[take-a-list]', '27:141 TACTIQL1007[pick-by-own-key]',
+      '31:76 TACTIQL1352[hand-the-fields]',
+    ]);
+    expect(said[3]!.message).toContain('"handleSubmit" is the function of that name, a function written in "useIeSubmit" (insteadErrors.tsx:12:3)');
+    // What each says to write instead is followed.
+    const values: Record<string, unknown> = {};
+    for (const fn of exported('insteadForms.tsx')) values[fn] = (await runProgram('insteadForms.tsx', 'insteadForms.tsx', fn)).value;
+    expect(values).toEqual({
+      IfCards: [['user 1', 'user 1'], ['user 2', 'user 2']], IfPaged: 'todo 2', IfForm: ['todo 1'], IfRecord: 'todo 1',
+      IfAuthors: 'user 9user 9', IfCells: 'todo 1,user 1todo 2,user 2',
+    });
   });
 
   /** A whole check of the soundness project, once: it is what reports what only the whole project shows. */
