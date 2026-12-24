@@ -4,7 +4,6 @@
 import type { Input } from '../analysis-types.ts';
 import { HOOKS_THAT_DO_NOT_THROW } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
-import { same } from '../../shared/node-keys.ts';
 import { tactiqlPackageOf } from '../../shared/own-packages.ts';
 import { RowTypes } from './row-types.ts';
 

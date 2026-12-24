@@ -2,7 +2,7 @@
  * The codes from TACTIQL1040: what each means and the recipes that fix it.
  */
 import type { CodeInfo } from './diagnostics.ts';
-import { hops, page, ROW, withTodo } from './registry-setups.ts';
+import { hops, ROW, withTodo } from './registry-setups.ts';
 
 /**
  * The registry's entries for TACTIQL1040 to TACTIQL1099, in the registry's order (27 codes): what

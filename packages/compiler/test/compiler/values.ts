@@ -1,14 +1,14 @@
 /** The values data is followed through: assignments, copies, structural types, and state that is not followed. Run by `compiler.test.ts`. */
 import { beforeAll, expect, it } from 'vitest';
 import { manifestText, why, type Compiler, type LinkedOperation } from '../../src/index.ts';
-import { file, root, type Suite } from './suite.ts';
+import { file, type Suite } from './suite.ts';
 
 export function values(suite: Suite): void {
   let compiler: Compiler;
   beforeAll(() => {
     compiler = suite.compiler;
   });
-  const { documents, operation } = suite;
+  const { documents } = suite;
 
   it('follows reassignments, computed keys, children, defaults and guards of hoisted values', () => {
     expect(documents('review.tsx')).toMatchInlineSnapshot(`

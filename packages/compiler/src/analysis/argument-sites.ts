@@ -796,7 +796,6 @@ export abstract class ArgumentSites extends ModuleSyntax {
     const add = (more: readonly ProviderSite[]) => {
       for (const provider of more) if (!out.some((other) => other.start === provider.start && other.file === provider.file)) out.push(provider);
     };
-    const source = site.getSourceFile();
     // Whether what is walked up from is an element yet: data handed to a component as a prop is not rendered by it.
     const isElement = (node: Ast.Node) => node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement || node.kind === k.JsxFragment;
     let element = isElement(site) || site.kind === k.JsxOpeningElement;

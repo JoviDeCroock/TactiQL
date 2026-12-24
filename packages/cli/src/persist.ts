@@ -2,7 +2,7 @@
  * `tactiql persist`: writes the persisted operations manifest.
  */
 import { resolve } from 'node:path';
-import { manifestText, why, writeManifestFile } from '@tactiql/compiler';
+import { manifestText, writeManifestFile } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import { Context } from './context.ts';
 import type { CommandOptions } from './help.ts';

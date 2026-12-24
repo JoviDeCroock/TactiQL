@@ -2,7 +2,7 @@
  * Bindings assigned after they are declared (`let first; first = todo`), patterns included, and calls that run once
  * however often the binding is read.
  */
-import type { FnNode, OperationMeta, PagesMeta, Value, Write } from '../analysis-types.ts';
+import type { FnNode, OperationMeta, PagesMeta, Write } from '../analysis-types.ts';
 import { within } from '../analyze-functions.ts';
 import { RESERVED } from '../analyze-tables.ts';
 import type { Ast } from '../../checker/backend.ts';

@@ -1,7 +1,7 @@
 /**
  * `tactiql usage`: where the project reads each field of a type, and with `--unused` or `--deprecated` what it does not.
  */
-import { Compiler, why, schemaUsage, type SchemaUsage, UnknownType } from '@tactiql/compiler';
+import { Compiler, schemaUsage, type SchemaUsage, UnknownType } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import { Context } from './context.ts';
 

@@ -2,7 +2,6 @@
  * The operation a start makes, one of its own for each call, and the promise members read off it.
  */
 import type { ExecutorCall, ExecutorMeta, FnNode } from '../analysis-types.ts';
-import { constant } from '../analyze-functions.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { DEFINE_PAGES, DEFINE_QUERY, START_PAGES, START_QUERY } from '../../schema/codegen.ts';
 import { createSelectionSet, type OperationIR } from '../../ir.ts';

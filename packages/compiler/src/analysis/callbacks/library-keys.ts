@@ -555,7 +555,7 @@ export abstract class LibraryKeys extends KeyWalk {
   /** (What the walk could not see, said: whether `libraryKeys` ends there.) */
   private keysSaid(c: KeyCall, callee: string): boolean | undefined {
     const k = this.kind;
-    const { node, input, call, declared, declaration, item, typenames, rowsText, rowsOperand, routes, boxed, saidBefore, names, unknown, opaque, plainNamed, plainOther, listOther, columnIds } = c;
+    const { node, input, call, typenames, rowsText, rowsOperand, routes, boxed, saidBefore, names, unknown, opaque, plainNamed, plainOther, listOther, columnIds } = c;
     if (!names.size && !c.followedFunction) listOther.push(...columnIds);
     // A member that names a field by a string in one place and holds a value known only when it runs in another
     // (`[{ field: 'title' }, { field: name }]`): which field the other names is not seen.

@@ -1,12 +1,9 @@
 /**
  * What the project's queries ask, as mutations need it: what is refetched after one, and the items its lists hold.
  */
-import { print, visit } from 'graphql';
 import '../analysis/analysis-frames.ts';
-import { same } from '../shared/node-keys.ts';
-import { CallerIndex } from '../project/callers.ts';
 import type { Steps } from '../shared/steps.ts';
-import { abstractResultTypes, selectedOn, selectionsOn, namedResultTypes, wholeLists } from '../link/query-places.ts';
+import { selectedOn, selectionsOn, wholeLists } from '../link/query-places.ts';
 import { afterMutation, afterMutationGraphcache, keptAfter, type AfterMutation, type KeptAfter, type MutationAsk, type MutationCache } from '../link/refetch-rule.ts';
 import { type OperationIR, type RootIR, type SelectionSet } from '../ir.ts';
 import { type LinkResult } from '../link/link.ts';

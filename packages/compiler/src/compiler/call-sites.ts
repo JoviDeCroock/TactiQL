@@ -2,11 +2,9 @@
  * The calls of a function across the program, writers of its lists and members, and what a callback parameter is bound
  * to.
  */
-import { basename, join, resolve } from 'node:path';
-import { print, visit } from 'graphql';
+import { basename } from 'node:path';
 import '../analysis/analysis-frames.ts';
 import { MAX_CALLBACK_HOPS } from '../analysis/analyze-tables.ts';
-import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { type FnNode, type PropertyValues } from '../analysis/analysis-types.ts';
 import { type Binders, type Member, type Passed } from '../analysis/analysis-results.ts';
 import type { ClonedProps } from '../analysis/analysis-results.ts';

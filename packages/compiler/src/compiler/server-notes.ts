@@ -2,7 +2,6 @@
  * What is said of server components, cache lifetimes and Graphcache's config.
  */
 import { relative } from 'node:path';
-import { print, visit } from 'graphql';
 import '../analysis/analysis-frames.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { type LaterSite } from '../analysis/analysis-results.ts';

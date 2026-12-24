@@ -2,15 +2,13 @@
  * `insert:` of a mutation: the fields a new item must have for every list it goes into, and what is said when one is
  * missing.
  */
-import { basename, join } from 'node:path';
-import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, visit, type DirectiveNode, type SelectionSetNode } from 'graphql';
+import { basename } from 'node:path';
+import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionSetNode } from 'graphql';
 import '../analysis/analysis-frames.ts';
 import { printArguments, printValue } from '../shared/print.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
-import { same } from '../shared/node-keys.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { createSelectionSet, type ArgValue, type DataSource, type InsertCheck, type ValueCheck, type OperationIR, type SelectionSet, type WrittenObject } from '../ir.ts';
-import { within } from '../checker/text-reads.ts';
 import { compareText, type ListRead, type DataView, type Source, type ConnectionReads } from './compiler-types.ts';
 import { Edits } from './edits.ts';
 

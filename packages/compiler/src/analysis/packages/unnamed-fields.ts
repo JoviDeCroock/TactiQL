@@ -3,7 +3,7 @@
  * key included.
  */
 import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullType, type GraphQLField } from 'graphql';
-import type { CallLike, FnNode, Input, SinkContext, Target, Value, Write } from '../analysis-types.ts';
+import type { CallLike, FnNode, Input, SinkContext, Target, Value } from '../analysis-types.ts';
 import { HOOKS_THAT_DO_NOT_THROW, QUIET_ANY_CALLEES, REPORTED, WHOLE_READERS } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';

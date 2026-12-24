@@ -6,7 +6,7 @@ import { codes, type Code, type ExtraArgs } from '../../diagnostics/diagnostics.
 import { type Argument, type ArgValue, type FragmentIR, type RootIR, type SpreadNode } from '../../ir.ts';
 import { printValue } from '../../shared/print.ts';
 import { collectVariables, FIELD_STEP, lackingFields, originsOf, variable } from '../link-functions.ts';
-import type { LinkHost, LinkProblem } from '../link.ts';
+import type { LinkProblem } from '../link.ts';
 import { AddedFields } from './added-fields.ts';
 
 export abstract class LinkProblems extends AddedFields {

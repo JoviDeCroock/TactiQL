@@ -4,7 +4,6 @@
  */
 import type { Lost } from '../analysis-results.ts';
 import { type FnNode, type ParamPath, type Value } from '../analysis-types.ts';
-import { UNFOLLOWED_SOURCE } from '../analyze-messages.ts';
 import { EMPTY, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';

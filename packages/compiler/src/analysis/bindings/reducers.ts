@@ -1,8 +1,8 @@
 /**
  * `useReducer`: the state a reducer returns, its actions, and the calls that dispatch them.
  */
-import type { FnNode, Target, Value } from '../analysis-types.ts';
-import { lateTargets, within } from '../analyze-functions.ts';
+import type { FnNode, Value } from '../analysis-types.ts';
+import { lateTargets } from '../analyze-functions.ts';
 import { CYCLE, EMPTY } from '../analyze-tables.ts';
 import type { Ast } from '../../checker/backend.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';

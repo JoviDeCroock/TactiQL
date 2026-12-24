@@ -3,17 +3,13 @@
  */
 import { basename, relative } from 'node:path';
 import '../analysis/analysis-frames.ts';
-import { sourceText } from '../shared/source-text.ts';
-import { same } from '../shared/node-keys.ts';
 import { TypeFacts } from '../checker/facts.ts';
 import { forgetWalks } from '../reports/scope.ts';
 import { operationDirectivesOf } from '../schema/directives.ts';
-import { keyFieldsOf } from '../analysis/optimistic.ts';
 import { abstractResultTypes, mutationResultTypes, namedResultTypes, wholeLists } from '../link/query-places.ts';
 import { afterMutation, carriedFields, declaredStable } from '../link/refetch-rule.ts';
 import { createSelectionSet, type OperationIR } from '../ir.ts';
 import { Linker, type LinkHost, type LinkResult } from '../link/link.ts';
-import { keyFragmentsOf } from '../schema/schema.ts';
 import { currentFrame, entered, ownFrame, within } from '../checker/text-reads.ts';
 import { type LinkedOperation, fieldsOn, indexReads, CARRIED, mergeEntities } from './compiler-types.ts';
 import { Analyses } from './analyses.ts';

@@ -3,7 +3,7 @@
  * how mutation and subscription calls are written: what each means and the recipes that fix it.
  */
 import type { CodeInfo } from './diagnostics.ts';
-import { AVATAR, page, withViewer } from './registry-setups.ts';
+import { AVATAR, withViewer } from './registry-setups.ts';
 
 /**
  * The registry's entries for TACTIQL1008 to TACTIQL1039, in the registry's order (17 codes): what

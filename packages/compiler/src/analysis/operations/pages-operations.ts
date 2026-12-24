@@ -5,7 +5,7 @@ import { getNamedType } from 'graphql';
 import { askedAgain } from '../../link/again.ts';
 import type { KeyedQuery } from '../analysis-results.ts';
 import type { CallLike, ExecutorMeta, FnNode, KeyedMeta, NestedMeta, NestedPath, PagesMeta, Target } from '../analysis-types.ts';
-import { constant, responsePath, shortHash } from '../analyze-functions.ts';
+import { responsePath, shortHash } from '../analyze-functions.ts';
 import { IS_TEMPORARY_BINDING, REPORTED } from '../analyze-tables.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';

@@ -6,10 +6,9 @@
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { effect, signal } from '@preact/signals-core';
-import { Client, cacheExchange, subscriptionExchange, type Exchange, type ExecutionResult } from '@urql/core';
+import { Client, cacheExchange, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { describe, expect, it } from 'vitest';
-import type { OperationArtifact } from '../src/index.ts';
 import { replacedInSession } from '../src/client.ts';
 import { connect, refetch } from '../src/signals.ts';
 import { lineOf, requestLog } from '../src/testing.ts';

@@ -95,9 +95,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a connection 
     rmSync(root, { recursive: true, force: true });
   });
 
-  const of = (file: string) => diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/${file}`))
-    .map((diagnostic) => `${diagnostic.line} ${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}`);
-
   it('checks a value of a member type against what the items read on that type, for edges, nodes and a feed', () => {
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}: ${diagnostic.message.split(':')[0]}`)).toEqual([
       '17 TACTIQL1129: The value reply() inserts into ticket!.activity({ first',

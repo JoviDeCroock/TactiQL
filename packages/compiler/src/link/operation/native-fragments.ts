@@ -1,10 +1,9 @@
 /**
  * Fragments kept as fragments of the document, with arguments of their own or specialised by them.
  */
-import { visit } from 'graphql';
 import { createSelectionSet, walkSelectionSets, type Argument, type ArgValue, type FieldNode, type FragmentIR, type RootIR, type SelectionSet, type SpreadNode } from '../../ir.ts';
 import { printArguments } from '../../shared/print.ts';
-import { bySite, collectVariables, constant, FIELD_STEP, printed, resolveInclude, spreadKey, substituteArguments, TRUE, usedVariables, variable, visitObjects, type Flat } from '../link-functions.ts';
+import { bySite, collectVariables, FIELD_STEP, printed, resolveInclude, spreadKey, substituteArguments, TRUE, usedVariables, visitObjects, type Flat } from '../link-functions.ts';
 import { InlinedFragments } from './inlined-fragments.ts';
 
 export abstract class NativeFragments extends InlinedFragments {

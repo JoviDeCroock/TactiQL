@@ -59,8 +59,6 @@ async function restoredClient(cache: () => Exchange) {
 const sent = (log: RequestLog) => log.filter((entry) => entry.outcome === 'network');
 
 describe.each(caches)('%s', (name, cache) => {
-  const known = (lost: boolean) => (lost ? it.fails : it);
-
   it('the request log tells why a live query over restored data asked the network: stale, restored', async () => {
     const { server, client, log, limit, shownText } = await restoredClient(cache);
     const list = connect(client).live(todos, limit);

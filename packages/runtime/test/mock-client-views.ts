@@ -303,7 +303,6 @@ export function mockClientScenarios(view: View, bindings: Bindings): void {
         const texts = feed.pages.flatMap((page) => page.edges).map(({ node }) => (node.id.startsWith('m') ? node.id : 'sending'));
         return h('p', null, `${texts.join(' ')}${feed.hasPrevious ? ' ^' : ''}`);
       }
-      const sent = () => log.filter((entry) => entry.outcome === 'network' || entry.kind === 'mutation').map(lineOf);
       view.render(app(mock, h(Chat, null)));
       // In list order: the page it opened with is the last.
       await until(() => expect(view.text()).toBe('m6 m7 ^'));

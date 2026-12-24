@@ -13,8 +13,7 @@ import { renderToPipeableStream } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
-import { htmlPassClient, tabClient, visitorsFiled, VISITOR_TTL, fileVisitor, type BrowserClientConfig } from '../src/hydration.ts';
-import { Provider, QueryBoundary, startQuery } from '../src/react.ts';
+import { QueryBoundary, startQuery } from '../src/react.ts';
 import { resetHydration } from '../src/testing.ts';
 
 // Each test is a new page for <Hydrate> (see resetHydration).

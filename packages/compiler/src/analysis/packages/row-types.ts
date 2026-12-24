@@ -4,7 +4,7 @@
 import type { CallLike, FnNode, Input } from '../analysis-types.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
-import { keyOf, same } from '../../shared/node-keys.ts';
+import { same } from '../../shared/node-keys.ts';
 import { AnyPlaces } from './any-places.ts';
 
 export abstract class RowTypes extends AnyPlaces {

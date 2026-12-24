@@ -10,7 +10,7 @@ import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath, ITEM_RESULTS } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { mergeCondition } from '../../ir.ts';
-import { keyOf, same } from '../../shared/node-keys.ts';
+import { keyOf } from '../../shared/node-keys.ts';
 import { isOwnPackagePath, tactiqlPackageOf } from '../../shared/own-packages.ts';
 import { Actions } from './actions.ts';
 

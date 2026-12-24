@@ -2,12 +2,10 @@
  * The diagnostics of one module: syntax, its own, its links', the casing of its imports, fixtures and outside files.
  */
 import { realpathSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
-import { parse } from 'graphql';
+import { basename, dirname, relative } from 'node:path';
 import '../analysis/analysis-frames.ts';
 import { ProgramLinks, sameFile } from '../shared/file-identity.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
-import { same } from '../shared/node-keys.ts';
 import { type Ast, type Sync } from '../checker/backend.ts';
 import { companionPath } from '../schema/companions.ts';
 import { compiledEntryImports } from '../project/compiled-entries.ts';

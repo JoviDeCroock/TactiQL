@@ -8,28 +8,25 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, TypeInfo, visit, visitWithTypeInfo, type GraphQLSchema, type SelectionNode } from 'graphql';
 import MagicString, { SourceMap as SourceMapOf, type SourceMap } from 'magic-string';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
-import { same } from '../shared/node-keys.ts';
-import { type Consumer, type Member } from '../analysis/analysis-results.ts';
+import { type Consumer } from '../analysis/analysis-results.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from '../schema/codegen.ts';
 import { companionPath, generateGraphcacheModule, generateTestingModule } from '../schema/companions.ts';
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from '../schema/generated-record.ts';
 import { type ResolvedConfig } from '../project/config.ts';
-import { partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from '../link/later.ts';
+import { type EmptyPart, type OperationPart, type PartRetryWay } from '../link/later.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { operationDirectivesOf, type DirectiveVariable } from '../schema/directives.ts';
-import { fieldsReadBy, SharedFields } from '../link/shared-fields.ts';
 import type { RefetchOption } from '../analysis/mutation-options.ts';
 import { keysProblems } from '../analysis/optimistic.ts';
-import { abstractResultTypes, insertedAt, namedResultTypes, pagedArguments, type QueryPlaces } from '../link/query-places.ts';
+import { type QueryPlaces } from '../link/query-places.ts';
 import type { InsertTarget } from '../link/list-asks.ts';
 import { type SkipInfo } from '../link/skip.ts';
 import { type FieldNode, type OperationIR, type OperationType, type RootIR, type SelectionSet, type VariableDef } from '../ir.ts';
 import { type LinkResult } from '../link/link.ts';
-import { asSent } from '../link/link-functions.ts';
 import { SchemaModel } from '../schema/schema.ts';
-import { ServerGraph, type ServerOrigin } from '../project/server.ts';
+import { type ServerOrigin } from '../project/server.ts';
 import '../analysis/analysis-frames.ts';
-import { entered, ownFrame, within, type ReadFrame } from '../checker/text-reads.ts';
+import { ownFrame, within, type ReadFrame } from '../checker/text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 /** The packages a module may import a react-hook-form form from (see `Compiler.formPackages`). */

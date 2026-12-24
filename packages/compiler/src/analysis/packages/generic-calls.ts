@@ -6,7 +6,7 @@ import type { CallLike, FnNode, Input, SinkContext, Target } from '../analysis-t
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { FILLERS, isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
-import { checkBody, type Builtin, type Called, type EffectKey, type Effects, type GenericFn, type Unresolved } from '../generic-effects.ts';
+import { type Builtin, type Called, type EffectKey, type Effects, type GenericFn, type Unresolved } from '../generic-effects.ts';
 import { within } from '../analyze-functions.ts';
 import { holderStarts } from '../loose-flows.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';

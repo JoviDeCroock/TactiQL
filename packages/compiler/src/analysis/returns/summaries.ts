@@ -4,7 +4,7 @@
  */
 import type { Returned } from '../analysis-results.ts';
 import { type FnNode, type Target, type Value } from '../analysis-types.ts';
-import { consumerNameOn, within } from '../analyze-functions.ts';
+import { within } from '../analyze-functions.ts';
 import { CALLED, CYCLE, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isPackagePath } from '../builtins.ts';

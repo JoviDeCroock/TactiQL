@@ -5,12 +5,10 @@
  * before it, and declares what it calls further up as abstract members. ARCHITECTURE.md, beside
  * `src`, says which folder holds what, and in which order they build on each other.
  */
-import { print } from 'graphql';
 import type { Ast } from '../../checker/backend.ts';
 import { START_QUERY } from '../../schema/codegen.ts';
 import { codes, type Diagnostic } from '../../diagnostics/diagnostics.ts';
 import type { FieldWriteCycles } from '../field-writes.ts';
-import { alternatives } from '../optimistic.ts';
 import { walkSelectionSets, type Condition, type OperationIR, type SelectionSet } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { AnalysisHost, CallLike, FnNode } from '../analysis-types.ts';

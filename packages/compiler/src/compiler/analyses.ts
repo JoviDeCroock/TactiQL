@@ -4,22 +4,18 @@
 import { basename } from 'node:path';
 import '../analysis/analysis-frames.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
-import { same } from '../shared/node-keys.ts';
 import { type AnalysisHost, type FnNode } from '../analysis/analysis-types.ts';
 import { type Entry, type OpaqueRun, type Passed, type Returned } from '../analysis/analysis-results.ts';
 import { CLONE } from '../analysis/analyze-tables.ts';
 import { type Ast, type Sync } from '../checker/backend.ts';
 import { CheckerEnded, checkerFailureMessage, checkerFailureOf } from '../checker/checker-failure.ts';
 import { during } from '../shared/doing.ts';
-import { signalsFix } from '../project/config.ts';
 import { type RelatedLocation } from '../diagnostics/diagnostics.ts';
 import { type FieldWrites } from '../analysis/field-writes.ts';
-import { keyFieldsOf } from '../analysis/optimistic.ts';
 import { type AmbientWrite, type FragmentIR, type RootIR, type SpreadNode } from '../ir.ts';
-import { Linker } from '../link/link.ts';
 import { type TestReadsHost } from '../project/test-reads.ts';
 import { within, type ReadFrame } from '../checker/text-reads.ts';
-import { type Uses, newUses, frameOf, type CheckOptions, CheckCancelled } from './compiler-types.ts';
+import { type Uses, newUses, frameOf, CheckCancelled } from './compiler-types.ts';
 import { Dependents } from './dependents.ts';
 
 export abstract class Analyses extends Dependents {

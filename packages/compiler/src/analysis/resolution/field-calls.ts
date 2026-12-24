@@ -20,7 +20,6 @@ export abstract class FieldCalls extends PagesData {
    */
   protected fieldCalledApart(call: Ast.CallExpression): boolean {
     const k = this.kind;
-    const { TypeFlags } = this.host.backend.sync;
     const callee = this.skipOuter(call.expression);
     if (this.provenance.has(keyOf(callee)) || this.rejectedFields.has(keyOf(callee))) return false;
     const member = this.calleeMember(callee);

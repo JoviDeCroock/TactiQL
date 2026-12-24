@@ -3,7 +3,7 @@
  * before the walk, and what the walk of the call's other arguments and props collects (the paths named, where each is
  * written, the values it cannot see), which the end of `libraryKeys` selects or says.
  */
-import { ANY_FIELD, type CallLike, type FnNode, type Input, type Target } from '../analysis-types.ts';
+import { ANY_FIELD, type CallLike, type Input, type Target } from '../analysis-types.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import type { SchemaModel } from '../../schema/schema.ts';
 

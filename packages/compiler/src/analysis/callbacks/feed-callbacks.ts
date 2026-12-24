@@ -11,7 +11,6 @@ import { isExternalPath } from '../builtins.ts';
 import { START_PAGES } from '../../schema/codegen.ts';
 import type { FeedOrigin } from '../../ir.ts';
 import { same } from '../../shared/node-keys.ts';
-import { GenericSummaries } from '../packages/generic-summaries.ts';
 import { ParameterPaths } from './parameter-paths.ts';
 
 export abstract class FeedCallbacks extends ParameterPaths {

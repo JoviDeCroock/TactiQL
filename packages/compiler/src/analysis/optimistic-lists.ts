@@ -445,7 +445,6 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
       : undefined;
   host.place(into);
   const target = host.skipOuter(into);
-  const json = JSON.stringify;
   let element: string | undefined;
 
   let check: { -readonly [K in keyof InsertCheck]: InsertCheck[K] } | undefined;

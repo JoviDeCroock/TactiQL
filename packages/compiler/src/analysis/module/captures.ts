@@ -6,7 +6,7 @@ import { getNullableType, isInputObjectType, isListType, parseType, typeFromAST,
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { Capture, FnNode, OperationMeta } from '../analysis-types.ts';
-import { outermost, within } from '../analyze-functions.ts';
+import { within } from '../analyze-functions.ts';
 import { COMPUTED_KEY, PRESENCE, THIS_BINDING } from '../analyze-tables.ts';
 import type { Edit } from '../analysis-results.ts';
 import { CompiledImports } from './compiled-imports.ts';

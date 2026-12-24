@@ -2,9 +2,7 @@
  * Data kept in state, a store, a ref or a class component, or handed to a library's function: one diagnostic at the
  * handoff for all the reads that depend on it.
  */
-import { isListType } from 'graphql';
 import { type FnNode, type KeptHolder } from '../analysis-types.ts';
-import { within } from '../analyze-functions.ts';
 import { KEPT_CODES } from '../analyze-messages.ts';
 import type { Ast } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
@@ -379,7 +377,6 @@ export abstract class KeptData extends ObjectMembers {
 
   /** The state or store a diagnostic at `node` is about (see `groupKept`). */
   protected keptHolderOf(node: Ast.Node): KeptHolder | undefined {
-    const k = this.kind;
     const component = this.classComponentReading(node);
     if (component) return component;
     const kept = this.stateOrStoreOf(node);

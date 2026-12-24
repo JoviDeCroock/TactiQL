@@ -3,7 +3,7 @@
  * are registered under, and the data a submit handler is given back.
  */
 import { getNullableType, isListType } from 'graphql';
-import type { FnNode, FormKey, FormUses, Input, SinkContext, Value, Write } from '../analysis-types.ts';
+import type { FnNode, FormKey, FormUses, Input, SinkContext, Value } from '../analysis-types.ts';
 import { lazyValue } from '../analyze-functions.ts';
 import { EMPTY, HOOKS_THAT_DO_NOT_THROW, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';

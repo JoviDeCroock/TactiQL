@@ -8,7 +8,7 @@ import type { Ast, Sync } from '../../checker/backend.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { within } from '../analyze-functions.ts';
 import { ITEM_CALLBACKS } from '../builtins.ts';
-import { checkBody, type Builtin } from '../generic-effects.ts';
+import { type Builtin } from '../generic-effects.ts';
 import type { FragmentIR } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { companionPath } from '../../schema/companions.ts';

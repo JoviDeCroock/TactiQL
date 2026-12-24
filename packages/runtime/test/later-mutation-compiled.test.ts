@@ -154,7 +154,7 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         await tasks();
         const before = server.requests.length;
         let settled = 'waiting';
-        const done = exports.handles.refetch().then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`));
+        void exports.handles.refetch().then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`));
         await tasks(10);
         const sentByRefetch = server.requests.length - before;
         comments.release();
@@ -259,12 +259,7 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         const before = server.requests.length;
         view.render(view.h('p', null, 'away'));
         await until(() => expect(view.text()).toBe('away'));
-        const reading = (await import('../src/reasons.ts')).readingNow;
-        const key = (await import('@urql/core')).createRequest((await import('../src/index.ts')).toDocument(JSON.parse(/const \$tactiql_App_(?:TodoPage|PlainPage)Query = (\{.*?\});const/.exec(built!.compiled['App.tsx']!)![1]!)), { id: 't1' }).key;
-        let refetchSettled = false;
-        void refetched.then(() => (refetchSettled = true));
         await tasks(2);
-        const readBefore = reading(client, key);
         view.again();
         await new Promise((resolve) => setTimeout(resolve, 1500));
         expect([view.text(), server.requests.length - before], `${log.lines.join(' | ')}`).toEqual(['renamed;hello', 0]);

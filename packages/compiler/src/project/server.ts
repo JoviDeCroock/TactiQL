@@ -415,13 +415,6 @@ export class ServerGraph extends ServerSyntax {
     return undefined;
   }
 
-  /** The top-level statement a node is in. */
-  private topOf(node: Ast.Node): Ast.Node {
-    let top = node;
-    while (top.parent && top.parent.kind !== this.kind.SourceFile) top = top.parent;
-    return top;
-  }
-
   /** Whether a node is inside a function (a hook there runs only when the function does). */
   private inFunction(node: Ast.Node): boolean {
     for (let at = node.parent; at && at.kind !== this.kind.SourceFile; at = at.parent) if (this.isFunction(at)) return true;

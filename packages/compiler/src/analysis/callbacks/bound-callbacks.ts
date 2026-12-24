@@ -170,11 +170,6 @@ export abstract class BoundCallbacks extends ReturnedFunctions {
     return fixed.length ? { param, fixed } : undefined;
   }
 
-  /** What a call passes for a parameter of the function it calls: argument `index`, then `path` into it. */
-  private passedAt(call: Ast.CallExpression, index: number, path: readonly string[]): Value {
-    return this.passedIn(this.argumentsAt(call, index), path);
-  }
-
   /** What the arguments `args` pass at `path` into them. */
   protected passedIn(args: readonly Ast.Node[], path: readonly string[]): Value {
     const values = args.map((arg) => {

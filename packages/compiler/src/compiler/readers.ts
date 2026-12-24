@@ -1,15 +1,13 @@
 /**
  * Who reads a hook, a context or a signal, and which modules name a variable or an export.
  */
-import { join, resolve } from 'node:path';
-import { visit } from 'graphql';
 import '../analysis/analysis-frames.ts';
 import { isPackagePath } from '../analysis/builtins.ts';
 import { readSourceText } from '../shared/source-text.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { same } from '../shared/node-keys.ts';
 import { type FnNode } from '../analysis/analysis-types.ts';
-import { type Consumer, type Entry, type LiveQuery, type Passed } from '../analysis/analysis-results.ts';
+import { type Consumer, type LiveQuery, type Passed } from '../analysis/analysis-results.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from '../project/callers.ts';
 import { type Ast } from '../checker/backend.ts';
 import { configFileOf, signalsFix } from '../project/config.ts';

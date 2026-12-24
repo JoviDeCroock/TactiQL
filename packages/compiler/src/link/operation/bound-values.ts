@@ -6,7 +6,7 @@ import { codes } from '../../diagnostics/diagnostics.ts';
 import { walkSelectionSets, type Argument, type ArgValue, type FieldNode, type FragmentArgument, type FragmentIR, type PassedValue, type RootIR, type SpreadNode } from '../../ir.ts';
 import { literalToValue, placeholderFor } from '../../shared/literal.ts';
 import { printValue } from '../../shared/print.ts';
-import { ambientDefaulted, collectVariables, evaluate, keyRecipeHelp, MAX_PASSED_THROUGH, printed, propOf, readsWith, sameArgument, substituteArguments, variable, type Env, type Keys } from '../link-functions.ts';
+import { ambientDefaulted, collectVariables, keyRecipeHelp, MAX_PASSED_THROUGH, printed, propOf, readsWith, sameArgument, substituteArguments, variable, type Env, type Keys } from '../link-functions.ts';
 import type { KeyRefusal } from '../link.ts';
 import { AmbientBindings } from './ambient-values.ts';
 

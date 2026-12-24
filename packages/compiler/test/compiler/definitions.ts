@@ -10,7 +10,7 @@ export function definitions(suite: Suite): void {
   beforeAll(() => {
     compiler = suite.compiler;
   });
-  const { backend, checkProject, operation } = suite;
+  const { backend, checkProject } = suite;
 
   describe('query definitions', () => {
     const operation = (name: string) => checkProject().operations.find((candidate) => candidate.name === name)!;

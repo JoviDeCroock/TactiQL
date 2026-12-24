@@ -6,7 +6,7 @@ import { INDEX_NAME, LATER_BUILTINS, LATER_HOOKS, LIST_NAMES, NO_NAMES } from '.
 import type { Ast } from '../../checker/backend.ts';
 import { ARRAY_CALLBACKS, isExternalPath } from '../builtins.ts';
 import type { PropertyNames } from '../../checker/facts.ts';
-import { ANY_NAMES, unionNames, type FieldWrites } from '../field-writes.ts';
+import { ANY_NAMES, unionNames } from '../field-writes.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { CalledWrites } from './called-writes.ts';
 

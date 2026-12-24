@@ -1,8 +1,7 @@
 /**
  * The lists of feeds a mutation's rows can go into, and the key fields of types.
  */
-import { join } from 'node:path';
-import { getNamedType, print, visit } from 'graphql';
+import { getNamedType } from 'graphql';
 import '../analysis/analysis-frames.ts';
 import { type KeyFragment } from '../shared/print.ts';
 import { MAX_CALLBACK_HOPS } from '../analysis/analyze-tables.ts';

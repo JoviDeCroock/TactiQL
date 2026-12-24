@@ -76,10 +76,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a patch that writes a list o
     rmSync(root, { recursive: true, force: true });
   });
 
-  const of = (file: string) => diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/${file}`))
-    .map((diagnostic) => `${diagnostic.line} ${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}`);
-
-
   const lines = () => diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`);
 
   it('takes a list written from the list itself, some of its objects or all in another order', () => {

@@ -6,7 +6,7 @@ import { REPORTED } from '../analyze-tables.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import type { Ast } from '../../checker/backend.ts';
 import { ERRORS_OF, IS_REFRESHING, IS_STALE, REFETCH, START_PAGES, START_QUERY } from '../../schema/codegen.ts';
-import { keyOf, same } from '../../shared/node-keys.ts';
+import { keyOf } from '../../shared/node-keys.ts';
 import { HandedFunctions } from './handed-functions.ts';
 
 export abstract class CallSpreads extends HandedFunctions {

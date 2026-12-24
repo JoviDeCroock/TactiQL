@@ -2,12 +2,11 @@
  * The edits that make a module's compiled code: each start with its operation, each read with its response key, and
  * the declarations a development build verifies.
  */
-import { isListType } from 'graphql';
 import type { Ast } from '../../checker/backend.ts';
 import type { KeyRefusal, KeyRefusalCause } from '../../link/link.ts';
 import { artifactBinding, type FragmentIR, type OperationIR, type VariableDef, KEYS_PROP, LATER_PROP } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
-import type { AnalysisHost, CheckedRead, FnNode } from '../analysis-types.ts';
+import type { CheckedRead, FnNode } from '../analysis-types.ts';
 import { checkedPaths, lookupText, outermost } from '../analyze-functions.ts';
 import { AGAIN_BINDING, HELD_BINDING, IS_TEMPORARY_BINDING, KEYS_BINDING, OWN_BINDING, NO_KEYS, PAGE_PARAM, RECEIVER_BINDING, VERIFY_BINDING } from '../analyze-tables.ts';
 import type { Edit, KeySites, KeyRewrites, LaterSite } from '../analysis-results.ts';

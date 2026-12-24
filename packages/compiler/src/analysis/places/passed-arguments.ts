@@ -3,12 +3,10 @@
  */
 import type { Edit, Entry } from '../analysis-results.ts';
 import type { AmbientValueRead, CallLike, FnNode, OperationMeta, PropertyEntry, StaleWrite, WriteRule } from '../analysis-types.ts';
-import { within } from '../analyze-functions.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { passedValueKey, type AmbientValue, type ArgSlot, type FragmentIR, type PassedValue, type PassedValues, type RootIR } from '../../ir.ts';
-import { truthy } from '../../shared/literal.ts';
-import { keyOf, same } from '../../shared/node-keys.ts';
+import { keyOf } from '../../shared/node-keys.ts';
 import { FragmentGuards } from './fragment-guards.ts';
 
 export abstract class PassedArguments extends FragmentGuards {

@@ -227,7 +227,6 @@ export abstract class FunctionValues extends BoundCallbacks {
    * followed (`spreadCallees` and `bindsData` say so); otherwise the call's arguments it took.
    */
   protected spreadInvoked(call: Ast.CallExpression): { fixed: readonly number[] } | undefined {
-    const k = this.kind;
     const bound = this.boundOf(call.expression);
     const invoked = bound ? undefined : this.invokedBy(call);
     if (!bound && !invoked) return undefined;

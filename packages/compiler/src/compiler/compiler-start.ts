@@ -2,17 +2,14 @@
  * A compiler's start: the checker process, the config held to the schema, and the generated module.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import '../analysis/analysis-frames.ts';
 import { tactiqlPackageOf } from '../shared/own-packages.ts';
-import { same } from '../shared/node-keys.ts';
 import { type Ast } from '../checker/backend.ts';
 import { CORE_RUNTIME } from '../schema/codegen.ts';
 import { finiteKeysNotes, graphcacheVersionDiagnostic, idFieldsOf, keylessNote, keylessSelected } from '../schema/companions.ts';
 import { during } from '../shared/doing.ts';
 import { runtimeHelp } from '../project/config.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
-import { keyFieldsOf } from '../analysis/optimistic.ts';
 import { refetchProblem } from '../schema/schema.ts';
 import { ownFrame, within } from '../checker/text-reads.ts';
 import { type LinkedOperation, generatedFiles, writeSchemaModule, coreRuntimeOf } from './compiler-types.ts';

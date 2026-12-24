@@ -2,7 +2,6 @@
  * Calls that start a query or a mutation: the executor, its key, and whether the call is pure.
  */
 import type { ExecutorCall } from '../analysis-types.ts';
-import { constant } from '../analyze-functions.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';

@@ -1,4 +1,4 @@
-import { gql, type AnyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext } from '@urql/core';
+import { gql, type AnyVariables, type Client, type DocumentInput, type OperationContext } from '@urql/core';
 import type { NullableShape, OptimisticShape } from './optimistic.ts';
 import type { FeedError } from './errors.ts';
 import { completeResult } from './client.ts';

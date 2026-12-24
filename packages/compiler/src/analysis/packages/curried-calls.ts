@@ -1,11 +1,10 @@
 /**
  * Calls that return the function taking the data (`sortBy(prop('text'))(todos)`), composed ones included.
  */
-import type { Input, Write } from '../analysis-types.ts';
+import type { Input } from '../analysis-types.ts';
 import type { Ast } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
-import { same } from '../../shared/node-keys.ts';
 import { UnnamedFields } from './unnamed-fields.ts';
 
 export abstract class CurriedCalls extends UnnamedFields {

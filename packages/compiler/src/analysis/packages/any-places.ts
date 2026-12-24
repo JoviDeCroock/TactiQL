@@ -1,7 +1,7 @@
 /**
  * Data put where the type is `any` or holds one: a declaration, a cast, a state, a setter handed on (TACTIQL1160).
  */
-import type { CallLike, FnNode, Write } from '../analysis-types.ts';
+import type { CallLike, FnNode } from '../analysis-types.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';

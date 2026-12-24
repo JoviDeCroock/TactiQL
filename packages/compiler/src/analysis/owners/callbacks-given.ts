@@ -162,15 +162,6 @@ export abstract class CallbacksGiven extends ParameterTypes {
   }
 
   /**
-   * Where a `const` is passed, when that is its one use besides its declaration: as an
-   * argument or a JSX attribute, directly. Undefined otherwise, or when it is changed.
-   */
-  private onlyUse(variable: Ast.VariableDeclaration): Ast.Node | undefined {
-    const uses = this.passedUses(variable);
-    return uses?.length === 1 ? uses[0] : undefined;
-  }
-
-  /**
    * Where a `const` is passed, when every use of it besides its declaration is passed as
    * an argument or a JSX attribute, directly. Undefined otherwise, or when it is changed.
    */

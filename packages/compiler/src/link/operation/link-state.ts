@@ -3,8 +3,8 @@
  * problems found.
  */
 import { type ArgValue, type FieldNode, type FragmentIR, type OperationIR, type RootIR, type SpreadNode, type VariableDef } from '../../ir.ts';
-import { printed, type Env, type Keys, type Specialization } from '../link-functions.ts';
-import type { FragmentArgumentsMode, Linker, LinkHost, LinkProblem, LinkResult } from '../link.ts';
+import { type Env, type Keys, type Specialization } from '../link-functions.ts';
+import type { FragmentArgumentsMode, Linker, LinkHost, LinkProblem } from '../link.ts';
 
 export abstract class LinkState {
   protected sharedReads?: Map<string, readonly string[]>;

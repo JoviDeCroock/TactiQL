@@ -3,7 +3,6 @@
  * and the recipes that fix it.
  */
 import type { CodeInfo } from './diagnostics.ts';
-import { page } from './registry-setups.ts';
 
 /**
  * The registry's entries for TACTIQL1100 to TACTIQL1129, and TACTIQL1271, TACTIQL1295, TACTIQL1296, TACTIQL1360 to

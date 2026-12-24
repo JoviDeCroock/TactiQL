@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, expect, it } from 'vitest';
 import { why, type Compiler, type Diagnostic } from '../../src/index.ts';
-import { file, root, type Suite } from './suite.ts';
+import { file, type Suite } from './suite.ts';
 
 export function ambientValues(suite: Suite): void {
   let compiler: Compiler;
@@ -11,7 +11,7 @@ export function ambientValues(suite: Suite): void {
     compiler = suite.compiler;
     native = suite.native;
   });
-  const { checkProject, operation, body } = suite;
+  const { checkProject } = suite;
 
   it('treats signals as state: known when the query starts, and written in handlers and effects after rendering', () => {
     const result = compiler.transform(file('signals/signals.tsx'))!;

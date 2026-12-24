@@ -162,7 +162,6 @@ export abstract class MemberWrites extends FeedCallbacks {
    * function may be given by a caller out of sight.
    */
   protected dispatchesByType(callee: Ast.Node): boolean {
-    const k = this.kind;
     return this.classMethodCall(callee) && !!this.paramPathOf(callee) && !!this.memberImplementations(callee);
   }
 

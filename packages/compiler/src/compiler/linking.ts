@@ -2,11 +2,9 @@
  * Linking the operations of a module (`link`), and the artifact of each.
  */
 import { createHash } from 'node:crypto';
-import { join, relative } from 'node:path';
-import { getNamedType, getNullableType, isListType, isObjectType, Kind, parse, print, type GraphQLOutputType } from 'graphql';
+import { relative } from 'node:path';
+import { getNamedType, getNullableType, isListType, isObjectType, Kind, parse, type GraphQLOutputType } from 'graphql';
 import '../analysis/analysis-frames.ts';
-import { sourceText } from '../shared/source-text.ts';
-import { same } from '../shared/node-keys.ts';
 import { laterRefusal } from '../analysis/analyze-messages.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partRetry, type EmptyPart, type PartRetryWay } from '../link/later.ts';
 import { codes, type Code, type Diagnostic, type ExtraArgs } from '../diagnostics/diagnostics.ts';
@@ -23,7 +21,7 @@ import { asSent } from '../link/link-functions.ts';
 import { testReadProblems } from '../project/test-reads.ts';
 import { verifyInfo } from '../link/verify.ts';
 import { within } from '../checker/text-reads.ts';
-import { listFieldsOf, type LinkedOperation, newUses, frameOf, unique, mergeEntities, laterDefersNothing } from './compiler-types.ts';
+import { listFieldsOf, type LinkedOperation, newUses, frameOf, mergeEntities, laterDefersNothing } from './compiler-types.ts';
 import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { SiteKeys } from './site-keys.ts';
 

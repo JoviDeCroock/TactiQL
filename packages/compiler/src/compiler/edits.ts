@@ -4,17 +4,16 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import '../analysis/analysis-frames.ts';
 import { readSourceText, sourceText } from '../shared/source-text.ts';
 import { programNamesOf, sameFile } from '../shared/file-identity.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { type Sync } from '../checker/backend.ts';
 import { CheckerEnded } from '../checker/checker-failure.ts';
-import { type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { fieldsReadBy, type Fields } from '../link/shared-fields.ts';
-import { entered, ownFrame, WHOLE_PROJECT, within } from '../checker/text-reads.ts';
-import { type EditEffect, type PendingEdit, onlyTrivia, declaresItsText, FIELDS_ON, fieldsOn, CARRIED, type UpdateOptions, type Carried, sameCarried } from './compiler-types.ts';
+import { ownFrame, WHOLE_PROJECT, within } from '../checker/text-reads.ts';
+import { type EditEffect, type PendingEdit, onlyTrivia, declaresItsText, FIELDS_ON, CARRIED, type UpdateOptions, type Carried, sameCarried } from './compiler-types.ts';
 import { sameCode } from './same-code.ts';
 import { Snapshots } from './snapshots.ts';
 

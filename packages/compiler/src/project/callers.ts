@@ -608,7 +608,6 @@ export class CallerIndex {
 
   /** Resolves the imports of the files whose resolution is not known for this text. */
   private resolve(sources: Ast.SourceFile[]): void {
-    const program = this.program!;
     const stale = sources.filter((source) => this.resolutions.get(source.fileName)?.source !== source);
     if (!stale.length) return;
     const pairs: [Ast.SourceFile, Ast.StringLiteral][] = [];

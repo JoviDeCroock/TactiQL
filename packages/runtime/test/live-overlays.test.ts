@@ -10,7 +10,7 @@ import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { overlayCount } from '../src/optimistic.ts';
 import { connect, isStale, refetch } from '../src/signals.ts';
-import { texts, tick, type Todo } from './live-todos.ts';
+import { tick } from './live-todos.ts';
 import { createServer as createOptimisticServer, gate, query as optimisticQuery, show as showTodos } from './optimistic.ts';
 import { until } from './scenarios.ts';
 

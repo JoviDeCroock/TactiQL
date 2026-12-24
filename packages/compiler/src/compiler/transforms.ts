@@ -2,7 +2,6 @@
  * The compiled text of a module (`transform`).
  */
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import MagicString from 'magic-string';
 import '../analysis/analysis-frames.ts';
 import { hasByteOrderMark, sourceText } from '../shared/source-text.ts';
@@ -10,8 +9,7 @@ import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { TypeLists, writeArtifact } from '../link/compact.ts';
 import { CheckerEnded } from '../checker/checker-failure.ts';
 import { during } from '../shared/doing.ts';
-import { codes, type Code } from '../diagnostics/diagnostics.ts';
-import { ServerGraph } from '../project/server.ts';
+import { codes } from '../diagnostics/diagnostics.ts';
 import { entered, within } from '../checker/text-reads.ts';
 import { type LinkedOperation, sentOperations, type TransformResult, type TransformOptions, unique, SNAPSHOT_BINDING, coreRuntimeOf, connectRuntimeOf, markedMap } from './compiler-types.ts';
 import { ModuleDiagnostics } from './module-diagnostics.ts';

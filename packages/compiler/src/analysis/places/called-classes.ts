@@ -3,11 +3,10 @@
  */
 import type { FieldSite, FnNode } from '../analysis-types.ts';
 import { NO_ROOTS } from '../analyze-tables.ts';
-import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import type { PropertyNames } from '../../checker/facts.ts';
-import { ANY_NAMES, mergeWrite, unionNames, type FieldWrite, type FieldWriteCycles, type FieldWrites, type HandedRun } from '../field-writes.ts';
+import { ANY_NAMES, mergeWrite, unionNames, type FieldWrite, type FieldWriteCycles, type FieldWrites } from '../field-writes.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { Aliases } from './aliases.ts';
 

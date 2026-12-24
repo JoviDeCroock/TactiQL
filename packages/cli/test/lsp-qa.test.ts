@@ -148,7 +148,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     });
 
     it.runIf(on('changesInOrder'))('moves it through each change of one notification, in order (QA finding 14)', { timeout: compileLimit(8) }, async () => {
-      const { client, item, uri, was } = await linked('changes');
+      const { client, uri, was } = await linked('changes');
       try {
         const end = positionAt(SIZED, SIZED.length);
         const mark = client.mark;

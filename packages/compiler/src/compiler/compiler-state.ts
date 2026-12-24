@@ -4,13 +4,11 @@
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { print } from 'graphql';
 import '../analysis/analysis-frames.ts';
 import { MANIFESTS } from '../shared/own-packages.ts';
 import { type KeyFragment } from '../shared/print.ts';
 import { ProgramLinks, type ProgramNames } from '../shared/file-identity.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
-import { same } from '../shared/node-keys.ts';
 import { type AnalysisHost, type WritesOfType } from '../analysis/analysis-types.ts';
 import { type Binders, type Consumer, type Member, type Passed } from '../analysis/analysis-results.ts';
 import { CallerIndex } from '../project/callers.ts';
@@ -18,7 +16,6 @@ import { type ClonedNames } from '../project/package-clones.ts';
 import { checkerProcessOf, transportOf, type Ast, type Backend, type CheckerProcess, type Sync } from '../checker/backend.ts';
 import { guardTransport, type RequestWatch } from '../checker/checker-failure.ts';
 import { limitsOf, startWatchdog, type Watchdog } from '../checker/checker-watchdog.ts';
-import { during } from '../shared/doing.ts';
 import { type ResolvedConfig } from '../project/config.ts';
 import { type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { TypeFacts } from '../checker/facts.ts';
@@ -28,8 +25,8 @@ import { type FragmentIR, type OperationIR } from '../ir.ts';
 import { Linker, type LinkResult } from '../link/link.ts';
 import { SchemaModel } from '../schema/schema.ts';
 import { ServerGraph } from '../project/server.ts';
-import { assertWatched, entered, ReadingCache, unattributedReads, type ReadFrame } from '../checker/text-reads.ts';
-import { type FormPackages, type LinkedOperation, type EditEffect, type Uses, type CheckOptions, type CheckResult, type CompilerOptions, writeSchemaModule, type ListRead, type Carried } from './compiler-types.ts';
+import { assertWatched, ReadingCache, unattributedReads, type ReadFrame } from '../checker/text-reads.ts';
+import { type FormPackages, type LinkedOperation, type EditEffect, type Uses, type CheckResult, type CompilerOptions, type ListRead, type Carried } from './compiler-types.ts';
 
 export abstract class CompilerState {
   readonly config: ResolvedConfig;

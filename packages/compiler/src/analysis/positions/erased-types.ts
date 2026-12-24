@@ -7,7 +7,7 @@ import { CALLED, ELEMENT } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
-import { keyOf, same } from '../../shared/node-keys.ts';
+import { keyOf } from '../../shared/node-keys.ts';
 import { UntypedCalls, type Origin, type Origins } from './untyped-calls.ts';
 
 /** Project origins only when a later unknown needs them. A list's

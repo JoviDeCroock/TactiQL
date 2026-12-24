@@ -62,15 +62,7 @@ const pageTree = (client: import('@urql/core').Client, id: string | undefined) =
 /** The options of the page's `startQuery` in the browser (a server renders without: a poll is the browser's), and a second reader's todo. */
 const reading: { options?: object; second?: string } = {};
 
-const GRAPHCACHE = ['Graphcache', 'Graphcache, afterCacheExchange()'];
-const ALL = ['document cache', ...GRAPHCACHE];
-
 describe.each(caches)('between the first part and the rest, on %s', (cache, exchanges) => {
-  /**
-   * A test of a QA13 finding not fixed yet, on the cache set-ups `on`: it fails (`it.fails`) until
-   * the fix lands, and the commit of the fix takes the mark off.
-   */
-  const open = (_finding: number, on: readonly string[]) => (on.includes(cache) ? it.fails : it);
   let React: typeof import('react');
   let ReactDOM: typeof import('react-dom/client');
   let leave: (() => Promise<void>) | undefined;

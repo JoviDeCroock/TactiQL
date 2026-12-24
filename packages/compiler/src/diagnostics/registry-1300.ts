@@ -2,7 +2,7 @@
  * The codes from TACTIQL1300: what each means and the recipes that fix it.
  */
 import type { CodeInfo } from './diagnostics.ts';
-import { page, RECIPE } from './registry-setups.ts';
+import { RECIPE } from './registry-setups.ts';
 
 /**
  * The registry's entries for TACTIQL1320 to TACTIQL1373 except TACTIQL1360 to TACTIQL1364 (in

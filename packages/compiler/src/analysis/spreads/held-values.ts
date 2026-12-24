@@ -439,7 +439,6 @@ export abstract class HeldValues extends ListWrites {
    * (`Object.values(cellByKey)`). Undefined for any other call.
    */
   private derivedElements(call: Ast.CallExpression, depth: number): PropertyValues | undefined {
-    const k = this.kind;
     const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
     const merge = (a: PropertyValues, b: PropertyValues): PropertyValues =>
       ({ values: [...a.values, ...b.values], params: [...a.params, ...b.params], unknown: a.unknown ?? b.unknown, definite: false });

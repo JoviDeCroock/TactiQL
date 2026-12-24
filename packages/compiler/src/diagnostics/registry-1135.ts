@@ -4,7 +4,7 @@
  * recipes that fix it.
  */
 import type { CodeInfo } from './diagnostics.ts';
-import { FEED, NEXT, page } from './registry-setups.ts';
+import { FEED, NEXT } from './registry-setups.ts';
 
 /**
  * The registry's entries for TACTIQL1135 to TACTIQL1265, in the registry's order (34 codes): what

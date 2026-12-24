@@ -2,15 +2,11 @@
  * `Compiler`: checks a project, transforms its modules and answers questions about them. The top
  * of the chain of this folder's classes, one subject each, over the state in `compiler-state.ts`.
  */
-import { basename, join, relative, sep } from 'node:path';
+import { basename, relative, sep } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { parse, print } from 'graphql';
 import '../analysis/analysis-frames.ts';
-import { sourceText } from '../shared/source-text.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
-import { same } from '../shared/node-keys.ts';
 import { type AnalysisHost } from '../analysis/analysis-types.ts';
-import { CallerIndex } from '../project/callers.ts';
 import { loadBackend, type Sync } from '../checker/backend.ts';
 import { during } from '../shared/doing.ts';
 import type { Steps } from '../shared/steps.ts';
@@ -21,7 +17,7 @@ import { orphanReads } from '../link/orphan-reads.ts';
 import { walkSelectionSets, type FragmentIR, type OperationIR, type SelectionSet, type SpreadNode } from '../ir.ts';
 import { SchemaModel } from '../schema/schema.ts';
 import { entered, ownFrame, within } from '../checker/text-reads.ts';
-import { type LinkedOperation, type UnsentOperation, WHOLE_CHECK, manifestOf, type CheckOptions, CheckCancelled, type CheckResult, type CompilerOptions, selectedPaths, unique, writeSchemaModule, copyCheck } from './compiler-types.ts';
+import { type LinkedOperation, type UnsentOperation, WHOLE_CHECK, manifestOf, type CheckOptions, CheckCancelled, type CheckResult, type CompilerOptions, selectedPaths, unique, copyCheck } from './compiler-types.ts';
 import { Transforms } from './transforms.ts';
 
 export class Compiler extends Transforms implements AnalysisHost {

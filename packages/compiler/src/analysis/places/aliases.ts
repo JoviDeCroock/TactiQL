@@ -2,7 +2,7 @@
  * Whether two expressions are one object: chains of members, copies, objects made after the start, and what a built-in
  * keeps of its arguments.
  */
-import type { DiffersContext, FieldSite, FnNode, Place } from '../analysis-types.ts';
+import type { DiffersContext, FieldSite, FnNode } from '../analysis-types.ts';
 import { within } from '../analyze-functions.ts';
 import { ELEMENT, INDEX_NAME, NO_ROOTS } from '../analyze-tables.ts';
 import type { Ast } from '../../checker/backend.ts';
@@ -453,7 +453,6 @@ export abstract class Aliases extends Defaults {
 
   /** Whether a method call of a built-in on a contained object keeps it (`deep`: and what it holds) inside (see `keepsInside`). */
   private builtinKeeps(call: Ast.CallExpression, access: Ast.Node, deep: boolean): boolean {
-    const k = this.kind;
     const target = this.calleeTarget(access);
     const handle = target?.symbol && (target.symbol.valueDeclaration ?? target.symbol.declarations[0]);
     // A method of the project may keep `this` anywhere.

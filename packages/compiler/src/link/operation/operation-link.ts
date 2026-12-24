@@ -4,12 +4,12 @@
  * problems found on the way. Moved from link.ts unchanged; `Linker` there makes one per
  * operation.
  */
-import { getNamedType, getNullableType, isInterfaceType, isListType, isObjectType, validate } from 'graphql';
+import { getNamedType, getNullableType, isInterfaceType, isListType, isObjectType } from 'graphql';
 import { directiveVariables } from '../../schema/directives.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { createSelectionSet, type FieldNode, type FragmentIR, type OperationIR, type SelectionSet, type VariableDef } from '../../ir.ts';
 import { printArguments, printFragment, printOperation } from '../../shared/print.ts';
-import { byKey, cloneSet, constant, hasNote, lookup, renameIn, replayable, usedVariables, variable } from '../link-functions.ts';
+import { byKey, cloneSet, hasNote, renameIn, replayable, usedVariables } from '../link-functions.ts';
 import type { DerivedRoute, LinkResult } from '../link.ts';
 import { NativeFragments } from './native-fragments.ts';
 

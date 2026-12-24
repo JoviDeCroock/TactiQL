@@ -2,27 +2,11 @@
  * Generates the module a project imports its API from: types of the schema, `api`, enums and
  * scalars.
  */
-import {
-  getNamedType,
-  getNullableType,
-  isCompositeType,
-  isEnumType,
-  isInputObjectType,
-  isInterfaceType,
-  isListType,
-  isNonNullType,
-  isObjectType,
-  isScalarType,
-  isUnionType,
-  type GraphQLArgument,
-  type GraphQLField,
-  type GraphQLInputType,
-  type GraphQLOutputType,
-} from 'graphql';
+import { getNamedType, isCompositeType, isEnumType, isInputObjectType, isInterfaceType, isObjectType, isScalarType, isUnionType } from 'graphql';
 import { identityFields } from '../analysis/optimistic.ts';
 import { operationDirectivesOf } from './directives.ts';
 import type { SchemaModel } from './schema.ts';
-import { argumentsType, BUILTIN_SCALARS, doc, isOptionalInput, TypeText } from './type-text.ts';
+import { BUILTIN_SCALARS, doc, isOptionalInput, TypeText } from './type-text.ts';
 
 export interface CodegenOptions {
   /** Module that provides the runtime `startQuery` implementation. */
@@ -267,7 +251,7 @@ class SchemaModuleText extends TypeText {
   /** The schema's types. */
   private typeAliases(): string {
     let out = '';
-    const { model, options, values } = this;
+    const { model, options } = this;
     const types = Object.values(model.schema.getTypeMap())
       .filter((type) => !type.name.startsWith('__'))
       .sort((a, b) => a.name.localeCompare(b.name));

@@ -1,19 +1,16 @@
 /**
  * Keys a reading site can take, so that a component read on its own is cached and refetched on its own.
  */
-import { print, visit } from 'graphql';
 import '../analysis/analysis-frames.ts';
-import { sourceText } from '../shared/source-text.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { same } from '../shared/node-keys.ts';
 import { type FnNode } from '../analysis/analysis-types.ts';
 import { type KeySites } from '../analysis/analysis-results.ts';
 import { type Ast } from '../checker/backend.ts';
-import { emptyPartsOf } from '../link/later.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { walkSelectionSets, type FragmentIR, type OperationIR, type RootIR } from '../ir.ts';
-import { Linker, type LinkResult } from '../link/link.ts';
-import { ARRAY_METHODS, unique } from './compiler-types.ts';
+import { type LinkResult } from '../link/link.ts';
+import { ARRAY_METHODS } from './compiler-types.ts';
 import { InsertPlans } from './insert-plans.ts';
 
 export abstract class SiteKeys extends InsertPlans {

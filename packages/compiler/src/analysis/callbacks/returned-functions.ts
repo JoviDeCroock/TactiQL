@@ -4,7 +4,7 @@
  */
 import type { Passed } from '../analysis-results.ts';
 import type { FnNode } from '../analysis-types.ts';
-import { CALLS_DEEP, FOLLOWING } from '../analyze-tables.ts';
+import { FOLLOWING } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { LoadedComponents } from './loaded-components.ts';
@@ -86,7 +86,6 @@ export abstract class ReturnedFunctions extends LoadedComponents {
     return found;
   }
   private returnedFunctionsOnce(call: Ast.CallExpression, depth: number): (Passed & { unknown?: Ast.Node }) | undefined {
-    const k = this.kind;
     const out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] };
     if (!this.isExternalCall(call)) {
       const bodies = this.calleeBodies(call);

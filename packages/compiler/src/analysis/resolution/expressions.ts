@@ -4,7 +4,7 @@
 import { type Value } from '../analysis-types.ts';
 import { CYCLE, EMPTY, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
-import { keyOf, same } from '../../shared/node-keys.ts';
+import { keyOf } from '../../shared/node-keys.ts';
 import { ResolvedCalls } from './resolved-calls.ts';
 
 export abstract class Expressions extends ResolvedCalls {

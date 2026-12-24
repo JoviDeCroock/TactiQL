@@ -917,7 +917,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         await shown.mutate!(renameTodo, 'renameTodo', { id: 't1', text: 'renamed' }, { refetch: false });
         const before = server.requests.filter((request) => request.operation === 'TodoPageQuery').length;
         let settled = 'waiting';
-        const done = shown.refetch!().then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`));
+        void shown.refetch!().then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`));
         // urql forwards nothing of a key whose response still says more comes: the ledger forwards
         // it all the same, the response from before the write still coming (ledger.ts, rule 2).
         await until(() => expect(server.requests.filter((request) => request.operation === 'TodoPageQuery').length - before).toBe(1));

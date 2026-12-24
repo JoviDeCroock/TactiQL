@@ -188,7 +188,6 @@ export abstract class ModuleSyntax extends Selections {
    * one of its own (`wrap(todo)` returning `(todo) => ...`), whose fragment the factory's is.
    */
   protected returnedName(fn: FnNode): string | undefined {
-    const k = this.kind;
     const factory = this.isFunctionLiteral(fn) ? this.factoryOf(fn) : undefined;
     if (!factory) return undefined;
     // (Up the functions written around it, as deep as the source nests them: no cycle, and one step per level.)

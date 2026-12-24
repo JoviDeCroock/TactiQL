@@ -8,7 +8,7 @@ import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { afterEach, expect, it } from 'vitest';
 import { toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
-import { createServer, gate, heldTimers, quiet, until, type Bindings, type View } from './scenarios.ts';
+import { createServer, gate, heldTimers, until, type Bindings, type View } from './scenarios.ts';
 
 interface Todo {
   id: string;

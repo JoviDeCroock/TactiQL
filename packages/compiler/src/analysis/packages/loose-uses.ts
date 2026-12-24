@@ -9,7 +9,6 @@ import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { checkBody, type Effects, type GenericFn, type LooseRelations } from '../generic-effects.ts';
 import { holderStarts } from '../loose-flows.ts';
-import { same } from '../../shared/node-keys.ts';
 import { GenericCalls } from './generic-calls.ts';
 
 export abstract class LooseUses extends GenericCalls {
@@ -141,7 +140,6 @@ export abstract class LooseUses extends GenericCalls {
     const place = input.name !== undefined ? (call ? `"${input.name}" of its argument` : `<${tag} ${input.name}>`)
       : parameter.name.kind === this.kind.Identifier ? `its parameter "${this.shortText(parameter.name)}"` : `its argument ${index + 1}`;
     const typeText = this.checker.typeToString(own);
-    const where = (at: Ast.Node) => at.getSourceFile().fileName === this.file ? `line ${this.lineOf(at)}` : this.host.position(at);
     const handed = this.withoutNullish(this.typeAt(input.expression));
     const list = this.facts.isList(handed) && !this.checker.isTupleType(handed);
     const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
@@ -203,7 +201,7 @@ export abstract class LooseUses extends GenericCalls {
    */
   protected sayLoose(effects: Effects, at: { expression: Ast.Node; typenames: readonly string[]; targets: readonly Target[]; lead: string; name: string;
     typeText: string; list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input }): boolean {
-    const { expression, typenames, targets, lead, name, typeText, list, fn, call, input } = at;
+    const { expression, typenames, targets, lead, name, list, fn, call, input } = at;
     const where = (node: Ast.Node) => node.getSourceFile().fileName === this.file ? `line ${this.lineOf(node)}` : this.host.position(node);
     const typed = `${typenames.join(' | ')}${list ? '[]' : ''}`;
     const instead = at.fix ? `hand it the fields it needs as a plain object: ${at.fix}${this.unseenAside(at.fix)}` : 'hand it plain objects of the fields it needs';

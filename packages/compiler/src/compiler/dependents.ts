@@ -2,11 +2,8 @@
  * The modules a change reaches: by import, by name, by tsconfig, and the directories to watch.
  */
 import { existsSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { visit } from 'graphql';
+import { dirname, join, resolve, sep } from 'node:path';
 import '../analysis/analysis-frames.ts';
-import { type AnalysisHost } from '../analysis/analysis-types.ts';
-import { CallerIndex } from '../project/callers.ts';
 import { type Ast } from '../checker/backend.ts';
 import { isTestModule } from '../project/config.ts';
 import { ServerGraph } from '../project/server.ts';

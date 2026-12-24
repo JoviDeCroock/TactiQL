@@ -147,7 +147,6 @@ export abstract class LaterParts extends LibraryKeys {
    * the list a `.map` inside it renders rows of), nor of key fields (`key={todo.id}`), which come first.
    */
   private laterReads(later: Ast.JsxElement, sites: readonly LaterSite[]): Ast.Node[] {
-    const k = this.kind;
     const out: Ast.Node[] = [];
     // The way to what each site is given: the value itself, and the list an array method inside
     // `<Later>` renders the site for (`todos.filter((todo) => todo.done)` in `.map((todo) => <Row todo={todo} />)`).

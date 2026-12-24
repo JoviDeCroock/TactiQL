@@ -7,7 +7,7 @@ import { LIST_NAMES } from '../analyze-tables.ts';
 import type { Ast } from '../../checker/backend.ts';
 import { ARRAY_CALLBACKS, ARRAY_MUTATORS, COLLECTION_MUTATORS, isExternalPath, OBJECT_MUTATORS, REFLECT_MUTATORS } from '../builtins.ts';
 import type { PropertyNames } from '../../checker/facts.ts';
-import { ANY_NAMES, type HandedRun } from '../field-writes.ts';
+import { ANY_NAMES } from '../field-writes.ts';
 import { same } from '../../shared/node-keys.ts';
 import { CalledClasses } from './called-classes.ts';
 

@@ -3,8 +3,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
-import { dirname, join, relative, resolve } from 'node:path';
-import { parse } from 'graphql';
+import { dirname, join, resolve } from 'node:path';
 import '../analysis/analysis-frames.ts';
 import { isExternalPath } from '../analysis/builtins.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
@@ -15,7 +14,7 @@ import { CheckerEnded, type RequestWatch } from '../checker/checker-failure.ts';
 import { SchemaModel } from '../schema/schema.ts';
 import { type SpreadNode } from '../ir.ts';
 import { currentFrame, readText, within, type ReadFrame } from '../checker/text-reads.ts';
-import { type FormPackages, type UpdateOptions, generatedFiles, writeSchemaModule, type Source, FORM_PACKAGE } from './compiler-types.ts';
+import { type FormPackages, type UpdateOptions, generatedFiles, FORM_PACKAGE } from './compiler-types.ts';
 import { CompilerStart } from './compiler-start.ts';
 
 export abstract class ProjectFiles extends CompilerStart {

@@ -42,7 +42,7 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
     }
 
     it('S1: refetch() after a mutation that failed on its way back (the server ran it) shows what the server holds, though a refetch from before the mutation is still on its way', async () => {
-      const { view, server, seen, log } = setup();
+      const { view, server, seen } = setup();
       await until(() => expect(view.text()).toBe('status: OPEN'));
       // A refresh (a poll, a click on Refresh) goes out and is slow: the server answered it from its state then (OPEN).
       const slow = gate();
@@ -67,7 +67,7 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
     });
 
     it('S2: a mutation that returns a scalar, then `await refetch(query)`, while an earlier refresh is still on its way: the screen ends on what the server holds', async () => {
-      const { view, server, seen, log } = setup();
+      const { view, server, seen } = setup();
       await until(() => expect(view.text()).toBe('status: OPEN'));
       const slow = gate();
       server.hold = (request) => (request.operation === 'TicketQuery' && server.requests.filter((each) => each.operation === 'TicketQuery').length === 2 ? slow.promise : undefined);
@@ -83,7 +83,7 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
     });
 
     it('S3: a refresh from before a mutation answers after the mutation\'s own refetch did: the older answer does not show', async () => {
-      const { view, server, seen, log } = setup();
+      const { view, server, seen } = setup();
       await until(() => expect(view.text()).toBe('status: OPEN'));
       const slow = gate();
       server.hold = (request) => (request.operation === 'TicketQuery' && server.requests.filter((each) => each.operation === 'TicketQuery').length === 2 ? slow.promise : undefined);
@@ -121,7 +121,7 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
     }
 
     it('S1b: a fetch elsewhere is on its way and the server changes by another path: refetch(query) shares it, and shows what it answers (sent after this client\'s last write)', async () => {
-      const { view, server, log } = await sharing(async (server) => {
+      const { view, server } = await sharing(async (server) => {
         // Another tab, a webhook: nothing this client wrote.
         server.tickets[0]!.status = 'CLOSED';
       });

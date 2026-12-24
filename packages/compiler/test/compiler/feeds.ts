@@ -12,7 +12,7 @@ export function feeds(suite: Suite): void {
     compiler = suite.compiler;
     native = suite.native;
   });
-  const { backend, documents, operation, body } = suite;
+  const { backend, documents, body } = suite;
 
   it('compiles startPages() into a query run once per page, with variables computed from the page parameter', () => {
     const result = compiler.transform(file('pages/Feed.tsx'))!;

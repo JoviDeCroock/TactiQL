@@ -12,7 +12,6 @@ import { renderToPipeableStream } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
-import { htmlPassClient, tabClient, visitorsFiled, VISITOR_TTL, fileVisitor, type BrowserClientConfig } from '../src/hydration.ts';
 import { Provider, QueryBoundary, startQuery } from '../src/react.ts';
 import { resetHydration } from '../src/testing.ts';
 
@@ -112,16 +111,6 @@ function htmlPass(tree: ReactNode): Promise<{ html: string; scripts: string[]; e
   });
 }
 
-/** One request: `<Hydrate api>` in its server components, then its HTML pass; the response ends after it. */
-async function request(api: { client: import('@urql/core').Client }, kind: 'request' | 'prerender' = 'request') {
-  framework.scope = { kind };
-  const element = await Hydrate({ api, url: '/api/graphql', children: page });
-  framework.scope = undefined;
-  const props = (element as { props: Record<string, unknown> }).props;
-  const out = await htmlPass(element as ReactNode);
-  return { ...out, props, end: () => framework.released.splice(0).forEach((release) => release()) };
-}
-
 /** A visitor's api, made per request from their token (as `cache(async () => connect(...))` reading cookies() does). */
 const visitorApi = (fetch: typeof globalThis.fetch, token: string, flag = true) =>
   connect({ url: 'http://localhost/api/graphql', fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: `Bearer ${token}` } }, ...(flag ? { clientComponentsAsVisitor: true } : {}) });
@@ -139,19 +128,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-
-const other: CompiledDefinition = {
-  arity: 0,
-  artifact: { kind: 'query', name: 'Me_notesQuery', id: 'notes', document: 'query Me_notesQuery { viewer { __typename id name } }', typenames: ['User'] },
-  variables: () => [{}, undefined],
-  read: (data) => (data as { viewer: { name: string } }).viewer,
-};
-function Notes() {
-  const me = startQuery(other) as { name: string };
-  return createElement('p', { id: 'notes' }, `notes of ${me.name}`);
-}
-const boundaryOf = (child: ReactNode, id: string) =>
-  createElement(QueryBoundary, { fallback: createElement('p', { id }, 'not signed in') }, createElement(Suspense, { fallback: 'loading' }, child));
 
 /** `<Hydrate api>` as a server component renders it, in a request. */
 async function hydrate(api: { client: import('@urql/core').Client }, children: ReactNode, kind: 'request' | 'prerender' = 'request') {

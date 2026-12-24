@@ -345,7 +345,6 @@ class Executor {
     if (name === '__typename') return typename;
     const type = this.table.types[typename]?.[name];
     if (type === undefined) throw this.fail(`tactiql: ${run.name} selects ${typename}.${name}, which the schema does not have: regenerate graphql.testing.ts (npx --no -- tactiql codegen).`);
-    const at = names.join('.');
     if (!(name in source)) {
       // Where, by field names and list positions: `thread.related[0].author`.
       const where = shownPath(path, names);

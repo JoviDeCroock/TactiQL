@@ -2,7 +2,7 @@
  * What a call gives back by the summary: the data itself, a field of it, a list of it, or something made beside it.
  */
 import type { Lost, Returned, ReturnStep } from '../analysis-results.ts';
-import { ANY_FIELD, type ComputedMember, type FnNode, type Target, type Value } from '../analysis-types.ts';
+import { ANY_FIELD, type ComputedMember, type FnNode, type Value } from '../analysis-types.ts';
 import { dependsOnVariable, lazyValue, within } from '../analyze-functions.ts';
 import { CALLED, COMPUTED, EMPTY, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';

@@ -183,7 +183,7 @@ export class GenericWalk extends GenericValues {
 
   /** `receiver.name(...)` with the receiver a list or a container. */
   private method(call: Ast.CallExpression, name: string, role: Role) {
-    const { fn, relations, parameter, callbacks, putIn } = this;
+    const { fn, relations, callbacks, putIn } = this;
     const builtin = relations.builtin(call);
     if (builtin?.name !== name) return this.fail(call, `"${name}" is not a built-in method the compiler knows`);
     if (role === 'pairs' || role === 'pair') return this.fail(call, 'it calls a method of the entries');

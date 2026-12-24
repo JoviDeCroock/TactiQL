@@ -330,7 +330,6 @@ export abstract class HeldState extends StateChanges {
 
   /** What `heldRef` finds once nothing else is in progress for the ref: the union of its values, or why not. */
   private heldRefValue(variable: Ast.VariableDeclaration, key: string, refuse: (why: string | undefined) => undefined): Value | undefined {
-    const k = this.kind;
     const bound = this.refValues(variable);
     if (!bound) return undefined;
     if (bound.unknown || bound.params.length) return refuse(bound.unknown && this.keptLost.get(keyOf(bound.unknown)));

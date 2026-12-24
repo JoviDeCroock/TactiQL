@@ -1,10 +1,10 @@
 /**
  * Fields linking adds beside those the code reads: keys and typenames for the cache, optimistic values, pages.
  */
-import { getNamedType, getNullableType, isAbstractType, isCompositeType, isInterfaceType, isListType, isNonNullType, isObjectType, visit, type GraphQLOutputType } from 'graphql';
+import { getNamedType, getNullableType, isAbstractType, isCompositeType, isInterfaceType, isListType, isNonNullType, isObjectType, type GraphQLOutputType } from 'graphql';
 import { createSelectionSet, walkSelectionSets, type Argument, type ArgValue, type FieldNode, type FragmentIR, type SelectionSet } from '../../ir.ts';
 import { printArguments } from '../../shared/print.ts';
-import { cloneSet, hash, printed, variable } from '../link-functions.ts';
+import { cloneSet, hash } from '../link-functions.ts';
 import type { LinkResult } from '../link.ts';
 import { LinkState } from './link-state.ts';
 
