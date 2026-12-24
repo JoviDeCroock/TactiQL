@@ -1410,8 +1410,17 @@ export class OperationLink {
       case 'unknown': {
         const at = { file: root.file, start: passed.start, end: passed.end };
         const what = `"${prop}" of ${child.name} is a field argument, so its value must be known when the query starts`;
+        // (An index of a list's items, or the query's own data: nothing declared before the query starts can be either.)
+        const component = this.host.functionOf?.(child) ?? 'Child';
+        const from = passed.reason === 'late' ? passed.from : undefined;
+        const lateFrom = from && `${what}, but "${passed.text}" is computed from ` +
+          (from.kind === 'index'
+            ? `"${from.text}", the index ${from.method}() gives each item, and a query reads a field with one value, not one for each item. `
+            : `data of the query ("${from.text}"), which is there only once the query has run. `) +
+          `Read the field with ${from.kind === 'index' ? 'one value for every item' : 'a value known when the query starts'} (a literal, or a prop or state of the component that starts the query), ` +
+          `or have <${component}> start a query of its own that reads the field, and pass it the value as a prop: ${prop}={${passed.text}}.`;
         const messages = {
-          late: `${what}, but "${passed.text}" is not: use values declared before ${START_QUERY}() runs and the language's conversions of them (Number(x), text.trim()), without other calls or query data.`,
+          late: lateFrom || `${what}, but "${passed.text}" is not: use values declared before ${START_QUERY}() runs and the language's conversions of them (Number(x), text.trim()), without other calls or query data.`,
           throws: `${what}, but "${passed.text}" may throw where the query starts, and the guards around this call cannot keep it from running there. Compute the value with property reads only, guard the call with values known when the query starts (if, ?:, &&, ||, ??), or compute the value in the component that starts the query.`,
           written: `${what}, but "${passed.text}" is assigned to after it is declared, so the value the query starts with may not be the one passed here. Pass a value that is never reassigned or changed.`,
           local: `${what}, but ` + (passed.part ? `"${passed.part}" in "${passed.text}" is not` : `"${passed.text}" is not`) + '. Read the value in the child ' +
@@ -1444,7 +1453,7 @@ export class OperationLink {
           definition: 'definition-argument', spread: 'pass-after-spread', whole: 'pass-by-name', computed: 'plain-key', opaque: 'call-directly', default: 'literal-default',
         } as const;
         this.problem(codes.unknownArgument, live || helper || messages[passed.reason], at,
-          { recipe: live ? 'read-in-reader' : helper ? 'start-in-component' : recipes[passed.reason], ...(passed.reason === 'spread' && passed.fix ? { fix: { description: passed.fix.description, edits: [...passed.fix.edits] } } : {}) });
+          { recipe: live ? 'read-in-reader' : helper ? 'start-in-component' : from ? 'second-query' : recipes[passed.reason], ...(passed.reason === 'spread' && passed.fix ? { fix: { description: passed.fix.description, edits: [...passed.fix.edits] } } : {}) });
         return undefined;
       }
     }

@@ -2786,6 +2786,64 @@ export function $List() {
 }
 `,
   },
+  // A fragment argument from the index map() gives each item: one value, or a child that starts a query of its own.
+  K1012i: {
+    reported: ["TACTIQL1012[second-query]"],
+    says: '"i + 1" is computed from "i", the index map() gives each item, and a query reads a field with one value, not one for each item. Read the field with one value for every item',
+    reads: ["Comment.body", "Query.todo", "Todo.comments", "Todo.id"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function Latest({ todo, first }: { todo: Todo; first: number }) {
+  return <li>{todo.comments({ first }).map((comment) => comment.body).join(', ')}</li>;
+}
+
+export function $List() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <ul>{todos.map((todo, i) => <Latest key={todo.id} todo={todo} first={i + 1} />)}</ul>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+function Latest({ id, first }: { id: string; first: number }) {
+  const todo = startQuery().todo({ id });
+  return <li>{todo?.comments({ first }).map((comment) => comment.body).join(', ')}</li>;
+}
+
+export function $List() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <ul>{todos.map((todo, i) => <Latest key={todo.id} id={todo.id} first={i + 1} />)}</ul>;
+}
+`,
+  },
+  // One from the query's own data.
+  K1012d: {
+    reported: ["TACTIQL1012[second-query]"],
+    says: '"todo.text.length" is computed from data of the query ("todo"), which is there only once the query has run.',
+    reads: ["Comment.body", "Query.todo", "Todo.comments", "Todo.id", "Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function Latest({ todo, first }: { todo: Todo; first: number }) {
+  return <p>{todo.comments({ first }).map((comment) => comment.body).join(', ')}</p>;
+}
+
+export function $One() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <Latest todo={todo} first={todo.text.length} />;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+function Latest({ id, first }: { id: string; first: number }) {
+  const todo = startQuery().todo({ id });
+  return <p>{todo?.comments({ first }).map((comment) => comment.body).join(', ')}</p>;
+}
+
+export function $One() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <Latest id={todo.id} first={todo.text.length} />;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

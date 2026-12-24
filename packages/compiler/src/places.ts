@@ -24,6 +24,9 @@ import { graphqlName } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
 import { QueriesAsSignals } from './queries-as-signals.ts';
 
+/** The methods of a list that give their callback each item's index second. */
+const ITEM_INDEX_METHODS = new Set(['map', 'flatMap', 'forEach', 'filter', 'some', 'every', 'find', 'findIndex']);
+
 export abstract class Places extends QueriesAsSignals {
   protected operationMeta = new Map<OperationIR, OperationMeta>();
   /** The function each fragment belongs to; its non-schema slots are fragment arguments. */
@@ -56,6 +59,8 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract ambientSource(_root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, hint: string, expr?: string): Omit<AmbientValue, 'name' | 'type'>;
   /** TACTIQL1004 at a write, in the function reading a fragment's data, that runs while it renders and before an ambient value of it is read (`CFG.size = 64; user.avatar({ size: CFG.size })`) (in `ArgumentSites`). */
   protected abstract ambientWritten(expression: Ast.Node, root: FragmentIR): boolean;
+  /** Schema data an argument is computed from (in `BindingWrites`). */
+  protected abstract queryDataIn(expression: Ast.Node, depth?: number): Ast.Node | undefined;
   /** What the built-in classifiers (builtins.ts) ask of this analysis, made once (in `WriteRuleAnalysis`). */
   protected abstract get builtins(): CopyHooks & LeafHooks;
   /** One of the language's conversions on primitives (`Number(n)`, `text.trim()`): `quiet` when it cannot throw (in `Hoisting`). */
@@ -2558,6 +2563,43 @@ export abstract class Places extends QueriesAsSignals {
     };
   }
 
+  /**
+   * What a value passed for a fragment argument is computed from that no query knows where it starts: an index a list's
+   * method gives each item (`i` of `todos.map((t, i) => ...)`), or data of the query (`todo.text.length`).
+   */
+  private lateFrom(node: Ast.Node): { kind: 'data' | 'index'; text: string; method?: string } | undefined {
+    const k = this.kind;
+    let index: { kind: 'index'; text: string; method?: string } | undefined;
+    const visit = (each: Ast.Node): void => {
+      if (index || this.isFunctionLiteral(each)) return;
+      if (each.kind === k.Identifier) {
+        const declaration = this.declarationOf(each);
+        const fn = declaration?.kind === k.Parameter ? declaration.parent : undefined;
+        const call = fn && this.isFunctionLiteral(fn) ? fn.parent : undefined;
+        const member = call?.kind === k.CallExpression && (call as Ast.CallExpression).arguments[0] === fn ? this.calleeMember((call as Ast.CallExpression).expression) : undefined;
+        if (member?.name && ITEM_INDEX_METHODS.has(member.name) && (fn as Ast.ArrowFunction).parameters.indexOf(declaration as Ast.ParameterDeclaration) === 1) {
+          index = { kind: 'index', text: (each as Ast.Identifier).text, method: member.name };
+        }
+        return;
+      }
+      each.forEachChild(visit);
+    };
+    visit(node);
+    if (index) return index;
+    const data = this.queryDataIn(node);
+    if (!data) return undefined;
+    // (The read as written here, or the name of this module that holds the data: `todo` of `const todo = startQuery().todo(...)`.)
+    if (data.pos >= node.pos && data.end <= node.end) return { kind: 'data', text: this.text(data) };
+    let holder: Ast.Node | undefined;
+    const name = (each: Ast.Node): void => {
+      if (holder || this.isFunctionLiteral(each)) return;
+      if (each.kind === k.Identifier && this.queryDataIn(each)) holder = each;
+      else each.forEachChild(name);
+    };
+    name(node);
+    return { kind: 'data', text: this.text(holder ?? data) };
+  }
+
   private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'definition', node: Ast.Node): Extract<PassedValue, { kind: 'unknown' }> {
     return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
@@ -2825,7 +2867,7 @@ export abstract class Places extends QueriesAsSignals {
     if (root.kind === 'operation') {
       // Before `canHoist`, which rules out reassigned bindings too but says less.
       if (this.reassignedBinding(node) || this.writtenAfter(node, this.operationMeta.get(root)!, 'argument')) return this.unknownPassed('written', node);
-      if (!this.canHoist(node, root)) return this.unknownPassed('late', node);
+      if (!this.canHoist(node, root)) return { ...this.unknownPassed('late', node), from: this.lateFrom(node) };
       // A value that can throw other than on a missing object only runs where its guards hold.
       const otherwise = this.throwsOtherwise(node);
       const total = this.totalText(node, new Set(), true);

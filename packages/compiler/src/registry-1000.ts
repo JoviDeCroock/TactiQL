@@ -1011,6 +1011,17 @@ export const registry1000 = {
         reads: ['User.avatar'],
       },
       {
+        id: 'second-query',
+        when: 'The value is computed from data of the query, or from the index a list\'s method gives each item',
+        title: 'Have the child start a query of its own that reads the field, given the value as a prop',
+        before: "function Avatar({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? ''} />;\n}\n" +
+          'export function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} size={user.name.length} />;\n}',
+        after: "function Avatar({ size }: { size: number }) {\n  const user = startQuery().viewer;\n  return user && <img src={user.avatar({ size }) ?? ''} />;\n}\n" +
+          'export function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar size={user.name.length} />;\n}',
+        setup: '{{recipe}}',
+        reads: ['User.avatar', 'User.name'],
+      },
+      {
         id: 'never-reassigned',
         when: 'The value is a variable assigned to after it is declared',
         title: 'Pass a value that is never reassigned',

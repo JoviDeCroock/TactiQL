@@ -318,6 +318,11 @@ export type PassedValue =
       readonly part?: string | undefined;
       /** The function of the module that starts the query this data comes from (`local` only), when it is not the one passing it. */
       readonly startsIn?: string | undefined;
+      /**
+       * `late` only: what the value is computed from that no query can know where it starts, the query's own data
+       * (`todo.text.length`) or the index a list's method gives each item (`i * 8 + 8` in `todos.map((t, i) => ...)`).
+       */
+      readonly from?: { readonly kind: 'data' | 'index'; readonly text: string; readonly method?: string } | undefined;
       /** `spread` only: the edits that move the property after the spread that may override it. */
       readonly fix?: PassedFix | undefined;
       readonly start: number;
