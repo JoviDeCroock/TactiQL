@@ -83,14 +83,13 @@ In an existing React and Vite app using npm, run these commands from the app dir
 with Node.js 22.18+ and your `schema.graphql` in place:
 
 ```sh
-git clone https://github.com/JoviDeCroock/TactiQL.git ../TactiQL   # or use an existing checkout
-node ../TactiQL/scripts/install.mjs
+npm install @tactiql/runtime @urql/core urql
+npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
 npx --no -- tactiql init
 ```
 
-The installer builds TactiQL from source and installs the packages your app needs.
-Commit `vendor/tactiql/` with your npm lockfile so CI can install without the checkout.
-Use `node ../TactiQL/scripts/install.mjs --dry-run` to see the package list first.
+Keep the `--no --`: the unscoped npm package `tactiql` is an unrelated project. For Preact,
+Next.js and other bundlers, see [Setup and build](docs/guide/setup.md).
 
 `tactiql init` generates schema types and helpers, sets up the Vite plugin or tells you
 where to add it, and prints a component for your schema.

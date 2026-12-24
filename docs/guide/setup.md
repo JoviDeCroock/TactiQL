@@ -9,12 +9,12 @@ With Node.js 22.18+ and npm, save `schema.graphql` next to your app’s `package
 Run these commands from that directory.
 
 ```sh
-git clone https://github.com/JoviDeCroock/TactiQL.git ../TactiQL   # or use an existing checkout
-node ../TactiQL/scripts/install.mjs
+npm install @tactiql/runtime @urql/core urql
+npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
 npx --no -- tactiql init
 ```
 
-The installer builds TactiQL from source. `tactiql init` generates `src/graphql.ts`
+`tactiql init` generates `src/graphql.ts`
 from your schema, writes `src/QueryRoot.tsx` for loading and retrying, and adds
 `tactiql()` to your Vite plugins. If it can’t edit the config, it prints the change to make.
 
@@ -69,6 +69,14 @@ To see how a child component changes this request, continue to [Reading data](qu
 
 ### Installation details
 
+To run a commit that is not on npm yet, install from a checkout instead of the two
+`npm install` commands above:
+
+```sh
+git clone https://github.com/JoviDeCroock/TactiQL.git ../TactiQL   # or use an existing checkout
+node ../TactiQL/scripts/install.mjs
+```
+
 The installer uses `npx` to run the checkout's pinned pnpm,
 builds the packages and installs local tarballs with npm. It reads your `package.json`
 and looks for a Vite config to select the integrations for Next.js, Vite or
@@ -89,7 +97,7 @@ React 18 or later and `urql` 5. The Preact binding uses Preact 10.7.2 or later a
 `@urql/preact` 5. Earlier Preact versions can leave TypeScript unable to find the
 declarations for `preact` and `preact/hooks`.
 
-Commit the tarballs in `vendor/tactiql/` with your `package.json` and lockfile. A fresh
+After an install from a checkout, commit the tarballs in `vendor/tactiql/` with your `package.json` and lockfile. A fresh
 `npm ci` then works without the TactiQL checkout. If npm fails, the installer restores
 the manifest and lockfile unless something else edited the manifest. Review any changes
 from install scripts and run `npm ci` to restore the previous dependencies.
@@ -114,10 +122,10 @@ the workspace root, where `pnpm exec tactiql` is "command not found" (or
 
 ### Upgrading and deploying
 
-The packages are available as source builds. Pick a commit in the TactiQL checkout
-and run the installer again in your app to update the compiler, CLI, runtime and
-plugins together. Changed tarballs get new names even when the version stays the
-same. Record the commit with your change. Run `npx --no -- tactiql codegen` and
+Update the compiler, CLI, runtime and plugins together, to the same version. If you
+installed from a checkout, pick a commit there and run the installer again in your app.
+Changed tarballs get new names even when the version stays the same. Record the commit
+with your change. Run `npx --no -- tactiql codegen` and
 review the generated files and [operation changes](costs.md#what-a-change-costs).
 
 In CI, start from a clean checkout of the app. Check the generated files **before**
