@@ -4,10 +4,11 @@
  */
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './analysis/builtins.ts';
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, type Dirent, type Stats } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { sourceText } from './shared/source-text.ts';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { digestText, fileStamp, packageFiles, plainText, readText, realpath, SOURCE, statOf } from './shared/files-on-disk.ts';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler } from './compiler/compiler.ts';
 import { manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler/compiler-types.ts';
 import { writeManifestFile } from './project/manifest-file.ts';
@@ -99,8 +100,6 @@ export interface BuildMessage {
   /** Everything at once, for bundlers that print only a message (esbuild, webpack). */
   text: string;
 }
-
-const SOURCE = /\.[cm]?[jt]sx?$/;
 
 /**
  * `warnings` and `errors` as each compile has them; `notes` only those this compile of the
@@ -1228,18 +1227,6 @@ export class BuildSession {
   }
 }
 
-function digestText(text: string): string {
-  return createHash('sha256').update(text).digest('base64');
-}
-
-function statOf(file: string): Stats | undefined {
-  try {
-    return statSync(file);
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * What a build tool shows and keeps of a module's result: its code, and each diagnostic whole
  * (a warning is shown where the module is transformed). A diagnostic's related locations name
@@ -1254,53 +1241,4 @@ function digestOf(result: SessionResult | undefined): string {
   if (result.watchesProject) hash.update('\0watches the project');
   if (result.watchesEveryFile) hash.update('\0watches every file');
   return hash.digest('hex');
-}
-
-/** A package's manifest and declaration and script files, for the checker to hear of. */
-function packageFiles(directory: string, depth = 0): string[] {
-  const out: string[] = [];
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(directory, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const entry of entries) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory() && entry.name !== 'node_modules' && depth < 3) out.push(...packageFiles(path, depth + 1));
-    else if (entry.name === 'package.json' || SOURCE.test(entry.name)) out.push(path);
-  }
-  return out;
-}
-
-function readText(file: string): string | undefined {
-  try {
-    return readFileSync(file, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
-/** A file's text as the checker holds it, without a byte order mark (see source-text.ts). */
-function plainText(file: string): string | undefined {
-  const text = readText(file);
-  return text === undefined ? undefined : sourceText(text);
-}
-
-function realpath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
-/**
- * Which files a watcher should read again. Restoring a tree can keep the
- * modification times and sizes, even when a reader selects a different field.
- * A replacement changes the inode, an in-place edit the change time.
- */
-export function fileStamp(file: string | Stats): string | undefined {
-  const stat = typeof file === 'string' ? statOf(file) : file;
-  return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 }
