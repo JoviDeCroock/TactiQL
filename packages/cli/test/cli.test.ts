@@ -1528,8 +1528,8 @@ describe('graphql.cache.ts', () => {
     expect(json.next).toContainEqual(
       'Graphcache keeps an object without a key inside the one that holds it: A has no id. When "npx --no -- tactiql check" notes one a screen ' +
         "selects, give it key fields in the config, keys: { A: ['<field>'] }, when they tell it apart from every other one anywhere in the data; " +
-        "where they are embedded on purpose, embedKeyless: true in the config ends the note (the keys and embedKeyless rows of the config table " +
-        "in the guide's setup.md).",
+        "where they are embedded on purpose, embedKeyless: true in the config ends the note (the keys and embedKeyless rows of the table " +
+        "in the guide's configuration.md).",
     );
   });
 

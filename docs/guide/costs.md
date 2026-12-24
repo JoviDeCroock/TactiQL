@@ -82,7 +82,7 @@ query TodoChooserQuery { todos_7c969688: todos(limit: 50) { id text } }
 
 ### Read the numbers
 
-Each list in the snapshot says how many items it can have:
+Each list in the snapshot says how many items it can have. From the todos example's snapshot:
 
 ```text
 search(text: $text) {  # list · unbounded
@@ -98,6 +98,9 @@ comments(first: 2) @include(if: $showComments) {  # list · up to 2 · per item 
 | `at most 250` | The product of nested lists: the most objects the field is fetched for |
 
 These are upper bounds taken from the argument names. They are never counts.
+
+Raising a limit is a change of cost too. `tactiql diff` shows it as
+`~ todos(limit: 50) → todos(limit: 500) up to 50 → 500 · at most 250 → 2500`.
 
 ### Keep the snapshot current
 
