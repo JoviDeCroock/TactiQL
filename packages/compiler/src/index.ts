@@ -17,7 +17,7 @@ export { configFileOf, defineConfig, findConfigFile, loadConfig, reloadConfig, r
 export type { TactiqlConfig, PersistedConfig, ResolvedConfig } from './project/config.ts';
 export { loadNextOptions, nextOptionsOf, nextRoutes } from './project/next.ts';
 export type { NextOptions, NextRoutes } from './project/next.ts';
-export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './schema/codegen.ts';
+export { convertedScalarsNote, generateSchemaModule, scalarsHint, unconfiguredScalars } from './schema/codegen.ts';
 export type { DirectiveVariable, OperationDirective } from './schema/directives.ts';
 export { skipCondition } from './link/skip.ts';
 export { retryLine, type PartRetry, type PartRetryWay } from './link/later.ts';

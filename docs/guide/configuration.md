@@ -80,7 +80,7 @@ On a server there are five more:
 | `tsconfig` | `tsconfig.json` | The TypeScript project to compile |
 | `runtime` | `@tactiql/runtime/react` | `@tactiql/runtime/preact`, or a module of your own with the same exports |
 | `backend` | the project's `typescript` when it is 7.1 or newer, else `tsrs` | The type checker the compiler runs on. An app on TypeScript 5 keeps its own `tsc` and lint |
-| `scalars` | `{}` | TypeScript types for custom scalars: `{ DateTime: 'string' }`. Each is exported under its name |
+| `scalars` | `{}` | TypeScript types for custom scalars: `{ DateTime: 'string' }`. Each is exported under its name. Name the JSON type the server sends: nothing converts it, and a value typed `Date` is still a string at run time |
 | `tests` | [see below](#test-files) | Which files are tests |
 | `diagnostics` | `{}` | Change notes and warnings by code: `'off'` hides one, `'error'` makes it fail. `{ TACTIQL1372: 'error' }` fails CI on a read of a deprecated field |
 

@@ -4,7 +4,7 @@
  */
 import { existsSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import { mutationAsks, laterMount, laterMountLine, retryLine, patchAsks, patchLines, patchReaches, keptLines, refetchLines, eventLines, afterMutationLines, compactPlaces, Compiler, fixturesOf, screenFixtureOf, printFragment, rootFieldsOf, SchemaModel, skipCondition, didYouMean, ambientText, companionPath, fieldModules, operationFields, queryOpportunities, readIndex, inProjectOrder, noteProjectScope, operationsIncluding, operationsNamed, modulesNamingOperations, during, questionScope, type LinkedOperation, type ScreenFixture, nearestNames, nearestTypeNames, swapDistance } from '@tactiql/compiler';
+import { mutationAsks, convertedScalarsNote, laterMount, laterMountLine, retryLine, patchAsks, patchLines, patchReaches, keptLines, refetchLines, eventLines, afterMutationLines, compactPlaces, Compiler, fixturesOf, screenFixtureOf, printFragment, rootFieldsOf, SchemaModel, skipCondition, didYouMean, ambientText, companionPath, fieldModules, operationFields, queryOpportunities, readIndex, inProjectOrder, noteProjectScope, operationsIncluding, operationsNamed, modulesNamingOperations, during, questionScope, type LinkedOperation, type ScreenFixture, nearestNames, nearestTypeNames, swapDistance } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import { Context, ownerOf, routesOf, feedOperations, directiveSource, expressionsOf } from './context.ts';
 import { modules } from './project.ts';
@@ -153,6 +153,9 @@ export function printFixture(context: Context, compiler: Compiler, component: st
         `// ${importOfTesting(context, compiler, screen.file, true)}\n${constFixture(screen.code)}${needs}`,
     );
   }
+  // A `new Date()` in it is what the config says, not what a server sends.
+  const converted = convertedScalarsNote(compiler.schema, compiler.config.scalars);
+  if (converted && /\bnew (Date|URL|RegExp|Map|Set)\(|\b0n\b/.test(parts.join())) parts.push(`// ${converted}`);
   console.log(parts.join('\n\n'));
   return 0;
 }

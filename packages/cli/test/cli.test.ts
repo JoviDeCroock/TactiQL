@@ -1479,6 +1479,24 @@ describe('tactiql init', () => {
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).not.toContain('signals');
   });
 
+  it('codegen, check and print --fixture note a scalar typed as a Date, which no server sends', async () => {
+    const dir = mkdtempSync(join(scratch, 'scalar-date-'));
+    const typed = (type: string) => writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', scalars: { DateTime: type } }));
+    typed('Date');
+    writeFileSync(join(dir, 'schema.graphql'), 'scalar DateTime\ntype Query { now: DateTime }');
+    writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions: { module: 'esnext', moduleResolution: 'bundler', strict: true }, include: ['src'] }));
+    mkdirSync(join(dir, 'src'));
+    linkRuntime(dir);
+    writeFileSync(join(dir, 'src', 'Now.ts'), "import { startQuery } from './graphql';\nexport function Now() {\n  return startQuery().now?.getTime();\n}\n");
+    const note = /"scalars" types DateTime as Date, which JSON does not have/;
+    expect((await tactiqlIn(dir, 'codegen')).stderr).toMatch(note);
+    expect((await tactiqlIn(dir, 'check')).stderr).toMatch(note);
+    expect((await tactiqlIn(dir, 'check', '--json')).json.notes).toContainEqual(expect.stringMatching(note));
+    expect((await tactiqlIn(dir, 'print', '--fixture', 'Now')).stdout).toMatch(/now: new Date\(\)[^]*\n\/\/ "scalars" types DateTime as Date/);
+    typed('string');
+    expect((await tactiqlIn(dir, 'check')).stderr).not.toMatch(note);
+  });
+
   it('turns on queries as signals when a signals package is installed', async () => {
     const dir = mkdtempSync(join(scratch, 'init-signals-'));
     writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');

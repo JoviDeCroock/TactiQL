@@ -1,6 +1,6 @@
 /** The generated schema module: executors, definitions, scalars, optimistic values and the names it keeps apart. */
 import { describe, expect, it } from 'vitest';
-import { SchemaModel, generateSchemaModule } from '../src/index.ts';
+import { SchemaModel, convertedScalarsNote, generateSchemaModule } from '../src/index.ts';
 
 describe('schema module', () => {
   const generate = (sdl: string) => generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@tactiql/runtime/react' });
@@ -130,6 +130,21 @@ describe('schema module', () => {
     expect(code).toContain('readonly when: string | null;');
     // An alias of itself would not compile; a scalar the config leaves out is typed unknown, without a name; built-in scalars keep none.
     expect(code).not.toMatch(/export type (Date|Loose|ID) =/);
+  });
+
+  it('notes a custom scalar typed as something JSON does not have', () => {
+    const schema = SchemaModel.fromSDL('scalar DateTime scalar Link scalar Json type Query { at: DateTime link: Link json: Json }');
+    expect(convertedScalarsNote(schema, { DateTime: 'Date' })).toBe(
+      '"scalars" types DateTime as Date, which JSON does not have: a component gets what the server sends (a string, say), and what it does with a Date throws. ' +
+        "Type it as sent, scalars: { DateTime: 'string' }, and convert it where it is used (new Date(value)). Right as it is only when an exchange of the app's client converts it.",
+    );
+    const held = (type: string) => /as ([\w.]+), which/.exec(convertedScalarsNote(schema, { Json: type }) ?? '')?.[1];
+    expect(['Date | null', '{ at: Date }', 'Date[]', 'Map<string, number>', 'ReadonlySet<string>', 'bigint', 'Temporal.Instant', '{ link: URL }'].map(held))
+      .toEqual(['Date', 'Date', 'Date', 'Map', 'ReadonlySet', 'bigint', 'Temporal.Instant', 'URL']);
+    // A name of the project, a key or a text of that name, a scalar the schema does not have.
+    expect(['string', 'DateString', '{ Date: string; URL?: string }', "'Date' | \"Map\"", 'Record<string, unknown>', 'Mapped'].map(held)).toEqual(Array(6).fill(undefined));
+    expect(convertedScalarsNote(schema, { Gone: 'Date', ID: 'Date' })).toBeUndefined();
+    expect(convertedScalarsNote(schema, undefined)).toBeUndefined();
   });
 
   it('generates definitions and connect without hooks for @tactiql/runtime', () => {

@@ -4,7 +4,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { applyFixes, SchemaModel, writeSchemaModule, type Diagnostic, type LinkedOperation, snapshotFile } from '@tactiql/compiler';
+import { applyFixes, convertedScalarsNote, SchemaModel, writeSchemaModule, type Diagnostic, type LinkedOperation, snapshotFile } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import { staleGuide, VERSION as CLI_VERSION } from './guide.ts';
 import { runtimeInstall } from './runner.ts';
@@ -181,6 +181,7 @@ export async function checkCommand(context: Context, args: string[], options: Co
     // TACTIQL1353: the package the generated module is in does not list the runtime it imports.
     const install = diagnostics.some((diagnostic) => diagnostic.code === 'TACTIQL1353' && diagnostic.recipe === 'install-runtime')
       ? runtimeInstall(compiler.config.output) : undefined;
+    const converted = convertedScalarsNote(compiler.schema, compiler.config.scalars);
     const missing = install && `@tactiql/runtime is not a dependency of ${context.display(join(install.directory, 'package.json'))}, the package of ` +
       `${context.display(compiler.config.output)}, which imports it: run "${install.command}" there.`;
     const time = Math.round(performance.now() - context.started);
@@ -190,7 +191,7 @@ export async function checkCommand(context: Context, args: string[], options: Co
         ...(fixed ? { fixed } : {}),
         ...(suggested?.length ? { suggested } : {}),
         topics,
-        ...(missing || note || unkept || invalid || keyless || finite.length ? { notes: [missing, invalid, note, unkept, keyless, ...finite].filter(Boolean) } : {}),
+        ...(missing || note || unkept || invalid || converted || keyless || finite.length ? { notes: [missing, invalid, converted, note, unkept, keyless, ...finite].filter(Boolean) } : {}),
         diagnostics: context.diagnostics(diagnostics),
         operations: result.operations.map((operation) => ({
           name: operation.name,
@@ -217,6 +218,7 @@ export async function checkCommand(context: Context, args: string[], options: Co
       }
       if (missing) context.log(`Note: ${missing}`);
       if (invalid) context.log(`Note: ${invalid}`);
+      if (converted) context.log(`Note: ${converted}`);
       if (note) context.log(`Note: ${note}`);
       if (unkept) context.log(`Note: ${unkept}`);
       if (keyless) context.log(`Note: ${keyless}`);

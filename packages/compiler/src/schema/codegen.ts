@@ -102,6 +102,26 @@ export function scalarsHint(names: readonly string[]): string | undefined {
     `scalars: { ${names[0]}: 'string' }.`;
 }
 
+/** Types whose values JSON does not have: a server sends a string, a number or an object for them. */
+const NOT_JSON = /\b(Date|URL|RegExp|bigint|(?:Readonly)?(?:Map|Set)|Uint8Array|ArrayBuffer|Blob|Temporal\.\w+)\b(?!\s*\??:)/;
+
+/**
+ * The note for custom scalars of the schema typed as a class or a bigint (`{ DateTime: 'Date' }`): nothing converts what
+ * the server sends, so a method called on it throws in production, and not in a test whose fixture holds a `Date`.
+ */
+export function convertedScalarsNote(model: SchemaModel, scalars: Readonly<Record<string, string>> | undefined): string | undefined {
+  const types = model.schema.getTypeMap();
+  const converted = Object.entries(scalars ?? {}).flatMap(([name, type]) => {
+    const held = isScalarType(types[name]) && !(name in BUILTIN_SCALARS) ? NOT_JSON.exec(type.replace(/'[^']*'|"[^"]*"/g, "''"))?.[1] : undefined;
+    return held ? [{ name, held }] : [];
+  });
+  if (!converted.length) return undefined;
+  const { name, held } = converted[0]!;
+  return `"scalars" types ${converted.map((each) => `${each.name} as ${each.held}`).join(', ')}, which JSON does not have: a component gets what the server sends ` +
+    `(a string, say), and what it does with ${/^[AEIOU]/i.test(held) ? 'an' : 'a'} ${held} throws. Type it as sent, scalars: { ${name}: 'string' }, and convert it where it is used` +
+    `${held === 'Date' || held === 'URL' ? ` (new ${held}(value))` : ''}. Right as it is only when an exchange of the app's client converts it.`;
+}
+
 /**
  * The runtime's options of a call that sends an operation, with their type parameters: with
  * operation directives in the config, each takes the values for that call (`directives`), typed

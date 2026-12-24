@@ -1,7 +1,7 @@
 /**
  * `tactiql codegen`: writes the schema module and the generated files, and the operations snapshot.
  */
-import { scalarsHint, SchemaModel, unconfiguredScalars, writeSchemaModule, generatedFiles, staleGeneratedFiles, graphcacheVersionDiagnostic, type Diagnostic, namesakesIn, renamedNote, snapshotFile, snapshotState, writeSnapshot } from '@tactiql/compiler';
+import { convertedScalarsNote, scalarsHint, SchemaModel, unconfiguredScalars, writeSchemaModule, generatedFiles, staleGeneratedFiles, graphcacheVersionDiagnostic, type Diagnostic, namesakesIn, renamedNote, snapshotFile, snapshotState, writeSnapshot } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import { Context } from './context.ts';
 import type { CommandOptions } from './help.ts';
@@ -51,6 +51,7 @@ export async function codegenCommand(context: Context, options: CommandOptions):
   } catch (error) {
     throw new UsageError((error as Error).message, 'config');
   }
+  const converted = convertedScalarsNote(schema, config.scalars);
   const warning = config.graphcache ? graphcacheVersionDiagnostic(config.root) : undefined;
   const diagnostics = warning ? [warning] : [];
   // The operations snapshot: when the project keeps one, or --snapshot asks for it the first time.
@@ -69,6 +70,7 @@ export async function codegenCommand(context: Context, options: CommandOptions):
       changed: options.check ? false : stale.length > 0 || !!snapshot?.written,
       ...(options.check ? { stale: [...stale.map((file) => context.display(file)), ...(snapshot?.stale ? [snapshot.file] : [])] } : {}),
       unconfiguredScalars: unconfigured,
+      ...(converted ? { notes: [converted] } : {}),
       ...(snapshot ? { snapshot } : {}),
     });
   } else {
@@ -83,6 +85,7 @@ export async function codegenCommand(context: Context, options: CommandOptions):
     if (!ok) console.log('Run "tactiql codegen" and commit what it writes.');
     const hint = scalarsHint(unconfigured);
     if (hint) console.log(hint);
+    if (converted) context.log(`Note: ${converted}`);
   }
   return ok ? 0 : 1;
 }
