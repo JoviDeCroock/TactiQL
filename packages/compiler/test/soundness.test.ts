@@ -6740,7 +6740,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const said = failures(compile('ownObjectsErrors.tsx').diagnostics);
     expect(said.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`)).toEqual([
       '7:14 TACTIQL1001[drop-the-annotation]', '12:14 TACTIQL1001[drop-the-annotation]', '20:21 TACTIQL1001[drop-the-annotation]',
-      '25:14 TACTIQL1001[drop-the-annotation]', '11:24 TACTIQL1007[keep-the-id]',
+      '25:14 TACTIQL1001[drop-the-annotation]', '11:24 TACTIQL1007[copy-into-new]',
     ]);
     expect(said[2]!.message).toContain('"start" is an object this code writes, annotated as PageInfo, but it is handed on at ownObjectsErrors.tsx:19:11');
   });
