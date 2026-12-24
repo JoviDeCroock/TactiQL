@@ -1,48 +1,30 @@
 # Lists and pagination
 
-Feeds with `startPages()`: offsets, cursors, lists that belong to an object.
+Load a list page by page: with page numbers, a "More" button, or a chat that scrolls up to older
+messages.
+
+On this page:
+
+- [Pagination](#pagination): choose a form, and the `startPages()` feed
+- [Changing a feed's items](#changing-a-feeds-items)
+- [A list read from its end](#a-list-read-from-its-end--previous-), such as a chat
+- [A list defined outside components](#a-list-defined-outside-components-definepages), for a loader
+  or a script
+- [A list that belongs to something](#a-list-that-belongs-to-something), such as an author's todos
 
 ## Pagination
 
-Three ways, from the least to the most machinery ([pattern 6](queries.md#patterns), the code below, and [pattern 7](queries.md#patterns)):
+| You want | Use |
+| --- | --- |
+| Page numbers, one page on screen | A query argument: `query.todos({ limit, offset: page * limit })`. See [pattern 6](patterns.md#patterns) |
+| One growing list with "More" or infinite scroll | [`startPages()`](#a-feed-with-startpages) |
+| Each page to load, cache and fail by itself | [A component per page](#a-component-per-page) |
 
-- **Page numbers**: the page is a query argument (`query.todos({ limit, offset: page * limit })`).
-  One page is on screen at a time. With React, set the page in `startTransition` to keep
-  the current page on screen while the next loads; Preact shows the fallback.
-- **Pages as components**: a component per page, each with its own `startQuery()`, and a
-  parent that keeps the cursors (`<TodoPage after={cursor} />`). Each page is its own
-  request and cache entry, and suspends on its own.
-- **`startPages()`**: one list, loaded page by page.
+### A feed with `startPages()`
 
-A list that belongs to something (an issue's comments, an author's todos) is
-`startPages(author, ...)`: its first page comes with the parent's query
-([below](#a-list-that-belongs-to-something)). A list that code outside a component reads
-too (a route loader preloading its first page, a script reading every page) is a feed
-definition, `definePages()` ([below](#a-list-defined-outside-components-definepages)).
-
-Pages as components: each page starts its own query; the parent keeps the cursors.
-
-```tsx
-// src/TodoPages.tsx
-import { Suspense, useState } from 'react';
-import { startQuery } from './graphql';
-function TodoPage({ after, onMore }: { after: string | null; onMore?: (after: string) => void }) {
-  const { edges, pageInfo } = startQuery().todoPages({ first: 10, after });
-  const more = onMore && pageInfo.endCursor && <button onClick={() => onMore(pageInfo.endCursor!)}>More</button>;
-  return <>{edges.map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}{more}</>;
-}
-export function TodoPages() {
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const pages = cursors.map((after, index) => (
-    <Suspense key={after} fallback={<li>Loading…</li>}>
-      <TodoPage after={after} onMore={index === cursors.length - 1 ? (next) => setCursors([...cursors, next]) : undefined} />
-    </Suspense>
-  ));
-  return <ul>{pages}</ul>;
-}
-```
-
-One list with `startPages()`:
+`startPages()` takes two functions, written in the call. The first reads one page. Its second
+parameter is the cursor or offset, and the default value is the first page's. The second function
+returns the next page's cursor, or `null` when there is none.
 
 ```tsx
 // src/AllTodos.tsx
@@ -82,120 +64,104 @@ export function RecentTodos() {
 }
 ```
 
+`AllTodos` uses cursors and `RecentTodos` uses offsets. With offsets, ask for one item more than you
+show: a next page exists only when the extra one came back.
+
+Each feed becomes one query, which runs once per page:
+
 ```graphql
 query AllTodos_feedPagesQuery($after: String) {
-  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id ...TodoRow_todo } } pageInfo { endCursor hasNextPage } }
+  todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+    edges {
+      cursor
+      node {
+        id
+        ...TodoRow_todo
+      }
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
 }
-query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11, offset: $offset) { id text } }
 ```
 
-- The first function reads one page from its query; its second parameter is the page
-  parameter, and its default is the first page's. It is the body of its own operation,
-  `<Function>_<binding>PagesQuery` (`PagesQuery` when the result is not assigned to a
-  name), run once per page. The page parameter and the values it captures become
-  variables, computed for each page, so they must be known when a page is requested
-  (TACTIQL1004); conditions on them become `@include`.
-- The second function gets a page and its parameter and returns the next page's
-  parameter, or `null` or `undefined` when there is none: a public API's `null` cursor
-  (`endCursor`, `info.next`) ends the feed as it is. What it reads from the page is selected;
-  keep it free of effects. Its parameter is the page's own parameter, so a fragment
-  argument or a condition computed from it is a page variable too. Both functions are written inline (TACTIQL1060) and start no
-  other operation (TACTIQL1061). The page parameter is a cursor, an offset or an id, never
-  schema data (TACTIQL1065).
-- `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
-  (`flatMap`, `map`, passing an item to a component) select fields like reads of query
-  data, and so do reads of a feed a hook returns (alone, in an object or in a tuple such as
-  `[feed, remove]`), of `pages` taken apart with an array pattern, and of a feed handed to a component as a
-  prop typed as one (`feed: Pages<TodoConnection>`, `Pages` of the generated module, or
-  `ReturnType<typeof useFeed>`): what it reads of each page is selected on every page, and
-  it can `insert: { into: feed }`.
-- The first page suspends like a query's first load: with errors it throws to the
-  `QueryBoundary`, with partial data too unless the feed has `partial: true` ([Errors](queries.md#errors)). `loadMore()`
-  does not suspend: it sets `loading`, then `error` when the page fails (the pages stay;
-  call it again to retry), and resolves when the page is in or failed; it never rejects.
-  Calls while a page loads share it. Any later page with partial data (a field failed) is
-  a page that failed, unless the feed has `partial: true`.
-- Every loaded page stays subscribed. When a page changes, the parameter of the page after
-  it is computed again: when it differs, the following pages are requested again with the
-  new parameters, and `pages` keeps the last consistent list until they are in. A page that
-  says there is no more drops the pages after it. When page one changes its members (the
-  keys of its items, in order: a cache added or removed one), the pages after it are asked
-  for again; when only fields of its items changed (an edit a normalized cache patched in,
-  a refetch that brought the same items), they are not. Items without key fields count as
-  changed when their data did.
-- After a mutation with `insert: { into: feed }`, the page the row went into is asked again first,
-  and the pages after it one after the other, each with the parameter of the page before it:
-  one request per page. They are asked whatever that page brings back, even the same items (the
-  server put the row further down). In a nested feed the page asked first is page one, through its
-  parent's query. The pages before the last one an insert `at: 'end'` went into are not asked: a row
-  at the end moves none of their boundaries, and what the result changed on them shows from the
-  result (a normalized cache may still read them again after a new object of their type). A
-  mutation that returns a new object without an `insert` asks the loaded pages at once, and a
-  page whose cursor turns out to have changed a second time; so does an insert for another
-  `startPages()` over the same field with other arguments (another list, see
-  [Mutations](mutations.md)). One whose page one reads the field with the same argument values
-  (a tag from a prop beside the literal) is the same list: a row inserted at the start shows in
-  it too, and with `refetch: false` stays there until it is next asked. Two renders of one feed
-  share its pages and its requests.
-- A list never has an object twice: an object (by its key fields, an edge by its node's)
-  shows once, at its first place. Pages that overlap (the server's list changed between
-  their requests: a row added ahead of an offset, a row that moved) are of different
-  lists, so the feed asks for its loaded pages again, once, showing each object once
-  meanwhile with `isStale(feed)` true; when they still overlap, that list stays. When that
-  refresh fails, the list stays and `error` is set (`refetch(feed)` asks again); a
-  `refetch(feed)` called while it runs shares it, and its promise rejects instead. An offset
-  feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has that
-  one in both pages by design: no overlap, both keep it. Which those are is read from the
-  server's pages, so an optimistic `insert` or `remove` changes neither. The other way, a
-  gap: a row removed with `refetch: false` (or by a subscription's event) from a loaded page
-  of a feed paged by offsets (its next page parameter a number) moves the server's later rows
-  up by one, so the next `loadMore()` asks that page and the ones after it again first, then
-  the next page after them (`consistency`, rule `removed`); nothing is asked at the delete.
-  A feed paged by cursors names its next page by an item, which the removal does not move.
-  Page one of a nested feed is its parent's: a row removed from it moves the next offset
-  until the parent's query is read again. Objects of types
-  without key fields show as the server sent them. The list is the one the page function
-  returns, or holds (`{ list }`, `{ items, total }`, a tuple, an object of the data that
-  holds lists), or makes of its items (`list.filter(...)`); each list of a page that has
-  two counts on its own. A page function that makes new objects
-  (`list.map((todo) => ({ ...todo }))`) is read at the lists of key-field types its query
-  selects, outside lists. A nested feed's page one has its parent's errors inside that list.
-- No page is shown from a request sent before the request of a page ahead of it: such a
-  page may predate an insertion or removal that moved items across its boundary, so it is
-  requested again first. Pages refreshed together (by the cache, after a mutation) are
-  shown together. A page loaded with `loadMore()` while the list is being refetched is
-  requested again against the refetched pages before it is shown.
-- When a page fails to refresh, the whole list on screen stays as it was until the page
-  is in: `error` is set (during `refetch(feed)` its promise rejects instead), and
-  `loadMore()` or another `refetch(feed)` asks for the page again.
-- When a captured value changes (`query.todoPages({ first, after, status })` with a new
-  `status`), the list starts over from the first page, which suspends. The second function
-  runs with each render's values: when what it says about the loaded pages changes (a
-  lower cap), the list is cut or reloaded from the first page whose parameter differs.
-- `refetch(feed)` loads the pages again from the first, one after the other, up to as many
-  as are loaded (fewer when the list got shorter), and shows the new list once all are in.
-  Calls while one runs share it, unless this client sent or settled a mutation since it
-  started: the call then starts again, and both promises resolve with that one. When it
-  fails it rejects, and the list stays as it was. It resolves only on answers to requests
-  sent since it started, or on their way when it started (shared, as by `refetch(query)`,
-  when sent after this client's last mutation), never on what a cache had, nor on an answer
-  to a request sent before that mutation that arrives first,
-  whenever it is called, a layout effect right after mount included. A `loadMore()` started
-  meanwhile, before or after it, appends its page behind the refreshed ones (asked for again
-  when it came from before the refresh): a list on screen never mixes pages from before and
-  after. A new argument, or unmounting, resolves both.
-- Costs: one request per page, and with urql's document cache a mutation that returns a
-  type the pages contain refetches every loaded page (see
-  [Coming from urql and Graphcache](adopting.md#coming-from-urql-and-graphcache)).
-- A list that belongs to something is preloaded with its parent: `startPages(author, ...)`
-  puts its first page in the query `author` comes from, so `api.preload` of that query (and
-  its first paint) has it. A list of its own is preloaded as a feed definition
-  ([below](#a-list-defined-outside-components-definepages)).
+### What a feed gives you
 
-### A list read from its end: `{ previous }`
+| Member | What it does |
+| --- | --- |
+| `pages` | The pages loaded so far. The first one suspends, and its error goes to the [`QueryBoundary`](queries.md#errors) |
+| `hasMore` | Whether there is a next page |
+| `loadMore()` | Loads the next page without suspending. The promise resolves when the page is in or failed, and never rejects |
+| `loading` | `true` while `loadMore()` runs |
+| `error` | Set when a page fails. The loaded pages stay. `error.during` says what the feed was doing |
+| `retry()` | Does what failed again |
 
-A feed takes `insert` and `remove` as other lists do ([Lists](mutations.md#lists-remove-and-insert)),
-named by the feed:
+`startPages()` also takes [options](queries.md#query-options) as its third argument: `keepPrevious`,
+`pollInterval`, `partial` and `directives`.
+
+**Refresh** with `refetch(feed)`. It loads the pages again from the first, up to as many as were
+loaded, and shows them together once all are in. When it fails, the promise rejects and the old list
+stays.
+
+**When a value changes** that the first function uses, such as a filter, the list starts over from
+page one and suspends. With `keepPrevious`, the old pages stay until the new first page is in.
+
+**Pass a feed on** as a prop typed `Pages<TodoConnection>`, with `Pages` from the generated module,
+or return it from a hook. What the receiver reads is fetched on every page.
+
+### A component per page
+
+Here each page starts its own query, and the parent keeps the cursors:
+
+```tsx
+// src/TodoPages.tsx
+import { Suspense, useState } from 'react';
+import { startQuery } from './graphql';
+function TodoPage({ after, onMore }: { after: string | null; onMore?: (after: string) => void }) {
+  const { edges, pageInfo } = startQuery().todoPages({ first: 10, after });
+  const more = onMore && pageInfo.endCursor && <button onClick={() => onMore(pageInfo.endCursor!)}>More</button>;
+  return <>{edges.map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}{more}</>;
+}
+export function TodoPages() {
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const pages = cursors.map((after, index) => (
+    <Suspense key={after} fallback={<li>Loading…</li>}>
+      <TodoPage after={after} onMore={index === cursors.length - 1 ? (next) => setCursors([...cursors, next]) : undefined} />
+    </Suspense>
+  ));
+  return <ul>{pages}</ul>;
+}
+```
+
+### Details
+
+**Requests after a mutation.** A mutation that returns a type in the list asks every loaded page
+again, one request per page, with urql's default cache. An [insert or
+remove](#changing-a-feeds-items) can avoid that.
+
+**The list stays consistent.** An object shows once, also when it moved between pages. When a
+refreshed page changes which items it has, the pages after it are asked again, and the old list
+stays until they are in. If one fails, the whole old list stays and `error` is set. Items without
+key fields are shown as the server sent them.
+
+**The page parameter** is a cursor, an offset or an id, never schema data (TACTIQL1065). Values the
+first function captures must be known when a page is requested (TACTIQL1004).
+
+**The two functions** are written inline (TACTIQL1060) and start no other operation (TACTIQL1061).
+
+**Partial data.** A page that arrives with errors counts as failed unless the feed has
+`partial: true`.
+
+**`hasNextPage` and `hasPreviousPage`.** The connection spec only requires `hasNextPage` to be
+accurate when you page with `first` and `after`, and `hasPreviousPage` with `last` and `before`. Use
+the matching pair.
+
+## Changing a feed's items
+
+Name the feed in a mutation's `insert` or `remove`, as for [other
+lists](mutations.md#lists-remove-and-insert):
 
 ```tsx
 // src/EditableTodos.tsx
@@ -225,9 +191,17 @@ export function EditableTodos() {
 }
 ```
 
-A chat, a log, an activity list opens at its newest entries, and the reader scrolls up for
-older ones. In place of the second function, `{ previous }` gives the parameter of the page
-*before* a page:
+With `refetch: false`, the row appears and no page is asked again. Without it, the page that got the
+row is asked again, and then the pages after it, one after the other.
+
+**After a removal with offsets**, the server's later rows move up by one. The next `loadMore()`
+therefore asks the affected pages again before it loads the next one, so no row is skipped. Cursors
+don't have this problem.
+
+## A list read from its end: `{ previous }`
+
+A chat opens at its newest messages, and the reader scrolls up for older ones. Pass `{ previous }`
+in place of the second function. It returns the cursor of the page *before* a page.
 
 ```tsx
 // src/Chat.tsx
@@ -251,60 +225,35 @@ export function Chat({ channel }: { channel: string }) {
 }
 ```
 
-- `feed.pages` is in list order: the oldest page loaded comes first, and the page the feed
-  opened with comes last. `hasPrevious` and `loadPrevious()` are `hasMore` and `loadMore()`
-  for the other end: the same promise, the same errors, one page at a time. The feed is typed
-  by its direction: `loadMore()` on a `{ previous }` feed is a type error, and so is
-  `loadPrevious()` on a forward one. `{ next }` is the second function written as an object.
-- Every rule above holds with the ends swapped. Page one is the page the default parameter
-  asks for (the newest), and the feed grows outward from it. A refresh asks for page one again
-  with its own parameter, then for each earlier page with the parameter the refreshed page
-  gives, as many as were loaded, and shows them together. An object shows once, at its place
-  nearest page one. A page that says there is none before it is the last one.
-- An `insert` into a `{ previous }` feed names its end ([TACTIQL1296](errors.md)). `at: 'end'`
-  (a message sent) shows at once, at the end of page one. With cursors, the feed asks for none
-  of its pages again, whatever `stableUnder` says: an item added at the end the feed is
-  anchored to moves no boundary of an earlier page, so the server's object takes the value's
-  place (the mutation selects on it what the list reads; where its result has no such
-  object, or the value writes a field with arguments, page one is asked again). The request log lists those pages under the mutation's `skipped`
-  ([Why did it fetch?](testing.md#why-did-it-fetch)). With offsets counted from the end, an
-  insert moves every boundary, so an offset feed's pages are asked for again, as for any
-  insert, unless the call says `refetch: false`
-  ([Lists](mutations.md#lists-remove-and-insert)): then none is, and the row stays at the end
-  until the feed is next asked. `at: 'start'` shows once `hasPrevious` is false. With Graphcache, the cache itself
-  asks again for the lists of a type when a mutation returns an object of it no query in the
-  cache holds (a new one, or one only an event or an insert brought), unless an
-  updater of the mutation's field says what changes (one that changes nothing will do: the
-  insert shows the message).
-- A subscription puts each new message at the end too, and asks nothing:
-  `startSubscription().messageAdded({ channel }, { insert: { into: feed, at: 'end' } })`. The
-  subscription selects what the feed's items read; a message this page sent shows once
-  ([A subscription's events in a list](mutations.md#a-subscriptions-events-in-a-list-insert-and-remove)).
-- The connection spec's trap, mirrored: `hasPreviousPage` need only be accurate when paging
-  with `last`/`before`, as `hasNextPage` with `first`/`after`. Page with `last`/`before` in a
-  `{ previous }` feed, and with `first`/`after` in a forward one.
-- `definePages(page, { previous })` defines one outside components
-  ([below](#a-list-defined-outside-components-definepages)); `api.live()` of it has
-  `hasPrevious` and `loadPrevious()`. `preload` and `<Hydrate>` send page one, the newest: the
-  browser renders it without a request, and `loadPrevious()` asks for the page before it.
-- In tests, a `mockClient()` fixture answers a `{ previous }` feed as the server would: the
-  field's function gets `last` and `before` ([Testing](testing.md#testing)). `tactiql print
-  --fixture` writes a fixture whose page one says there is a page before it, and whose earlier
-  page is empty and says there is none, so `loadPrevious()` ends. `tactiql print` says
-  `a feed read from its end` on the feed's pages operation (`direction: 'previous'` with
-  `--json`).
-- One feed that loads both ways (a list opened in its middle) is not built yet: `{ next,
-  previous }` together is [TACTIQL1295](errors.md). Start two feeds from the entry's cursor, one
-  each way.
+`hasPrevious` and `loadPrevious()` take the place of `hasMore` and `loadMore()`. `feed.pages` is in
+list order: the oldest loaded page comes first, and the newest last.
 
-A feed polls with `startPages(page, next, { pollInterval })`: every loaded page is asked
-again on each tick, as described in [Polling](queries.md#polling).
+**Adding a message.** An insert must say which end it goes to (TACTIQL1296). `at: 'end'` shows the
+message at once, below the newest. With cursors, no page is asked again. With offsets counted from
+the end, every page is.
 
-### A list defined outside components: `definePages()`
+**Messages from others.** Give a subscription the same option:
 
-A feed definition is the same two functions as `startPages()`, at module level, with at
-most one argument after the page parameter. Components read it with
-`startPages(definition, arg)`; code outside them preloads its first page or reads every page:
+```tsx fragment
+startSubscription().messageAdded({ channel }, { insert: { into: feed, at: 'end' } });
+```
+
+A message that this page sent shows once. See [A subscription's events in a
+list](subscriptions.md#a-subscriptions-events-in-a-list).
+
+**With Graphcache**, a mutation that returns a new object makes the cache ask for the lists of its
+type again. An updater for the mutation's field, even an empty one, prevents that.
+
+**Both directions in one feed** is not supported yet (TACTIQL1295). For a list opened in its middle,
+start two feeds from the same cursor, one each way.
+
+**In tests**, the fixture's field function gets `last` and `before`. `tactiql print --fixture`
+writes a fixture with one earlier page, which is empty.
+
+## A list defined outside components: `definePages()`
+
+Define the feed at the top of a module when a route loader, a hover handler or a script needs it
+too. It takes the same two functions, plus at most one argument after the page parameter.
 
 ```tsx
 // src/feeds.ts
@@ -348,41 +297,37 @@ export async function doneTexts(client: Client): Promise<string[]> {
 
 ```graphql
 query feeds_todoFeedPagesQuery($status: Status, $offset: Int) {
-  todos_0daaf967: todos(limit: 10, offset: $offset, status: $status) { author { id name } id text }
+  todos_0daaf967: todos(limit: 10, offset: $offset, status: $status) {
+    author {
+      id
+      name
+    }
+    id
+    text
+  }
 }
 ```
 
-- The definition is one operation, `<module>_<binding>PagesQuery`, with what every reader
-  reads, in any module: a component's `startPages(definition, arg)` (and what it hands to
-  others), the body of a `for await` over `api.pages()`. The page function's body follows a
-  definition's rules ([Queries outside components](definitions.md#queries-outside-components)): it reads
-  the query root, the page parameter, the argument, module constants and `const` locals
-  computed from them (TACTIQL1092). Several values are one object as the argument.
-- `startPages(definition, arg, options?)` is the feed `startPages()` gives, with all of the
-  above: `loadMore`, `refetch(feed)`, `pollInterval`, `keepPrevious`, `partial`, `insert:
-  { into: feed }`. Two components with the same argument on one client share its pages;
-  a new argument starts it over from page one.
-- `api.preload(definition, arg)` preloads the first page under the rules of `api.preload`
-  ([Queries outside components](definitions.md#queries-outside-components)): the first render of that
-  feed with that argument on that client uses it, finished or on its way; after a failure
-  it asks again.
-- `api.pages(definition, arg, options?)` is an async iterable of the pages: one request per
-  page, when the loop asks for it (`network-only` unless `requestPolicy` says otherwise),
-  until the second function returns `null` or `undefined`. Leaving the loop (`break`,
-  `return`, a throw) requests nothing more; a page with any GraphQL error rejects the loop
-  with its `CombinedError`, as `api.fetch` does, and an aborted `signal` with its reason.
-- `startQuery()`, `api.fetch()` and `api.watch()` run definitions of one result, and
-  `startPages()` and `api.pages()` read feed definitions: given the other kind, TACTIQL1150.
-- A nested feed (`startPages(author, ...)`) is not a definition: its first page is part of
-  its parent's query. Use it for a list that belongs to data a query already reads, and a
-  feed definition for a list that stands on its own and is read outside components too.
+| Where | Call | What it does |
+| --- | --- | --- |
+| A component | `startPages(definition, arg, options?)` | The same feed as above. Components with the same argument share its pages |
+| Before a render | `api.preload(definition, arg)` | Loads the first page, which the next render uses |
+| Any code | `api.pages(definition, arg, options?)` | Yields every page to a `for await` loop, one request each. Leaving the loop stops. A page with an error rejects it |
+| Signals | `api.live(definition, arg)` | See [Queries as signals](definitions.md#queries-as-signals) |
 
-### A list that belongs to something
+A few things to know:
 
-Given schema data first, `startPages()` reads the list from it. The page function is
-written once and compiled twice: into the parent's selection of `author`, with the page
-parameter at its default (page one, no request of its own), and into a pages operation
-that reads the author again by its key for every later page.
+- Every reader's fields are in the one query. In the example, the script's `author.name` is fetched
+  for the component too.
+- Pass several values as one object. What the functions may read is the same as for
+  [`defineQuery()`](definitions.md#queries-outside-components).
+- `startQuery()` and `api.fetch()` don't take a feed definition (TACTIQL1150).
+- `definePages(page, { previous })` defines a list read from its end.
+
+## A list that belongs to something
+
+For an author's todos or an issue's comments, pass the object to `startPages()` first. Page one then
+comes with the parent's query, so it needs no request of its own.
 
 ```tsx
 // src/AuthorTodos.tsx
@@ -412,94 +357,73 @@ export function TodoAuthor({ id }: { id: string }) {
 }
 ```
 
+The parent's query holds page one. Later pages find the author again by its key:
+
 ```graphql
 query TodoAuthorQuery($id: ID!) {
-  todo_ddac779b: todo(id: $id) { author { id ...AuthorTodos_author } id }
+  todo_ddac779b: todo(id: $id) {
+    author {
+      id
+      ...AuthorTodos_author
+    }
+    id
+  }
 }
+
 fragment AuthorTodos_author on User {
   id
-  todoPages_2e050dfb: todoPages(after: null, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } }
+  todoPages_2e050dfb: todoPages(after: null, first: 10) {
+    edges {
+      node {
+        id
+        text
+      }
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
 }
+
 query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   node_ddac779b: node(id: $id) {
     id
-    ... on User { todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } } }
+    ... on User {
+      todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+        edges {
+          node {
+            id
+            text
+          }
+        }
+        pageInfo {
+          endCursor
+          hasNextPage
+        }
+      }
+    }
   }
 }
 ```
 
-- **How later pages find the parent**, the first that applies: the query root itself
-  (`startPages(query, ...)` with `query` from `startQuery()`: page one rides in that
-  query, later pages are the standalone pages operation); the call's
-  `refetchFrom: (query) => query.repository({ owner, name })`; the config's
-  `refetch: { Board: 'board' }` (a Query field that returns the type and takes its key
-  fields as arguments, checked against the schema, TACTIQL1171); `node(id:)` when the type
-  implements `Node`; and last, **the path each parent's query took to it**, replayed with the
-  values that request was sent with. A key reads the same entity whatever happened since; a
-  path reads whatever is there now, so it comes after them. `tactiql print` notes both places:
-  `# first page of AuthorTodos_feedPagesQuery` on the parent's field, and `# page one comes
-  with TodoAuthorQuery; User through node(id:)` on the pages operation; `tactiql why` lists both.
-- **The parent's path**, for a type nothing reads by its key (the example after this list).
-  Each query that selects page one gets a pages operation of its own, which walks the same
-  fields with the same arguments: `# page one comes with BoardScreenQuery; Board through the
-  path board(name: $name)` (`--json`: `refetch.path`); the feed's own is never sent. A path can be replayed when its fields are not lists, not under `@include`/`@skip`, take
-  literals or the parent's variables, and narrow by a type condition on the entity alone.
-  Otherwise it is TACTIQL1165, which names the step and prints the config line and the
-  `refetchFrom` to write. Two places in one query (`left: project(id: $a)`, `right:
-  project(id: $b)`) each get their own. The parent's result notes its entity with the route as
-  it is handed out (a hook, `api.fetch()`, a live query, a preload, a restored server render);
-  an object no query handed out (plain data, a server component's props) has none, and
-  `loadMore()` sets `error` saying so. Other values of the parent's variables are another
-  list: the old pages are let go, late answers too. A later page whose path leads to no entity
-  now, or to one with other key fields than page one's (`viewer.currentProject` moved), is not
-  added: the pages stay and `error` says why until `refetch(feed)` or the parent's refetch.
-  This check runs in production too. A type without key fields cannot be told apart: a new
-  page-one object restarts the pages after it, as below, and nothing more.
-- **What the page function may use**: its first parameter, the page parameter with a
-  literal default (TACTIQL1168: the default is written into the parent's document), and the
-  values a fragment argument may be: props and parameters of the function, literals,
-  values every query computes for itself. They are specialized per spread like fragment
-  arguments (a `first` prop: `<AuthorTodos author={author} first={5} />`). Local state is TACTIQL1167: a list
-  filtered by local state is its own query, `startPages((query, after = null) => …)`.
-  The source must be schema data the function received (TACTIQL1169), there when the feed
-  starts (not `null` or `undefined`: TACTIQL1235), and the page function reads no other
-  schema data (TACTIQL1170).
-- **Page one is the parent's object**: no request at mount, and it updates with the
-  parent. A new page-one object (the parent refetched, a mutation refreshed it) is page
-  one refreshed now: when its members or its next parameter changed, the pages after it are
-  requested again with the parameters it gives, and the old list stays until they are
-  consistent with it, as in any feed. A page one with the same members as before (only
-  fields of its items changed) asks for nothing, except the first one after an `insert` into the
-  feed: the pages after it wait for that one, and are asked then.
-- `refetch(feed)` reads every page, page one too, through the pages operation, and that
-  list is shown until the parent hands over a newer page one. `refetch()` of the parent
-  refreshes page one and, through it, the rest.
-- When the source is another entity (a new prop), the list starts over from that entity's
-  page one, which is already in the parent's data: nothing suspends. While a parent's query
-  started with `keepPrevious` loads other arguments, the feed shows the previous parent's
-  pages, with `isStale(feed)` true, and then the new parent's from its page one.
-- A nested feed's errors are its own page requests' errors and the parent result's errors
-  inside its list (not the parent's other errors). Page one with such errors throws to the
-  `QueryBoundary`, like a feed's own first page, unless the feed has `partial: true`; then
-  `errorsOf(feed)` lists them (the parent's query needs `partial: true` too, or it throws first).
-- Optimistic values, `remove`, `remove: { from: feed }` and `insert: { into: feed }` apply as in other feeds. Page one
-  is the parent's: what is inserted at its start goes into the parent's list and shows until
-  the parent's query has the server's data. A parent without key fields (a `refetchFrom`
-  type) is found where the parent's query had it when the mutation was called: that
-  query, its variables and the path to the list (read by the parent's path: where its result noted it).
-- In development, a later page whose entity is not the one page one came with (a
-  `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry
-  (read by the parent's path, it is the `error` above instead, in production too).
-  The argument check compares page one with what the parent's query was started with (a
-  value every query computes, read again where the parent starts) and later pages with
-  their own request, so one list is never made of pages fetched with two values.
-  The entity check compares key fields: a parent without them cannot be told from another one,
-  and its later pages are not checked.
-- **Use the standalone form** for lists driven by local state (a search box, a filter in
-  `useState`), and for top-level lists whose route does not render their parent.
+Use the plain `startPages((query, after = null) => ...)` for a list that depends on local state,
+such as a search box (TACTIQL1167).
 
-A `Board` has no id and no Query field that takes its key: later pages walk the path
-`BoardScreen`'s query took, `board(name: $name)`, with the `name` its request was sent with.
+### How later pages find the parent
+
+TactiQL uses the first of these that applies:
+
+1. the query itself, when you pass `query` from `startQuery()`;
+2. the call's own `refetchFrom: (query) => query.repository({ owner, name })`;
+3. the config's `refetch`, which names a Query field that takes the type's key;
+4. `node(id:)`, when the type implements `Node`;
+5. the path that the parent's query took, with the same arguments.
+
+`tactiql print` shows which one is used. When none works you get TACTIQL1165, with the config line
+to add.
+
+A `Board` here has no id, so later pages take the path of `BoardScreen`'s query:
 
 ```tsx
 // src/BoardTodos.tsx
@@ -527,13 +451,25 @@ export function BoardScreen({ name }: { name: string }) {
 ```graphql
 query BoardScreen_BoardTodos_feedPagesQuery($after: String, $name: String!) {
   board_023fdf6d: board(name: $name) {
-    todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } }
+    todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+      edges {
+        node {
+          id
+          text
+        }
+      }
+      pageInfo {
+        endCursor
+        hasNextPage
+      }
+    }
   }
 }
 ```
 
-Where a board is read by its name everywhere, the config says so, and later pages read it
-again by its key instead of walking the path:
+A path can lead to another object later, for example `viewer.currentProject` after the user
+switched. The new page is then not added, and `error` says why until you refetch. Name a key in the
+config to avoid that:
 
 ```ts
 // tactiql.config.ts
@@ -546,9 +482,20 @@ export default defineConfig({
 });
 ```
 
-## Queries outside components
+### How a nested feed behaves
 
-A query that something outside a component needs (a route loader, a hover handler, a
+- **Page one follows the parent.** When the parent refetches and page one has other items, the pages
+  after it are asked again.
+- **`refetch(feed)`** asks for every page, page one included, without the parent's query.
+- **Another parent**, such as a new `author` prop, starts the list over from that object's page one,
+  which is already loaded. Nothing suspends.
+- **Errors inside the list** throw to the `QueryBoundary`, unless both the feed and the parent's
+  query have `partial: true`. Then `errorsOf(feed)` lists them.
+- **The parent must be there.** Passing `null` or `undefined` is an error (TACTIQL1235). Render the
+  component only when you have the object.
+- **The page function** may use props, literals and [values every query can
+  compute](components.md#values-every-query-can-compute). The page parameter's default must be a
+  literal (TACTIQL1168), and it reads no other schema data (TACTIQL1170).
 
 ---
 

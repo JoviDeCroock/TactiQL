@@ -29,19 +29,16 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({ plugins: [tactiql(), react()] });`;
 
-export const main = `import { Client, cacheExchange, fetchExchange } from '@urql/core';
-import { Provider } from '@tactiql/runtime/react';
+export const main = `import { Provider } from '@tactiql/runtime/react';
 import { createRoot } from 'react-dom/client';
 import { CountryCard } from './CountryCard';
+import { connect } from './graphql';
 import { QueryRoot } from './QueryRoot';
 
-const client = new Client({
-  url: 'https://countries.trevorblades.com/graphql',
-  exchanges: [cacheExchange, fetchExchange],
-});
+const api = connect({ url: 'https://countries.trevorblades.com/graphql' });
 
 createRoot(document.getElementById('root')!).render(
-  <Provider value={client}>
+  <Provider value={api.client}>
     <QueryRoot><CountryCard code="BE" /></QueryRoot>
   </Provider>,
 );`;

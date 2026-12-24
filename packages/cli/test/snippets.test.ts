@@ -580,8 +580,10 @@ describe('documented patterns compile and print the documents shown', { timeout:
     const shown = (file: string) => sections.filter((section) => section.file === file).map((section) => section.heading);
     expect(shown('README.md')).toEqual(expect.arrayContaining([undefined]));
     expect(shown('docs/guide/setup.md')).toEqual(expect.arrayContaining(['## Setup']));
-    expect(shown('docs/guide/queries.md')).toEqual(expect.arrayContaining(['## Queries', '## Patterns', '## Fragment arguments', '## Refetching']));
-    expect(shown('docs/guide/mutations.md')).toEqual(expect.arrayContaining(['## Mutations and subscriptions']));
+    expect(shown('docs/guide/queries.md')).toEqual(expect.arrayContaining(['## Queries', '## Refetching']));
+    expect(shown('docs/guide/components.md')).toEqual(expect.arrayContaining(['## Fragment arguments']));
+    expect(shown('docs/guide/patterns.md')).toEqual(expect.arrayContaining(['## Patterns']));
+    expect(shown('docs/guide/mutations.md')).toEqual(expect.arrayContaining(['## Run a mutation']));
     expect(shown('docs/guide/pagination.md')).toEqual(expect.arrayContaining(['## Pagination']));
     expect(shown('docs/guide/definitions.md')).toEqual(expect.arrayContaining(['## Queries outside components', '## Queries as signals']));
     expect(shown('docs/guide/testing.md')).toEqual(expect.arrayContaining(['## Testing']));
@@ -623,7 +625,7 @@ describe('documented patterns compile and print the documents shown', { timeout:
 
   it('the guide shows the same patterns as the agents guide', () => {
     const patterns = snippets(guide, '## Patterns');
-    const shown = snippets(doc('docs/guide/queries.md'), '## Patterns');
+    const shown = snippets(doc('docs/guide/patterns.md'), '## Patterns');
     expect(shown.files).toEqual(patterns.files);
     expect(shown.documents).toEqual(patterns.documents);
   });

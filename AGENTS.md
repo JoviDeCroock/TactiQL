@@ -112,7 +112,7 @@ catches costs CPU on each run and gives no extra safety, so do not add it.
   name (`// src/TodoList.tsx`); mark partial code ```` ```tsx fragment ```` and a sample that
   must fail ```` ```tsx error TACTIQL1010 ````. A `graphql` block must equal what `tactiql print`
   prints for its section.
-- Two sections are mirrored and must stay equal: Patterns in `docs/guide/queries.md` and
+- Two sections are mirrored and must stay equal: Patterns in `docs/guide/patterns.md` and
   `packages/cli/agents.md`; "A part that may come later" in `docs/guide/later.md` and
   `packages/cli/topics/later-parts.md`.
 - `docs/guide/errors.md` must list every code in the registry. A new diagnostic needs a registry
@@ -121,6 +121,10 @@ catches costs CPU on each run and gives no extra safety, so do not add it.
   reasons table in `docs/guide/testing.md`, the cost diff in `docs/guide/costs.md` and its bullet
   in `docs/guide/queries.md`, the example links in `docs/guide/examples.md`. Edit those passages
   together with their code.
+- The guide is for people with a task: a page opens with what the reader can do after it, leads with a
+  sample that works, and keeps rare behaviour in a last `Details` section. Rework a passage instead of
+  appending a sentence per edge case, and leave out how the runtime does it unless it changes what
+  the reader writes or sees.
 - A new guide file needs a row in `docs/guide/README.md` and in the README's table, and a place
   in the chain of "Next:" lines that end each file (`packages/cli/test/guide-links.test.ts`, which
   also checks every link, anchor and line range).

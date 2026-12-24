@@ -20,7 +20,7 @@ export function ReadingList() {
   return <>
     <ul>{feed.pages.flatMap(books => books.slice(0, 10))
       .map(book => <BookRow key={book.id} book={book} />)}</ul>
-    {feed.error && <p role="alert">{feed.error.message}</p>}
+    {feed.error && <p role="alert">Could not load more books.</p>}
     {feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>
       {feed.loading ? 'Loading…' : feed.error ? 'Retry' : 'Load more'}
     </button>}

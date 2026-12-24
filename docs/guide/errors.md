@@ -1,146 +1,228 @@
 # Errors and how to fix them
 
-Every diagnostic code the compiler reports, with its fix.
+Look up an error code and its fix. To see a before/after for each cause, run
+`npx --no -- tactiql explain <code>`.
 
 ## What is an error, and how to fix it
 
-Each of these would otherwise be a field that is silently missing, or a document the
-server rejects. `tactiql explain <code>` prints the reasoning and a before/after recipe for
-each cause; `tactiql check --json` names the one that fits (`recipe.id`).
+An error means that a field you read would be missing at run time, or that your server would reject
+the query. The build stops and tells you the place and the fix.
+
+1. Read the `help` line under the error. It often has the code to write.
+2. Run `npx --no -- tactiql check --fix` to apply every fix the compiler is sure of.
+3. If the message is not enough, run `npx --no -- tactiql explain <code>`, or
+   `npx --no -- tactiql why <file>:<line>` to see where the data was lost.
+
+A **warning** points at code that probably does something else than you meant. A **note** points at
+a cost. Neither fails the build. To silence one on purpose, write `// tactiql-ignore <code>` on the
+line before, or change it for the whole project with [`diagnostics`](configuration.md#project) in
+the config.
+
+The most common causes:
+
+- **Data that lost its type**, through `any`, a cast or a store: TACTIQL1001 and TACTIQL1160.
+- **Data handed to a library** whose types don't say what it reads: TACTIQL1352.
+- **An argument computed too late**, from the query's own data or by a function call: TACTIQL1004.
+- **A condition that doesn't save a fetch**: TACTIQL1342.
+
+Codes by subject: [following data](#following-data),
+[arguments and conditions](#arguments-and-conditions), [context](#context),
+[queries and definitions](#queries-and-definitions), [signals](#signals),
+[mutations and subscriptions](#mutations-and-subscriptions),
+[optimistic updates and lists](#optimistic-updates-and-lists), [feeds](#feeds),
+[`<Later>`](#parts-that-come-later), [server rendering](#server-rendering),
+[cache and snapshot](#cache-and-snapshot), [project and schema](#project-and-schema).
+
+### Following data
 
 | Code | Error | Fix |
 | --- | --- | --- |
-| TACTIQL1001 | Read cannot be traced to a query | Take the data as a parameter, or read it from `startQuery()`. For what a library gives back from a path, name the whole path in the call: `get(todo, 'author.name')`. For a function in a pair of a list, write the items as objects; for one in a list written as a prop, declare the list in a const; for a context made inside a function, make it with `createContext()` at the top level of the module |
-| TACTIQL1002 | Field with arguments read without calling it | Call it: `todo.comments({ first: 2 })`, or `todo.comments()` when no argument is required. Call it on its object: taken out first (`const { comments } = todo`, a prop typed `Todo['comments']`), it is the field with no arguments, not a function. Read by a key that may name it (`user[field]`), read it by name with its arguments and only the other fields by the key |
-| TACTIQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, or pass (or spread, or pick with `?:`) a value typed with only the field's arguments (`query.todos(filter)`, `filter: { limit: number }`), or keep what a call returns in a const before the query starts and pass that (`const args = make(paging)`); spreads (`...base`, `...(big && { offset: 1 })`, `...(big ? { offset: 1 } : {})`, `...(paging ?? {})`) are computed as JavaScript builds the object, a later one winning where it holds the argument; in a fragment, an argument several of them may write is computed by the caller and passed in; the message shows the code to write |
-| TACTIQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()` (the language's conversions, `Number(x)`, `text.trim()`, may stay in the argument) and leave what it reads alone until the read (change a copy), or start a second query in a child |
-| TACTIQL1005 | Value in a fragment is not a fragment argument | Take it as a prop, with a literal default if any |
-| TACTIQL1007 | Cannot see what is passed to a fragment prop, or what reads it, also a component of a package built to `dist/` (its `.d.ts`: types, not code), or a member the project adds to a library type (`declare global { interface ReadonlyArray<T> { ... } }`) | Pass the data to a function of the project, by its name (also in place of a member added to a library type); call a callback where it is passed in instead of storing it; pass an object literal at the call; consume a built package as source ([Monorepos](setup.md#monorepos)) or type its props with the fields it reads; have a generic function return the data it is given instead of storing it outside itself, and type a callback it calls with the data by the type parameter (`(item: T) => void`); hand a library that made a function from a function (immer's curried `produce`) the data and the function in one call; copy data that `Object.assign` puts onto an object made before the call into one made in it (`Object.assign({}, todo.details)`, `{ ...todo.details }`) |
-| TACTIQL1008 | No GraphQL type for a parameter | Type it with a schema union or interface, tell its types apart where the data is read, or split it |
-| TACTIQL1009 | Argument is not known when the mutation or subscription is sent | Use values from before the call; read result-dependent data in a follow-up query |
-| TACTIQL1010 | Mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where it is used; wrap it in a function to pass it around |
-| TACTIQL1011 | Required fragment argument is not passed | Pass the prop, or give it a literal default |
-| TACTIQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}`; when a helper of the module starts the query, start it in the component; under a definition, make the value part of its argument and read the field there; a value computed from the query's data or a list's index: read the field with one value, or have the child start a query of its own, given the value as a prop |
-| TACTIQL1013 | Computed key on schema data does not name a field | Type the key as the field names it can be (`'text' \| 'done'`), or read the field by name; in a generic function, read each item with the key parameter itself; write a package's list of keys in the call, not in a const; hand a key and the data to one call (`fp.map('text', todos)`); where the code tests for a field by a computed name (`key in hit`), test `hit.__typename` |
-| TACTIQL1014 | Two field reads get the same response key | Read one of them from its own query, in a child component |
-| TACTIQL1015 | Query argument is guarded by something not known when the query starts | Guard it with values known before `startQuery()`, or pass the value to a child that starts its own query |
-| TACTIQL1016 | Field with arguments read as a plain property through a structural type | Call the field where the data is and pass the result |
-| TACTIQL1017 | Structural type nests deeper than the compiler follows | Take the schema type itself, or use a type that stops nesting |
-| TACTIQL1018 | Callback or component passed by reference could get data from anywhere | Pass the callback to a function of the project, or make an out-of-sight callee generic (`<T>`); type the callback's parameter with the fields it reads (`Pick<Todo, 'id'>`); render the component where the data is |
-| TACTIQL1019 | A string where a field name goes names no field, and is near one | Write the field it is near (`sortBy(todos, 'txet')`: `'text'`); its fix is a suggestion, which `check --fix` lists and leaves |
-| TACTIQL1020 | A function's reads land in no query: it is handed on in a way the compiler does not follow back to the data (a wrapper calling it through a rest parameter, a registry or event bus, an object of callbacks called by key). Said by `tactiql check` of the whole project and by a production build, not in the editor or a dev server (where the read throws when it runs) | Call the function by its name where the data is, or write its reads there. Handed to a wrapper whose type comes from the function (a debounce), type its parameter as the plain values it reads (`(t: { text: string }) => ...`), which selects them where the data is handed to it; a bus or registry that names the data's type reads it as that data whatever the parameter says |
-| TACTIQL1030 | Mutation or subscription field is picked by a key the compiler cannot read | Name the field: `mutation.archiveTodo(...)` |
-| TACTIQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
-| TACTIQL1032 | A mutation or subscription call does not have its arguments and options where they go | Arguments object first (none for a field without arguments), then one options object of `context`, `optimistic`, `refetch`, `remove`, `insert`; no spread |
-| TACTIQL1033 | Two rewrites of the same code overlap | A compiler bug: report it with the code; meanwhile give the inner call a statement of its own |
-| TACTIQL1040 | Component passes too many props on for the query to follow | Compute the value in the component that starts the query, and render the child that reads it from there |
-| TACTIQL1055 | Cannot see which function is passed for a callback that gets schema data | Pass a function written here or declared in the project; pass the callback explicitly after a spread; render the component by its name; call the function where its list or object is iterated, or by its key; write a function a library makes from a path or a pattern (lodash's `matches`, `property`) here, reading the fields by name; make a context with `createContext()` at the top level of the module, not inside a function; drop the type of a list of components written out (`const steps = [Owner, Summary]`); declare an object a module exports as default in a const, and export that |
-| TACTIQL1056 | A callback returns data it does not get through its parameters | Return data from the parameters; read the fields in the callback instead |
-| TACTIQL1060 | `startPages()` is not given two inline functions | Write the page function and the next-parameter function inline in the call |
-| TACTIQL1061 | An operation is started inside a `startPages()` function | Read the data from the page's query, or start the operation in the component |
-| TACTIQL1062 | The query root of a page is used other than to read from it | Read the fields in the page function and return them |
-| TACTIQL1063 | A `startPages()` function has a shape the runtime cannot call | Take `(query, param)` / `(page, param)` and return synchronously |
-| TACTIQL1064 | The page function reads nothing from its query | Return what the page reads: `query.todos({ limit: 10, offset })` |
-| TACTIQL1065 | The page parameter holds schema data | Make it a cursor, an offset or an id |
-| TACTIQL1066 | `refetch()`, `errorsOf()`, `isStale()` or `isRefreshing()` is not given what `startQuery()` or `startPages()` returned | Refetch where the query starts; pass an `onRefresh` callback to children |
-| TACTIQL1070 | The optimistic value, remove or insert is not written where the compiler can read it | Write the value in the call as a literal or a condition between literals (`c ? { ... } : null`), its fields one by one; options with plain names, spread only without `optimistic`, `remove`, `insert` |
-| TACTIQL1071 | An object in the optimistic value has no key fields | Write its `id`; write a payload wrapper only as the path to the keyed objects inside it; show a created object with `insert: { into, value }` |
-| TACTIQL1072 | The optimistic value does not say which type its object is, or says it with a `string` | Write `__typename: 'Todo'`, a string literal of a type the field can return, or the `__typename` of query data (`subject.__typename`) |
-| TACTIQL1073 | A field with arguments that returns objects with key fields, or one in a `patch`, is in the optimistic value | Leave it out; it updates when the mutation returns. A field with arguments that returns a scalar or objects without key fields can be written as a value (TACTIQL1370); an object (a connection's `totalCount`) is patched under each set of arguments |
-| TACTIQL1074 | The optimistic value writes a list of objects some way it cannot take | Write it from the list itself to remove or reorder (`todo.labels.filter(...)`), insert a new object with `insert`, or leave it out. A list of objects without key fields under an object with them is written whole: a list literal (`...(c ? [] : [{ ... }])` adds an item) or `xs.map((x) => ({ ... }))`, unless a query reads objects with key fields in its items (the error names the read) |
-| TACTIQL1075 | The optimistic value names a field the result does not have | Write fields of the object the mutation returns |
-| TACTIQL1085 | A field is read on schema data that cannot have it | Check `__typename` on a value that can be several types; read the field where the schema has it |
-| TACTIQL1090 | A definition is not a module-level const with an inline callback | `export const todo = defineQuery((query, id: string) => query.todo({ id }))` at the top of a module; pass what changes as the argument |
-| TACTIQL1091 | A definition takes more than one argument | Pass one object: `(query, { owner, name }: { owner: string; name: string }) => ...` |
-| TACTIQL1092 | A definition reads something other than its argument and module constants | Make the value (state, a signal) part of the argument and pass it where the definition runs |
-| TACTIQL1093 | An operation is started inside a definition or `api.query()`, there or in a function of the module it calls | Read the data from the query root it is given |
-| TACTIQL1094 | Two definitions are the same query (warning) | Import the one that exists and run it; never write the query twice |
-| TACTIQL1095 | A definition is run without its name | Pass the definition by its name (declared or imported) to `startQuery`, `api.fetch` and `api.watch` |
-| TACTIQL1096 | Schema data is serialized without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
-| TACTIQL1097 | `api.query()` is not given an inline function of the query root | Write `api.query((query) => query.todos({ limit }))`, capturing the values it needs |
-| TACTIQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
-| TACTIQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |
-| TACTIQL1100 | `errorsOf()` is given a query not started with `partial: true` | Start it with `startQuery({ partial: true })`, or handle the error in a `QueryBoundary` |
-| TACTIQL1101 | A guard around a root field cannot be decided when the query starts (warning) | Compute the condition into a `const` before `startQuery()` |
-| TACTIQL1102 | `startQuery()` is called in a function that is neither a component nor a hook (warning) | Name the function `use...` and call it while rendering; outside of rendering use `defineQuery()` and `connect()` |
-| TACTIQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@tactiql/runtime/testing` |
-| TACTIQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
-| TACTIQL1125 | The optimistic value of a mutation that returns no object is not a typed patch | Write `{ __typename: 'Todo', id, ...fields }`, a list of those, or `xs.map((x) => ({ __typename: 'Todo' as const, id: x.id, ... }))` |
-| TACTIQL1126 | `remove` does not name an object, or `remove.from` is not a list of a query or a feed | Pass the object from the query, or `{ __typename: 'Todo', id }`; `from` names a list where it is read (`issue.labels({ first: 10 })?.nodes`) or what `startPages()` returned; a type without key fields cannot be removed |
-| TACTIQL1127 | `insert.into` is not a list of a query | Write the field read (`query.todos({ limit })`, `todo.comments({ first })`, a connection or its `nodes`/`edges`: `issue.labels({ first: 10 })?.nodes`), the feed, or the list a definition returns as `startQuery()`/`api.live()` handed it out, or a `const` assigned such a read once, not an array made in code, a `let` or a parameter (the message names its declaration), or a list of an object without key fields (the message names it) |
-| TACTIQL1128 | The arguments of `insert.into` do not trace to a query | Name the list the way the component's query reads it, without function calls |
-| TACTIQL1129 | `insert.value` is not an object of the list, or lacks a field the list reads | An object literal with key fields (`id: temporaryId()`) and every field the list's items read (`null` / `[]` for none yet); lists as `[]`, literals or `xs.map(...)`; query data that selects what the list reads; into a connection's edges, the edge's own fields the page reads in `insert.edge` (`edge: { starredAt }`, without `node` and `cursor`), or leave `insert` out |
-| TACTIQL1135 | A value every query computes for itself is not exported | Export the const, signal, context or class (for a static) from its module |
-| TACTIQL1136 | A context read is not of a module-level context | Create it once at the top of a module: `export const Ctx = createContext(...)`, and provide it above the component that starts the query |
-| TACTIQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop (a reader of a hook's or a context's data: render it outside the provider) |
-| TACTIQL1138 | A context is read where a query starts outside components | Take the value as a prop, and make it part of the definition's argument |
-| TACTIQL1139 | Schema data passed through a context cannot be followed | Provide query data (or an object literal or `useMemo` holding it); give the context a `null` default |
-| TACTIQL1145 | A live query is not bound to a module-level const | `export const todo = api.live(todoQuery, selected)` at module level; with a client per request, use `api.fetch()` or `startQuery()` |
+| TACTIQL1001 | A read can't be traced to a query | Take the data as a parameter or prop, or read it from `startQuery()`. For data in state or a store, keep the id. For a path in a library call, name the whole path: `get(todo, 'author.name')` |
+| TACTIQL1007 | The compiler can't see what is passed to a prop, or what reads it | Pass the data to a function or component of your project, by its name. Call a callback where it is passed in and don't store it. Use a package's source ([Monorepos](bundlers.md#monorepos)), or let its props name the fields they read |
+| TACTIQL1008 | A parameter has no GraphQL type | Type it with a schema type, union or interface, or split it |
+| TACTIQL1013 | A computed key doesn't name a field | Type the key as the names it can be, `'text' \| 'done'`, or read the field by name. Hand a key and its data to one call: `fp.map('text', todos)` |
+| TACTIQL1017 | A structural type nests too deep | Use the schema type, or a type that stops nesting |
+| TACTIQL1018 | A callback or component passed by reference could get data from anywhere | Pass it to a function of your project. Or type the parameter with the fields it reads, `Pick<Todo, 'id'>`, or make the function that calls it generic |
+| TACTIQL1019 | A string that should name a field is close to one, but names none | Write the field's name. `check --fix` lists this guess and leaves it to you |
+| TACTIQL1020 | A function reads schema data, but no query reaches it. Only a check of the whole project says so | Call the function by its name where the data is. For one handed to a wrapper such as a debounce, type its parameter as the plain values it reads: `(t: { text: string }) => ...` |
+| TACTIQL1055 | The compiler can't tell which function or component gets the data | Pass a function written in place or declared in the project. Render the component by its name. Write out a function that a library would make, such as lodash's `property`. Make a context at the top of a module |
+| TACTIQL1056 | A callback returns data that it didn't get as a parameter | Return data from the parameters, or read the fields in the callback |
+| TACTIQL1085 | A field is read on data that can't have it | Check `__typename` first, or read the field where the schema has it |
+| TACTIQL1096 | Schema data is serialized without its fields (warning) | Send the fields you mean: `todos.map((t) => ({ text: t.text }))` |
+| TACTIQL1160 | Schema data is typed `any`, so its reads are not fetched | Remove the annotation or cast, or use the generated type. Give a parameter or prop the type of what it gets |
+| TACTIQL1215 | Schema data typed `unknown` is cast back, as in `todo as Todo` | Type the parameter with the generated type, or with the fields it reads: `Pick<Todo, 'text'>` |
+| TACTIQL1343 | A key can name many fields, or a whole object or list, and each is fetched (warning) | Type the key as the fields it reads: `'text' \| 'done'` |
+| TACTIQL1351 | Data is handed whole to something that reads every field, such as `JSON.stringify(todo)` or `Object.keys(todo)` | Name the fields: `JSON.stringify({ id: todo.id, text: todo.text })` |
+| TACTIQL1352 | Data is handed to a library that could read any field, or a path given to a library can't be followed | Hand it plain objects with the fields it needs: `data={todos.map((todo) => ({ status: todo.status }))}`. Replace a path by a function: `(item) => item.row.text` |
+| TACTIQL2002 | A fragment contains itself, or a loop goes one level deeper into the data each time | Start a query per level and pass the id down, or read each level you need by itself |
+| TACTIQL2007 | An interface's field is read, but a type that implements the interface doesn't have it | Check `__typename` for the types that have the field, or have the schema fixed |
+
+### Arguments and conditions
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1002 | A field with arguments is read without a call | Call it: `todo.comments({ first: 2 })`, or `todo.comments()` when no argument is required. Call it on its object: taken out first, as in `const { comments } = todo`, it does not work. When a key may name it (`user[field]`), read it by its name instead |
+| TACTIQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, or pass a value typed with only the field's arguments. Keep what a call returns in a `const` before the query starts |
+| TACTIQL1004 | An argument is not known when the query starts, or changes after that | Compute it before `startQuery()`. For a value from the query's own data, start a second query in a child |
+| TACTIQL1005 | A component that receives data uses an argument the query can't compute | Take the value as a prop, with a literal default if you need one |
+| TACTIQL1011 | A prop that an argument needs is not passed | Pass the prop, or give it a literal default |
+| TACTIQL1012 | A value passed for an argument is not known when the query starts | Pass a literal or a prop, after any `{...spread}`. For a value from the query's data or a list index, let the child start its own query |
+| TACTIQL1014 | Two reads get the same response key | Read one of them in its own query, in a child component |
+| TACTIQL1015 | An argument's condition is not known when the query starts | Use a condition known before `startQuery()`, or pass the value to a child that starts its own query |
+| TACTIQL1016 | A field with arguments is read through a structural type | Call the field where the data is and pass the result |
+| TACTIQL1040 | A component passes too many props on for the query to follow | Compute the value in the component that starts the query, and render the child from there |
+| TACTIQL1101 | The condition around a root field can't be decided when the query starts, so the query is sent (warning) | Compute it into a `const` before `startQuery()` |
+| TACTIQL1342 | A condition can't be decided when the query starts, so what it covers is always fetched (note) | [Compute it earlier, or give the part its own query](costs.md#guards-the-query-keeps-and-those-it-cannot). To keep it: `// tactiql-ignore TACTIQL1342` |
+| TACTIQL2005 | One field is read with two sets of arguments on one object | Pass the same value to both, read the field once where both are rendered, or move one to its own query |
+
+### Context
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1135 | A constant, signal, context or class that a query needs is not exported | Export it from its module |
+| TACTIQL1136 | The context is not made at the top of a module | `export const Ctx = createContext(...)` at the top of a module. Provide it above the component that starts the query |
+| TACTIQL1137 | A provider sits between the query and a read of the context | Provide the context above the component that starts the query, or pass the value as a prop |
+| TACTIQL1138 | A context is read below a query that starts outside components | Take the value as a prop, and make it part of the definition's argument |
+| TACTIQL1139 | Schema data in a context can't be followed | Provide query data, or an object literal or `useMemo` that holds it. Give the context a `null` default |
+
+### Queries and definitions
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1066 | `refetch()`, `errorsOf()`, `isStale()` or `isRefreshing()` gets something else than a query or feed | Pass what `startQuery()` or `startPages()` returned. Give children an `onRefresh` callback |
+| TACTIQL1090 | A definition is not a `const` at the top of a module with an inline callback | `export const todo = defineQuery((query, id: string) => query.todo({ id }))` |
+| TACTIQL1091 | A definition takes more than one argument | Take one object: `(query, { owner, name }: { owner: string; name: string }) => ...` |
+| TACTIQL1092 | A definition reads something else than its argument and module constants | Make the value part of the argument |
+| TACTIQL1093 | An operation starts inside a definition or `api.query()` | Read the data from the query you are given |
+| TACTIQL1094 | Two definitions are the same query (warning) | Import the one that exists |
+| TACTIQL1095 | A definition is run without its name | Pass it by its declared or imported name |
+| TACTIQL1097 | `api.query()` doesn't get an inline function | `api.query((query) => query.todos({ limit }))` |
+| TACTIQL1098 | The listener of `api.watch()` is not inline | Write `(state) => ...` in the call |
+| TACTIQL1099 | A subscription of `connect(client)` is not read with `for await` | `for await (const event of api.subscription.field())` |
+| TACTIQL1100 | `errorsOf()` gets a query without `partial: true` | Use `startQuery({ partial: true })`, or handle the error in a `QueryBoundary` |
+| TACTIQL1102 | `startQuery()` is called in a function that is neither a component nor a hook (warning) | Name it `use...` and call it while rendering. Outside of rendering, use `defineQuery()` and `connect()` |
+| TACTIQL1120 | A method is taken off the api: `const { fetch } = api` | Call it on the object: `api.fetch(definition, arg)` |
+| TACTIQL1150 | A feed definition is run for one result, or the other way around | `startPages(feed, arg)` or `api.pages(feed, arg)` for `definePages()`. `startQuery` or `api.fetch` for `defineQuery()` |
+| TACTIQL1161 | `errorsOf()`, `isStale()`, `isRefreshing()` or `refetch()` gets a definition's result that may not be an object | Call it on the name you declared with `startQuery(definition, arg)`, or return an object from the definition |
+| TACTIQL1175 | Nothing is read from a query (warning) | Read the fields you show, or remove the call |
+| TACTIQL1348 | `startQuery(todo)` can't ask for the object by its key | Name a field that can in the config: `refetch: { Board: 'board' }`. In a list, use a component per item |
+| TACTIQL1349 | `startQuery(todo)` sends one request per item of a list (note) | Render it behind a condition, or read `todo` itself. To keep it: `// tactiql-ignore TACTIQL1349` |
+
+### Signals
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1145 | A live query is not a `const` at the top of a module | `export const todo = api.live(todoQuery, selected)`. With a client per request, use `api.fetch()` or `startQuery()` |
 | TACTIQL1146 | The argument of a live query is neither a value nor a signal | Pass the signal itself, or `computed(() => ...)` |
-| TACTIQL1147 | `api.live()` needs `signals: true` | Set `signals: true` in `tactiql.config.ts` |
-| TACTIQL1148 | A live query is handed somewhere the compiler cannot follow | Read `todo.data.value` where it is used; hand on a `computed()` projection of what is needed |
-| TACTIQL1149 | A field argument computed from the live query that fetches it | Fetch the field with a second definition taking the value as its argument: `api.live(second, computed(() => current.data.value?.tags.length))` |
-| TACTIQL1150 | A feed definition (`definePages()`) is run for one result, or a definition of one result read page by page | `startPages(feed, arg)`, `api.pages(feed, arg)` for a feed definition; `startQuery`, `api.fetch` for `defineQuery()` |
-| TACTIQL1160 | Schema data is typed `any`, or a type with `any` where the data is (`any[]`, `[any]`, `Promise<any>`, `useState<any[]>`), by an annotation, a cast, a parameter or a prop (written `any`, with no type, or of a type that does not resolve) or a return type, or narrowed to one (`Array.isArray` on a readonly list); or it is handed to a component or function typed `any`, or as a prop its props do not have: the fields read from it are not fetched | Leave the annotation, cast or type argument out, or type it with the generated type; give a parameter or prop the type of what it is handed, or fix the name of its type; read a list as it is typed instead of narrowing it |
-| TACTIQL1161 | `errorsOf()`, `isStale()`, `isRefreshing()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
-| TACTIQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |
-| TACTIQL1186 | A client made once for every request of a server, or `connect(signal)` in a module the server runs (warning) | Make it per request: `const getApi = cache(() => connect({ url }))`; keep `connect(signal)` in a `'use client'` module |
-| TACTIQL1270 | A client flagged as the visitor's (`clientComponentsAsVisitor`) made where no visitor is known (warning) | Make it per request where `cookies()` or `headers()` is read, or drop the flag (never on an api with the server's own token) |
-| TACTIQL1271 | A `'use cache: private'` that runs a definition with a `stale` under 30 s, which Next.js leaves out of every prefetch (note, dev server) | `cacheLife({ stale: 30 })` or more, or keep it fresher on purpose with `// tactiql-ignore TACTIQL1271` |
-| TACTIQL1165 | A nested feed's type cannot be read again by its key, and a parent's query reaches it by a path that cannot be replayed (a list, `@include`/`@skip`, an earlier type condition); the message names the step | Add to the config a Query field that reads the type by its key (`refetch: { Board: 'board' }`), or `refetchFrom: (query) => query.field({ ... })` to the call |
-| TACTIQL1166 | `refetchFrom` does not return the type the list belongs to | Return that entity from a root field: `refetchFrom: (query) => query.board({ name: board.name })`, written inline |
-| TACTIQL1167 | A nested page function captures a value the parent cannot supply | Pass it as a prop or parameter; a list filtered by local state is its own query, `startPages((query, after = null) => …)` |
-| TACTIQL1168 | A nested feed's page parameter has no literal default | `(author, after: string \| null = null) => ...`, `= 0` for an offset |
-| TACTIQL1169 | The source of a nested feed is not schema data the function received | Pass a parameter or prop typed with a schema type, data from `startQuery()`, or the query root |
-| TACTIQL1170 | A nested page function reads data other than its first parameter | Read it outside the page function and pass the value in as a prop |
-| TACTIQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
-| TACTIQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
-| TACTIQL1250 | The installed Graphcache ignores the generated possibleTypes (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer, or set `graphcache: false` |
-| TACTIQL1251 | Graphcache in a project whose config does not say so (warning) | Set `graphcache: true` in the config; `graphcache: false` when the app's client keeps the document cache |
-| TACTIQL1276 | An insert into a feed the compiler cannot follow to its `startPages()` is not checked (warning) | Provide the context it is read from where the feed starts, hand the feed down as a prop from the component that starts it, or start it in a hook the component calls |
-| TACTIQL1295 | A feed is given both `{ next }` and `{ previous }`: one feed pages one way | Keep one direction; for both ways around an entry, start two feeds from its cursor |
-| TACTIQL1296 | An insert into a `{ previous }` feed (read from its end) that does not say which end | Name it: `at: 'end'` for a new item (a message sent), `at: 'start'` for one before the oldest loaded |
-| TACTIQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
-| TACTIQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
-| TACTIQL1260 | An import names a file in other case (`./todorow` for `TodoRow.tsx`) | Write the file's name as it is on disk |
-| TACTIQL1261 | Graphcache with `persisted.stripDocuments` | Keep the documents (`stripDocuments: false`) and send ids with `@urql/exchange-persisted` (`generateHash: persistedHash`) |
-| TACTIQL1262 | One file is in the program under two names, through a folder linked into the project twice | Link the folder once, or leave the second link out of the tsconfig's `include` |
-| TACTIQL1263 | An import in a linked folder climbs out of it (`../format`), and the type checker and the bundler resolve it to two files | Import it by a path both resolve alike, such as an alias of the tsconfig's `paths` |
-| TACTIQL1265 | A module the bundler compiles is not in the TypeScript program, and imports a name from TactiQL that runs only compiled (`startQuery`, `defineQuery`, `connect(…).query`) or `mock` | Add it to the tsconfig's `include`, or set the config's `tsconfig` to one that includes the app and the module |
-| TACTIQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
-| TACTIQL1320 | A test reads a field of an app operation's data that the app does not fetch (a test cannot add to what the app fetches) | Start a query in the test, whose document is the test's own, or read the field in the app where that data is shown |
-| TACTIQL1340 | The operations snapshot is not what the operations are (`tactiql check` of the whole project) | Run `tactiql codegen` and commit the snapshot with the change, or set `snapshot: false` |
-| TACTIQL1341 | The config asks for an operations snapshot (`snapshot: true` or a path) that is not there | Run `tactiql codegen` and commit the file it writes |
-| TACTIQL1342 | What a guard the query cannot keep covers (a component, a hook or function given the data, a list, a field with arguments) is fetched whatever it says, for every item of a list it is in (note) | Decide the guard before `startQuery()` (a prop, or state declared before it: `@include`; a `switch` on one as `if` or `?:`), give the part its own query by id, or keep it: `// tactiql-ignore TACTIQL1342` on the line before |
-| TACTIQL1343 | A computed key typed so that it can name several fields, one an object or a list, or more than five fields (`todo[k]` with `k: keyof Todo`, also a key passed to a helper, `cell(todo, k)`): each is selected wherever the read is followed, a list for every item | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
-| TACTIQL1344 | A read of schema data inside `<Later>` written in the parent's own code (`{todo.comments().length}`, a prop of a child): it runs before the part arrives | Read it in a component rendered inside `<Later>`, given the object |
-| TACTIQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too, or is a key field (warning); the message names where | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
-| TACTIQL1346 | A part of a mutation's or a subscription's result (it comes whole), or a value computed inside `<Later>` that it cannot be handed | Render the component outside `<Later>` (it comes with the result), or give the slow part a query of its own |
-| TACTIQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
-| TACTIQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, a union with a member that does not implement Node, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
-| TACTIQL1349 | A note: `startQuery(todo)` in a component rendered for every item of a list with no guard, a request per item | render it behind a guard; read `todo` itself (one request with the list); or keep it with `// tactiql-ignore TACTIQL1349` |
-| TACTIQL1350 | A member read off the promise a mutation's call returns (`mutation.addTodo(...).author`, `const { author } = mutation.addTodo(...)`), also through a `const` holding it, a function returning it, `?:`, `Promise.all([...])`, `Promise.resolve(...)`, an array it was put in, or a value typed as the promise (a ref, state): undefined whatever is selected (a warning for a `let` set again, which may hold either) | Await the call first, `(await mutation.addTodo(...)).author`, or take it in `.then((todo) => todo.author)` |
-| TACTIQL1351 | Schema data handed whole to a function that reads or lists every field: `JSON.stringify(todo)`, `Response.json`, `Object.keys`/`values`/`entries`, `for...in`, `Object.assign` into an object not made there | Name the fields it gets, `JSON.stringify({ id: todo.id, text: todo.text })`, or read them by name |
-| TACTIQL1352 | Schema data handed to a library at a place typed so it can read any field (`any`, `unknown`, `object`, an index signature, a list of those): `<BarChart data={todos}>` with `data: any[]`; or a path a library is given into objects the code put the data in, where the compiler does not follow it (`flatMap(Object.fromEntries(...), 'row.text')`) | Hand it the fields it needs as plain objects, `data={todos.map((todo) => ({ status: todo.status }))}`; for a path, read it in a function written in place of the string, `(item) => item.row.text`; for a path into a `let` the code sets again, set it once in a const, `const state = more ? { list: rest } : { list: todos }` |
-| TACTIQL1353 | A module imports `startQuery()` or another entry from a module that does not resolve (no query is compiled from it), or the generated schema module's type imports from `@tactiql/runtime` do not resolve (what the entries return is typed any, and reads of it are not followed) | Install `@tactiql/runtime` where the generated module resolves it, at the version of tactiql: in a monorepo, in the package the generated module is in (`tactiql check` prints the command); import the entries from the generated module, or map the alias in tsconfig.json's `paths` |
-| TACTIQL1360 | An insert with `refetch: false` whose mutation returns no object of the list's type (a `Boolean`, a count, a list) or more than one (`{ before, after }`), or whose value writes a field with arguments the list does not read without them, or whose list reads one with arguments at any depth of the row (`comments(first:)`, `author.avatar(size:)`), which no result carries: nothing takes the row's place, or not all of it, so its list is asked anyway (warning). Not where the value is query data (`value: label`): that object is the server's already | Call a mutation that returns the new object (`addTodo: Todo!`, or a payload with it), or leave `refetch: false` out |
-| TACTIQL1361 | A subscription inserts its events into a list whose items read a field with a value of their own query (a prop: `note({ locale })`): the subscription cannot ask for it with that value | Read the field with literals or constants, or leave `insert` out and refetch on each event (`refetch: ['Comment']`) |
-| TACTIQL1362 | A subscription's `insert` or `remove` names nothing its events have: no object of the list's type with a key (a scalar event, a type `keys` sets to `null`), or `remove: 'Comment'` where the event is no value of `Comment`'s key | Subscribe to the field whose events are the list's objects, write `remove: true` to remove the object each event is, or, for a type without a key, refetch the list on each event (`refetch: ['Comment']`) |
-| TACTIQL1363 | An insert or remove with `refetch: false` into a connection whose count (`totalCount`) or edges' cursors a page reads beside its rows, or an insert whose edge has a field of its own a page reads (`starredAt`, given with `insert.edge`): the row changes them and the client cannot write them, so the list is asked anyway (warning) | Leave `refetch: false` out (it asks the same), or read the count where no list the call changes shows it |
-| TACTIQL1364 | A subscription's `insert` or `remove: { from }` changes a connection whose count (`totalCount`) or edges' cursors a page reads beside its rows: an event asks nothing, so the page shows the count from before the events (warning) | Refetch the list on each event (`refetch: ['Label']`), or read the count where no list the events change shows it |
-| TACTIQL1370 | A value written whole in an optimistic value (a list of objects without key fields, a field with arguments) lacks a field a query reads there, or is one value for a field the project reads with several sets of arguments; the message names each read | Write every field the queries read in each object; write the field with arguments as a function, `reactors: (args) => ({ totalCount: n })` (`() => ...` for the same value under each) |
-| TACTIQL1371 | With `refetch: false`, a query reads a value written whole with a variable argument (`reactors(first: $n)`): it keeps the written value until its next answer (warning) | Leave `refetch: false` out: that query is asked once after the mutation |
-| TACTIQL1372 | The code reads a field, or sends an argument, that the schema marks `@deprecated`; the message gives the schema's reason, and `tactiql why Type.field` lists every read of it. Not reported for a field nothing in the code reads (a key field, one kept for the cache) (warning) | Read what the reason names instead; keep it for now with `// tactiql-ignore TACTIQL1372` on the line before, or make it an error in CI with `diagnostics: { TACTIQL1372: 'error' }` |
-| TACTIQL1373 | A query's `stableUnder` (`startQuery({ stableUnder })`, `defineQuery(fn, { stableUnder })`) is not an array of strings written in the call (a variable, a spread, options passed whole), names a field its list's items do not have, or is on a query without a list it can leave alone (one of objects with key fields at its root, one with arguments, or one under an object without key fields); a field the list does not select is a warning | Write the array of field names in the call, naming fields of the list's items; leave it out where the query has no list |
-| TACTIQL2001 | Two operations or fragments have the same name, or two parts of one document (`<Later>`) the same label | Rename a function |
-| TACTIQL2002 | Fragment spreads itself, or a loop or state that goes one level further down the data each time | Start a query per level, passing the id down, or read each level the code needs by itself |
-| TACTIQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `tactiql print` it and report it |
-| TACTIQL2004 | Spread fragment was not found | Include the module in `tsconfig.json`; when the message says it is in the project, report a compiler bug |
-| TACTIQL2005 | One field read with two sets of arguments on one object | Read the field where both are rendered and pass the value, pass the same values, or move one to its own query |
-| TACTIQL2006 | The schema has a field whose type it does not define, or a field returning a union with no member types: the compiler does not start, and the error names each type and field in the schema file | Download the schema again, list every file of it in the config's `schema`, or add the missing definition |
-| TACTIQL2007 | A read of an interface's field that a type the schema says implements the interface does not have: the server's answer for that type has no such field | Narrow the value by `__typename` to the types that have the field and read it there, or have the server's schema fixed |
-| TACTIQL2008 | A module does not parse: the compiler cannot follow its reads, so `tactiql check`, `codegen`, `print` and `diff` fail, naming the first place the parser stopped and its message, once per module | Fix the syntax error |
-| TACTIQL2009 | The TypeScript checker failed on a request while the compiler analysed a module (a panic of the checker): nothing of the module is compiled, and the error is at the place the analysis last asked about, once per module; the other modules compile. If the checker process ends instead, the command stops with an error naming the module: run it again. A checker that hangs is ended the same way, and the error says why: no answer for 60 s while it used no CPU, or for 600 s while it kept working; after 30 s a line on stderr names the place it is stuck on | Report it with the message (`TACTIQL_DEBUG=1` adds the checker's stack). For a checker that was still working, `TACTIQL_CHECKER_TIMEOUT=<seconds>` gives it longer (`0`: never end it); one that hangs again at the same place is a bug to report |
+| TACTIQL1147 | `api.live()` needs `signals: true` | Set it in `tactiql.config.ts` |
+| TACTIQL1148 | A live query is handed somewhere the compiler can't follow | Read `todo.data.value` where you use it, or hand on a `computed()` with what is needed |
+| TACTIQL1149 | An argument is computed from the live query that fetches it | Fetch the field with a second definition that takes the value |
+| TACTIQL1245 | `connect()` gets the value of a signal, which is read once | Pass the signal: `connect(session)` |
+
+### Mutations and subscriptions
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1009 | An argument is not known when the call is sent | Use values from before the call |
+| TACTIQL1010 | A mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where you use it. Wrap it in a function to pass it around |
+| TACTIQL1030 | A field is picked by a key: `mutation[name]` | Name the field: `mutation.archiveTodo(...)` |
+| TACTIQL1031 | A subscription's reducer can't be followed | Pass one function, inline or by name |
+| TACTIQL1032 | Arguments and options are not where they go | Arguments first, then one options object, without a spread. Leave the arguments out for a field that has none |
+| TACTIQL1350 | A field is read from the promise that a mutation returns | Await it first: `(await mutation.addTodo(...)).author` |
+
+### Optimistic updates and lists
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1070 | The compiler can't read the optimistic value, `remove` or `insert` | Write it in the call as a literal, field by field, or as a condition between literals |
+| TACTIQL1071 | An object in the optimistic value has no key fields | Write its `id`. Show a new object with `insert: { into, value }` |
+| TACTIQL1072 | The optimistic value doesn't say which type it is | Write `__typename: 'Todo'` |
+| TACTIQL1073 | The optimistic value holds a field with arguments that returns objects with keys | Leave it out. It updates when the mutation returns |
+| TACTIQL1074 | A list of objects is written in a way it can't take | Remove or reorder from the list itself: `todo.labels.filter(...)`. Add an object with `insert` |
+| TACTIQL1075 | The optimistic value names a field that the result doesn't have | Write fields of the object the mutation returns |
+| TACTIQL1125 | A mutation that returns no object needs a typed value | Write `{ __typename: 'Todo', id, ...fields }`, or a list of those |
+| TACTIQL1126 | `remove` doesn't name an object, or its `from` is not a list | Pass the object, or `{ __typename: 'Todo', id }`. `from` is a list where a query reads it, or a feed. A type without key fields can't be removed |
+| TACTIQL1127 | `insert.into` is not a list of a query | Write the field you read, such as `query.todos({ limit })` or `todo.comments({ first })`, or pass the feed |
+| TACTIQL1128 | The arguments of `insert.into` can't be traced | Name the list the way your query reads it, without function calls |
+| TACTIQL1129 | `insert.value` is not an object of the list, or lacks a field that the list reads | Write the key, `id: temporaryId()`, and every field the items show, with `null` or `[]` for none yet. A connection's own fields go in `edge: { starredAt }` |
+| TACTIQL1360 | An insert with `refetch: false` gets no complete row from the server, so its list is asked again anyway (warning) | Use a mutation that returns the new object, or leave `refetch: false` out |
+| TACTIQL1361 | A subscription inserts into a list whose items read a field with their own query's value | Read the field with literals or constants, or refetch on each event: `refetch: ['Comment']` |
+| TACTIQL1362 | A subscription's `insert` or `remove` names nothing that its events have | Subscribe to the field whose events are the list's objects. Write `remove: true` to remove the object that an event is. Without a key, use `refetch: ['Comment']` |
+| TACTIQL1363 | A change with `refetch: false` alters a connection's `totalCount`, cursors or edge fields, which the client can't write, so the list is asked again anyway (warning) | Leave `refetch: false` out, or read the count elsewhere |
+| TACTIQL1364 | A subscription changes a connection whose `totalCount` or cursors a page shows, and those stay old (warning) | Refetch on each event, `refetch: ['Label']`, or read the count elsewhere |
+| TACTIQL1370 | A value that is written whole lacks a field that a query reads | Write every field the queries read. Write a field with arguments as a function: `reactors: (args) => ({ totalCount: n })` |
+| TACTIQL1371 | With `refetch: false`, a query keeps a written value until its next answer (warning) | Leave `refetch: false` out |
+| TACTIQL1373 | `stableUnder` is not a list of field names written in the call, or the query has no list it fits | Write the names in the call, for fields of the list's items. Leave it out where there is no list |
+
+### Feeds
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1060 | `startPages()` doesn't get two inline functions | Write the page function and the next-page function in the call |
+| TACTIQL1061 | An operation starts inside a `startPages()` function | Read from the page's query, or start the operation in the component |
+| TACTIQL1062 | The query of a page is used for something else than reading | Read the fields in the page function and return them |
+| TACTIQL1063 | A `startPages()` function has the wrong shape | Take `(query, param)` and `(page, param)`, and don't make them async |
+| TACTIQL1064 | The page function reads nothing | Return what the page reads: `query.todos({ limit: 10, offset })` |
+| TACTIQL1065 | The page parameter holds schema data | Use a cursor, an offset or an id |
+| TACTIQL1165 | A list's parent can't be loaded again by its key | Add a field that can to the config, `refetch: { Board: 'board' }`, or `refetchFrom: (query) => query.field({ ... })` to the call |
+| TACTIQL1166 | `refetchFrom` returns another type than the list belongs to | Return that object from a root field |
+| TACTIQL1167 | A nested page function uses a value that the parent can't supply | Pass it as a prop. Give a list filtered by local state its own query: `startPages((query, after = null) => …)` |
+| TACTIQL1168 | A nested feed's page parameter has no literal default | `after: string \| null = null`, or `= 0` for an offset |
+| TACTIQL1169 | A nested feed starts from something else than schema data | Pass a prop typed with a schema type, or data from `startQuery()` |
+| TACTIQL1170 | A nested page function reads data besides its first parameter | Read it outside, and pass the value as a prop |
+| TACTIQL1171 | The config's `refetch` entry doesn't fit the schema | Name a Query field that returns the type and takes its key fields |
+| TACTIQL1235 | A nested feed's object may be null | Start the feed in a component that renders once the object is there: `{viewer && <Todos user={viewer} />}` |
+| TACTIQL1276 | An insert into a feed that can't be followed to its `startPages()` is not checked (warning) | Pass the feed down as a prop, or provide its context where the feed starts |
+| TACTIQL1295 | A feed gets both `{ next }` and `{ previous }` | Keep one. To page both ways around an item, start two feeds |
+| TACTIQL1296 | An insert into a `{ previous }` feed doesn't say which end | `at: 'end'` for a new item, `at: 'start'` for one before the oldest |
+
+### Parts that come later
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1344 | Data inside `<Later>` is read by the parent, before it has arrived | Read it in a component rendered inside `<Later>` |
+| TACTIQL1345 | A `<Later>` defers nothing (warning) | Put the component that reads the slow fields inside it, or use `QueryBoundary` |
+| TACTIQL1346 | `<Later>` holds a mutation's or subscription's result, or a value it can't be handed | Render the component outside it, or give the slow part its own query |
+| TACTIQL1347 | The schema doesn't declare `@defer` | Set `later: 'defer'` if your server answers it. Otherwise give the slow part its own query |
+
+### Server rendering
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1185 | A hook in a server component | Put `'use client'` at the top of the module, or `await api.fetch(definition, arg)` |
+| TACTIQL1186 | One client is shared by every request of a server, or `connect(signal)` runs on the server (warning) | Make one per request: `const getApi = cache(() => connect({ url }))` |
+| TACTIQL1270 | A client marked `clientComponentsAsVisitor` is made where no visitor is known (warning) | Make it per request where you read `cookies()` or `headers()`. Never set the flag on a client with the server's own token |
+| TACTIQL1271 | A `'use cache: private'` with a `stale` under 30 s is left out of every prefetch (note in the dev server) | `cacheLife({ stale: 30 })` or more |
+
+### Cache and snapshot
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1250 | The installed Graphcache ignores the generated types (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer |
+| TACTIQL1251 | The project uses Graphcache and the config doesn't say so (warning) | Set `graphcache: true`, or `false` when the client keeps the document cache |
+| TACTIQL1261 | Graphcache with `persisted.stripDocuments` | [Keep the documents and send ids](persisted.md#send-ids-and-keep-the-text) |
+| TACTIQL1340 | The operations snapshot is out of date | Run `tactiql codegen` and commit the file |
+| TACTIQL1341 | The config asks for a snapshot that isn't there | Run `tactiql codegen` and commit the file |
+
+### Project and schema
+
+| Code | Error | Fix |
+| --- | --- | --- |
+| TACTIQL1033 | Two rewrites of the same code overlap | A compiler bug: please report it. Until then, give the inner call a statement of its own |
+| TACTIQL1110 | A test passes a plain object to a component that reads fields with arguments | Wrap it in `mock()` from `@tactiql/runtime/testing` |
+| TACTIQL1260 | An import has another case than the file's name | Write the name as it is on disk |
+| TACTIQL1262 | One file is in the project under two names | Link the folder once, or leave the second link out of the tsconfig's `include` |
+| TACTIQL1263 | An import that leaves a linked folder means two different files | Import it by an alias of the tsconfig's `paths` |
+| TACTIQL1265 | A bundled module is not in the TypeScript project | Add it to the tsconfig's `include`, or point the config's `tsconfig` to one that includes it |
+| TACTIQL1320 | A test reads a field that the app doesn't fetch | Start a query in the test, or read the field in the app |
+| TACTIQL1353 | An import of `startQuery()`, or of `@tactiql/runtime` in the generated module, isn't found | Install `@tactiql/runtime` in the package of the generated module, or map the alias in the tsconfig's `paths` |
+| TACTIQL1372 | The code uses a deprecated field or argument (warning) | Use what the schema's reason names. To keep it: `// tactiql-ignore TACTIQL1372` |
+| TACTIQL2001 | Two operations, fragments or `<Later>` parts have the same name | Rename a function |
+| TACTIQL2003 | The generated document is not valid GraphQL | Follow the help at a read. At an operation it is a compiler bug: please report what `tactiql print` shows |
+| TACTIQL2004 | A fragment was not found | Include the module in `tsconfig.json`. If it is there already, please report a compiler bug |
+| TACTIQL2006 | The schema uses a type it doesn't define, or a union without members | Download the schema again, or list all its files in the config's `schema` |
+| TACTIQL2008 | A module doesn't parse | Fix the syntax error |
+| TACTIQL2009 | The TypeScript checker failed or stopped answering | Run the command again, then report it with the message. For a slow one, raise [`TACTIQL_CHECKER_TIMEOUT`](cli.md#when-the-type-checker-hangs) |
 
 ---
 

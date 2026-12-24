@@ -20,6 +20,6 @@ npx --no -- tactiql print --fixture CountryCard`}</Code>
     <Code file="Terminal · installation example">{`npx --no -- tactiql print CountryCardQuery --fields --json
 npx --no -- tactiql why src/CountryCard.tsx:6 --brief`}</Code>
     <h2>Fix a failed check</h2>
-    <p>Run <code>npx --no -- tactiql check</code> from the app directory. Follow the source location and suggested edit. For example, TACTIQL1010 means a mutation field was stored before it was called. Keep the executor and call its field directly in the handler. Get the explanation for your error with <code>npx --no -- tactiql explain</code> followed by its code.</p>
+    <p>Run <code>npx --no -- tactiql check</code> from the app directory. Follow the source location and suggested edit. For example, TACTIQL1010 means a mutation field was stored before it was called. Keep the object that <code>startMutation()</code> returned and call its method directly in the handler. Get the explanation for your error with <code>npx --no -- tactiql explain</code> followed by its code.</p>
   </Guide>;
 }

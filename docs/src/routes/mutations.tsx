@@ -28,10 +28,10 @@ export function BookRow({ book }: { book: Book }) {
     <button disabled={pending} onClick={() => save()}>
       {pending ? 'Saving…' : book.finished ? 'Mark unread' : 'Mark finished'}
     </button>
-    {error && <span role="alert">{error.message}</span>}
+    {error && <span role="alert">Could not save. Try again.</span>}
   </li>;
 }`}</Code>
-    <p><code>startMutation()</code> creates the executor during render. The click calls <code>setFinished</code>. Its first argument is sent to the API. The second gives TactiQL the ID and the new value to display while the request runs. A rejection rolls the optimistic change back, shows the error, and enables the button for another attempt.</p>
+    <p><code>startMutation()</code> is called while rendering, like a hook. The click calls <code>setFinished</code>. Its first argument is sent to the API. The second gives TactiQL the ID and the new value to display while the request runs. A rejection takes the change back, shows the message, and enables the button for another attempt.</p>
     <h2>Render the rows from a query</h2>
     <Code file="src/ReadingList.tsx">{`import { BookRow } from './BookRow';
 import { startQuery } from './graphql';
@@ -40,6 +40,6 @@ export function ReadingList() {
   const books = startQuery().books({ limit: 10 });
   return <ul>{books.map(book => <BookRow key={book.id} book={book} />)}</ul>;
 }`}</Code>
-    <p>For a mutation that returns a payload such as <code>{'{ book }'}</code>, nest the optimistic patch under <code>book</code> too. If the screen still fetches after a successful edit, run <code>npx --no -- tactiql check</code> and print the mutation by name. Its report explains which lists need another request.</p>
+    <p>For a mutation that returns a payload such as <code>{'{ book }'}</code>, nest the optimistic value under <code>book</code> too. If the screen still fetches after a successful edit, run <code>npx --no -- tactiql check</code> and print the mutation by name. Its report explains which lists need another request.</p>
   </Guide>;
 }

@@ -7,8 +7,10 @@ export function head() {
 
 export function Component() {
   return <Guide path="frameworks" intro="Choose the integration that owns rendering in your app. Preact uses an urql Provider and hooks. In the Next.js App Router, a server page can fetch data before it sends HTML.">
-    <p>In your npm app, <a href={base + 'get-started#pack'}>run the installer</a>. It reads your dependencies and selects the Preact or Next.js packages for you.</p>
+    <p>Both setups start like the <a href={base + 'get-started'}>React installation</a>, with other packages.</p>
     <h2>Preact with Vite</h2>
+    <Code file="Terminal">{`npm install @tactiql/runtime @urql/core @urql/preact
+npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin`}</Code>
     <p>Save your API schema as <code>schema.graphql</code> and run <code>npx --no -- tactiql init</code>. The CLI detects a Preact-only app. Check that the generated config sets <code>runtime: '@tactiql/runtime/preact'</code> and selects the tsconfig that includes your components. If you change the runtime, run <code>npx --no -- tactiql codegen</code>.</p>
     <Code file="vite.config.ts">{`import tactiql from '@tactiql/vite-plugin';
 import preact from '@preact/preset-vite';
@@ -17,6 +19,8 @@ import { defineConfig } from 'vite';
 export default defineConfig({ plugins: [tactiql(), preact()] });`}</Code>
     <p>Use <code>Provider</code> from <code>@tactiql/runtime/preact</code> with your client. Inside it, wrap query components in the generated <code>QueryRoot</code>. The component still imports <code>startQuery</code> and schema types from <code>./graphql</code>.</p>
     <h2>Next.js App Router</h2>
+    <Code file="Terminal">{`npm install @tactiql/next @tactiql/runtime @urql/core urql
+npm install -D @tactiql/cli @tactiql/compiler`}</Code>
     <p>Put the schema in the app root, run <code>npx --no -- tactiql init</code>, and add <code>serverComponents: true</code> to the generated TactiQL config. Wrap your existing Next config:</p>
     <Code file="next.config.ts">{`import { withTactiql } from '@tactiql/next';
 

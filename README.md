@@ -55,15 +55,33 @@ Add `{todo.status}` beside the text and every query that supplies this row picks
 You only edit `TodoItem`.
 
 TactiQL also selects `__typename` and cache keys such as `id`. If the compiler can’t
-trace a schema read back to a query, it reports a build error with a fix.
+trace a read back to a query, the build fails with an error that says how to fix it.
 [See how conditions and lists affect what gets fetched](docs/guide/queries.md#queries).
 
 ## Quick start
 
-### Try a change locally
+### Add it to your app
 
-From a TactiQL checkout with Node.js 22.18+ and pnpm, print the Countries example’s
-list query. This works offline once you’ve installed the dependencies.
+You need Node.js 22.18+ and a React app on Vite with TypeScript. Save your API's `schema.graphql`
+next to `package.json` and run:
+
+```sh
+npm install @tactiql/runtime @urql/core urql
+npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
+npx --no -- tactiql init
+```
+
+`tactiql init` generates types and helpers from your schema, adds the Vite plugin or tells you
+where to put it, and prints a first component. Then
+[connect it to your API](docs/guide/setup.md#render-your-first-query).
+
+Keep the `--no --`: the npm package named plain `tactiql` is an unrelated project. For Preact,
+Next.js and other bundlers, see [Setup and build](docs/guide/setup.md).
+
+### Or try an example first
+
+In a checkout of this repository, with Node.js 22.18+ and pnpm, print the query of the Countries
+example. Once the dependencies are installed, this works offline.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -72,58 +90,71 @@ pnpm --filter tactiql-example-countries exec tactiql print useCountriesQuery
 ```
 
 Add `{country.capital}` after `{country.name}` in
-[`CountryRow.tsx`](examples/countries/src/CountryRow.tsx#L8) and rerun the last command.
-Look for `capital` in `CountryRow_country`. Undo the edit and print again.
-The [walkthrough](examples/countries/README.md#change-one-row) shows why the details
-panel still gets the capital.
-
-### Use your own schema
-
-In an existing React and Vite app using npm, run these commands from the app directory
-with Node.js 22.18+ and your `schema.graphql` in place:
-
-```sh
-npm install @tactiql/runtime @urql/core urql
-npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
-npx --no -- tactiql init
-```
-
-Keep the `--no --`: the unscoped npm package `tactiql` is an unrelated project. For Preact,
-Next.js and other bundlers, see [Setup and build](docs/guide/setup.md).
-
-`tactiql init` generates schema types and helpers, sets up the Vite plugin or tells you
-where to add it, and prints a component for your schema.
-[Connect it to your API](docs/guide/setup.md#render-your-first-query).
+[`CountryRow.tsx`](examples/countries/src/CountryRow.tsx#L8) and run the last command again.
+`capital` is now in the `CountryRow_country` fragment. The
+[walkthrough](examples/countries/README.md#change-one-row) continues from there.
 
 ## Documentation
 
-| Guide | Read it for |
-| --- | --- |
-| [Setup and build](docs/guide/setup.md) | Install, `tactiql.config.ts`, Vite, other bundlers, Next.js, persisted operations, a REST API without a GraphQL server |
-| [Reading data](docs/guide/queries.md) | The rules the compiler follows, query arguments, patterns, fragment arguments, query options, refetching, errors |
-| [Supported patterns](docs/guide/patterns.md) | The code you can rely on, what is refused, and what to write instead |
-| [Mutations, subscriptions and the cache](docs/guide/mutations.md) | `startMutation`, `useAction`, optimistic updates, `patch`/`insert`/`remove`, Graphcache, client state |
-| [Lists and pagination](docs/guide/pagination.md) | Feeds with `startPages()`, lists that belong to an object |
-| [Definitions, preloading and signals](docs/guide/definitions.md) | Queries outside components, `connect`, reading an object by its key, operation directives, `api.live` |
-| [Parts that come later](docs/guide/later.md) | `<Later>` (`@defer`), a part of a page with its own query |
-| [Server rendering](docs/guide/server.md) | React server components, `<Hydrate>`, server actions, signed-in apps |
-| [Testing and debugging](docs/guide/testing.md) | The fixture client, `requestLog`, components given data, why a query fetched |
-| [Costs and data flow](docs/guide/costs.md) | The operations snapshot, `tactiql diff` in pull requests, [what the runtime weighs](docs/guide/costs.md#what-the-runtime-weighs), what the compiler can follow |
-| [Adopting TactiQL](docs/guide/adopting.md) | Moving an urql, Graphcache, Apollo Client or Relay app over one screen at a time |
-| [The CLI and coding agents](docs/guide/cli.md) | Every `tactiql` command, and the loop an agent runs with them |
-| [Errors and how to fix them](docs/guide/errors.md) | Every `TACTIQL` code with its fix |
-| [Examples](docs/guide/examples.md) | Eleven runnable apps in reading order, and where each feature is shown |
+New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
+[Reading data](docs/guide/queries.md). The rest is there for when you need it.
 
-The [guide's index](docs/guide/README.md) lists the same files in reading order. Each example
-has a ten-minute guided README. The docs site (source in [`docs/src`](docs/src/), run it with
-`pnpm docs:dev`) is a shorter tour for deciding whether TactiQL fits.
+### Start here
+
+| Guide | Read it to learn about |
+| --- | --- |
+| [Setup and build](docs/guide/setup.md) | Install, render a first query, check it in CI |
+| [Reading data](docs/guide/queries.md) | What gets fetched, arguments, loading and errors, refetching |
+| [Sharing data between components](docs/guide/components.md) | Callbacks, context, and props that change what is fetched |
+| [Supported patterns](docs/guide/patterns.md) | Recipes to copy, and what to write in place of refused code |
+| [State, tables and libraries](docs/guide/libraries.md) | Keeping data in state or a store, table and chart libraries, lodash |
+
+### Change data
+
+| Guide | Read it to learn about |
+| --- | --- |
+| [Mutations](docs/guide/mutations.md) | Pending state, optimistic updates, adding to and removing from lists |
+| [The cache](docs/guide/cache.md) | What a mutation refetches, and the opt-in normalized cache |
+| [Subscriptions](docs/guide/subscriptions.md) | Live events, and showing them in a list |
+| [Client state](docs/guide/client-state.md) | Selections, drafts and other state the server does not have |
+
+### Build bigger screens
+
+| Guide | Read it to learn about |
+| --- | --- |
+| [Lists and pagination](docs/guide/pagination.md) | Load more, infinite lists, chats, lists inside an object |
+| [Definitions, preloading and signals](docs/guide/definitions.md) | Queries for route loaders, scripts and signals |
+| [Parts that come later](docs/guide/later.md) | Show the page at once and a slow part when it arrives |
+| [Server rendering](docs/guide/server.md) | React server components, streaming, server actions, signed-in apps |
+
+### Test and ship
+
+| Guide | Read it to learn about |
+| --- | --- |
+| [Testing and debugging](docs/guide/testing.md) | Test a screen without a server, and find out why a query was sent |
+| [Costs and data flow](docs/guide/costs.md) | Review what a change fetches, the bundle size, what the compiler can follow |
+| [Persisted operations](docs/guide/persisted.md) | Send ids instead of query text |
+| [Bundlers, Next.js and monorepos](docs/guide/bundlers.md) | webpack, Rspack, Rollup, esbuild, Next.js, shared packages |
+| [A REST API without a GraphQL server](docs/guide/rest-api.md) | Run the queries in the browser against REST endpoints |
+| [Adopting TactiQL](docs/guide/adopting.md) | Move an urql, Apollo Client or Relay app over one screen at a time |
+
+### Look something up
+
+| Guide | Read it to learn about |
+| --- | --- |
+| [Configuration](docs/guide/configuration.md) | Every option of `tactiql.config.ts` |
+| [The CLI and coding agents](docs/guide/cli.md) | Every `tactiql` command, the editor, and working with agents |
+| [Errors and how to fix them](docs/guide/errors.md) | Every `TACTIQL` code with its fix |
+| [Examples](docs/guide/examples.md) | Eleven apps to run, and where each feature is shown |
+
+The docs site is a shorter tour. Run it with `pnpm docs:dev`; its source is in
+[`docs/src`](docs/src/).
 
 ### For coding agents
 
 Building an app with TactiQL: install the [skills](skills/) with
 `npx skills add JoviDeCroock/TactiQL`, and run `tactiql agents` for the guide that matches the
-installed version (`tactiql agents <topic>` for one topic). Working on this repository: read
-[AGENTS.md](AGENTS.md).
+installed version. Working on this repository: read [AGENTS.md](AGENTS.md).
 
 ## Not built yet
 
@@ -132,7 +163,6 @@ installed version (`tactiql agents <topic>` for one topic). Working on this repo
   `@defer` is [`<Later>`](docs/guide/later.md#a-slow-part-of-a-page).
 - **`<Hydrate>` for Preact**: streaming what a server fetched into a Preact app (it renders
   on the server with urql's `ssrExchange`, see [Server components](docs/guide/server.md#server-components)).
-
 
 ## Packages
 
@@ -145,14 +175,12 @@ installed version (`tactiql agents <topic>` for one topic). Working on this repo
 | `@tactiql/next` | `withTactiql()`: the compiler in Next.js, with Turbopack and webpack |
 | `@tactiql/runtime` | Runs compiled operations on urql: `@tactiql/runtime/react` for React, `@tactiql/runtime/preact` for Preact, `@tactiql/runtime` without hooks (definitions and `connect`) |
 
-
 ## Inspiration
 
 TactiQL draws on two projects. [Relay](https://relay.dev) showed that each component should
 declare the data it needs, and that a compiler can combine those fragments into one query.
 [GQty](https://gqty.dev) showed that reading plain objects can be all it takes to write a
 query.
-
 
 ## Contributing
 

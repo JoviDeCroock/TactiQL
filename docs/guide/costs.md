@@ -1,18 +1,26 @@
 # Costs and data flow
 
-The operations snapshot, `tactiql diff` in review, and how far the compiler follows data.
+See what an edit does to your requests before you merge it, what TactiQL adds to your bundle, and
+how far the compiler follows your data.
+
+- [What a change costs](#what-a-change-costs): the operations snapshot and `tactiql diff`
+- [What the runtime weighs](#what-the-runtime-weighs)
+- [Data flows the compiler follows](#data-flows-the-compiler-follows)
+- [Assumptions](#assumptions) the compiler makes about your code
+- [Guards the query keeps, and those it cannot](#guards-the-query-keeps-and-those-it-cannot): when a
+  condition saves a fetch
 
 ## What a change costs
 
-A small edit can be a large network change, and the code does not show it: the queries are
-written from what the code reads. Two things show it. The **operations snapshot**,
-`tactiql.operations.graphql` next to the config, lists every request the app sends, field by
-field, with where each field is read and how many times it is fetched; it is committed, so a
-pull request's own diff shows the cost of the change. **`tactiql diff`** says the same in words,
-the most expensive change first.
+One new read can fetch a field for every item of a list, and the component's diff does not show it.
+Two things do:
 
-A details panel given `todos.find(...)` that starts reading the todo's comments is one line
-in the component and this in the snapshot's diff:
+- The **operations snapshot**, `tactiql.operations.graphql`, lists every request your app sends,
+  field by field. You commit it, so the pull request's own diff shows the change.
+- **`tactiql diff`** says the same in words, the most expensive change first.
+
+Suppose a details panel gets its todo from `todos.find(...)` and starts reading the todo's comments.
+That is one line in the component. In the snapshot it is this:
 
 ```diff
 -# ListQuery · query · src/List.tsx › List · id 7a918b8689e8
@@ -31,7 +39,7 @@ in the component and this in the snapshot's diff:
      id  # per item of todos(limit: 50) · key
 ```
 
-and this in `tactiql diff`:
+`tactiql diff` explains it:
 
 ```
 $ tactiql diff
@@ -44,7 +52,8 @@ ListQuery   src/List.tsx:9
   persisted id  7a918b8689e8 → cf6411874d27
 ```
 
-The way out: the panel takes the id and starts a query of its own, for the one todo it shows.
+The panel's comments are fetched for all 50 todos, because the object comes out of the list. To
+fetch them for one todo, pass the panel the id and let it start its own query:
 
 ```tsx
 // src/TodoPanel.tsx
@@ -71,12 +80,9 @@ query TodoPanelQuery($id: ID!) { todo_ddac779b: todo(id: $id) { comments_6b375b7
 query TodoChooserQuery { todos_7c969688: todos(limit: 50) { id text } }
 ```
 
-How many items a list has is on its line. `up to 50` is what its `first`, `last`, `limit` or
-`take` argument asks, `up to $limit` says a variable sets it, and `unbounded` says it has none:
-the server decides how many come, and that is the line to look at in a review. Under two or
-more lists with numbers, `at most 250` is their product: the most objects the field is fetched
-for. The numbers go by those argument names, as an `Int`, because a schema cannot say which
-argument limits a list: they are upper bounds, never counts. From the todos example's snapshot:
+### Read the numbers
+
+Each list in the snapshot says how many items it can have:
 
 ```text
 search(text: $text) {  # list · unbounded
@@ -84,109 +90,47 @@ todos(limit: $limit) {  # list · up to $limit
 comments(first: 2) @include(if: $showComments) {  # list · up to 2 · per item of todos(limit: $limit)
 ```
 
-A changed limit is a change of cost in `tactiql diff`. With `todos(limit: 50)` and
-`comments(first: 5)` under it, raising the limit to 500 reads
-`~ todos(limit: 50) → todos(limit: 500)   up to 50 → 500 · at most 250 → 2500`; dropping
-the argument reads `up to 50 → unbounded`. A new request lists each of its lists with its
-bound (`list search(text: $text): unbounded`).
+| Text | Meaning |
+| --- | --- |
+| `up to 50` | The `first`, `last`, `limit` or `take` argument asks for 50 |
+| `up to $limit` | A variable sets the limit |
+| `unbounded` | No limit argument: the server decides. Look at this line in a review |
+| `at most 250` | The product of nested lists: the most objects the field is fetched for |
 
-A mutation's document depends on its own call, and on the lists that declare `stableUnder` for
-what it changes ([the cache](mutations.md#the-cache)). With `mutationResults: 'shared'` in the config, a read on a screen the mutation's result updates (one that holds the object by its
-key) also changes the mutation's response and its persisted id, and `tactiql diff` names the
-read:
+These are upper bounds taken from the argument names. They are never counts.
 
-```
-Add_addTodoMutation (mutation)   src/Add.tsx:5
-  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared', or its list's stableUnder)
-  persisted id  54dfb0e75906 → abb70a4d1f63
-```
+### Keep the snapshot current
 
-The kinds of change, most expensive first (the names `--fail-on` and `--json` use):
-`new-operation` (a new request, with its lists and their bounds), `list-field` (a field
-fetched per item of a list, with the lists, their page size and `at most` how many objects; a
-`why every item` line when one item was picked out of the list),
-`asked` (how often a `startQuery(todo)` is asked changed: `~ asked once per item of todos that
-renders Details now (was asked once per Details mounted)`; a new one says it on its `new request`
-line), `unconditional` (a field no longer under `@include`), `first-part` (a field that came later,
-in a part of the response, now with the first part), `refetch` (a query a mutation now has asked
-again, where its result patched it or its call's `refetch` left it alone: what `tactiql print
-<mutation>` computes), `patch` (a call that now writes a field beside its result, `this mutation
-now writes Ticket.commentCount itself; CommentCountQuery is asked again after it`), `field`,
-`arguments` (with how a list's bound changed: `up to 50 → 500`), `shared` (a field a read
-elsewhere puts in a mutation's response), `conditional`,
-`later` (a field now in a part of the response, `<Later>`: `~ comments(first: 20) now arrives
-later, in part TodoPage_Comments`), `retry` (what a `<Later>`'s retry of a part asks: `~ <Later>
-TodoPage_Comments: a retry asks the part alone, by todo(id:): TodoPage_Comments_retry · id
-…`, or the whole query and why; a new query says it on its `new request` line, and the part's
-own operation is not a new request of its own), `patched`, `left-alone` (a query a call's `refetch: false` or
-`refetch: ['User']` no longer asks: [Lists](mutations.md#lists-remove-and-insert)), `unpatch` (a call that no longer writes a field),
-`deprecated` (a field the app fetched already that the schema now deprecates: `~ now deprecated:
-title   in todos`; a field or request that comes says the deprecated fields in it on its own
-line, `+ title (deprecated)`, `+ viewer { login name } (deprecated: login)`), `removed-field`, `removed-operation`. A changed persisted id is said once per operation.
+1. Run `npx --no -- tactiql codegen --snapshot` once and commit the file.
+2. While you work, the dev server or a watch build keeps it up to date once your saves settle.
+   `next dev` does so with webpack. Otherwise run `npx --no -- tactiql codegen`.
+3. In CI, `tactiql check` fails when the file is stale (TACTIQL1340).
 
-- **The file.** One per config, a `.graphql` file with comments: every operation as it is
-  sent, fragments merged in, sorted by name and fields by name, so one field read is one line
-  added, with the `#@` line above it. After a field: `deprecated` when the schema deprecates it
-  (`deprecated on Todo` for an interface's field that only the types named deprecate), `list` with `up to` how many items or
-  `unbounded`, `per item of` the lists it is under and `at most` how many objects, why no
-  read selects it (`key`, `for the cache`, `for other queries`, `first page of
-  ...`), `later, in part <label>` where a part of the response starts (`<Later>`). Above it: where it is read, for a field under a list where the item came from, and a
-  guard the query cannot keep (`fetched whatever "open" says (declared after startQuery())`,
-  the TACTIQL1342 note's words): why every row pays for a field that looks conditional. A
-  mutation ends with what each query does after it, and which a call's `patch` makes asked
-  again (`patch writes Query.openCount`, as the request log says).
-- **Places, not lines.** The file names a place as the module and the named functions around
-  the code, outermost first: `src/TodoItem.tsx › TodoItem`, `src/TodoItem.tsx › TodoItem ›
-  onToggle` for a named function inside it (an unnamed callback is its function's place).
-  Reads of a field in one place are one entry. A line added above a read changes nothing in
-  the file; a read moved to another function changes the lines that name it. `tactiql diff`,
-  `tactiql why` and `tactiql print --fields` compile the working tree and give lines. `__typename` and aliases are left out.
-  Operations only tests start are left out, as in the manifest; the id shown is the first 12
-  characters of the persisted id (the manifest stays the one list of ids). Never edit it.
-- **Keeping it current.** `tactiql codegen` writes it (it compiles the project, and writes
-  nothing while there are errors); the Vite plugin while the dev server or a watch build runs,
-  `@tactiql/unplugin` in watch mode (Rollup, Rolldown, webpack, Rspack, esbuild), and
-  `withTactiql()` in `next dev` with webpack. A dev server writes it once saves settle, and a
-  watch build once a build ends (whole, when the watch stops first), from the
-  modules the save compiled again: the operations made of a changed module are made again, the
-  others kept; only the first write, and the one after a schema change or a module with
-  errors, checks the whole project. It makes the file a module or an operation at a time between
-  its other work, and the Vite plugin makes no more of it from when a request comes until its answer starts: a page
-  asked for meanwhile waits at most for the one under way. A save before it is done starts it
-  again, and the file is written whole, at the end. esbuild does not say whether a context watches, so
-  `--watch` and `serve` write it from the first rebuild on: after the first save, not at
-  start (`tactiql codegen` does that). None writes a file that would be the same. `tactiql check`
-  of the whole project fails when it is stale (TACTIQL1340) and names the command, and `tactiql
-  check --fix` writes it as codegen does. After a merge conflict in it, run `tactiql codegen`: it
-  never reads the old file.
-- **Which projects.** Every project keeps a snapshot once the file is there: `tactiql codegen
-  --snapshot` writes it the first time (`tactiql init` says so), and until then `tactiql check`
-  notes that command (it does not fail). `snapshot: true` makes a missing file an error
-  (TACTIQL1341), `snapshot: false` turns it off, `snapshot: 'path/ops.graphql'` puts it
-  elsewhere.
-- **`tactiql diff [--base <ref>]`** compiles the working tree and reads the base's snapshot with
-  `git show` (no checkout, no install): where the branch left `origin/HEAD` (its merge base,
-  named in the first line), or `--base`. A base without a snapshot: it says so and how to get
-  one, exit code 0. `--markdown`: a line per operation with the details folded; `--json`:
-  `{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, renamed?: {
-  from, because?, parts?, through? }, id?: { before, after }, changes: [{ kind, field?, path?,
-  limit?, perItemOf?, atMost?, lists?, cost?, provenance?, everyItem?, because?, before?,
-  after?, query?, deprecated? }] }], counts }`;
-  `status` is `added`, `removed`, `changed` or `renamed`: an operation whose module's name took
-  a directory because a module of its file name came (`renamed: was PageQuery; its module's
-  name took a directory, since src/admin/Page.tsx has the same file name`, and its new
-  persisted id), one whose `<Later>` parts were renamed with the module of their component
-  (`parts`: each label and retry operation, before and after), or one that kept its name and
-  got another persisted id because a fragment it spreads was renamed (`through`: the files of
-  those modules). Exit
-  code 0, unless `--fail-on <kinds>` names a kind the diff has (1).
+Never edit it by hand. After a merge conflict, run `tactiql codegen`: it does not read the old file.
+
+The `snapshot` option in the config sets how strict this is: `true` makes a missing file an error
+(TACTIQL1341), a path puts the file elsewhere, and `false` turns it off.
+
+### `tactiql diff`
+
+It compiles your working tree and compares it with the snapshot at the point where your branch left
+`origin/HEAD`. It needs no checkout or install of the base.
+
+| Option | Effect |
+| --- | --- |
+| `--base <ref>` | Compare with another ref |
+| `[files...]` | Report only what an edit of these files costs |
+| `--fail-on <kinds>` | Exit with code 1 when the diff has one of these [kinds](#kinds-of-change) |
+| `--markdown` | One line per operation, with the details folded |
+| `--json` | The changes as data ([shape](#the-json-of-tactiql-diff)) |
+
+When the base has no snapshot, it says how to get one and exits with code 0.
 
 ### In every pull request
 
-A GitHub Actions job that puts `tactiql diff --markdown` in the job's summary and in one
-comment on the pull request, updated on each push. It uses only `gh` and
-`$GITHUB_STEP_SUMMARY`, and needs `contents: read` and `pull-requests: write` (a pull request
-from a fork gets a read-only token: the summary is written, the comment is not).
+This GitHub Actions job writes the diff to the job's summary and to one comment on the pull request,
+which it updates on each push. A pull request from a fork gets the summary only, because its token
+can't comment.
 
 ```yaml
 # .github/workflows/tactiql-diff.yml
@@ -223,22 +167,77 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
 ```
 
-`actions/checkout` and `actions/setup-node` are GitHub's own. In a monorepo, run it in the
-package that has the config (`working-directory:`). Add `--fail-on new-operation,list-field`
-to make those changes fail the check until someone looks.
+In a monorepo, run it in the package that has the config (`working-directory:`). Add
+`--fail-on new-operation,list-field` to fail the check on those changes.
+
+### Kinds of change
+
+`--fail-on` and `--json` use these names. The most expensive come first.
+
+| Kind | What changed |
+| --- | --- |
+| `new-operation` | A new request |
+| `list-field` | A field is fetched for each item of a list |
+| `asked` | How often a `startQuery(todo)` is asked, such as once per item instead of once |
+| `unconditional` | A field lost its `@include` |
+| `first-part` | A field that came later, in a `<Later>` part, now comes with the first part |
+| `refetch` | A mutation now causes a query to be asked again |
+| `patch` | A call now writes a field beside its result |
+| `field` | A new field outside a list |
+| `arguments` | An argument changed, with the list's old and new limit: `up to 50 → 500` |
+| `shared` | A read elsewhere puts a field in a mutation's response |
+| `conditional` | A field got an `@include` |
+| `later` | A field now arrives later, in a `<Later>` part |
+| `retry` | What the retry of a `<Later>` part asks |
+| `patched` | A mutation's result now updates a query without a request |
+| `left-alone` | A call's `refetch: false` or `refetch: ['User']` now leaves a query alone ([Lists](mutations.md#lists-remove-and-insert)) |
+| `unpatch` | A call no longer writes a field |
+| `deprecated` | The schema now deprecates a field the app fetches |
+| `removed-field`, `removed-operation` | A field or request is gone |
+
+A mutation can change without an edit to its call: when a list with `stableUnder` shows a field that
+it changes, or with `mutationResults: 'shared'` in the config ([the cache](cache.md)). The diff
+names the read that did it.
+
+### Snapshot details
+
+**Places.** The file names a module and its functions, such as `src/TodoItem.tsx › TodoItem`, and no
+line numbers. Adding a line above a read changes nothing in it. `tactiql diff`, `tactiql why` and
+`tactiql print --fields` give the lines.
+
+**Notes after a field.** `key`, `for the cache` or `for other queries` says why a field is there
+that no code reads. `deprecated` and `later, in part <label>` mark the fields they name.
+
+**Guards.** A comment such as `fetched whatever "open" says` marks a condition
+[the query can't keep](#guards-the-query-keeps-and-those-it-cannot).
+
+**Mutations.** Each ends with what every query does after it.
+
+**Left out.** `__typename`, aliases, and operations that only tests start. The id shown is the first
+12 characters of the [persisted id](persisted.md).
+
+**esbuild.** With `--watch` or `serve`, the file is written after the first save, and not at the
+start.
+
+#### The JSON of `tactiql diff`
+
+```text
+{ base: { ref, commit, mergeBase },
+  operations: [{ name, kind, at, status, renamed?: { from, because?, parts?, through? }, id?: { before, after },
+    changes: [{ kind, field?, path?, limit?, perItemOf?, atMost?, lists?, cost?, provenance?, everyItem?,
+      because?, before?, after?, query?, deprecated? }] }],
+  counts }
+```
+
+`status` is `added`, `removed`, `changed` or `renamed`. An operation is `renamed` when a new file
+with the same name makes its module's name longer. `parts` lists `<Later>` parts renamed with it.
+`through` lists the files of renamed fragments that changed the id of an operation that kept its
+name.
 
 ## What the runtime weighs
 
-What each feature adds to the JavaScript an app ships, in KB after gzip, measured on a
-production Vite build of a small app per row with React or Preact left out. "On top of" names
-the app it is compared with: a mutation is an app with one query and one mutation, measured
-against the same app with the query alone.
-
-Most rows build their own urql client, `new Client({ url, exchanges: [cacheExchange,
-fetchExchange] })` in a `Provider`, so they show the feature alone. The setup this guide writes,
-`connect({ url })` with `api.client` in the `Provider`, is the "Queries on connect()" row: an app
-made that way ships that row on top of "Queries". "Server rendering" is measured on top of it;
-"Live queries" uses `connect()` too and includes it.
+What each feature adds to the JavaScript you ship, in KB after gzip. Each row is a production Vite
+build of a small app, compared with the app under "On top of", without React or Preact.
 
 | Feature | What turns it on | KB gzip | On top of |
 | --- | --- | --- | --- |
@@ -255,24 +254,17 @@ made that way ships that row on top of "Queries". "Server rendering" is measured
 | Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 16.8 | urql alone |
 | Live queries, no view library | `api.live()` with `signals: true` | 21.7 | urql alone |
 
-A feature is loaded by the modules that use it, so a bundler puts it in the chunk of the screen
-that does: the compiler adds `installFeeds()` from `@tactiql/runtime/feeds` above the operations
-of a feed, `installMutations()` from `@tactiql/runtime/mutations` in a module with a
-mutation, a subscription or a read of `api.accept`, `installLists()` from
-`@tactiql/runtime/lists` in a module with a call that has `insert` or `remove`,
-`installPatches()` from `@tactiql/runtime/patches` in one with a call that has `optimistic` or
-`patch`, `installLater()` from `@tactiql/runtime/later` above a query with a part that comes
-later (`<Later>`), and `installApiCalls()` from `@tactiql/runtime/api-calls` in a module that calls
-`api.preload()`, `api.pages()`, `api.watch()` or `api.setDirectives()`. A feature loaded after a
-screen's queries mounted (a lazy route's chunk) does what it does when it was there from the start, with the same requests. Code the compiler does not
-compile (a test that builds operations by hand) installs a feature itself,
-`import { installFeeds } from '@tactiql/runtime/feeds'; installFeeds();`; a call that needs a feature nothing installed throws an error that names this import.
-`@tactiql/runtime/testing` installs every feature.
+You pay for a feature only when you use it, in the chunk of the screen that uses it. The compiler
+adds the import. The normalized cache is the one you turn on yourself.
 
-A normalized cache is the one feature an app turns on itself. `connect({ url })` uses urql's
-document cache; an app on Graphcache puts `normalizedCache()` from `@tactiql/runtime/graphcache`
-among its client's exchanges in place of Graphcache's own `cacheExchange()`, with the same
-options:
+The setup in this guide, `connect({ url })`, is "Queries" plus "Queries on connect()". "Live
+queries" includes `connect()`.
+
+### The normalized cache in your client
+
+`connect({ url })` uses urql's document cache. For
+[Graphcache](cache.md#opting-in-to-the-normalized-cache), put `normalizedCache()` among the client's
+exchanges, with the same options as Graphcache's `cacheExchange()`:
 
 ```ts
 // src/client.ts
@@ -285,56 +277,101 @@ const updates = {}; // your Graphcache updates
 export const api = connect({ url: '/graphql', exchanges: [normalizedCache({ ...graphcache, updates }), fetchExchange] });
 ```
 
-- `normalizedCache(options)` is one urql exchange, for `connect({ exchanges })` or a
-  `new Client({ exchanges })` of the app's: Graphcache's `cacheExchange(options)` with
-  `afterCacheExchange()` right after it, and around it what keeps the results of other values
-  of the config's operation directives out of the normalized cache. Given an exchange in place
-  of options, it holds that one: `normalizedCache(offlineExchange({ ...graphcache, storage }))`.
-- It installs the mutations feature as well: on a normalized cache TactiQL follows every
-  mutation the app sends, urql's `useMutation` included.
-- `@urql/exchange-graphcache` is an optional peer dependency of the runtime, imported by this
-  entry alone: an app on the document cache ships none of it.
-- Graphcache's own `cacheExchange()` on a client where TactiQL sees what the cache forwards
-  (`connect()`, or one with `afterCacheExchange()`) throws at the first query, in production
-  too, with the line to change. On a client of your own without `afterCacheExchange()`,
-  development says the line once, at the first query the cache asks again from its own data.
-  `afterCacheExchange()` stays for the document cache and caches
-  of your own; on a client with `normalizedCache()` it does nothing.
-- A cache of your own in `connect({ exchanges })` (neither urql's `cacheExchange` nor
-  `normalizedCache()`) holds results of the client's directive values only: a query sent in
-  other values (a call's own `directives`) fails with an error that names the line to use
-  instead, and is not sent. An app whose operations all use the client's values never sees it.
-- In tests, `mockClient(fixture, { exchanges: [normalizedCache({ ...graphcache })] })`; the
-  fixture client keeps the document cache by default.
+- It takes the place of Graphcache's own `cacheExchange()`. With that one, a client made by
+  `connect()` throws at the first query and names the line to change.
+- For offline support, give it the exchange:
+  `normalizedCache(offlineExchange({ ...graphcache, storage }))`.
+- It includes the mutations feature, because TactiQL then follows every mutation, urql's
+  `useMutation` included.
+- `@urql/exchange-graphcache` is an optional peer dependency. An app on the document cache ships
+  none of it.
+- In tests, pass it to the fixture client:
+  `mockClient(fixture, { exchanges: [normalizedCache({ ...graphcache })] })`.
 
-The numbers are measured again by the repository's tests, so they change with the code.
+**A cache of your own.** A client you build yourself needs `afterCacheExchange()` right after its
+document cache or your own cache. In `connect({ exchanges })`, your own cache holds results for the
+client's [directive values](definitions.md#operation-directives) only. A query sent with other
+values fails with an error that names the fix.
+
+**Code that is not compiled.** A test that builds operations by hand installs what it uses, such as
+`import { installFeeds } from '@tactiql/runtime/feeds'; installFeeds();`. The error for a missing
+feature names the import. `@tactiql/runtime/testing` installs every feature.
 
 ## Data flows the compiler follows
 
-Schema data can move through your code; the compiler follows it back to the query that fetches it:
+You can move schema data through ordinary TypeScript, and each read still finds its query. Where the
+compiler can't follow, it reports an error with a fix. [Supported patterns](patterns.md) is the
+short list to rely on. This section answers "does it follow this?".
 
-- **Reassignments and destructuring:** `let todo = a; todo = b` selects on both. A variable that changes after the query starts can't be used as a query argument.
-- **Narrowing:** `node.__typename === 'User'`, a type predicate (`function isUser(x: unknown): x is User`) or an assertion function narrowing an interface or union to one of its types selects through an inline fragment (`... on User { name }`). Narrowing data to a type it cannot be (`isUser(todo)` with a `Todo`, or `Todo & { name: string }`) is an error (TACTIQL1085), since the read would select nothing.
-- **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`). A project helper such as `cell<T, K extends keyof T>(row: T, key: K)` that reads `row[key]` can take the name from its caller. For example, `cell(todo, 'done')` selects `done`. A helper that takes a list, such as `pluck<T, K extends keyof T>(items: readonly T[], key: K)`, works the same way for each item, also through a copy (`[...items].sort(...)`), a loop or a `reduce`. When it returns the items, or a `Map` or object of them that it builds (a `groupBy`, a `keyBy`), what the caller reads of the result is selected on the list it passed. This works for scalar fields without arguments. For a field with arguments or nested data, read the values where their types are known and pass those values to the helper.
-- **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names. A prop or parameter typed with some of a schema type's fields (`todo: Pick<Todo, 'text' | 'author'>`, `Omit<>`, `Partial<>`, `Readonly<>`, an interface extending one) selects the fields it names, and what the function reads of an object field among them (`todo.author.name`) is followed, as for a prop typed `Todo`; a field with arguments in such a type (`note` of `Omit<Todo, 'id'>`) is TACTIQL1016: leave it out of the type. A copy passed to a function that takes the whole object (`done({ ...todo, text: 'x' })`) selects what it reads on `todo`; a copy that also holds other schema data (`{ ...first, author: second.author }`) is TACTIQL1007: pass the data itself, and the rest as a parameter of its own.
-- **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property, and so does one returning objects it makes around each item with `map` (`todos.map((todo) => ({ todo }))`).
-- **Custom hooks with their own query** ([pattern 1](queries.md#patterns)): what each call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. The same goes for a hook that returns a mutation or subscription result: an event, a reducer's value, or a function that performs the mutation (`return (text: string) => mutation.addTodo({ text })`), alone or in an object; each caller's reads of what it gives are merged into the hook's operation. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `tactiql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `tactiql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
-- **Render props and callbacks:** a function passed to a project component that calls it with schema data is followed to its reads. With `Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void })` calling `onSelect(todo)`, `<Row todo={todo} onSelect={(t) => track(t.status)} />` selects `status` in `Row`'s fragment, merged there rather than sent as a fragment of its own, so a caller that reads fields already selected leaves the document and its id unchanged (`tactiql print` shows `# merges List_onSelect_t`, `tactiql why` names the caller). Calls as `props.renderItem(item, index)`, `items.map(renderItem)` and `onSelect?.(todo)` work the same way. The function may be written inline, named, wrapped in `useCallback`, or picked by a condition (`a ? f : g`); components that pass the callback on (`<Row onSelect={onSelect} />`, `{...rest}`) are followed, up to 8 of them. When several callers pass a function for the same prop, the fragment selects what any of them reads. What the callee reads from the result (`pick(todos).text`) is selected on what the functions passed return. An exported component that nothing in the project passes a callback to compiles: a caller outside the project gets what its fragment selects, and the development guard throws on a read of anything else. A generic callee (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or a library function passes on only what it is given alongside, and a callback typed with some fields (`(todo: Pick<Todo, 'id' | 'status'>) => void`) selects those where it is called. Errors, each with its fix: a callee whose code is out of sight and that is not generic (TACTIQL1018), a callee that keeps the callback and calls it later (TACTIQL1007, TACTIQL1018), a function picked at runtime (`props.handlers[kind]`, TACTIQL1055), and a callback that returns data it does not get through its parameters (TACTIQL1056). Higher-order components are seen through when they render what they wrap with the props they are given: `memo`, `forwardRef`, a library's wrapper typed with the component's props (`withErrorBoundary(Item)`), and a project wrapper whose returned component renders `<Inner {...props} />` and uses `props` for nothing else. Any other wrapper is an error that says so (TACTIQL1007): render the component where the data is passed to it.
-- **Context:** a module-level context made with `createContext()` whose value holds schema data: what its readers read is added to the query of every provider (see [Data through context](queries.md#data-through-context)). A value every query can compute for itself (a module-level const or signal, a context read) may be a field argument in a fragment (see [Values every query can compute](queries.md#values-every-query-can-compute)).
-- **Live queries:** what any module reads from `export const todo = api.live(definition, arg)` (its `data` signal, in components, effects, `computed()`, through props of the data or its signal) is added to the definition's operation (see [Queries as signals](definitions.md#queries-as-signals)).
-- **Built-ins that box data again:** `Object.entries`, `Object.values`, `Object.fromEntries`, `structuredClone`, `new Map(...)` and `.get()`, a `new Set(...)` (iterated, spread, `.values()`, `Array.from`), `Object.groupBy` and `Map.groupBy` hand on the data they are given, also inside objects the code makes, at any depth (`Object.entries({ a: { todo } })`, `structuredClone({ list: todos })`, `new Map(todos.map((todo) => [todo.id, { todo }]))`, `Map.groupBy(todos.map((todo) => ({ todo })), (box) => box.todo.author)`), so reads of what they return select on it. So do callbacks that make boxes: `Array.from(todos, (todo) => ({ todo }))`, `todos.flatMap((todo) => [{ todo }])`, and a `reduce` that starts from `[]` or from an object holding data (`todos.reduce((list, todo) => [...list, todo], [] as Todo[])`, `list.concat(todo.author)`), and `let list = []; list = list.concat(todos)`. A generic function of the project that only hands its parameter to one of them (`function uniq<T>(items: T[]) { return new Set(items); }`) is followed per call, like any other. A list field with optional arguments read as a plain property (`query.todos`) is data wherever it is handed, not a function.
-- **Lists and collections the code fills:** a `[]`, `{}`, `new Map()`, `new Set()`, `new WeakMap()`, `m.get(key) ?? []`, a new list a built-in gives (`todos.filter(...)`, `todos.map(...)`, `Array.from(todos)`), or one a function of the module or `useMemo` makes, in a binding, filled with `push`, `unshift`, `splice`, `set` (keys and values) or `add`, or by index (`list[i] = todo`, `byId[todo.id] = todo`), selects on what is put in when it is read: taken apart (`const [first, ...rest] = list`), iterated, or returned, also in an object (`return { open, done }` of a hook). Puts through a `const` that names it again (`const out = list; out.push(todo)`), either branch of a conditional (`(todo.done ? done : open).push(todo)`), a list in an object made there (`acc.open.push(todo)` on `{ open: [], done: [] }`), a list of objects (`rows.push({ todo })`), and the lists of a `Map` or record filled by key count too: `m.set(key, [...(m.get(key) ?? []), todo])`, `rec[key] = [...(rec[key] ?? []), todo]`, `(rec[key] ??= []).push(todo)`, `if (!m.has(key)) m.set(key, []); m.get(key)!.push(todo)`, `const list = rec[key] ?? (rec[key] = []); list.push(todo)`, a list in a `const` object returned by a hook (`const lists = { open, done }`), and the accumulator of a `reduce` that starts from `{}` or `[]` (`(acc, todo) => { acc[todo.id] = todo; return acc; }`). Read back with `for…of`, `for…in`, `m.get(id)`, `m.values()`, `Object.values`/`entries` or `Array.from(m, …)`. A list taken out of it and filled is one of its lists, whatever reads them reads what goes in: by key (`const list = m.get(key); if (list) list.push(todo)`, `rec.own.push(todo)`), by iteration (`for (const list of m.values())`, `for (const [key, list] of m)`, `Object.entries(rec)`), in a callback written there (`m.forEach((list) => list.push(todo))`), in a Map of Maps (`m.get(a)!.get(b)!.push(todo)`), or by a function of the module that puts in only what it is given (`addTo(m, key, todo)`). Handed to a function of another module, a function named where its lists are handed out (`m.forEach(fill)`), a function that puts in what it is not given, or kept somewhere else (an object, a closure, a prop, another list), which could put more in, before or after it is filled, it cannot be traced: TACTIQL1001 says where it went and what to write. Data put into a list that something else may read is TACTIQL1007 where it is put in: a readonly list cast (`(todos as Todo[]).push(todo)`), the draft of immer's `produce`, a list inside an item of another list (`sections[0].rows.push(todo)`), or one two objects down. Make a new list instead: `[...todos, todo]`. A list in a class field or at module level keeps data across renders, and is TACTIQL1001 too: make it in the function that reads it.
-- **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change, also one passed to several tables. A list of another module the code calls the cells of itself (`todoColumns.map((column) => column.cell(todo))`, below) is followed too, when every use of it, and of what is taken from it, in every module of the project is a read: a member read or called, an array method that does not change it (whose callbacks and result are followed in turn), `for…of`, a `const` for it or an item, a copy (`{ ...column }`), a library function, or a function or component of the project that only reads it. Anything else (an assignment through an item however it is reached, `push` however it is called, a `let` for it, a `return` of it) is TACTIQL1055 naming the place (a module that loads it with `import()` or `require()` counts as one that changes it). The same holds for an object of functions (`cells.text = other` where it is imported, `Object.assign(cells, ...)`, `cells[key] = other`, through a re-export or `import * as`). Another module's list handed to a generic table (`table(todos, todoColumns)`) is followed the same way: what its cells read is selected on the rows passed with it. A list from out of sight whose items hold such callbacks, an object holding one that comes from state or `any`, or a list some module adds to, is an error (TACTIQL1055). Whether a generic type of the project holds data is read off its structure: `Column<Todo>` with `cell: (row: Row) => ReactNode` takes a todo and holds none, while `{ value: Row }` or `get(): Row` holds one (a method of a generic interface returns what the object was made with: reading through it is TACTIQL1001).
-- **Methods:** a method called with schema data (`base.render(todo)`, `this.draw(todo)`, `pickRenderer(kind).render(todo)`) selects what the method of every class or object of the project the receiver may be reads: the one its own class declares, an override in a subclass in any module, a class or object literal implementing an interface, each implementation of an abstract method. On an instance the compiler follows to where it is made (`new Circle()`, a `const` holding one, what a function of the project returns, `Object.assign(r, { render })`), that one; on anything else (a parameter of a class type, which a caller out of sight may fill; a factory or singleton of another module, a `let`, a field, a hook's value, `map.get(key)`), every class and object of the project of that type, matched as TypeScript matches types, by shape (a class whose methods have the same signatures counts too); a class only test modules (the config's [`tests`](testing.md#what-a-test-reads): `*.test.ts`, `*.spec.ts`, `__tests__/`, ...) make counts only for calls in test modules. What such a call returns is what any of them may return. Static methods (`F.format(todo)` with `F: typeof Format`, `this.format(todo)` in an inherited static method), the class a mixin returns and class expressions (`const Done = class extends Base {}`) count as any class does; their methods' fragments are named after the `const` or the mixin that holds the class. Arrow-function fields (`render = (todo: Todo) => ...`, also `static`), `#private` methods and methods named by a symbol (`[render](todo)`) count as methods. A class that keeps what its constructor is given in a field to use later (`new Table(columns).render(todos)`, `new TodoView(todo).title`) is an error saying to hand the data and the functions to one call (`render(rows, columns)`, `title(todo)`). An abstract or interface method nothing of the project implements is an error (TACTIQL1007). The same holds for guards and writes: an override that runs a function out of sight widens the guards around the call, also where a function of the project makes the call (`this.each(f)` in a template method, a helper on a shared instance), and one that writes what an argument was computed from is TACTIQL1004.
-- **Components picked at run time:** `<Widget todo={todo} />` with `Widget` a `const` or `let` picked by a conditional, an object or list of the project (`widgets[kind]`), a prop, a function of the project that returns one or returns what it is given (`passOn(DoneWidget)`, also of another module), or `memo()`/`forwardRef()` of one selects what every component it may be reads. A tag the compiler cannot follow to the components of the project (a computed destructuring) is TACTIQL1055, naming it.
-- **Components loaded lazily:** a component made with `lazy()` (React, `preact/compat`) or `next/dynamic` selects in the query that renders it what it would select imported: the document is the one a static import gives, and the code still loads later (`lazy` never makes a field `@defer`). The loader is read when it is written in the call or in a `const` (of the module or imported): `() => import('./Details')` (the default export), `.then((m) => m.Details)`, `.then(({ Details }) => Details)`, `.then((m) => ({ default: m.Details }))`, `async () => (await import('./Details')).Details`, `async () => ({ default: (await import('./Details')).Details })`, and `dynamic({ loader })`. `memo()` and `forwardRef()` around or inside it, fragment arguments and conditions work as for a component imported; `tactiql why` names the hop (`through lazy(() => import('./Details'))`), and a change to the module loaded compiles the parent again. `ssr: false` and `loading` change nothing: the fields are fetched by the query on the server all the same. A loader the compiler cannot read (a path in a variable or a template, a loader handed in as a prop or argument, a module outside the project) is TACTIQL1055: write the loader in place with the path written out, or pass the component an id and start its own query there.
-- **Named render functions** (`todos.map(renderRow)`, `const renderRow = (todo) => ...`) are followed like ones written in place, fragment arguments included.
-- **Plain data next to schema data:** `<FilterChoices {...view} />` with a plain object, a query root or a feed in a hook's dependency list (`useMemo(..., [todos])`), and fixtures in tests (see [Testing](testing.md#testing)) select nothing.
-- **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (TACTIQL1007), since whatever that code reads would not be fetched.
+### Values
 
-Values that live across renders are followed only where their own component sets them: a `useState` whose setter is only called there (its value the data, a list of it, or an object with the data in a member, `{ step: 2, todo }`), a `useReducer` whose reducer is the module's and whose `dispatch` is only called there, a `useRef` used only as `ref.current` there and assigned whole (a list typed `readonly Todo[]` collects rows with `seen.current = [...seen.current, todo]`, not with `push`). Others (a setter, a `dispatch` or a ref handed on, store hooks) are not traced: they may hold data of a query that has changed since. Keep the id and look the object up in the current data ([pattern 3](queries.md#patterns); a reordered list and a store are in [State, stores and class components](queries.md#state-stores-and-class-components)). Context is followed.
+| Code | What is fetched |
+| --- | --- |
+| `let todo = a; todo = b` | The reads of `todo`, on both `a` and `b` |
+| `{ ...todo }`, `const { text, ...rest } = todo` | The fields that are read of the copy |
+| A prop typed `{ name: string }` or `Pick<Todo, 'text'>` | The fields the type names |
+| `node.__typename === 'User'`, a type predicate, an assertion function | Reads after it, as `... on User` |
+| `todo[key]` with `key: 'text' \| 'done'` | Each field the key can name |
+| `Object.entries`, `Object.values`, `structuredClone`, `Map`, `Set`, `Object.groupBy`, `Array.from` | What you read of the result |
+| `todos.map((todo) => ({ todo }))`, `flatMap`, `reduce` into a list or an object | What you read of the items |
 
-A column registry: columns as objects with a function that renders a cell, in a module of their own.
+Limits:
+
+- A key typed `keyof Todo` fetches every field it can name, lists and objects included (warning
+  TACTIQL1343). Type it as the fields you read.
+- A field with arguments can't be read through a `Pick`, a structural type or a key helper. Read it
+  where the data is and pass the value on.
+- Narrowing data to a type it can't be is an error (TACTIQL1085).
+- A copy that mixes two objects, `{ ...first, author: second.author }`, can't be passed as one of
+  them. Pass them separately.
+
+### Functions and hooks
+
+| Code | What is fetched |
+| --- | --- |
+| `authorOf(todo).name` | `author { name }`, on the data you passed in |
+| `cell<T, K extends keyof T>(row: T, key: K)`, called as `cell(todo, 'done')` | `done` |
+| A hook that owns a query ([pattern 1](patterns.md#patterns)) | What every caller reads, in the hook's query |
+| A hook that returns a mutation's or subscription's result | What every caller reads, in that operation |
+| `todos.map(renderRow)`, `pick(todos).text` | The same as a function written in place |
+| `<Row onSelect={(todo) => track(todo.status)} />` | `status`, with the fields `Row` reads |
+
+A component that calls a callback with schema data fetches what the callbacks of **all** its callers
+read. The function can be written in place, named, wrapped in `useCallback`, picked with
+`a ? f : g`, or passed on through up to 8 components.
+
+A hook must be called where it is named. One that sits in a `let` or arrives as a prop can't be
+followed: pass what it returns. Arguments in a caller's reads must be constants. Move others into
+the hook.
+
+### Components
+
+| Code | Followed |
+| --- | --- |
+| `<Widget todo={todo} />` with `Widget` picked by a condition, from an object, or passed as a prop | Yes: what every component it may be reads |
+| `memo`, `forwardRef`, a library wrapper typed with the component's props | Yes |
+| Your own wrapper that only renders `<Inner {...props} />` | Yes. Any other wrapper is an error: render the component where the data is passed |
+| `lazy(() => import('./Details'))`, `next/dynamic` | Yes, when the path is written out. The parent's query fetches the fields before the code loads, also with `ssr: false` |
+| [Context](components.md#data-through-context) made at the top of a module | Yes |
+| [Live queries](definitions.md#queries-as-signals) made with `api.live()` | Yes |
+
+### Lists and maps you fill
+
+A list, `Map`, `Set` or object that the component makes and fills is followed: `list.push(todo)`,
+`byId[todo.id] = todo`, `map.set(key, [...(map.get(key) ?? []), todo])`, or a `reduce` that starts
+from `{}` or `[]`. So is one that a hook returns.
+
+These are not, and give TACTIQL1001 or TACTIQL1007:
+
+- a collection handed to a function in another module that may add to it;
+- a list in a class field or at module level, which outlives the render;
+- `push` into a list that something else may read, such as a readonly list you cast or immer's
+  draft. Make a new list: `[...todos, todo]`.
+
+### Lists of columns and cells
+
+What every `cell` of a list of columns reads is fetched where you call the cells with a todo. The
+columns may be in a module of their own:
 
 ```tsx
 // src/columns.tsx
@@ -364,91 +401,121 @@ export function TodoTable() {
 query TodoTableQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
 ```
 
-What every `cell` of the list reads is selected where a cell is called with a todo: the list
-may be in another module, iterated with an array method or `for...of`, as long as it is a
-`const` holding a list written out that no module adds to (`todoColumns.push(...)`,
-`todoColumns[0].cell = ...` anywhere in the project is TACTIQL1055 at the read, naming that place). A generic
-table component (`<Table rows={todos} columns={todoColumns} />`, `table(todos, todoColumns)`)
-follows the columns it is handed, written in the module that renders it or a registry of
-another module that no module writes to, on the rows handed with them.
+A generic table component of yours works the same way:
+`<Table rows={todos} columns={todoColumns} />`. The list must be a `const` that no module changes. A
+`push` or an assignment to it anywhere in the project is an error that names the place
+(TACTIQL1055). For table libraries, see [Tables](libraries.md#tables).
 
-However the call reaches a function of such a list or object, what every function it may run
-reads is selected: destructured (`({ cell }) => cell(todo)`), named (`const render = column.cell`),
-by index (`todoColumns[i].cell(todo)`) or computed key (`cells[key](todo)`: each property `key` may
-name), through `Object.values`/`Object.entries`, `filter`, `slice`, `find`, a spread into another
-list, mapped out (`todoColumns.map((column) => column.cell)`), or handed to a function of the
-project that calls it. A call with data of a function the compiler cannot follow to every
-function it may be is TACTIQL1055, never a call of the first one: a function a call returns, one a
-`Map` holds, a callback a function of the project calls with the items. A function of the project
-run through `.call()`, `.apply()` with a list written out, or `.bind()` whose result is only called
-is followed as the call it is; data handed as `this` is TACTIQL1055.
+### Classes and methods
+
+A method called with schema data fetches what that method reads. When the object may be one of
+several classes, it fetches what the method reads in each of them: subclasses, implementations of an
+interface, and classes of the same shape.
+
+A class that stores data or callbacks in its constructor to use later is an error. Hand both to one
+call: `render(rows, columns)`. Class components are not followed
+([State, stores and class components](libraries.md#state-stores-and-class-components)).
+
+### State, refs and stores
+
+State, a reducer or a ref is followed while only its own component sets it. A setter you hand on, or
+a store, is not: the object may come from a query that has changed since. Keep the id and look the
+object up in the current data ([pattern 3](patterns.md#patterns)).
+
+### Code the compiler can't see
+
+When you hand data to a package or a declared function, its types decide:
+
+- A type that names fields (`{ name: string }`) fetches those fields.
+- A schema type is an error (TACTIQL1007), because its reads would not be fetched.
+- A place typed so loosely that anything can be read, such as `any`, is an error too (TACTIQL1352).
+  See [Libraries that read fields by name](libraries.md#libraries-that-read-fields-by-name).
 
 ### Assumptions
 
-What the compiler cannot see, it assumes. Code that breaks these assumptions compiles, but may fetch with stale arguments or skip a conditional field:
+The compiler moves arguments and conditions to where the query starts. Code that breaks these
+assumptions compiles, but can fetch with an old value or miss a conditional field:
 
-- **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies. Components and hooks must be pure while they render anyway, so code that changes props, state or module data between `startQuery()` and a read is already broken; objects made during the render are the ones to change.
-- **The compiler rejects the writes it can see land on an argument.** A write between the start of the query and the read is an error (TACTIQL1004, at the write) when it lands on the value an argument reads, on a property on the way to it (`p.opts = x` for `p.opts.size`) or inside it (`p.filter.done = true` for `filter: p.filter`), and the compiler can tell it is that object: the binding itself; a `const`, a `let` never assigned again, or a destructured name for it; a member of a literal or of a spread copy that holds it; what a project function returns of its parameter, `Object.assign` or `Object.freeze` of their target, `list.sort()` of the list, `list.at(0)`; an element in `for...of` or in an array method's callback; and a project function, method, getter, setter or constructor that writes its parameter, `this` or a module-level object. A write is an assignment, `++`, `delete`, a destructuring assignment, `Object.assign`, `Object.defineProperty`, `Reflect.set`, or a method such as `push` (a list's `length` and its elements change each other). A write after the read, or in a block that returns or throws before it, or that `break`s out of a block, loop or `switch` that holds the read (and of every loop around it), does not count, nor one on a branch the read is not on (the other side of an `if` or a `?:`), in a `finally` whose `try` returns, or on an element at an index the compiler cannot name (`rows[i]`, an array method's callback) when the read is of one element; assigning a function (`el.onclick = () => ...`) does not run it. Writes before the query starts are done by then. Everything else compiles and is left to the argument check: a `let` assigned another object on some ways only, an object kept in a container or a closure, a generator, a proxy, a bound function, a callback a helper calls, a getter or setter reached through brackets, a constructor that returns what it is given, two parameters that are one object.
-- **The argument check is on in development and in tests.** It is the guarantee for what the compiler cannot see: the compiled read computes each argument again where you wrote it and throws when it differs from what the query was started with. Vitest with `@tactiql/vite-plugin` has it (Vitest runs a Vite dev server, where `verify` defaults to on). With another runner, or a test of compiled output, compile with `verify: true`: `tactiql({ verify: true })` for the Vite plugin and `@tactiql/unplugin`, `tactiql transform --verify`, `compiler.transform(file, code, { verify: true })`. Keep `NODE_ENV` other than `production` there and leave the runtime guard on. Variables are compared as they are sent, as JSON, copied when the request is made (each page of a feed with its own); a `File` or `Blob` of a multipart upload compares by its name, type, size and last change. When a cache hands out one object at two places of a response (a normalized cache does, for the same entity), the check cannot tell which place a read came through: it passes when the arguments are those of either place.
+- **Arguments and conditions stay the same until the read.** Don't change props, state or module
+  data between `startQuery()` and a read. A write the compiler can see is an error (TACTIQL1004).
+- **Reading a property has no effects.** No getter that gives something else each time, and no
+  proxy.
+- **Code out of sight doesn't change what you give it.** A library function is assumed not to write
+  to its arguments.
+- **A function that returns its argument's type reads nothing of it.** `proxy<T>(value: T): T`
+  fetches only what you read of the result. A field that the package lists inside is not fetched.
+- **A context has the same value where the query starts.** A provider between the query and a read
+  is an error when the compiler sees it (TACTIQL1137).
+- **A lazy component is the module its loader names.** A loader or alias swapped at run time is not
+  seen.
 
-  ```ts fragment
-  // vitest.config.ts
-  import tactiql from '@tactiql/vite-plugin';
-  import { defineConfig } from 'vitest/config';
+### The check in development and tests
 
-  export default defineConfig({ plugins: [tactiql({ verify: true })], test: { environment: 'jsdom' } });
-  ```
+The compiled read computes each argument again where you wrote it, and throws when it differs from
+what the query was started with. This catches what the compiler can't see, so keep it on in your
+tests.
 
-- **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. The rule for calls: **a call widens the guards around it when it runs, or is handed, a function whose code is not in the project — or a value that could hold one.** So `items.forEach(f)`, `new Promise(f)`, `useMemo(f, [])`, `useState(f)`, `JSON.parse(text, f)` or a library's `ext.iter(f)` widen when `f` comes from a prop, a parameter, a `let` or object property something reassigns (an object's, in any module, or through `import()`), or anything else whose code the compiler cannot follow to every function it may be, while the same calls with a callback written there or a project function by name do not. A value that could hold one counts the same: an object or list handed to a library (`lib.each({ onItem: f })`, `lib.all([g, f])`, `new Lib({ render: f })`), an instance of a project class whose method runs one (`lib.adopt(new Runner(f))`), and a getter or setter `Object.defineProperty` puts on an object (`{ get: f }`), wherever its properties are read after. So does a call the compiler cannot see into (a bound function, one held in a prop or made by another call, `f.call()` of one, `new` of a class held in a variable or only declared, a tagged template, a `for...of`, a spread, array destructuring, `yield*` or a built-in that iterates (`Array.from`, `new Set`, `new Map`, `Promise.all`, `Object.fromEntries`) of an iterator made elsewhere, such as a generator, a getter or setter that makes one; code the language runs for an object it converts to a primitive, `+v`, `` `${v}` ``, `v == 1`, `v + ''`, `v < 1`, `o[v]`, `String(v)`, `JSON.stringify(v)`, unless `v` is a primitive by type, a literal written there, or an object of a type the language declares such as a `Date`; `await` of a thenable that is no `Promise`; `instanceof` of a class with a static `Symbol.hasInstance` or one held in a variable; a decorator, a `using` declaration), and a project function or constructor that makes one, however deep (a helper that runs the callback it is given, unless the callback is one the compiler sees), unless the condition reads only locals that never left the function: an object literal never handed on, with every object on the way to what is read made in it too (`local.settings.on` with `local = { settings }` counts as `settings`) and no getter; and a library function handed what the condition reads, at that place or in a project function it calls (a helper that hands its parameter to a library widens where it is passed what the condition reads, not where it is passed another object). Calling a hook, a built-in of the language or a project function that calls nothing out of sight does not widen when it is handed no such function (nor a hook or built-in that keeps the function for later, `useEffect`, `useCallback`, `setTimeout`, `then`, `list.push(f)`), nor a project constructor that runs a callback written there, nor rendering JSX: a component runs after the render that made the element, and a handler or an effect after that, whether it writes what the condition reads or calls. That costs a little over-fetching and is never an error.
-- **A signal written after rendering starts the query again.** Setting a signal's `.value` (`@preact/signals`) in a function handed to an event handler, an effect or `useCallback` is not a write between the start and the read: it re-renders, and the query starts again with the new value. Any other write of a signal counts like the writes above.
-- **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way, also in a function or component the element is handed to, or a method an interface call may run (TACTIQL1137); the development check catches the rest at the read, naming the context.
-- **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
-- **A package's function that gives back what it is given reads none of it.** A function out of sight that returns its argument's type (`proxy<T extends object>(value: T): T`) is assumed to read nothing of the data on the way through: what your code reads of the result is fetched, and a field the package enumerates inside but your code never reads is not, while a function given the data that returns anything else is an error unless its types name the fields it reads (TACTIQL1352).
-- **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (TACTIQL1015).
-- **A lazy component is the module its loader names.** `lazy(() => import('./Details'))` and `dynamic(...)` are compiled as if `./Details` were imported: its reads are selected by the query that renders it, before its code arrives. A bundler alias or a loader swapped at run time that loads another module is not seen; with `ssr: false` the server still fetches the fields, and the component reads them once it loads.
+| Where | How to have it |
+| --- | --- |
+| Vite dev server, and Vitest with `@tactiql/vite-plugin` | On by default |
+| `next dev` | On by default |
+| `@tactiql/unplugin`, or a build you test | `tactiql({ verify: true })` |
+| `tactiql transform` | `--verify` |
+
+It also needs `NODE_ENV` other than `production` and the runtime guard on. Values are compared as
+they are sent, as JSON. A `File` or `Blob` compares by name, type, size and last change.
+
+To set it by hand in Vitest:
+
+```ts fragment
+// vitest.config.ts
+import tactiql from '@tactiql/vite-plugin';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({ plugins: [tactiql({ verify: true })], test: { environment: 'jsdom' } });
+```
 
 ### Guards the query keeps, and those it cannot
 
-A query is sent before the component that starts it renders. A guard it can compute there becomes
-`@include`: what it covers is fetched only while it holds, and the whole query is asked again when it
-changes. A guard it cannot compute is left out, and what it covers is fetched whatever it says. The
-code works either way; what changes is what is fetched, for every item of a list the guard is in.
+The query is sent before the component renders. A condition known at that point becomes `@include`:
+its fields are fetched only while it holds, and the query is asked again when it changes. Any other
+condition is left out, and its fields are always fetched. Your component renders the same either
+way.
 
-| The guard | Example | What is fetched | Said in `check` |
-|---|---|---|---|
-| A prop | `{detailed && <Details todo={todo} />}` | `@include`: only while it holds | — |
-| State declared before `startQuery()` | `const [open] = useState(false); const q = startQuery();` | `@include`; the query is asked again when it flips | — |
-| State declared after `startQuery()` | `const q = startQuery(); const [open] = useState(false);` | whatever it says | note TACTIQL1342, with the line it is declared on and what moving it does |
-| A call | `{isAdmin() && <Admin todo={todo} />}` | whatever it says | note TACTIQL1342, with `const ok = isAdmin();` before `startQuery()` when the call could move there (around a root field: warning TACTIQL1101) |
-| Query data | `{todo.done && <Details todo={todo} />}`, `selected === todo.id`, `if (...) ... else if (...)` | whatever it says, for every item | note TACTIQL1342 |
-| A child's own state, or its prop given query data | `open` in `Details`; `<Toggled detailed={todo.done} />` | whatever it says | note TACTIQL1342, at the value passed for a prop |
-| Around a hook or function given the data | `todo.done ? summary(todo) : null` | whatever it says | note TACTIQL1342 |
-| Around a list, or a field with arguments | `{open && todo.comments({ first: 3 }).map(...)}` | whatever it says | note TACTIQL1342 |
-| A `switch` case or `default` | `switch (todo.status) { case 'new': return <Details todo={todo} />; }` | whatever it says (a switch on a prop too: an `if` or `?:` on it is `@include`) | note TACTIQL1342 |
-| A `.filter` before a `.map` | `todos.filter((t) => t.done).map((t) => <Details todo={t} />)` | for every item | note TACTIQL1342 |
-| Around one field | `{todo.done && <s>{todo.text}</s>}` | whatever it says | — |
-| Whether an object is there | `{todo && <Details todo={todo} />}` | nothing to keep: no object, no fields | — |
-| One of several places of the same part, another with no guard | `{todo.done && <Details todo={todo} />}<Details todo={todo} />` | the other place fetches it anyway: the guard saves nothing | — |
-| A type check, a module constant | `isUser(result) ? <Person value={result} /> : null`, `SETTINGS.detailed && ...` | the type check is `... on User`; a constant is the same in every query | — |
+| Guard | Example | Fetched |
+| --- | --- | --- |
+| A prop | `{detailed && <Details todo={todo} />}` | Only while it holds |
+| State declared **before** `startQuery()` | `const [open] = useState(false); const q = startQuery();` | Only while it holds |
+| State declared **after** `startQuery()` | `const q = startQuery(); const [open] = useState(false);` | Always |
+| A call | `{isAdmin() && <Admin todo={todo} />}` | Always. Write `const ok = isAdmin();` before `startQuery()` |
+| Query data | `{todo.done && <Details todo={todo} />}`, `selected === todo.id` | Always, for every item |
+| A child's own state, or its prop given query data | `open` in `Details`, `<Toggled detailed={todo.done} />` | Always |
+| `switch` | `switch (kind) { case 'new': return <Details todo={todo} />; }` | Always. Use `if` or `?:` on a prop |
+| `.filter` before `.map` | `todos.filter((t) => t.done).map((t) => <Details todo={t} />)` | For every item |
+| A type check | `isUser(result) ? <Person value={result} /> : null` | For that type (`... on User`) |
 
-Every guard that is left out, noted or not, is said where its fields are asked about: `tactiql print
---fields` names it on every field it covers (`ignoredGuard`, with its place, why, the element or call
-it is around, the value passed for a fragment's prop and the list it is in), the summary of `tactiql
-print` lists each one with its field count, and `tactiql why` says it on a read it covers ("fetched for
-every item of todos whatever "todo.done" says (query data, src/List.tsx:14)") and on the guard itself
-(`tactiql why src/List.tsx:14:13`: the fields it does not decide). A dev server (Vite, Next) and the
-unplugin's watch modes (webpack `--watch`, Rollup and Rolldown `watch`, an esbuild context) print a
-note once, on the save that brings it; a one-off build prints none. The note names three ways to write it: compute the
-guard before `startQuery()`; have the part read its object again by its key, `const more =
-startQuery(todo)` in the component (a request of its own, sent only where it is shown: [The same
-object again, by its key](definitions.md#the-same-object-again-by-its-key)), or the config line its type needs
-for that (`refetch: { Board: 'board' }`, [as for a board](pagination.md#a-list-that-belongs-to-something)); or keep it with `// tactiql-ignore TACTIQL1342` on the line
-before (or `diagnostics: { TACTIQL1342: 'off' }` in the config for the whole project). A component
-given only its object's key fields is not noted: it fetches nothing the guard would save.
+When a left-out guard covers a component, a hook, a list or a field with arguments, `tactiql check`
+notes it (TACTIQL1342). You have three choices:
 
-A computed key is the same kind of cost: `todo[k]` with `k: keyof Todo` selects every field the key
-can name, a list or an object whole (TACTIQL1343, a warning). Type the key as the fields it reads.
+1. Compute the condition before `startQuery()`.
+2. Let the part ask for its object itself, with `const more = startQuery(todo)` in the component.
+   That is a request of its own, sent only where the component is shown
+   ([The same object again, by its key](definitions.md#the-same-object-again-by-its-key)). A type
+   without `node(id:)` needs `refetch: { Board: 'board' }` in the config
+   ([as for a board](pagination.md#a-list-that-belongs-to-something)).
+3. Keep it, with `// tactiql-ignore TACTIQL1342` on the line before.
+
+To find such guards, run `tactiql print`, which lists each with its field count, or
+`tactiql why <file>:<line>` on the read or the guard.
+
+**Calls that widen a guard.** A condition is also left out when something between `startQuery()` and
+the read may change what it tests. That includes running a function the compiler can't see, such as
+a callback from a prop: `items.forEach(props.onItem)`. The field is then always fetched, so it is
+never missing.
+
+**An argument that can throw**, such as `a / b` on bigints, is computed under the guards of its
+read. When those can't be computed where the query starts, it is an error (TACTIQL1015).
 
 ---
 
-Next: [Adopting TactiQL](adopting.md) · [All guides](README.md)
+Next: [Persisted operations](persisted.md) · [All guides](README.md)

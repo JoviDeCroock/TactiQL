@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { base, guides } from './guides';
+import { base, guides, repository } from './guides';
 
 export function Code({ file, children }: { file: string; children: string }) {
   return <figure class="code-block"><figcaption>{file}</figcaption><pre><code>{children}</code></pre></figure>;
@@ -15,6 +15,7 @@ export function Guide({ path, intro, children }: { path: typeof guides[number]['
     <aside><div class="desktop-menu"><p>Documentation</p>{menu}</div><details class="mobile-menu"><summary>Browse the guide</summary>{menu}</details></aside>
     <article class="article"><header><h1>{guide.title}</h1><p class="lead">{intro}</p></header>
       {children}
+      <p>Need more detail? The <a href={`${repository}/blob/main/docs/guide/${guide.full}.md`}>full guide on GitHub</a> covers this topic in depth.</p>
       <a class="next" href={next ? base + next.path : base + '#guides'}><span>{next ? 'Read next' : 'Back to'}</span><strong>{next?.title ?? 'All guides'} <span aria-hidden="true">→</span></strong></a>
     </article>
   </div>;
