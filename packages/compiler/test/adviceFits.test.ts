@@ -2630,6 +2630,109 @@ export function $Steps() {
 }
 `,
   },
+  // Data typed unknown in a parameter, cast back into a const: TACTIQL1215, with its fix.
+  K1215p: {
+    reported: ["TACTIQL1215[type-with-reads]"],
+    says: 'Type "value" as Todo',
+    reads: ["Todo.author", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $line(value: unknown) {
+  const t = value as Todo;
+  return t.author.name;
+}
+
+export function $Line() {
+  return <p>{$line(startQuery().todo({ id: '1' })!)}</p>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $line(value: Todo) {
+  const t = value;
+  return t.author.name;
+}
+
+export function $Line() {
+  return <p>{$line(startQuery().todo({ id: '1' })!)}</p>;
+}
+`,
+  },
+  // The same as a prop of a component.
+  K1215c: {
+    reported: ["TACTIQL1215[type-with-reads]"],
+    says: 'Type "value" as Todo',
+    reads: ["Todo.text"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+function $Card({ value }: { value: unknown }) {
+  const t = value as Todo;
+  return <p>{t.text}</p>;
+}
+
+export function $Page() {
+  return <$Card value={startQuery().todo({ id: '1' })!} />;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $Card({ value }: { value: Todo }) {
+  return <p>{value.text}</p>;
+}
+
+export function $Page() {
+  return <$Card value={startQuery().todo({ id: '1' })!} />;
+}
+`,
+  },
+  // A function kept in state and called with the data: the state is the cause, a const the fix.
+  K1001fs: {
+    reported: ["TACTIQL1001[call-it-by-name]"],
+    says: 'Keep it in a const, `const fmt = (t: Todo) => t.text`',
+    omits: 'Schema data has to be read from',
+    reads: ["Todo.text"],
+    before: `import { useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export function $Text() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const [fmt] = useState<(t: Todo) => string>(() => (t: Todo) => t.text);
+  return <p>{fmt(todo)}</p>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+export function $Text() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const fmt = (t: Todo) => t.text;
+  return <p>{fmt(todo)}</p>;
+}
+`,
+  },
+  // A list of a module-level object filled by its method: ids kept there, looked up where read.
+  K1001ms: {
+    reported: ["TACTIQL1001[keep-the-id]"],
+    says: '"store.opened" belongs to "store", declared at module level',
+    reads: ["Todo.author", "User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+const store = { opened: [] as Todo[], open(t: Todo) { this.opened.push(t); } };
+
+export function $Opened() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <ul>{todos.map((t) => <li key={t.id} onClick={() => store.open(t)}>{t.text}</li>)}{store.opened.map((t) => <li key={t.id}>{t.author.name}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery } from './graphql';
+
+const store = { opened: [] as string[], open(id: string) { this.opened.push(id); } };
+
+export function $Opened() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <ul>{todos.map((t) => <li key={t.id} onClick={() => store.open(t.id)}>{t.text}</li>)}{store.opened.map((id) => todos.find((todo) => todo.id === id)).map((t) => t && <li key={t.id}>{t.author.name}</li>)}</ul>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

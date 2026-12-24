@@ -75,6 +75,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/is an object made before Object\.assign\(\) puts data into it/, 'copy-into-new'],
   [/is filled |Fill it |is handed on at line|is given data at line \d+ /, 'fill-where-read'],
   [/is returned at line \d+, and where it goes its methods/, 'return-what-is-read'],
+  [/belongs to "[^"]*", declared (at module level|in )/, 'keep-the-id'],
   [/is a field of a class instance|is declared (at module level|in )/, 'local-list'],
   [/cannot tell what it returns of what it is given/, 'use-followed-code'],
   [/returns "[^"]*", which cannot be traced|returns data (the compiler cannot trace|of types no GraphQL type covers)/, 'return-what-it-is-given'],
@@ -92,8 +93,8 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/a function written in (it|"[^"]*" \([^)]*\)), and the compiler follows what such a\s+function returns/, 'write-at-module-level'],
   [/is an object this code writes|returns an object it writes/, 'drop-the-annotation'],
   // (Data that is a parameter already, or a loop's, where the compiler does not follow what hands it over: see `UNFOLLOWED_SOURCE`.)
-  [/is a parameter of a function called where it is written/, 'call-it-by-name'],
   [/\(\S+:\d+:\d+\), and the compiler follows what a call returns only where the function is called by name/, 'call-it-by-name'],
+  [/is a parameter of a function called where it is written|is a parameter of a function kept in state at /, 'call-it-by-name'],
   [/is a generator, and the compiler does not follow what it yields|is what "for await" gets of|is spread by its iterator|is made by Promise\.withResolvers\(\)|run through \.(call|apply)\(\) hands it|is an event, and the compiler does not follow/, 'use-followed-code'],
 ];
 
@@ -102,7 +103,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
  * (a generator's yield, `for await`, an iterator, `Promise.withResolvers`, `.call()`, a function called where it is
  * written, an event's detail, what a library gives back from a path): said without "read it from startQuery() or a parameter", which would change nothing.
  */
-export const UNFOLLOWED_SOURCE = /is a generator, and the compiler does not follow what it yields|is what "for await" gets of|is spread by its iterator|is made by Promise\.withResolvers\(\)|run through \.(call|apply)\(\) hands it|is a parameter of a function called where it is written|is an event, and the compiler does not follow|gives back from a path, to where it is read|is a parameter of the default of "|is a parameter of a function in a pair of |is a parameter of a function in the list written as <|which makes a context inside a function/;
+export const UNFOLLOWED_SOURCE = /is a generator, and the compiler does not follow what it yields|is what "for await" gets of|is spread by its iterator|is made by Promise\.withResolvers\(\)|run through \.(call|apply)\(\) hands it|is a parameter of a function called where it is written|is a parameter of a function kept in state at |is an event, and the compiler does not follow|gives back from a path, to where it is read|is a parameter of the default of "|is a parameter of a function in a pair of |is a parameter of a function in the list written as <|which makes a context inside a function/;
 
 export const whyRecipe = (why: string | undefined): RecipeId<'TACTIQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';

@@ -309,6 +309,8 @@ export abstract class Resolution extends ContextData {
         return `"${text}" is a field of a class instance, and what its methods put into it is not followed. ` +
           'Keep the data in a local of the function that reads it (const list: Todo[] = [], filled with list.push(todo)), or pass it as an argument';
       }
+      const held = receiver.kind === k.Identifier ? this.moduleLevelWhy(text, receiver) : undefined;
+      if (held) return held;
     }
     // `Object.assign(draft, todo.details)` onto an object made before it: not a list to fill, the data to copy.
     let call: Ast.Node = node;
@@ -359,6 +361,32 @@ export abstract class Resolution extends ContextData {
       }
     }
     return `"${text}" may be the value here, and it cannot be traced`;
+  }
+
+  /**
+   * A member of an object declared at module level or in another module (`store.opened` of `const store = { opened: [], open(t)
+   * { this.opened.push(t); } }`): it keeps data across renders and queries, what is put into it is not followed, and only ids
+   * can be kept there. Undefined for any other receiver.
+   */
+  /** `store.opened` read where it is, of an object declared at module level (see `moduleLevelWhy`). */
+  private moduleMemberWhy(node: Ast.Node): string | undefined {
+    const inner = this.skipOuter(node);
+    if (inner.kind !== this.kind.PropertyAccessExpression) return undefined;
+    const receiver = this.skipOuter((inner as Ast.PropertyAccessExpression).expression);
+    return receiver.kind === this.kind.Identifier ? this.moduleLevelWhy(this.text(node), receiver) : undefined;
+  }
+
+  private moduleLevelWhy(text: string, receiver: Ast.Node): string | undefined {
+    const k = this.kind;
+    const declaration = this.declarationOf(receiver);
+    if (declaration?.kind !== k.VariableDeclaration) return undefined;
+    const elsewhere = declaration.getSourceFile().fileName !== this.file;
+    const moduleLevel = declaration.parent?.parent?.kind === k.VariableStatement && declaration.parent.parent.parent?.kind === k.SourceFile;
+    if (!elsewhere && !moduleLevel) return undefined;
+    const one = this.facts.isList(this.withoutNullish(this.typeAt(receiver.parent!))) ? 'each one' : 'it';
+    return `"${text}" belongs to "${this.text(receiver)}", declared ${elsewhere ? `in ${basename(declaration.getSourceFile().fileName)}` : 'at module level'}, ` +
+      'and what is put into it is not followed: it keeps data across renders and queries. Keep ids there instead (todo.id in place of todo), ' +
+      `and look ${one} up in the query's current data where it is read (todos.find((todo) => todo.id === id))`;
   }
 
   /**
@@ -1630,18 +1658,32 @@ export abstract class Resolution extends ContextData {
    */
   private castBack(node: Ast.Node): boolean {
     const k = this.kind;
-    const root = this.rootOf(this.skipOuter(node));
+    let root = this.rootOf(this.skipOuter(node));
     if (root.kind !== k.Identifier) return false;
-    const declaration = this.declarationOf(root);
-    if (!declaration || (declaration.kind !== k.Parameter && declaration.kind !== k.VariableDeclaration)) return false;
-    const annotation = (declaration as Ast.ParameterDeclaration).type;
+    let declaration = this.declarationOf(root);
+    let cast: Ast.Node | undefined;
+    // Cast into a const first (`const t = value as Todo; t.text`): the cast is that const's value.
+    const held = declaration?.kind === k.VariableDeclaration && !(declaration as Ast.VariableDeclaration).type && (declaration as Ast.VariableDeclaration).initializer;
+    let made = held || undefined;
+    while (made?.kind === k.ParenthesizedExpression) made = (made as Ast.ParenthesizedExpression).expression;
+    const castInto = made && [k.AsExpression, k.TypeAssertionExpression].includes(made.kind) ? made as Ast.AsExpression : undefined;
+    const inner = castInto && this.skipOuter(castInto.expression);
+    if (inner?.kind === k.Identifier) {
+      cast = castInto;
+      root = inner;
+      declaration = this.declarationOf(inner);
+    }
+    if (!declaration || (declaration.kind !== k.Parameter && declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement)) return false;
+    // A prop of a parameter's pattern (`{ value }: { value: unknown }`) is typed where the pattern is.
+    const member = declaration.kind === k.BindingElement && declaration.parent?.kind === k.ObjectBindingPattern && declaration.parent.parent?.kind === k.Parameter
+      ? this.patternMemberType(declaration as Ast.BindingElement) : undefined;
+    const annotation = declaration.kind === k.BindingElement ? member : (declaration as Ast.ParameterDeclaration).type;
     if (!annotation || (annotation.kind !== k.UnknownKeyword && annotation.kind !== k.ObjectKeyword)) return false;
     // The type after the cast or the narrowing, which is what to declare.
-    const type = this.withoutNullish(this.typeAt(node));
+    const type = this.withoutNullish(this.typeAt(cast ?? node));
     const shown = this.checker.typeToString(type);
     const name = this.text(root);
-    let cast: Ast.Node | undefined;
-    for (let inner: Ast.Node = node; inner !== root; inner = (inner as Ast.ParenthesizedExpression).expression) {
+    for (let inner: Ast.Node = node; !cast && inner !== root; inner = (inner as Ast.ParenthesizedExpression).expression) {
       if (inner.kind === k.AsExpression || inner.kind === k.TypeAssertionExpression) cast = inner;
       if (!(inner as Ast.ParenthesizedExpression).expression) break;
     }
@@ -1651,6 +1693,18 @@ export abstract class Resolution extends ContextData {
       `nothing, since no query knows what is read from it after that. Type "${name}" as ${shown} (or with the fields read here, ` +
       `Pick<${shown}, ...>) where it is declared, so the code passing it selects them.`);
     return true;
+  }
+
+  /** The type written for a property of a parameter's object pattern (`value` of `{ value }: { value: unknown }`). */
+  private patternMemberType(binding: Ast.BindingElement): Ast.TypeNode | undefined {
+    const k = this.kind;
+    const literal = (binding.parent!.parent as Ast.ParameterDeclaration).type;
+    if (literal?.kind !== k.TypeLiteral) return undefined;
+    const key = binding.propertyName ?? binding.name;
+    if (key?.kind !== k.Identifier) return undefined;
+    const property = (literal as Ast.TypeLiteralNode).members.find((each) => each.kind === k.PropertySignature &&
+      (each as Ast.PropertySignatureDeclaration).name.kind === k.Identifier && ((each as Ast.PropertySignatureDeclaration).name as Ast.Identifier).text === (key as Ast.Identifier).text);
+    return (property as Ast.PropertySignatureDeclaration | undefined)?.type;
   }
 
   /**
@@ -2106,6 +2160,40 @@ export abstract class Resolution extends ContextData {
     return `"${this.text(parameter.name)}" is a parameter of a function put in "${holder}" at ${this.host.position(call)} (\`${this.shortText(call)}\`), ` +
       `and a call of what "${holder}" holds is followed to the functions written where it is declared, not to ones put in it after. ` +
       `Write it there with the others: ${holder} = ${written}`;
+  }
+
+  /**
+   * Why data read from a parameter of a function kept in state (`useState(() => (t: Todo) => t.text)`, called `fmt(todo)`) is
+   * lost: a call of what a state holds is not followed to the function. A const or a ref holding it is.
+   */
+  private stateFunctionWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    let root = this.skipOuter(node);
+    while (root.kind === k.PropertyAccessExpression || root.kind === k.ElementAccessExpression || root.kind === k.CallExpression) {
+      root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+    }
+    const parameter = (root.kind === k.Identifier ? this.declarationOf(root) : undefined) as Ast.ParameterDeclaration | undefined;
+    if (parameter?.kind !== k.Parameter || parameter.name.kind !== k.Identifier) return undefined;
+    const fn = parameter.parent;
+    if (!fn || !this.isFunctionLiteral(fn)) return undefined;
+    // The function itself, or what a function given to useState returns (its initializer: `() => (t) => ...`).
+    let given: Ast.Node = fn;
+    while (given.parent && this.isWrapper(given.parent)) given = given.parent;
+    if (given.parent && this.isFunctionLiteral(given.parent) && same((given.parent as Ast.ArrowFunction).body, given)) {
+      given = given.parent;
+      while (given.parent && this.isWrapper(given.parent)) given = given.parent;
+    }
+    const call = given.parent as Ast.CallExpression | undefined;
+    if (call?.kind !== k.CallExpression || !same(call.arguments[0], given) || this.hookName(call.expression) !== 'useState') return undefined;
+    let held: Ast.Node = call;
+    while (held.parent && this.isWrapper(held.parent)) held = held.parent;
+    const pattern = held.parent?.kind === k.VariableDeclaration ? (held.parent as Ast.VariableDeclaration).name : undefined;
+    const first = pattern?.kind === k.ArrayBindingPattern ? (pattern as Ast.ArrayBindingPattern).elements[0] : undefined;
+    const bound = first?.kind === k.BindingElement ? (first as Ast.BindingElement).name : undefined;
+    const name = bound?.kind === k.Identifier ? this.text(bound) : 'fn';
+    return `"${this.text(parameter.name)}" is a parameter of a function kept in state at ${this.host.position(call)} (\`${this.shortText(call)}\`), ` +
+      `and a call of what a state holds, ${name}(...), is not followed to the function. Keep it in a const, \`const ${name} = ${this.shortText(fn)}\`, ` +
+      `or a ref, \`const ${name} = useRef(${this.shortText(fn)})\` called as ${name}.current(...), and the compiler follows each call of it`;
   }
 
   /** The `?:` a `const` holds whose branch is the function `node`'s data is a parameter of (see `chosenFunctionWhy`). */
@@ -2899,8 +2987,8 @@ export abstract class Resolution extends ContextData {
   }
 
   private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
-    why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node) ??
-      this.parameterMemberWhy(node) ?? this.unfollowedSourceWhy(node) ?? this.libraryPathWhy(node) ?? this.callbackPlaceWhy(node);
+    why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node) ?? this.stateFunctionWhy(node) ??
+      this.parameterMemberWhy(node) ?? this.unfollowedSourceWhy(node) ?? this.libraryPathWhy(node) ?? this.callbackPlaceWhy(node) ?? this.moduleMemberWhy(node);
     const reason = why ? `: ${why}.` : '.';
     // (memo's comparator is a parameter, and so are the ones `unfollowedSourceWhy` names: their reason says what to do instead.)
     const message = `Cannot tell where "${this.text(node)}" comes from${reason}` + (why && (/is memo's comparator/.test(why) || UNFOLLOWED_SOURCE.test(why)) ? '' : ` Schema data has to be read from ${START_QUERY}() or from a ` +
