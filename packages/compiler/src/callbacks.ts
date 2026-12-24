@@ -3853,6 +3853,8 @@ export abstract class Callbacks extends PackageForms {
   protected writtenElsewhere(targets: readonly Target[], site: Ast.Node, entry: { name: string }, call: CallLike | undefined): boolean {
     for (const target of targets) {
       for (const [name, gets] of target.written ?? []) {
+        // (A name the code added is none a function that takes the data itself reads.)
+        if (name !== ANY_FIELD && !this.schema.possibleTypes(target.set.type).some((typename) => !!this.schema.field(typename, name))) continue;
         if (gets.some((get) => holdsOther(get(), target, name))) return this.sayAlsoHolds(site, name === ANY_FIELD ? 'a field' : name, [target.set.type], entry, call);
       }
     }

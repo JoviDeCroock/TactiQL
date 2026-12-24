@@ -3076,7 +3076,9 @@ export abstract class BindingWrites extends Resolution {
   }
 
   private bindingMember(element: Ast.BindingElement, source: Value, typenames: readonly string[], name: string): Value {
-    if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
+    if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) {
+      return (this.mayCarry(element.name ?? element) ? this.addedMember(source, name) : undefined) ?? EMPTY;
+    }
     if (!source.targets.length) {
       this.untraceable(element, source.why, element, name);
       return source.why === REPORTED ? { targets: EMPTY.targets, why: REPORTED } : EMPTY;

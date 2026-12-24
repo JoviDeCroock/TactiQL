@@ -1096,6 +1096,9 @@ export abstract class Resolution extends ContextData {
     const typenames = this.facts.direct(type);
     if (typenames.length) {
       if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) {
+        // A member the code gave a copy of the data (`owner` of `{ ...todo, owner: viewer }`, also of a list of them): what it is written as.
+        const added = this.mayCarry(access) ? this.addedMember(this.resolve(receiver), name) : undefined;
+        if (added) return added;
         // `Todo & { name: string }`: the property is typed, but no schema type the value is has it.
         if (!this.schema.isFieldName(name) || !this.facts.propertySymbol(this.checker.getNonNullableType(type), name)) return EMPTY;
         return this.impossibleRead(this.resolve(receiver), access, receiver, name, typenames);
@@ -1170,6 +1173,17 @@ export abstract class Resolution extends ContextData {
       }
     }
     return member;
+  }
+
+  /** Whether an expression's type is schema data or holds some. */
+  protected mayCarry(node: Ast.Node): boolean {
+    return this.carriedAt(node).length > 0 || this.typeHolds(this.withoutNullish(this.typeAt(node)));
+  }
+
+  /** What a copy of schema data has under a name that is no field of it (`owner` of `{ ...todo, owner: viewer }`). */
+  protected addedMember(base: Value, name: string): Value | undefined {
+    const nodes = base.members?.get(name);
+    return nodes ? this.union(nodes) : base.lazy?.get(name)?.() ?? this.writtenAnew(base.targets, name);
   }
 
   /** What copies of schema data write a field as (`author` of `{ ...todo, author: other.author }`, see `Target.written`). */
@@ -1273,10 +1287,12 @@ export abstract class Resolution extends ContextData {
   private withWritten(targets: readonly Target[], members: Value['members'], lazy?: Value['lazy'], computed?: Value['computed']): readonly Target[] {
     if (!targets.length || !(members?.size || lazy?.size || computed?.length)) return targets;
     const byType = new Map<string, NonNullable<Target['written']> | undefined>();
+    // (A name the schema's type does not have is the code's own, kept where what it is written as may hold data.)
+    const added = (name: string) => lazy?.has(name) || (members?.get(name) ?? []).some((node) => this.mayCarry(node));
     const writtenOn = (type: string) => {
       const objects = (name: string) => this.schema.possibleTypes(type).some((typename) => {
         const field = this.schema.field(typename, name);
-        return !!field && !!this.schema.compositeFieldType(field);
+        return field ? !!this.schema.compositeFieldType(field) : added(name);
       });
       const written = new Map<string, readonly Lazy<Value>[]>();
       for (const [name, nodes] of members ?? []) if (objects(name)) {
