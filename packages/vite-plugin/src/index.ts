@@ -96,32 +96,12 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
     configureServer(devServer) {
       server = devServer;
       ended.clear();
-      // The snapshot is written in steps between requests (`scheduleSnapshot`): none runs from when a request comes until
-      // its answer starts, so a page waits for one step at most. Not until it ends: a stream of events (a proxied
-      // subscription) stays open for as long as the page does.
-      devServer.middlewares.use((_request, response, next) => {
-        const release = session.hold();
-        const writeHead = response.writeHead;
-        response.writeHead = function (this: typeof response, ...args: unknown[]) {
-          release();
-          return (writeHead as (...args: unknown[]) => typeof response).apply(this, args);
-        } as typeof writeHead;
-        response.once('close', release);
-        next();
-      });
+      holdWhileAnswering(session, devServer);
       // A save is answered without the modules whose operations select what every query reads on a type (a shared
       // subscription's or mutation's result): finding what that is now analyses every module the save can reach. They
       // are compiled after it, in steps as the snapshot is, and those that changed come as an update of their own. Not
       // without hot updates, nor under Vitest (see `configureVitest`), which hear of a module only when a change does.
-      if (devServer.config.server.hmr !== false && !inVitest) session.followUp = (modules) => {
-        for (const environment of Object.values(devServer.environments)) {
-          for (const [id, holders] of modules) {
-            // One that asked for it since the save has it: another's request (a render on the server) is not the browser's.
-            if (holders.has(environment.name)) continue;
-            for (const module of environment.moduleGraph.getModulesByFile(id) ?? []) void environment.reloadModule(module);
-          }
-        }
-      };
+      if (devServer.config.server.hmr !== false && !inVitest) session.followUp = reloadLeftBehind(devServer);
     },
 
     configResolved(resolved) {
@@ -275,6 +255,35 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
     },
   };
   return plugin;
+}
+
+// The snapshot is written in steps between requests (`scheduleSnapshot`): none runs from when a request comes until
+// its answer starts, so a page waits for one step at most. Not until it ends: a stream of events (a proxied
+// subscription) stays open for as long as the page does.
+function holdWhileAnswering(session: BuildSession, devServer: ViteDevServer): void {
+  devServer.middlewares.use((_request, response, next) => {
+    const release = session.hold();
+    const writeHead = response.writeHead;
+    response.writeHead = function (this: typeof response, ...args: unknown[]) {
+      release();
+      return (writeHead as (...args: unknown[]) => typeof response).apply(this, args);
+    } as typeof writeHead;
+    response.once('close', release);
+    next();
+  });
+}
+
+/** Sends each module a save left behind (see `BuildSession.followUp`) to every environment of the dev server, as an update of its own. */
+function reloadLeftBehind(devServer: ViteDevServer): NonNullable<BuildSession['followUp']> {
+  return (modules) => {
+    for (const environment of Object.values(devServer.environments)) {
+      for (const [id, holders] of modules) {
+        // One that asked for it since the save has it: another's request (a render on the server) is not the browser's.
+        if (holders.has(environment.name)) continue;
+        for (const module of environment.moduleGraph.getModulesByFile(id) ?? []) void environment.reloadModule(module);
+      }
+    }
+  };
 }
 
 function realpath(path: string): string {

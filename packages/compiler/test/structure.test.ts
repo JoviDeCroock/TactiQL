@@ -31,7 +31,6 @@ const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
   'runtime/src/pages.ts createPages': 1800,
   'runtime/src/signals.ts live': 600,
   'runtime/src/testing.ts requestLog': 400,
-  'vite-plugin/src/index.ts tactiql': 300,
 };
 
 const sources = readdirSync(packages).filter((name) => existsSync(join(packages, name, 'src'))).flatMap((name) =>
