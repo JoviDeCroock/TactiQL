@@ -237,7 +237,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   it('says what a react-hook-form hook is given when the module calls it by the app\'s own name and imports no package', () => {
     // The form rule runs only in a module that imports a package (it costs every other module checker requests), so
     // useForm re-exported by an app module is not followed as a form here: the data it is given is said, as before the rule.
-    expect(errors('formsWrapped.tsx')).toEqual(['9:52 TACTIQL1352', '16:25 TACTIQL1013']);
+    expect(errors('formsWrapped.tsx')).toEqual(['9:52 TACTIQL1352', '16:25 TACTIQL1352']);
     expect(compile('formsWrapped.tsx').diagnostics.find((diagnostic) => diagnostic.line === 9)!.message)
       .toContain('Cannot tell which fields "useAppForm" reads on "todo"');
   });
