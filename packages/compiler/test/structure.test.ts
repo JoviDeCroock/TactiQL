@@ -19,7 +19,7 @@ const LONG_FILES: Readonly<Record<string, number>> = {
   'runtime/src/hydration.ts': 1950,
   'runtime/src/list-overlays.ts': 1450,
   'runtime/src/optimistic.ts': 3600,
-  'runtime/src/pages.ts': 2400,
+  'runtime/src/pages.ts': 2398,
   'runtime/src/reasons.ts': 1300,
   'runtime/src/signals.ts': 1450,
 };
@@ -28,7 +28,6 @@ const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
   'compiler/src/analysis/resolution/resolved-calls.ts resolveCall': 300,
   'runtime/src/bindings.ts createBindings': 1250,
   'runtime/src/list-overlays.ts pass': 400,
-  'runtime/src/pages.ts createPages': 1800,
   'runtime/src/signals.ts live': 600,
   'runtime/src/testing.ts requestLog': 400,
 };
