@@ -1,6 +1,6 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
-import { laterScenarios } from './later.ts';
+import { laterScenarios } from './later/suite.ts';
 import type { View } from './scenarios.ts';
 
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.

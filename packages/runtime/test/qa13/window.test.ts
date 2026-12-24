@@ -31,7 +31,7 @@ const caches: [string, () => Exchange[]][] = [
   ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
 ];
 
-/** `mutation.renameTodo({ id, text })`, as later.ts's: with what an optimistic value needs. */
+/** `mutation.renameTodo({ id, text })`, as later/after-first-load.ts's: with what an optimistic value needs. */
 const renameTodo = {
   kind: 'mutation',
   name: 'RenameTodoMutation',

@@ -1,6 +1,6 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
-import { laterScenarios } from './later.ts';
+import { laterScenarios } from './later/suite.ts';
 import type { View } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });

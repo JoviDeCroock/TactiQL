@@ -1170,7 +1170,7 @@ describe('in the browser, without a server', () => {
   });
 });
 
-/** `mutation.renameTodo({ id, text })`, selecting the part's field too (as later.ts's). */
+/** `mutation.renameTodo({ id, text })`, selecting the part's field too (as later/after-first-load.ts's). */
 const renameTodoMutation = {
   kind: 'mutation',
   name: 'RenameTodoMutation',
