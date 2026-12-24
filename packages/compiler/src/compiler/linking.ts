@@ -11,7 +11,7 @@ import { laterRefusal } from '../analysis/analyze-messages.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partRetry, type EmptyPart, type PartRetryWay } from '../link/later.ts';
 import { codes, type Code, type Diagnostic, type ExtraArgs } from '../diagnostics/diagnostics.ts';
 import { pageLists } from '../link/lists.ts';
-import { nullableShapes } from '../analysis/optimistic.ts';
+import { nullableShapes } from '../analysis/nullable-shapes.ts';
 import { rootList, abstractResultTypes, carriedTypes, compactPlaces, selectionsOn, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets } from '../link/refetch-rule.ts';
 import { guardVariables, skipInfo } from '../link/skip.ts';
 import { type InsertCheck, type OperationIR, type SelectionSet } from '../ir.ts';

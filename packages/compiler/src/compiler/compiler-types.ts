@@ -18,7 +18,8 @@ import { partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { operationDirectivesOf, type DirectiveVariable } from '../schema/directives.ts';
 import { fieldsReadBy, SharedFields } from '../link/shared-fields.ts';
-import { keysProblems, type RefetchOption } from '../analysis/optimistic.ts';
+import type { RefetchOption } from '../analysis/mutation-options.ts';
+import { keysProblems } from '../analysis/optimistic.ts';
 import { abstractResultTypes, insertedAt, namedResultTypes, pagedArguments, type InsertTarget, type QueryPlaces } from '../link/refetch-rule.ts';
 import { type SkipInfo } from '../link/skip.ts';
 import { type FieldNode, type OperationIR, type OperationType, type RootIR, type SelectionSet, type VariableDef } from '../ir.ts';

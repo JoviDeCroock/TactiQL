@@ -30,7 +30,7 @@
  *
  * Read from the document, so it costs no type checker work.
  */
-import type { RefetchOption } from '../analysis/optimistic.ts';
+import type { RefetchOption } from '../analysis/mutation-options.ts';
 import {
   getNamedType,
   getNullableType,

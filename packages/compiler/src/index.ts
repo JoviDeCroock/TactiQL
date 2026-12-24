@@ -104,6 +104,6 @@ export type { Snapshot, SnapshotState, SnapshotField, SnapshotOperation } from '
 export { concerning, decidedElsewhere, editCost, NOT_COUNTED, type EditCost, type EditCostOptions } from './reports/edit-cost.ts';
 export { CHANGE_KINDS, changesOfKinds, diffJson, diffSnapshots, formatDiff, formatDiffMarkdown, operationLines, renamedNote, renameNote, snapshotDiagnostic } from './reports/snapshot-diff.ts';
 export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, SnapshotDiff } from './reports/snapshot-diff.ts';
-export type { RefetchOption } from './analysis/optimistic.ts';
+export type { RefetchOption } from './analysis/mutation-options.ts';
 export { hasDefault, isRequiredInput, type Defaulted } from './schema/schema-defaults.ts';
 export { didYouMean, nearestCodes, nearestNames, nearestNote, nearestPhrase, nearestTypeNames, swapDistance } from './shared/nearest-names.ts';

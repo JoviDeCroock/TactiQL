@@ -11,7 +11,8 @@ import { createSelectionSet, type Argument, type ArgValue, type FeedOrigin, type
 import { graphqlName } from '../../project/module-names.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { nearestNames } from '../../shared/nearest-names.ts';
-import { alternatives, listed, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from '../optimistic.ts';
+import { listed, MUTATION_OPTIONS, readOptions, refetchOption } from '../mutation-options.ts';
+import { alternatives, optimisticShape, patchShape, type ListOptionsHost, type OptimisticHost } from '../optimistic.ts';
 import { listOptions } from '../optimistic-lists.ts';
 import { printArguments } from '../../shared/print.ts';
 import { framed } from '../../checker/text-reads.ts';

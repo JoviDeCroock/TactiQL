@@ -31,7 +31,8 @@ import {
 import { printValue } from '../shared/print.ts';
 import { argumentDefaults } from '../schema/schema-defaults.ts';
 import type { SchemaModel } from '../schema/schema.ts';
-import { alternatives, inlineSet, listItems, type ListOptionsHost, type OptimisticHost, type ReadOptions } from './optimistic.ts';
+import type { ReadOptions } from './mutation-options.ts';
+import { alternatives, inlineSet, listItems, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import type { Lazy } from '../checker/text-reads.ts';
 
 /** A property of an object literal by name, the last one written. */
