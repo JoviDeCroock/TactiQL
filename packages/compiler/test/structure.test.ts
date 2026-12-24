@@ -15,13 +15,12 @@ const LONG_FILES: Readonly<Record<string, number>> = {
   'compiler/src/build.ts': 1250,
   'compiler/src/reports/snapshot.ts': 1200,
   'runtime/src/bindings.ts': 1850,
-  'runtime/src/signals.ts': 1450,
 };
 
 const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
   'compiler/src/analysis/resolution/resolved-calls.ts resolveCall': 300,
   'runtime/src/bindings.ts createBindings': 1250,
-  'runtime/src/signals.ts live': 600,
+  'runtime/src/signals/live.ts live': 600,
 };
 
 const sources = readdirSync(packages).filter((name) => existsSync(join(packages, name, 'src'))).flatMap((name) =>
