@@ -733,6 +733,11 @@ export class ModuleAnalysis extends FragmentSpreads {
     return undefined;
   }
 
+  /** Whether an expression of this module is an array or a tuple, possibly null. */
+  isListAt(node: Ast.Node): boolean {
+    return this.isListType(this.typeAt(node));
+  }
+
   /** The function owning a fragment of this module (one per parameter slot holding data). */
   fragmentFunction(fragment: FragmentIR): FnNode | undefined {
     return this.fragmentFns.get(fragment);

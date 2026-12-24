@@ -4856,9 +4856,10 @@ export class Compiler implements AnalysisHost {
   /**
    * Whether an operation can include a fragment. The analysis gives a function literal
    * passed straight to a call one when its parameter holds schema data; when that call is
-   * an array method (`pages.flatMap((page) => page.list)`), whose callback the compiler
+   * a method of an array (`pages.flatMap((page) => page.list)`), whose callback the compiler
    * follows where it is passed, the reads land in the selection of the data it is called
-   * with, and nothing ever spreads the fragment.
+   * with, and nothing ever spreads the fragment. (A method of the same name of anything else
+   * is not followed that way: `R.find((todo: Todo) => todo.done)`, called with the list later.)
    */
   spreadable(fragment: FragmentIR): boolean {
     const analysis = this.analyze(fragment.file);
@@ -4879,7 +4880,8 @@ export class Compiler implements AnalysisHost {
     if (!call || call.kind !== k.CallExpression) return true;
     const { expression, arguments: args } = call as Ast.CallExpression;
     // A wrapper (`memo((props) => ...)`) is seen through to a component that is rendered.
-    if (expression.kind !== k.PropertyAccessExpression || !ARRAY_METHODS.has((expression as Ast.PropertyAccessExpression).name.text)) return true;
+    if (expression.kind !== k.PropertyAccessExpression || !ARRAY_METHODS.has((expression as Ast.PropertyAccessExpression).name.text) ||
+      !analysis.isListAt((expression as Ast.PropertyAccessExpression).expression)) return true;
     return !args.some((argument) => argument.pos === node!.pos && argument.end === node!.end);
   }
 
