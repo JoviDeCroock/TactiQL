@@ -1,6 +1,6 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
-import { optimisticScenarios } from './optimistic.ts';
+import { optimisticScenarios } from './optimistic/suite.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {

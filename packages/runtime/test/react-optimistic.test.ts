@@ -1,6 +1,6 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
-import { optimisticScenarios } from './optimistic.ts';
+import { optimisticScenarios } from './optimistic/suite.ts';
 
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.
 const window = new Window({ url: 'http://localhost/' });
