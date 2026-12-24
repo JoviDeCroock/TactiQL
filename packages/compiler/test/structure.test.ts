@@ -19,7 +19,7 @@ const LONG_FILES: Readonly<Record<string, number>> = {
   'runtime/src/hydration.ts': 1950,
   'runtime/src/list-overlays.ts': 1450,
   'runtime/src/optimistic.ts': 3600,
-  'runtime/src/pages.ts': 2398,
+  'runtime/src/pages.ts': 2395,
   'runtime/src/reasons.ts': 1300,
   'runtime/src/signals.ts': 1450,
 };

@@ -376,16 +376,8 @@ interface Pager {
   clock: number;
   /** When the request a piece of data came from was sent: the cache hands the same data out again. */
   readonly sentAt: WeakMap<object, number>;
-  /** Which site a feed belongs to, for re-rendering it. */
-  readonly owners: WeakMap<Feed, Site>;
-  /** Page one's errors as the parent's query reports them (by its field names), by result. */
-  readonly givenErrors: WeakMap<OperationResult, readonly QueryErrorEntry[]>;
-  /** Page one as it would be with another result, for a render before the feed adopts it. */
-  readonly views: WeakMap<OperationResult, Page>;
   /** The document of a feed whose route is lost (see `routeOf`): nothing is ever sent with it. */
   readonly lostDocuments: WeakMap<OperationArtifact, DocumentInput>;
-  /** A `{ previous }` feed's values in list order (the chain's reversed), the same array for the same list. */
-  readonly reversed: WeakMap<readonly unknown[], readonly unknown[]>;
 }
 
 /** What `errorsOf`, `isStale` and `isRefreshing` say about a `Pages` object handed out. */
@@ -1507,7 +1499,9 @@ const checkRefresh = (feed: Feed) => {
   feed.refresh = undefined;
   refresh.resolve();
 };
-const site = (feed: Feed) => feed.pager.owners.get(feed);
+/** Which site a feed belongs to, for re-rendering it. */
+const owners = new WeakMap<Feed, Site>();
+const site = (feed: Feed) => owners.get(feed);
 
 /**
  * Page one of a nested feed, as the parent hands it over: its data under the path of
@@ -1525,12 +1519,15 @@ const resultFor = (feed: Feed, nested: Nested, source: unknown): OperationResult
     // The errors of the parent's result inside the list are page one's.
     const failed = givenFailure(feed, original);
     result = { data: wrap(nested, original), error: failed?.error, stale: false, hasNext: false } as unknown as OperationResult;
-    if (failed) feed.pager.givenErrors.set(result, failed.entries);
+    if (failed) givenErrors.set(result, failed.entries);
     if (typeof original === 'object' && original !== null) nested.results.set(original, result);
   }
   nested.shown.set(result, wrap(nested, shown));
   return result;
 };
+
+/** Page one's errors as the parent's query reports them (by its field names), by result. */
+const givenErrors = new WeakMap<OperationResult, readonly QueryErrorEntry[]>();
 
 /** The errors of the parent's result inside the list page one is, of the object page one comes with. */
 const givenFailure = (feed: Feed, entity: unknown) => {
@@ -1608,9 +1605,11 @@ const adopt = (feed: Feed, source: unknown) => {
   page.failed = undefined;
   settleOutside(feed);
 };
-const viewOf = (feed: Feed, page: Page, good: OperationResult): Page => {
-  let view = feed.pager.views.get(good);
-  if (!view || view.key !== page.key) feed.pager.views.set(good, (view = { ...page, given: true, good, memo: undefined, plain: undefined, subscription: undefined, more: undefined }));
+/** Page one as it would be with another result, for a render before the feed adopts it. */
+const views = new WeakMap<OperationResult, Page>();
+const viewOf = (_feed: Feed, page: Page, good: OperationResult): Page => {
+  let view = views.get(good);
+  if (!view || view.key !== page.key) views.set(good, (view = { ...page, given: true, good, memo: undefined, plain: undefined, subscription: undefined, more: undefined }));
   view.param = page.param;
   return view;
 };
@@ -2033,7 +2032,7 @@ const startPages = (
     feed = startFeed(pager, client, artifact, query, callbacks, partial, backward, source);
     if (feed.nested) feed.nested.note = note;
     if (routed && 'lost' in routed) feed.lost = routed.lost;
-    pager.owners.set(feed, site);
+    owners.set(feed, site);
     site.draft = feed;
   }
   // `partial` is set as the render commits (below): a render a transition leaves pending must not change it.
@@ -2221,9 +2220,11 @@ const handedOver = (feed: Feed, nested: Nested, value: unknown, callbacks: Callb
   const keep = reconcile(feed, first, view, 'render', callbacks) === 'keep';
   return (keep && consistent(feed, callbacks, view)) || repatched(feed, before, callbacks);
 };
-const inListOrder = (pager: Pager, values: readonly unknown[]): readonly unknown[] => {
-  let found = pager.reversed.get(values);
-  if (!found) pager.reversed.set(values, (found = values.length > 1 ? [...values].reverse() : values));
+/** A `{ previous }` feed's values in list order (the chain's reversed), the same array for the same list. */
+const reversed = new WeakMap<readonly unknown[], readonly unknown[]>();
+const inListOrder = (values: readonly unknown[]): readonly unknown[] => {
+  let found = reversed.get(values);
+  if (!found) reversed.set(values, (found = values.length > 1 ? [...values].reverse() : values));
   return found;
 };
 
@@ -2233,7 +2234,7 @@ const handOutPages = (pager: Pager, site: Site, shown: Shown, loading: boolean, 
   // Data of earlier arguments: the development check does not check the arguments of reads on it.
   for (const value of shown.values) markStale(value, previous);
   const stale = previous || checking;
-  const values = backward ? inListOrder(pager, shown.values) : shown.values;
+  const values = backward ? inListOrder(shown.values) : shown.values;
   const more = !previous && shown.hasMore;
   if (last && last.pages === values && (backward ? last.hasPrevious : last.hasMore) === more && last.loading === loading && last.error === error &&
     pager.handed.get(last)?.stale === stale && pager.handed.get(last)?.refreshing === refreshing) {
@@ -2248,7 +2249,7 @@ const handOutPages = (pager: Pager, site: Site, shown: Shown, loading: boolean, 
   // order of the pages handed out (list order, for a `{ previous }` feed).
   const sources = backward ? [...shown.sources].reverse() : shown.sources;
   const errors = partial && feed
-    ? sources.flatMap((source) => pager.givenErrors.get(source.good) ?? errorEntries(feed.query, source.good.error))
+    ? sources.flatMap((source) => givenErrors.get(source.good) ?? errorEntries(feed.query, source.good.error))
     : [];
   pager.handed.set(pages, { errors: errors.length ? Object.freeze(errors) : NO_ERRORS, stale, refreshing });
   pager.sites.set(pages, site);
@@ -2288,7 +2289,7 @@ const runPages = (
     last: undefined,
     previous: undefined,
   };
-  pager.owners.set(feed, run);
+  owners.set(feed, run);
   const unwatch = watch(feed);
   activate(feed);
   let view: PagesView | undefined;
@@ -2313,7 +2314,7 @@ const runPages = (
     }
     const errors = partial && shown ? (backward ? [...shown.sources].reverse() : shown.sources).flatMap((source) => errorEntries(feed.query, source.good.error)) : [];
     const next: PagesView = {
-      values: shown && (backward ? inListOrder(pager, shown.values) : shown.values),
+      values: shown && (backward ? inListOrder(shown.values) : shown.values),
       hasMore: !!shown?.hasMore,
       backward,
       loading: shown ? !!feed.wanted || feed.pages.some((page) => !!page.more) : !first.failed,
@@ -2356,11 +2357,7 @@ export function createPages(host: PagesHost) {
     handed: new WeakMap(),
     clock: 0,
     sentAt: new WeakMap(),
-    owners: new WeakMap(),
-    givenErrors: new WeakMap(),
-    views: new WeakMap(),
     lostDocuments: new WeakMap(),
-    reversed: new WeakMap(),
   };
   const { sites, mounted, handed } = pager;
   // The pages on screen now, which may be more than when the Pages object was handed out.
