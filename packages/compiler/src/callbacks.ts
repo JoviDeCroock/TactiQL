@@ -4348,6 +4348,9 @@ export abstract class Callbacks extends PackageForms {
         `(typeof value === 'object', typeof value !== 'string'), which the compiler follows to what is read after it.`;
     }
     if (fn && this.functionName(fn)) {
+      const parameter = prop?.name === undefined ? undefined : fn.parameters[prop.index];
+      const member = parameter && !parameter.dotDotDotToken ? this.unionPropWhy(this.typeAt(parameter), prop!.name!) : undefined;
+      if (member) return `"${callee}" does not get a fragment for it: ${member}.`;
       return `"${callee}" does not get a fragment for it: it takes the data inside a type of the project's own, and only a parameter typed ` +
         'by a schema type or by some of its fields (Pick<>, Omit<>), or a prop typed so, gets one';
     }
@@ -4508,6 +4511,7 @@ export abstract class Callbacks extends PackageForms {
     if (/runs a useAction\(\) function/.test(reason)) return 'destructure-run';
     if (/as built code/.test(reason)) return 'consume-as-source';
     if (/where the compiler follows each read\.$/.test(reason)) return 'read-in-component';
+    if (/in a member of the union|in one member of the union and /.test(reason)) return 'type-each-member';
     return 'type-with-fields';
   }
 

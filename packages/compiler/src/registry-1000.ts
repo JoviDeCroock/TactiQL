@@ -35,6 +35,15 @@ export const registry1000 = {
         reads: ['Todo.text', 'User.name'],
       },
       {
+        id: 'type-each-member',
+        when: 'A parameter is typed by a union of objects, and a prop that is a schema type in one member is typed otherwise in another (any, object, a type of the project\'s own)',
+        title: 'Type the prop by the schema type in each member that has it',
+        before: "function Row(props: { todo: Todo; full: true } | { todo: object; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
+        after: "function Row(props: { todo: Todo; full: true } | { todo: Todo; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row todo={todo} full />;\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'pass-by-itself',
         when: 'The compiler followed the value to data of a type it cannot be, with nothing in the code saying it is',
         title: 'Pass each value on by itself, as a property of its own',
@@ -542,6 +551,15 @@ export const registry1000 = {
         before: 'declare function save(todo: Todo): void;',
         after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
         setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'type-each-member',
+        when: 'A component\'s props are a union of objects, and a prop that is a schema type in one member is typed otherwise in another (any, object, a type of the project\'s own), or is another schema type no GraphQL type covers with it',
+        title: 'Type the prop by the schema type in each member that has it',
+        before: "function Row(props: { todo: Todo; full: true } | { todo: object; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
+        after: "function Row(props: { todo: Todo; full: true } | { todo: Todo; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row todo={todo} full />;\n}",
         reads: ['Todo.text'],
       },
       {

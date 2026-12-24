@@ -1866,6 +1866,32 @@ export abstract class Resolution extends ContextData {
   }
 
   /**
+   * For a read below a parameter typed by a union of props objects (`props.todo.text`, `todo.text` of `{ todo }`), why the
+   * prop it reads gets no fragment (see `unionPropWhy`).
+   */
+  private unionMemberWhy(read: Ast.Node, root: Ast.Node): string | undefined {
+    const k = this.kind;
+    const declaration = this.declarationOf(root);
+    let parameter: Ast.Node | undefined;
+    let prop: string | undefined;
+    if (declaration?.kind === k.Parameter) {
+      parameter = declaration;
+      let first = read;
+      while (first.kind === k.PropertyAccessExpression || first.kind === k.ElementAccessExpression || first.kind === k.NonNullExpression) {
+        const inner = this.skipOuter((first as Ast.PropertyAccessExpression).expression);
+        if (same(inner, root)) break;
+        first = inner;
+      }
+      prop = first.kind === k.PropertyAccessExpression ? (first as Ast.PropertyAccessExpression).name.text : undefined;
+    } else if (declaration?.kind === k.BindingElement && declaration.parent?.parent?.kind === k.Parameter && !(declaration as Ast.BindingElement).dotDotDotToken) {
+      const element = declaration as Ast.BindingElement;
+      parameter = declaration.parent.parent;
+      prop = this.nameOfProperty(element.propertyName ?? element.name);
+    }
+    return parameter && prop !== undefined ? this.unionPropWhy(this.typeAt(parameter), prop) : undefined;
+  }
+
+  /**
    * Why a read below a parameter of a function of the project is lost where the parameter holds the data inside a type of
    * the project's own (`todo.author` of `{ todo }: { todo: { text: string; author: User | null } }`, of `{ data: { todo:
    * Pick<Todo, 'author'> } }`): a fragment is made for a parameter typed by a schema type or some of its fields, or a prop
@@ -1914,6 +1940,10 @@ export abstract class Resolution extends ContextData {
         'read here. Put a plain object of the fields it reads in detail where the event is made (`new CustomEvent(type, { detail: { ... } })`), ' +
         'or call a function of this project with the data where it is dispatched';
     }
+    // A member of a union of props objects (`{ todo: Todo; kind: 'a' } | { todo: object; kind: 'b' }`): which member, by the
+    // parameter's declared type (where it is read, it may be narrowed to one member).
+    const member = this.unionMemberWhy(read, root);
+    if (member) return `"${holder}" is a parameter of "${name}", and ${member}`;
     return `"${holder}" is a parameter of "${name}", but it holds the data inside a type of the project's own, and only a parameter ` +
       `typed by a schema type or by some of its fields (Pick<>, Omit<>), or a prop typed so, gets a fragment. Type "${holder}" by the ` +
       'schema type, or by the fields it reads';

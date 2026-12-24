@@ -84,6 +84,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/is a parameter of a function in the list written as </, 'list-in-a-const'],
   [/is a parameter of a function put in "/, 'write-in-the-list'],
   [/holds the data inside a type of the project's own/, 'type-the-parameter'],
+  [/in a member of the union|in one member of the union and /, 'type-each-member'],
   // (Data that is a parameter already, or a loop's, where the compiler does not follow what hands it over: see `UNFOLLOWED_SOURCE`.)
   [/is a parameter of a function called where it is written/, 'call-it-by-name'],
   [/is a generator, and the compiler does not follow what it yields|is what "for await" gets of|is spread by its iterator|is made by Promise\.withResolvers\(\)|run through \.(call|apply)\(\) hands it|is an event, and the compiler does not follow/, 'use-followed-code'],

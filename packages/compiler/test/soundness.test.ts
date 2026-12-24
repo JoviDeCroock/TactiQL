@@ -6704,6 +6704,32 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('pages-review-StructuredRest.ts', 'StructuredRest')).value).toEqual(['todo 3']);
   });
 
+  it('follows props typed by a union of objects that each hold the same schema field, and says where a member holds other data', async () => {
+    // Was (Saleor): TACTIQL1007 at each element and TACTIQL1001 at each read. Each component reads in some members only, and
+    // a field its fragment lacked would throw here.
+    const values: Record<string, unknown> = {};
+    for (const fn of exported('propUnions.tsx')) values[fn] = (await runProgram('propUnions.tsx', 'propUnions.tsx', fn)).value;
+    expect(values).toEqual({
+      PuPlain: ['todo 1', 'todo 2'],
+      PuKind: ['1user 1', '1user 2'],
+      PuRenamed: [['false', 'todo 1'], ['true', 'todo 2']],
+      PuOtherType: [['todo 1', 'user 1']],
+      PuAbsent: ['todo 1false', 'todo 2true'],
+      PuMixed: [['todo 1', 'bopen', 'auser 1', 'falsetodo 1'], ['todo 2', 'bdone', 'auser 2', 'truetodo 2']],
+      PuElsewhere: ['todo 1todo 2', [['-todo 1', 'user 1'], ['-todo 2', 'user 2']]],
+    });
+    // any, object, a type of the project's own, a record in one member; two types no GraphQL type covers.
+    const said = failures(compile('propUnionsErrors.tsx').diagnostics);
+    expect(said.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`)).toEqual([
+      '9:60 TACTIQL1001[type-each-member]', '18:35 TACTIQL1001[pass-as-parameter]', '22:60 TACTIQL1001[type-each-member]',
+      '26:68 TACTIQL1001[type-each-member]', '38:26 TACTIQL1008[split-parameter]', '39:35 TACTIQL1001[type-each-member]',
+      '7:28 TACTIQL1160[type-parameter]', '30:25 TACTIQL1007[type-each-member]', '42:83 TACTIQL1007[type-each-member]',
+      '32:25 TACTIQL1013[read-by-name]',
+    ]);
+    expect(said.find((diagnostic) => diagnostic.line === 9)!.message).toContain('"todo" is typed any in a member of the union PueAnyProps');
+    expect(said.find((diagnostic) => diagnostic.line === 38)!.message).toContain('Give it a name of its own in each member');
+  });
+
   it('follows a reduce whose seed is Array<Todo>() or new Array<Todo>(), as [] as Todo[]', async () => {
     // Was (Saleor): TACTIQL1001 at the seed.
     expect((await run('emptyListSeeds.ts', 'SeedsCalled')).value).toEqual(['todo 1', 'todo 2']);

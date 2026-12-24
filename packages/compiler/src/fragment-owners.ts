@@ -628,6 +628,7 @@ export abstract class FragmentOwners extends Provenance {
     const { TypeFlags } = this.host.backend.sync;
     // (An object type is its own non-nullable type.)
     const base = type.flags === TypeFlags.Object ? type : this.checker.getNonNullableType(type);
+    if (base.flags & TypeFlags.Union) return this.unionRecordSlots(base as Sync.UnionType, prefetchIndexes);
     if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection))) return [];
     if (this.facts.isList(base) || this.facts.isDefinition(base) || this.facts.isApi(base)) return [];
     // Props types come from the project; skip the long tail of library types. A mapped type
@@ -646,6 +647,92 @@ export abstract class FragmentOwners extends Provenance {
       if (carried.length) slots.push({ name: property.name, carried });
     });
     return slots;
+  }
+
+  /**
+   * Properties of a union of props object types (`{ todo: Todo; kind: 'a' } | { todo: Todo; kind: 'b' }`, also
+   * `{ todo: Todo } & (A | B)`, which is one) that hold schema data in the members that have them: one slot each, as for a
+   * plain props object, of the schema types of all those members. A member without the property, or with it only null or
+   * undefined (`todo?: undefined`), gives it nothing: what is read of it is read of the members that have it. A property
+   * that in some member may be data of no schema type (any, unknown, `object`, a type of the project's own, a type
+   * parameter) gets no slot: a read of it there would not be followed, so the data passed to it stays an error.
+   */
+  private unionRecordSlots(union: Sync.UnionType, prefetchIndexes: boolean): { name: string; carried: readonly string[] }[] {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = union.getTypes();
+    if (!members.every((member) => member.flags & (TypeFlags.Object | TypeFlags.Intersection))) return [];
+    const byName = new Map<string, Sync.Type[]>();
+    for (const member of members) {
+      // Each member as a plain props object is (see `recordSlots`): a list, a definition or a library's type is none.
+      if (this.facts.isList(member) || this.facts.isDefinition(member) || this.facts.isApi(member)) return [];
+      const symbol = member.getSymbol();
+      const mapped = member.flags & TypeFlags.Object && (member as Sync.ObjectType).objectFlags & this.host.backend.sync.ObjectFlags.Mapped;
+      if (!mapped && symbol && symbol.declarations.some((declaration) => isPackagePath(declaration.path))) return [];
+      const properties = this.facts.mayHold(prefetchIndexes ? this.facts.recordMembers(member)[0] : this.checker.getPropertiesOfType(member));
+      const types = this.facts.typesOfSymbols(properties);
+      properties.forEach((property, index) => {
+        const known = byName.get(property.name);
+        if (known) known.push(types[index]!);
+        else byName.set(property.name, [types[index]!]);
+      });
+    }
+    const slots: { name: string; carried: readonly string[] }[] = [];
+    for (const [name, types] of byName) {
+      const { carried } = this.memberCarried(types);
+      if (carried?.length) slots.push({ name, carried });
+    }
+    return slots;
+  }
+
+  /**
+   * The schema types a property of a union of props objects holds, from its type in each member that has it; instead, when
+   * in some member it may hold data the compiler cannot follow (see `unionRecordSlots`), that type.
+   */
+  private memberCarried(types: readonly Sync.Type[]): { carried?: readonly string[]; unfollowed?: Sync.Type } {
+    const { TypeFlags } = this.host.backend.sync;
+    const plain = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike | TypeFlags.EnumLike |
+      TypeFlags.ESSymbolLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void | TypeFlags.Never;
+    const carried = new Set<string>();
+    for (const type of types) {
+      const parts = type.flags & TypeFlags.Union ? (type as Sync.UnionType).getTypes() : [type];
+      for (const part of parts) {
+        if (part.flags & plain) continue;
+        const names = part.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.NonPrimitive) ? [] : this.facts.carried(part);
+        if (!names.length) return { unfollowed: type };
+        for (const each of names) carried.add(each);
+      }
+    }
+    return { carried: [...carried].sort() };
+  }
+
+  /**
+   * Why a property of a union of props objects (`{ item: Todo; kind: 'a' } | { item: object; kind: 'b' }`) gets no fragment,
+   * for a message; undefined when the type is no such union or the property gets one.
+   */
+  protected unionPropWhy(type: Sync.Type, name: string): string | undefined {
+    const { TypeFlags } = this.host.backend.sync;
+    const base = this.facts.nonNullable(type);
+    if (!(base.flags & TypeFlags.Union)) return undefined;
+    const members = (base as Sync.UnionType).getTypes();
+    if (!members.every((member) => member.flags & (TypeFlags.Object | TypeFlags.Intersection))) return undefined;
+    const types = members.flatMap((member) => {
+      const property = this.facts.propertyType(member, name);
+      return property ? [property] : [];
+    });
+    if (!types.length) return undefined;
+    const { carried, unfollowed } = this.memberCarried(types);
+    if (unfollowed) {
+      return `"${name}" is typed ${this.checker.typeToString(unfollowed)} in a member of the union ${this.checker.typeToString(type)}, which the ` +
+        `compiler cannot follow the data into. Type "${name}" by a schema type (or a list of one, or either with null) in each member of the ` +
+        'union that has it, and leave it out of the members that hold none';
+    }
+    if (carried!.length > 1 && !this.schema.typeConditionFor(carried!)) {
+      const [first, second] = carried!;
+      return `"${name}" is ${carried!.join(' in one member of the union and ')} in another, and no GraphQL type covers ${carried!.join(' | ')}, so ` +
+        `they cannot share a fragment. Give it a name of its own in each member ({ ${name}: ${first}; ... } | { ` +
+        `${second![0]!.toLowerCase()}${second!.slice(1)}: ${second}; ... }), and each gets one`;
+    }
+    return undefined;
   }
 
   /**
@@ -1348,7 +1435,7 @@ export abstract class FragmentOwners extends Provenance {
     const slots: Slot[] = [];
     let name: string | undefined;
     let prefix: string | undefined;
-    const add = (index: number, path: readonly string[], label: string, carried: readonly string[], node: Ast.Node) => {
+    const add = (index: number, path: readonly string[], label: string, carried: readonly string[], node: Ast.Node, props?: Sync.Type) => {
       if (prefix === undefined) {
         name ??= callback?.bound ? this.boundName(fn as CallbackFn, callback.bound) : this.actionName(fn) ?? this.propertyOrdinal(fn) ?? this.nestedOrdinal(fn) ?? this.functionName(fn) ?? this.returnedName(fn) ?? this.elementName(fn) ?? this.defaultName(fn);
         if (!name) return;
@@ -1356,7 +1443,9 @@ export abstract class FragmentOwners extends Provenance {
       }
       const on = this.schema.typeConditionFor(carried);
       if (!on) {
-        this.report('error', codes.typeCondition, node, `No GraphQL type covers ${carried.join(' | ')}, so "${label}" cannot become a fragment.`);
+        // A prop of a union of props objects that is a schema type in one member and another in the next: what works instead.
+        const members = props && this.unionPropWhy(props, label);
+        this.report('error', codes.typeCondition, node, members ? `${members}.` : `No GraphQL type covers ${carried.join(' | ')}, so "${label}" cannot become a fragment.`);
         return;
       }
       slots.push({ index, path, on, fragment: `${prefix}_${graphqlName(label)}` });
@@ -1374,7 +1463,7 @@ export abstract class FragmentOwners extends Provenance {
         add(index, [], paramName ?? `arg${index}`, carried, parameter);
         return;
       }
-      for (const slot of this.recordSlots(type)) add(index, [slot.name], slot.name, slot.carried, parameter);
+      for (const slot of this.recordSlots(type)) add(index, [slot.name], slot.name, slot.carried, parameter, type);
       const projected = this.projectedSlots(type);
       const held = new Map<string, boolean>();
       for (const slot of projected) {
