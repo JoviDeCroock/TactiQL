@@ -27,7 +27,16 @@ function checkApp(cwd, manager) {
   execFileSync(process.execPath, ['--input-type=module', '-e', imports.join('\n')], { ...production, cwd });
   // The aggregate unplugin instance includes types for every third-party unplugin target.
   // Test the dedicated adapters against just their own bundlers.
-  typecheck(cwd, imports.filter((_, i) => entries[i] !== '@tactiql/unplugin').join('\n'), ['--types', 'node']);
+  const ofNext = name => /^@tactiql\/next(\/|$)/.test(name);
+  typecheck(cwd, imports.filter((_, i) => entries[i] !== '@tactiql/unplugin' && !ofNext(entries[i])).join('\n'), ['--types', 'node']);
+  // Next.js's own types need the options its apps have. The config is the one create-next-app writes.
+  typecheck(cwd, [
+    ...imports.filter((_, i) => ofNext(entries[i])),
+    "import type { NextConfig } from 'next';",
+    "import { withTactiql } from '@tactiql/next';",
+    'const nextConfig: NextConfig = { reactStrictMode: true };',
+    'export default withTactiql(nextConfig);',
+  ].join('\n'), ['--types', 'node', '--skipLibCheck', '--lib', 'dom,dom.iterable,esnext']);
 
   // React's loader turns the 'use client' modules into client references.
   copyFileSync(join(packages, 'runtime/test/flight/register.mjs'), join(cwd, 'register.mjs'));

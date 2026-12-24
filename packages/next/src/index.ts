@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { NextConfig } from 'next';
 import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '@tactiql/compiler';
 import tactiqlWebpack from '@tactiql/unplugin/webpack';
 import { optionsVariable, type LoaderOptions } from './loader.ts';
@@ -29,7 +30,7 @@ export interface TactiqlNextOptions extends BuildOptions {
   root?: string;
 }
 
-/** The parts of a Next.js config this touches; the rest is passed through as it is. */
+/** The parts of a Next.js config this touches, by what it reads of them; the rest is passed through as it is. */
 export interface NextConfigLike {
   webpack?: ((config: WebpackConfigLike, context: WebpackContextLike) => WebpackConfigLike) | null;
   turbopack?: { rules?: Record<string, unknown>; resolveAlias?: Record<string, unknown>; [key: string]: unknown };
@@ -124,14 +125,16 @@ const SOURCES = '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
  * relative to the root: in its build directory, so that `next dev` never writes the file a
  * production build wrote. `process.env.TACTIQL_MANIFEST` names it in the app's code.
  */
-export function buildManifestOf(nextConfig: NextConfigLike): string {
+export function buildManifestOf(nextConfig: Pick<NextConfig, 'distDir'>): string {
   const distDir = typeof nextConfig.distDir === 'string' && nextConfig.distDir ? nextConfig.distDir : '.next';
   return join(distDir, 'tactiql', 'persisted-operations.json');
 }
 
-export function withTactiql<C extends NextConfigLike>(nextConfig: C = {} as C, options: TactiqlNextOptions = {}): C {
+/** The compiler in a Next.js build: takes the config of `next.config.ts`, and gives it back with the compiler added. */
+export function withTactiql<C extends NextConfig>(given: C = {} as C, options: TactiqlNextOptions = {}): C {
+  const nextConfig = given as object as NextConfigLike;
   const root = options.root ?? process.cwd();
-  const buildManifest = options.buildManifest ?? buildManifestOf(nextConfig);
+  const buildManifest = options.buildManifest ?? buildManifestOf(given);
   // With serverComponents, the route files are where the server starts running the project's
   // code; `tactiql check` reads the same options of next.config.* with the same function.
   const next = nextOptionsOf(nextConfig);
@@ -213,7 +216,7 @@ export function withTactiql<C extends NextConfigLike>(nextConfig: C = {} as C, o
       config.plugins.push(tactiqlWebpack({ ...options, buildManifest, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
       return typeof nextConfig.webpack === 'function' ? nextConfig.webpack(config, context) : config;
     },
-  };
+  } satisfies NextConfigLike as object as C;
 }
 
 export default withTactiql;
