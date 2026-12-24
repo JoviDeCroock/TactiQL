@@ -243,8 +243,21 @@ It merges all pages into each answer.
 ### Results that are an interface or a union
 
 A mutation can return a type such as `Todo | ValidationError`. Fields are selected only for the
-types your code narrows to. Here `retitleTodo` returns that union and `pin` returns a `Node`; the Todos
-schema has neither:
+types your code narrows to.
+
+```graphql schema
+# added to the Todos schema
+extend type Mutation {
+  retitleTodo(id: ID!, text: String!): RetitleResult!
+  pin(id: ID!): Node
+}
+
+union RetitleResult = Todo | ValidationError
+
+type ValidationError {
+  message: String!
+}
+```
 
 ```tsx
 // src/Retitle.tsx

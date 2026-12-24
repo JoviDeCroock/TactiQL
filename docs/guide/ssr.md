@@ -192,8 +192,12 @@ const fetch = createStartHandler(
 export default createServerEntry({ fetch });
 ```
 
-The browser asks `/graphql` on your site's own address, so that it sends the cookie too. Serve your API
-there, or forward that path to it, in development with Vite's `server.proxy`.
+The browser asks `/graphql` on your site's own address, so that it sends the cookie too. If your API runs
+elsewhere, forward that path to it. In development, add this to `vite.config.ts`:
+
+```ts fragment
+server: { proxy: { '/graphql': 'http://localhost:4000' } },
+```
 
 `getRouter()` runs once per request on the server, so each visitor gets an api of their own.
 
@@ -312,7 +316,8 @@ export default function Home() {
 }
 ```
 
-As with TanStack Start, serve `/graphql` on your site's own address.
+As with TanStack Start, the browser asks `/graphql` on your site's own address. Forward it to your API if
+that runs elsewhere.
 
 ## Preact
 

@@ -100,7 +100,8 @@ that calls you back with data it was given.
 ## Grids
 
 Some grids take rows and columns as props of one element, such as AG Grid's `<AgGridReact<Todo>>`
-and react-data-grid's `<DataGrid>`. Hand them the query's data directly. Each column selects the
+and react-data-grid's `<DataGrid>`. Install the grid you use, such as
+`npm install ag-grid-react ag-grid-community`. Hand them the query's data directly. Each column selects the
 field it names or reads.
 
 ```tsx
@@ -154,7 +155,7 @@ A dotted `field`, such as `'author.name'`, is a path.
 
 Other libraries take columns or series as child elements, such as PrimeReact's `<DataTable>` or a
 recharts chart. The children's keys select the fields. Write the children in the same place as the
-element that gets the data.
+element that gets the data. A new array on each render only redraws these, so they need no `useMemo`.
 
 ```tsx
 // src/TodoColumns.tsx

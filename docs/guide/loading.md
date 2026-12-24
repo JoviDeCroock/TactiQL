@@ -140,6 +140,7 @@ page, takes them as its third argument.
 | `partial` | yes | yes | Shows data that came with errors. See [Partial data](#partial-data) |
 | `requestPolicy` | yes | | `'cache-first'` (default), `'cache-and-network'` or `'network-only'`. See [Request policies](#request-policies) |
 | `directives` | yes | yes | Values for this call's [operation directives](definitions.md#operation-directives) |
+| `stableUnder` | yes | yes | Fields that can't move an item in or out of the list, so a mutation of them doesn't ask again. See [The cache](cache.md#a-querys-list-that-a-mutation-leaves-alone) |
 
 To run a query declared outside a component
 ([a definition](definitions.md#queries-outside-components)), write

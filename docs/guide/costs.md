@@ -188,7 +188,7 @@ In a monorepo, run it in the package that has the config (`working-directory:`).
 | `later` | A field now arrives later, in a `<Later>` part |
 | `retry` | What the retry of a `<Later>` part asks |
 | `patched` | A mutation's result now updates a query without a request |
-| `left-alone` | A call's `refetch: false` or `refetch: ['User']` now leaves a query alone ([Lists](lists.md#remove-and-insert)) |
+| `left-alone` | A call's `refetch: false` or `refetch: ['User']` now leaves a query alone ([Lists](lists.md#each-form-of-refetch-with-a-list)) |
 | `unpatch` | A call no longer writes a field |
 | `deprecated` | The schema now deprecates a field the app fetches |
 | `removed-field`, `removed-operation` | A field or request is gone |

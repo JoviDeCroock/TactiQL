@@ -18,7 +18,7 @@ id.
 
 2. Build the app. The build writes the manifest, a JSON file of `{ id: document }`.
 3. Load the manifest on your server and look up each request's `documentId`
-   ([the manifest](#the-manifest) has an example).
+   ([sample](#answer-ids-on-your-server)).
 4. Deploy the server's manifest before the client. Keep the old ids for clients that are still open.
 
 `stripDocuments` removes the query text from the compiled modules. The client then sends a
@@ -69,13 +69,30 @@ ends without errors. Operations in modules the build does not bundle are include
 - Vite's dev server writes none, because it keeps the documents.
 - A build skips a module that has an error. `tactiql persist` refuses to write until it is fixed.
 
+### Answer ids on your server
+
+Load the manifest once, look each request's `documentId` up, and refuse what is not in it:
+
+```ts fragment
+// Your server's handler for POST /graphql
+const manifest: Record<string, string> = JSON.parse(readFileSync('persisted-operations.json', 'utf8'));
+
+const { documentId, variables } = await request.json();
+const document = manifest[documentId];
+if (!document) return Response.json({ errors: [{ message: 'PersistedQueryNotFound' }] });
+return Response.json(await execute({ schema, document: parse(document), variableValues: variables }));
+```
+
+`execute` and `parse` come from `graphql`. By default the client sends short queries as GET, which a POST
+handler doesn't see. Set `preferGetMethod: false` in `connect()`.
+
 ### In Next.js
 
 `next build` also writes the manifest to `<distDir>/tactiql/persisted-operations.json`, and
 `next dev` keeps that file up to date while you edit. `withTactiql()` sets
 `process.env.TACTIQL_MANIFEST` to its path, relative to the project directory. A route can then answer
-ids from the build that is running. On any other server, do the same lookup with the manifest that
-the build wrote. In an app with a `src/app` directory, the file is `src/app/graphql/route.ts`:
+ids from the build that is running. If your pages are in `src/app/`, put the file at
+`src/app/graphql/route.ts` and import your schema from `../../../schema`:
 
 ```ts fragment
 // app/graphql/route.ts: answers operations sent by id from the build's own manifest. Queries come

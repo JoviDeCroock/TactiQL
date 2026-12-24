@@ -16,6 +16,9 @@ live data runs the same query itself, and `<Hydrate>` gives it what the server a
 Set `serverComponents: true` in `tactiql.config.ts`. In Next.js, also wrap your Next config in
 [`withTactiql()`](bundlers.md#nextjs). [`examples/next`](../../examples/next) is a complete app.
 
+The paths are those of a new `create-next-app`: pages in `app/`, and TactiQL's files in `src/`. If your
+pages are in `src/app/`, leave `src/` out of the imports: `'../../../api'`.
+
 ```tsx
 // src/api.ts
 import { cache } from 'react';
@@ -29,15 +32,17 @@ import { defineQuery } from './graphql';
 
 export const todo = defineQuery((query, id: string) => query.todo({ id }));
 
-// src/app/todos/[id]/page.tsx
+// app/todos/[id]/page.tsx
 import { Hydrate } from '@tactiql/runtime/react';
-import { getApi } from '../../../api';
-import { QueryBoundary } from '../../../graphql';
-import { todo } from '../../../queries';
+import { connection } from 'next/server';
+import { getApi } from '../../../src/api';
+import { QueryBoundary } from '../../../src/graphql';
+import { todo } from '../../../src/queries';
 import { Author } from './Author';
 import { Status } from './Status';
 
 export default async function TodoPage({ params }: { params: Promise<{ id: string }> }) {
+  await connection(); // fetch per request, not at build time
   const { id } = await params;
   const api = getApi();
   const data = await api.fetch(todo, id);
@@ -53,18 +58,23 @@ export default async function TodoPage({ params }: { params: Promise<{ id: strin
   );
 }
 
-// src/app/todos/[id]/Author.tsx
+// app/todos/[id]/loading.tsx
+export default function Loading() {
+  return <p>Loading…</p>;
+}
+
+// app/todos/[id]/Author.tsx
 'use client';
-import type { Todo } from '../../../graphql';
+import type { Todo } from '../../../src/graphql';
 
 export function Author({ todo }: { todo: Todo }) {
   return <p>by {todo.author.name}</p>;
 }
 
-// src/app/todos/[id]/Status.tsx
+// app/todos/[id]/Status.tsx
 'use client';
-import { startMutation, startQuery, useAction } from '../../../graphql';
-import { todo } from '../../../queries';
+import { startMutation, startQuery, useAction } from '../../../src/graphql';
+import { todo } from '../../../src/queries';
 
 export function Status({ id }: { id: string }) {
   const data = startQuery(todo, id);
@@ -141,10 +151,10 @@ run the mutation on the request's api. Render the button that calls it below a `
 `useClient()` its client:
 
 ```tsx
-// src/app/actions.ts
+// app/actions.ts
 'use server';
 import { revalidatePath } from 'next/cache';
-import { getApi } from '../api';
+import { getApi } from '../src/api';
 
 export async function toggle(id: string) {
   const todo = await getApi().mutation.toggleTodo({ id });
@@ -152,10 +162,10 @@ export async function toggle(id: string) {
   return { __typename: todo.__typename, id: todo.id, status: todo.status };
 }
 
-// src/app/ToggleButton.tsx
+// app/ToggleButton.tsx
 'use client';
 import { useClient } from 'urql';
-import { connect } from '../graphql';
+import { connect } from '../src/graphql';
 import { toggle } from './actions';
 
 export function ToggleButton({ id }: { id: string }) {

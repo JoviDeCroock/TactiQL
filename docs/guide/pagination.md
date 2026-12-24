@@ -25,7 +25,7 @@ For an author's todos or an issue's comments, see [Lists inside an object](neste
 
 `startPages()` takes two functions, written in the call. The first reads one page. Its second
 parameter is the cursor or offset, and the default value is the first page's. The second function
-returns the next page's cursor, or `null` when there is none.
+returns the next page's cursor, or `null` or `undefined` when there is none.
 
 ```tsx
 // src/AllTodos.tsx
@@ -64,6 +64,7 @@ export function RecentTodos() {
   return (
     <section>
       {feed.pages.flatMap((page) => page.slice(0, 10)).map((todo) => <p key={todo.id}>{todo.text}</p>)}
+      {feed.error && <button onClick={() => feed.retry()}>Could not load. Try again</button>}
       {feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>}
     </section>
   );

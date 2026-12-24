@@ -137,8 +137,13 @@ npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
 
 `init` sets `runtime: '@tactiql/runtime/preact'` in the config when the app has Preact and no React. The
 components are written as on this page. Where a later sample imports from `urql`, import from
-`@urql/preact`. Take hooks such as `useState` from `preact/hooks` instead of `react`. The entry point
-differs:
+`@urql/preact`, and in place of `react`:
+
+- hooks such as `useState` from `preact/hooks`
+- `createContext` from `preact`
+- `Suspense` and `useSyncExternalStore` from `preact/compat`
+
+The entry point differs:
 
 ```tsx fragment
 // src/main.tsx

@@ -113,6 +113,7 @@ import { defineQuery } from './graphql';
 export const openTodos = defineQuery((query) => query.todos({ status: 'OPEN', limit: 10 }));
 
 // app/page.tsx
+import { connection } from 'next/server';
 import { cache, Suspense } from 'react';
 import { connect } from '../src/graphql';
 import { openTodos } from '../src/queries';
@@ -121,6 +122,7 @@ import { openTodos } from '../src/queries';
 const getApi = cache(() => connect({ url: 'https://example.com/graphql' }));
 
 async function TodoList() {
+  await connection(); // fetch per request, not at build time
   const todos = await getApi().fetch(openTodos);
   return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
 }
@@ -132,7 +134,8 @@ export default function Page() {
 
 These are the paths of a new `create-next-app`: pages in `app/`, and TactiQL's files in `src/`. If your
 pages are in `src/app/`, import from `../graphql` and `../queries`. Keep the `<Suspense>`: new apps turn
-on [Cache Components](server.md#with-cache-components), and a fetch outside it is then an error.
+on [Cache Components](server.md#with-cache-components), and a fetch outside it is then an error. If your
+API needs the visitor's token, see [Signed-in apps](signed-in.md#fetch-as-the-visitor).
 
 Run `npx --no -- tactiql check` and `npm run dev`. For client components that load, refresh or change
 data, read [Server rendering](server.md#server-components) next. In the pages router, use a urql

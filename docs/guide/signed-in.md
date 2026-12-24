@@ -1,7 +1,8 @@
 # Signed-in apps
 
 Fetch as the visitor on the server, and make sure no visitor sees another's data. The samples use
-[server components](server.md) in Next.js.
+[server components](server.md) in Next.js, with pages in `src/app/`. If yours are in `app/`, import
+`../../src/graphql` where a sample imports `../../graphql`.
 
 On this page:
 

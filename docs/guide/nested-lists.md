@@ -101,8 +101,19 @@ TactiQL uses the first of these that applies:
 `tactiql print` shows which one is used. When none works you get TACTIQL1165, with the config line
 to add.
 
-The Todos schema has no type without an id, so this sample adds one: `board(name: String!): Board`, where
-`Board` has a `name` and `todoPages`. Later pages take the path of `BoardScreen`'s query:
+A `Board` without an id has no key, so later pages take the path of `BoardScreen`'s query:
+
+```graphql schema
+# added to the Todos schema
+extend type Query {
+  board(name: String!): Board
+}
+
+type Board {
+  name: String!
+  todoPages(first: Int!, after: String): TodoConnection!
+}
+```
 
 ```tsx
 // src/BoardTodos.tsx

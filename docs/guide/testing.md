@@ -134,7 +134,13 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 
 ### With Vitest
 
-Add the Vite plugin to `vitest.config.ts`, or keep it in `vite.config.ts`:
+`tactiql init` added the plugin to `vite.config.ts`, which Vitest reads too. Run your tests with a DOM:
+
+```sh
+npx --no -- vitest run --environment happy-dom
+```
+
+If you prefer a `vitest.config.ts`, Vitest reads that file instead, so add the plugin there:
 
 ```ts fragment
 // vitest.config.ts
@@ -240,7 +246,14 @@ it('shows the text and two comments', () => {
 
 The test decides when each event arrives. Here a comment is added to a list with
 [`insert`](subscriptions.md#a-subscriptions-events-in-a-list), and the log shows that no query was
-sent for it. `commentAdded(todo: ID!): Comment!` is not in the Todos schema:
+sent for it.
+
+```graphql schema
+# added to the Todos schema
+extend type Subscription {
+  commentAdded(todo: ID!): Comment!
+}
+```
 
 ```tsx
 // src/TodoThread.tsx

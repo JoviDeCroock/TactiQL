@@ -99,8 +99,15 @@ the subscribing component reads. Do this when no other screen shows what the eve
 
 ## A subscription's events in a list
 
-Pass `insert` to put each event's object into a list, and `remove` to take objects out. This sample's
-schema also has `commentAdded(todo: ID!): Comment!` and `commentDeleted(todo: ID!): ID!`:
+Pass `insert` to put each event's object into a list, and `remove` to take objects out:
+
+```graphql schema
+# added to the Todos schema
+extend type Subscription {
+  commentAdded(todo: ID!): Comment!
+  commentDeleted(todo: ID!): ID!
+}
+```
 
 ```tsx
 // src/LiveComments.tsx
@@ -143,7 +150,25 @@ $ tactiql print LiveComments_commentAddedSubscription
 
 An event adds a row and nothing else. A `totalCount` or `pageInfo` next to the rows keeps its old
 value, and TACTIQL1364 warns about it. Ask the list again on each event with `refetch`. `LiveLabels` uses
-a schema like GitHub's (`Issue.labels`, `labelAdded`, `labelRemoved`), which the Todos schema lacks:
+issues with labels, as GitHub has them:
+
+```graphql schema
+# added to the Todos schema
+extend type Subscription {
+  labelAdded(labelable: ID!): Label!
+  labelRemoved(labelable: ID!): Label!
+}
+
+type Issue implements Node {
+  id: ID!
+  labels(first: Int): LabelConnection
+}
+
+type LabelConnection {
+  nodes: [Label]
+  totalCount: Int!
+}
+```
 
 ```tsx
 // src/LiveLabels.tsx

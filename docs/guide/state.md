@@ -123,8 +123,12 @@ The compiler follows these under three conditions (TACTIQL1001 otherwise):
 
 ## Stores
 
+To share a selection, keep its id in the store. [The TACTIQL1001
+sample](errors.md#what-is-an-error-and-how-to-fix-it) shows the code before and after. To share whole
+rows, read on.
+
 The compiler sees the query and it sees the component that reads the store, but not that the store
-connects them. Put in plain objects with the fields the readers need, made where the query's data
+connects them. With zustand (`npm install zustand`), put in plain objects with the fields the readers need, made where the query's data
 is:
 
 ```tsx
