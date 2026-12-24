@@ -9,13 +9,13 @@ Work in the package that renders the screen. Check its framework, bundler, schem
 
 When introducing TactiQL to an existing urql app, start with one screen that shares a typed child with another screen. Its field reads determine the fragment both parents fetch. Keep the existing client and exchanges. If the task calls for a fixed document shared with non-TypeScript clients, the app can keep using its existing urql operation.
 
-For an npm app, follow the [source installation instructions](https://github.com/JoviDeCroock/NoGQL/blob/main/docs/guide/setup.md#setup). From the app directory with a checkout at `../TactiQL`, run:
+For an npm app, follow the [source installation instructions](https://github.com/JoviDeCroock/TactiQL/blob/main/docs/guide/setup.md#setup). From the app directory with a checkout at `../TactiQL`, run:
 
 ```sh
 node ../TactiQL/scripts/install.mjs
 ```
 
-Keep `vendor/tactiql` with the lockfile. Preserve the app’s TypeScript and package manager. For other package managers use [manual installation](https://github.com/JoviDeCroock/NoGQL/blob/main/docs/guide/setup.md#manual-installation). In Preact, check that the runtime is `@tactiql/runtime/preact`. With Next.js App Router, wrap the existing Next config in `withTactiql()` and enable `serverComponents` in the TactiQL config. For App Router, continue with `npx --no -- tactiql agents server-components`: fetch in a server component and hydrate interactive children that call hooks.
+Keep `vendor/tactiql` with the lockfile. Preserve the app’s TypeScript and package manager. For other package managers use [manual installation](https://github.com/JoviDeCroock/TactiQL/blob/main/docs/guide/setup.md#manual-installation). In Preact, check that the runtime is `@tactiql/runtime/preact`. With Next.js App Router, wrap the existing Next config in `withTactiql()` and enable `serverComponents` in the TactiQL config. For App Router, continue with `npx --no -- tactiql agents server-components`: fetch in a server component and hydrate interactive children that call hooks.
 
 For a Vite app using React or Preact:
 

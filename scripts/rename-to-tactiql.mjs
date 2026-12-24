@@ -15,7 +15,9 @@
 //       If the branch is not based on the rename's parent yet, run `git rebase <rename>^`
 //       first: the script prints that commit.
 //
-// Links to the GitHub repository keep its current name, JoviDeCroock/NoGQL.
+// Links to the GitHub repository keep the name they have in the rename commit,
+// JoviDeCroock/NoGQL, so that a replayed patch still applies there. The repository was renamed
+// later, to JoviDeCroock/TactiQL: write new links with that name. GitHub redirects the old one.
 
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -39,7 +41,7 @@ const tryGit = (...args) => {
 const swap = (text) =>
   text.replace(/NOGQL/g, 'TACTIQL').replace(/NoGQL/g, 'TactiQL').replace(/Nogql/g, 'Tactiql').replace(/nogql/g, 'tactiql');
 
-/** Renames text, keeping links to the GitHub repository. */
+/** Renames text, keeping links to the GitHub repository as the rename commit has them. */
 export function rename(text) {
   const keeps = text.match(KEEP) ?? [];
   return text

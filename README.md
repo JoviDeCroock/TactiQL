@@ -83,7 +83,7 @@ In an existing React and Vite app using npm, run these commands from the app dir
 with Node.js 22.18+ and your `schema.graphql` in place:
 
 ```sh
-git clone https://github.com/JoviDeCroock/NoGQL.git ../TactiQL   # or use an existing checkout
+git clone https://github.com/JoviDeCroock/TactiQL.git ../TactiQL   # or use an existing checkout
 node ../TactiQL/scripts/install.mjs
 npx --no -- tactiql init
 ```
@@ -122,7 +122,7 @@ has a ten-minute guided README. The docs site (source in [`docs/src`](docs/src/)
 ### For coding agents
 
 Building an app with TactiQL: install the [skills](skills/) with
-`npx skills add JoviDeCroock/NoGQL`, and run `tactiql agents` for the guide that matches the
+`npx skills add JoviDeCroock/TactiQL`, and run `tactiql agents` for the guide that matches the
 installed version (`tactiql agents <topic>` for one topic). Working on this repository: read
 [AGENTS.md](AGENTS.md).
 

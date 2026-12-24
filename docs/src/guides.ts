@@ -1,4 +1,4 @@
-export const repository = 'https://github.com/JoviDeCroock/NoGQL';
+export const repository = 'https://github.com/JoviDeCroock/TactiQL';
 export const guides = [
   { path: 'why', title: 'Why TactiQL?', summary: 'Decide when your components should own their data requirements.' },
   { path: 'get-started', title: 'Install TactiQL', summary: 'Connect a React app to the public Countries API.' },

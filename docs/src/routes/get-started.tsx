@@ -15,7 +15,7 @@ cd country-app`}</Code>
     </details>
     <h2 id="pack">Install the packages</h2>
     <p>Run these commands in the directory containing your app’s <code>package.json</code>. Skip the first command if you have a TactiQL checkout at <code>../TactiQL</code>.</p>
-    <Code file="Terminal">{`git clone https://github.com/JoviDeCroock/NoGQL.git ../TactiQL
+    <Code file="Terminal">{`git clone https://github.com/JoviDeCroock/TactiQL.git ../TactiQL
 node ../TactiQL/scripts/install.mjs`}</Code>
     <p>The installer builds TactiQL and runs npm to add the runtime, compiler, CLI, Vite plugin and missing urql dependencies. You can keep your TypeScript version. Commit <code>vendor/tactiql/</code> with the lockfile so CI can install the same packages.</p>
     <h2>Give TactiQL the schema</h2>

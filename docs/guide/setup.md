@@ -9,7 +9,7 @@ With Node.js 22.18+ and npm, save `schema.graphql` next to your app’s `package
 Run these commands from that directory.
 
 ```sh
-git clone https://github.com/JoviDeCroock/NoGQL.git ../TactiQL   # or use an existing checkout
+git clone https://github.com/JoviDeCroock/TactiQL.git ../TactiQL   # or use an existing checkout
 node ../TactiQL/scripts/install.mjs
 npx --no -- tactiql init
 ```

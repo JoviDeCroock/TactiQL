@@ -3,7 +3,7 @@
  * packages' READMEs and the skills link to files that exist, to lines those files have, and
  * to headings that exist: a section moved from one file of the guide to another, or renamed,
  * shows here as the links that still point at its old place. A link to this repository on
- * GitHub (`https://github.com/JoviDeCroock/NoGQL/blob/main/<path>`) is checked as the local
+ * GitHub (`https://github.com/JoviDeCroock/TactiQL/blob/main/<path>`) is checked as the local
  * path. The guide's index, the README's table and each file's "Next" line keep one order.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
