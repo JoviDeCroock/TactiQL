@@ -461,313 +461,9 @@ export abstract class ListFills extends ContainerPuts {
     }
     const symbol = this.checker.getSymbolAtLocation(name);
     if (!symbol) return undefined;
-    const filled: Ast.Node[] = [];
-    let escape: Ast.Node | undefined;
-    // (A package's object returned: where it goes, its methods may put other data in, whether or not anything is put in here.)
-    let returned: Ast.Node | undefined;
-    // (A package's object given data some other way than as what it holds: `from(() => rows)`, `group().add(row)`.)
-    let hiddenBy: Ast.Node | undefined;
-    let heldWhy: string | undefined;
-    const unwrap = (start: Ast.Node) => {
-      let node = start;
-      while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression || node.parent.kind === k.AsExpression ||
-        node.parent.kind === k.SatisfiesExpression)) node = node.parent;
-      return node;
-    };
-    const putBy = (access: Ast.PropertyAccessExpression) => {
-      const call = access.parent;
-      const called = call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, access);
-      // A package's object: what its method takes where its type is what the object holds (`add(doc: T)`, `reset(docs: T[])`).
-      // Taken another way (`from(() => docs)`), or given back in something that takes more (`group()`, a builder's `this`,
-      // a list of its own changed in place: `rows().push(doc)`, `items.push(doc)`), or a method taken off it (`box.add.bind(box)`,
-      // `const f = box.add`), what goes in is not followed: handed on. (A property set, `box.items = rows`, is said where it is set.)
-      if (typedBy) {
-        if (called) {
-          const signatures = this.checker.getSignaturesOfType(this.withoutNullish(this.typeAt(access)), this.host.backend.sync.SignatureKind.Call);
-          (call as Ast.CallExpression).arguments.forEach((arg, index) => {
-            const ways = signatures.map((signature) => this.takesIn(this.facts.parameterType(signature, index), typedBy, true, 0));
-            if (ways.includes('direct')) filled.push(arg);
-            else if (ways.includes('hidden')) hiddenBy ??= call;
-            if (ways.some((way) => way !== 'none')) this.packageFills.set(keyOf(arg), this.fillMadeBy);
-          });
-        } else {
-          const set = unwrap(access).parent;
-          if (set && this.isAssignment(set) && same(set.left, unwrap(access))) return;
-        }
-        const at = called ? call! : access;
-        const result = this.withoutNullish(this.typeAt(at));
-        if (!this.facts.isArray(result) && !this.checker.isTupleType(result) && this.takesIn(result, typedBy, false, 0) !== 'none') hiddenBy ??= at;
-        else if (this.facts.isArray(result) && this.takesIn(result, typedBy, true, 0) !== 'none') {
-          const outer = unwrap(at).parent;
-          if (outer?.kind === k.PropertyAccessExpression && ['push', 'unshift', 'splice', 'fill', 'copyWithin'].includes((outer as Ast.PropertyAccessExpression).name.text) ||
-              outer?.kind === k.ElementAccessExpression && outer.parent && this.isAssignment(outer.parent) && same(outer.parent.left, outer) ||
-              outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier && !this.isConstName((outer as Ast.VariableDeclaration).name)) {
-            hiddenBy ??= at;
-          } else if (outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier) {
-            // `const rows = helper.rows(); rows.push(doc)`: what goes into the list it gives back may go into it.
-            const alias = this.checker.getSymbolAtLocation((outer as Ast.VariableDeclaration).name);
-            if (alias && this.fillsOf((outer as Ast.VariableDeclaration).name as Ast.Identifier, label, undefined, true)) hiddenBy ??= at;
-          }
-        }
-        return;
-      }
-      if (!called) return;
-      const method = access.name.text;
-      const args = (call as Ast.CallExpression).arguments;
-      if (method === 'push' || method === 'unshift' || method === 'add') filled.push(...args);
-      else if (method === 'splice') filled.push(...args.slice(2));
-      else if (method === 'fill') filled.push(...args.slice(0, 1));
-      // A Map's keys and values both: `[...map]` hands out pairs of them.
-      else if (method === 'set') filled.push(...args.slice(0, 2));
-    };
-    // `shared`: a copy of it (`new Map(groups)`), which shares the lists in it but not itself: what is put into those
-    // lists counts, and what is put into the copy itself (`copy.set(key, other)`) is the copy's alone.
-    const scan = (binding: Ast.Node, owner: Sync.Symbol, depth: number, shared = false) => {
-      for (const handle of this.referencesTo(owner)) {
-        const reference = handle.resolve();
-        if (!reference || same(reference, binding)) continue;
-        let node = unwrap(reference);
-        if (member) {
-          // Only `acc.open` puts into or hands on the list; `acc.done` is another, and `acc` handed on hands on all of them.
-          const access = node.parent;
-          if (access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, node)) {
-            if ((access as Ast.PropertyAccessExpression).name.text !== member) continue;
-            node = unwrap(access);
-          } else if (access?.kind === k.ElementAccessExpression && same((access as Ast.ElementAccessExpression).expression, node)) {
-            // `groups[todo.done ? 'a' : 'b']` is this member's list when the key may name it, another's when it cannot;
-            // written whole (`groups[key] = list`), it may be any.
-            const outer = unwrap(access).parent;
-            const assigned = !!outer && this.isAssignment(outer) && same(this.skipOuter(outer.left), access);
-            if (assigned) escape ??= node;
-            else if (this.mayBeKey((access as Ast.ElementAccessExpression).argumentExpression, member)) use(unwrap(access), depth);
-            continue;
-          }
-        }
-        use(node, depth, shared);
-      }
-    };
-    // A list in it, or taken out of it, is the container's own: what is put into it is put into the container.
-    const list = (node: Ast.Node, depth: number) => {
-      if (depth >= 8) escape ??= node;
-      else if (node.kind === k.Identifier) {
-        const alias = this.checker.getSymbolAtLocation(node);
-        if (alias) scan(node, alias, depth + 1);
-      } else if (node.kind === k.ArrayBindingPattern || node.kind === k.ObjectBindingPattern) {
-        for (const element of (node as Ast.ArrayBindingPattern).elements) {
-          const bound = element.kind === k.BindingElement ? (element as Ast.BindingElement).name : undefined;
-          if (bound && this.isContainerType(this.typeAt(bound))) list(bound, depth);
-        }
-      } else use(node, depth + 1);
-    };
-    const use = (start: Ast.Node, depth: number, shared = false): void => {
-      let node = start;
-      // Each list of it handed to a function of the project (`fill(todo, ...lists)`): handed on.
-      const spread = node.parent?.kind === k.SpreadElement && node.parent.parent?.kind === k.CallExpression ? node.parent.parent as Ast.CallExpression : undefined;
-      if (spread && !typedBy && this.holdsContainers(this.typeAt(node))) {
-        const at = spread.arguments.findIndex((each) => same(each, node.parent));
-        const put = this.calleeBodies(spread).flatMap((fn) => this.putsOf(fn, at))[0];
-        if (put) heldWhy ??= `"${label}" is handed on at line ${this.lineOf(spread)} ("${this.shortText(spread)}"), where data is put into its lists at ${this.host.position(put.at)}, ` +
-          `which the compiler does not follow through a rest parameter. Hand "${label}" itself to a parameter of its own, or fill it where it is read`;
-        return;
-      }
-      if (!member && !typedBy) {
-        // A list in it (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`, `const list = rec[key] ?? (rec[key] = [])`):
-        // what is put into that list is put into it (what reads it hands out the lists' items too).
-        const element = this.elementOfContainer(node, unwrap);
-        // `rows[1] ??= todo`: put in where nothing was there.
-        const place = node.parent?.kind === k.ElementAccessExpression || node.parent?.kind === k.PropertyAccessExpression ? unwrap(node.parent) : undefined;
-        if (!shared && element && place?.parent && this.isAssignment(place.parent) && same(place.parent.left, place) && this.keepsWhatIsSet(place.parent)) filled.push(place.parent.right);
-        if (element) {
-          let at = element;
-          while (at.parent?.kind === k.ConditionalExpression && !same((at.parent as Ast.ConditionalExpression).condition, at)) at = unwrap(at.parent);
-          const up = at.parent;
-          if (up?.kind === k.VariableDeclaration && same((up as Ast.VariableDeclaration).initializer, at) && (up as Ast.VariableDeclaration).name.kind === k.Identifier) {
-            // (An item, `const selected = byId.get(id)`, is data: what is written into it is said there.)
-            if (!this.facts.direct(this.withoutNullish(this.typeAt((up as Ast.VariableDeclaration).name))).length) list((up as Ast.VariableDeclaration).name, depth);
-          } else if (this.isContainerType(this.typeAt(at))) list(at, depth);
-          else if (up?.kind === k.PropertyAccessExpression && same((up as Ast.PropertyAccessExpression).expression, at)) putBy(up as Ast.PropertyAccessExpression);
-          return;
-        }
-        // Lists taken out of it (`for (const list of m.values())`, `m.forEach((list) => ...)`, `Object.values(rec)`).
-        const taken = this.takenOut(node, unwrap);
-        if (taken) {
-          for (const item of taken) list(item, depth);
-          return;
-        }
-      }
-      // `(open ? a : b).push(todo)`: either one is filled. (A package's object after a test, `return ok && box`: where the
-      // whole goes, it goes.)
-      const after = (at: Ast.Node) => !!typedBy && at.parent?.kind === k.BinaryExpression && same((at.parent as Ast.BinaryExpression).right, at) &&
-        [k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken].includes((at.parent as Ast.BinaryExpression).operatorToken.kind);
-      while ((node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) || after(node)) node = unwrap(node.parent!);
-      const parent = node.parent;
-      if (!parent) return;
-      // A list of a hook's dependencies (`useEffect(() => ..., [box])`): React compares what is in it, nothing reads through it.
-      if (this.isDependencyList(parent)) return;
-      // Rendered, or a prop (`<List rows={open} />`): a component of the project that puts data into it is refused there.
-      // So too in an object or a list written in the prop (`<Rows value={{ open, done }}>`).
-      if (!typedBy) {
-        let written: Ast.Node | undefined = parent;
-        while (written && (written.kind === k.ShorthandPropertyAssignment || written.kind === k.PropertyAssignment || written.kind === k.ObjectLiteralExpression ||
-          written.kind === k.ArrayLiteralExpression || this.isWrapper(written))) written = written.parent;
-        if (written?.kind === k.JsxExpression || written?.kind === k.JsxSpreadAttribute) return;
-      }
-      if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
-        if (shared) return;
-        // `rec.own = todo` on a record puts it in, as `rec[key] = todo` does.
-        const outer = parent.parent;
-        if (!member && outer && this.isAssignment(outer) && same(outer.left, parent) && this.keepsWhatIsSet(outer) && this.isRecordType(this.typeAt(node))) {
-          filled.push(outer.right);
-          return;
-        }
-        putBy(parent as Ast.PropertyAccessExpression);
-        return;
-      }
-      // Tested (`if (!list)`, `list === undefined`, `list ? ... : ...`, `list && ...`): read.
-      if ((parent.kind === k.ConditionalExpression && same((parent as Ast.ConditionalExpression).condition, node)) ||
-          (parent.kind === k.BinaryExpression && (parent as Ast.BinaryExpression).operatorToken.kind === k.AmpersandAmpersandToken && same((parent as Ast.BinaryExpression).left, node))) return;
-      if ((parent.kind === k.PrefixUnaryExpression && (parent as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) ||
-          (parent.kind === k.IfStatement && same((parent as Ast.IfStatement).expression, node)) ||
-          (parent.kind === k.BinaryExpression && [k.EqualsEqualsEqualsToken, k.ExclamationEqualsEqualsToken, k.EqualsEqualsToken, k.ExclamationEqualsToken]
-            .includes((parent as Ast.BinaryExpression).operatorToken.kind))) return;
-      if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
-        // `list[i] = todo` puts it in; `list[0]` reads. (A package's object by key, `box['add'](todo)`: not followed.)
-        const outer = parent.parent;
-        if (!shared && outer && this.isAssignment(outer) && same(outer.left, parent) && this.keepsWhatIsSet(outer)) filled.push(outer.right);
-        else if (typedBy) hiddenBy ??= parent;
-        return;
-      }
-      // Assigned (`list = list.concat(todo)`): what it is assigned is followed with the binding's writes.
-      if (this.isAssignment(parent) && same(parent.left, node)) return;
-      // Read where it is: iterated (also its keys), spread into a list, returned, or given to code out of sight (which does not write it).
-      // (Copied into an object, `{ ...acc, [key]: [...(acc[key] ?? []), todo] }`, it is read: the copy is another object.)
-      // (A package's object returned or exported leaves sight: where it goes, its methods may put more in.)
-      if (typedBy && (parent.kind === k.ReturnStatement || parent.kind === k.ExportAssignment || parent.kind === k.ExportSpecifier ||
-          (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node)))) {
-        escape ??= node;
-        returned ??= node;
-        return;
-      }
-      // (A package's object spread into another, `{ ...box }`: the copy shares what it keeps.)
-      if (typedBy && parent.kind === k.SpreadAssignment) {
-        hiddenBy ??= parent.parent;
-        return;
-      }
-      if (parent.kind === k.ForOfStatement || parent.kind === k.ForInStatement || parent.kind === k.SpreadElement || parent.kind === k.SpreadAssignment ||
-          parent.kind === k.ReturnStatement) return;
-      // Returned as an arrow function's body (`(kept, todo) => (todo.done ? kept : [...kept, todo])`).
-      if (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node)) return;
-      // Returned in an object the function makes (`return { open, done }`): read where it is too.
-      if ((parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node))) &&
-          this.skipOuterUp(parent.parent?.parent).kind === k.ReturnStatement) {
-        if (typedBy) {
-          escape ??= node;
-          returned ??= node;
-        }
-        return;
-      }
-      // Kept in an object made here (`const lists = { open, done }`), and filled through it (`lists.open.push(todo)`).
-      if (!member && node.kind === k.Identifier &&
-          (parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node)))) {
-        const literal = parent.parent;
-        const holder = literal && this.skipOuterUp(literal.parent);
-        const property = this.nameOfProperty((parent as Ast.PropertyAssignment).name);
-        if (literal?.kind === k.ObjectLiteralExpression && holder?.kind === k.VariableDeclaration && property &&
-            same(this.skipOuter((holder as Ast.VariableDeclaration).initializer!), literal) &&
-            (holder as Ast.VariableDeclaration).name.kind === k.Identifier && this.isConstName((holder as Ast.VariableDeclaration).name)) {
-          const held = (holder as Ast.VariableDeclaration).name as Ast.Identifier;
-          const through = this.fillsOf(held, `${held.text}.${property}`, property, false, typedBy);
-          if (typeof through === 'string') heldWhy ??= through;
-          else if (through) filled.push(...through);
-          return;
-        }
-      }
-      if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
-        const declared = (parent as Ast.VariableDeclaration).name;
-        // Taken apart (`const [first, ...rest] = list`): read. (A package's object's methods taken off it, `const { add } = box`: not followed.)
-        if (declared.kind === k.ArrayBindingPattern || declared.kind === k.ObjectBindingPattern) {
-          if (typedBy) hiddenBy ??= parent;
-          return;
-        }
-        // Another name for it (`const out = list`): what goes through that name counts too. (For a member, `const out =
-        // acc.open`, the list itself.)
-        if (member && declared.kind === k.Identifier && this.isConstName(declared) && depth < 8) {
-          const through = this.fillsOf(declared as Ast.Identifier, label, undefined, true, typedBy);
-          if (typeof through === 'string') heldWhy ??= through;
-          else if (through) filled.push(...through);
-          return;
-        }
-        const alias = !member && declared.kind === k.Identifier && this.isConstName(declared) ? this.checker.getSymbolAtLocation(declared) : undefined;
-        if (alias && depth < 8) {
-          scan(declared, alias, depth + 1, shared);
-          return;
-        }
-      }
-      // A copy (`const copy = new Map(groups)`, `new Map(groups).get(key)!.push(todo)`) holds the same lists: what is put
-      // into them through it is put into these. What is put into the copy itself (`copy.set(key, other)`) is not (see `shared`).
-      if (!member && parent.kind === k.NewExpression && this.isContainer(parent) && same((parent as Ast.NewExpression).arguments?.[0], node) && depth < 8) {
-        // Held in a `let` too: what it holds later only adds.
-        const copy = unwrap(parent);
-        const declared = copy.parent?.kind === k.VariableDeclaration && same((copy.parent as Ast.VariableDeclaration).initializer, copy) ? (copy.parent as Ast.VariableDeclaration).name : undefined;
-        const alias = declared?.kind === k.Identifier ? this.checker.getSymbolAtLocation(declared) : undefined;
-        if (alias) scan(declared!, alias, depth + 1, true);
-        else use(copy, depth + 1, true);
-        return;
-      }
-      if (typedBy && parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node) && this.keptByHook(parent as Ast.CallExpression, depth, {
-        put: (current) => use(current, depth + 1),
-        held: (binding, symbol) => scan(binding, symbol, depth + 1),
-        hidden: (at) => { hiddenBy ??= at; },
-      })) return;
-      if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, node)) {
-        // `Array.prototype.push.call(list, todo)`: a method run on it, which may put data in.
-        const callee = this.skipOuter((parent as Ast.CallExpression).expression);
-        // (The container itself, not the member filled.)
-        const whole = node.kind === k.Identifier;
-        const indirect = callee.kind === k.PropertyAccessExpression && ['call', 'apply'].includes((callee as Ast.PropertyAccessExpression).name.text);
-        // `const add = flag ? addTodo : addOther; add(list, todo)`: what each function it may be puts in, not the one the
-        // checker names; one the compiler cannot follow, or code that does not show what it puts in, hands it on.
-        const values = !indirect && parent.kind === k.CallExpression ? this.valueCallees(parent as Ast.CallExpression) : undefined;
-        if (values) {
-          const fns = values.unknown || (member && whole) ? [] : values.fns.map((fn) => this.implementationOf(fn) ?? fn);
-          const puts = fns.map((fn) => (fn.body ? this.helperFills(parent as Ast.CallExpression, fn, node, label, typedBy) : undefined));
-          if (fns.length && puts.every((put) => put !== undefined)) {
-            for (const put of puts) {
-              if (typeof put === 'string') heldWhy ??= put;
-              else filled.push(...put!);
-            }
-            return;
-          }
-          escape ??= node;
-          return;
-        }
-        const declaration = this.signatureOf(parent as Ast.CallExpression).declaration;
-        const fn = declaration && !isExternalPath(declaration.path) ? declaration.resolve() : undefined;
-        if (!indirect && (!fn || (this.isFnNode(fn) && !fn.body))) {
-          // A package's object handed to code out of sight with what it holds (`addAll(box, rows)`), or that gives it back or
-          // keeps it (`useRef(box)`, `keep(box)`, `list.push(box)`): what goes into it there is not followed.
-          if (typedBy) {
-            const callee = this.skipOuter((parent as Ast.CallExpression).expression);
-            const itself = [this.withoutNullish(this.typeAt(node))];
-            if ((parent as Ast.CallExpression).arguments?.some((arg) => !same(arg, node) && this.takesIn(this.typeAt(arg), typedBy, true, 0) !== 'none') ||
-                this.takesIn(this.typeAt(parent), itself, true, 0) !== 'none' ||
-                (callee.kind === k.PropertyAccessExpression && this.takesIn(this.typeAt((callee as Ast.PropertyAccessExpression).expression), itself, true, 0) !== 'none')) hiddenBy ??= parent;
-          }
-          return;
-        }
-        // A function of this module that fills it (`addTo(groups, key, todo)`): what it puts in, as this call passes it.
-        if (!indirect && fn && this.isFnNode(fn) && parent.kind === k.CallExpression) {
-          const put = this.helperFills(parent as Ast.CallExpression, fn, node, label, typedBy, whole ? member : undefined);
-          if (put) {
-            if (typeof put === 'string') heldWhy ??= put;
-            else filled.push(...put);
-            return;
-          }
-        }
-      }
-      escape ??= node;
-    };
-    scan(name, symbol, 0);
+    const f = new FillSearch(label, member, typedBy);
+    this.fillScan(f, name, symbol, 0);
+    const { filled, escape, returned, hiddenBy, heldWhy } = f;
     if (heldWhy) return heldWhy;
     if (hiddenBy) {
       return `"${label}" is given data at line ${this.lineOf(hiddenBy)} ("${this.shortText(hiddenBy)}") in a way the compiler does not follow: through a function, ` +
@@ -800,5 +496,346 @@ export abstract class ListFills extends ContainerPuts {
     if (nested) return nested;
     return `"${label}" is filled at line ${this.lineOf(filled[0]!)}, and handed on at line ${this.lineOf(escape)} ("${this.shortText(escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), ` +
       'where code may put other data into it. ' + (typedBy ? 'Fill it where it is read, with its methods that take the data, and pass on what is read of it' : this.fillAdvice(name, label, escape));
+  }
+
+  /** A node with the parentheses, `!`, `as` and `satisfies` around it. */
+  private unwrapped(start: Ast.Node): Ast.Node {
+    const k = this.kind;
+    let node = start;
+    while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression || node.parent.kind === k.AsExpression ||
+      node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+    return node;
+  }
+
+  private fillPutBy(f: FillSearch, access: Ast.PropertyAccessExpression): void {
+    const k = this.kind;
+    const { label, typedBy, filled } = f;
+    const call = access.parent;
+    const called = call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, access);
+    // A package's object: what its method takes where its type is what the object holds (`add(doc: T)`, `reset(docs: T[])`).
+    // Taken another way (`from(() => docs)`), or given back in something that takes more (`group()`, a builder's `this`,
+    // a list of its own changed in place: `rows().push(doc)`, `items.push(doc)`), or a method taken off it (`box.add.bind(box)`,
+    // `const f = box.add`), what goes in is not followed: handed on. (A property set, `box.items = rows`, is said where it is set.)
+    if (typedBy) {
+      if (called) {
+        const signatures = this.checker.getSignaturesOfType(this.withoutNullish(this.typeAt(access)), this.host.backend.sync.SignatureKind.Call);
+        (call as Ast.CallExpression).arguments.forEach((arg, index) => {
+          const ways = signatures.map((signature) => this.takesIn(this.facts.parameterType(signature, index), typedBy, true, 0));
+          if (ways.includes('direct')) filled.push(arg);
+          else if (ways.includes('hidden')) f.hiddenBy ??= call;
+          if (ways.some((way) => way !== 'none')) this.packageFills.set(keyOf(arg), this.fillMadeBy);
+        });
+      } else {
+        const set = this.unwrapped(access).parent;
+        if (set && this.isAssignment(set) && same(set.left, this.unwrapped(access))) return;
+      }
+      const at = called ? call! : access;
+      const result = this.withoutNullish(this.typeAt(at));
+      if (!this.facts.isArray(result) && !this.checker.isTupleType(result) && this.takesIn(result, typedBy, false, 0) !== 'none') f.hiddenBy ??= at;
+      else if (this.facts.isArray(result) && this.takesIn(result, typedBy, true, 0) !== 'none') {
+        const outer = this.unwrapped(at).parent;
+        if (outer?.kind === k.PropertyAccessExpression && ['push', 'unshift', 'splice', 'fill', 'copyWithin'].includes((outer as Ast.PropertyAccessExpression).name.text) ||
+            outer?.kind === k.ElementAccessExpression && outer.parent && this.isAssignment(outer.parent) && same(outer.parent.left, outer) ||
+            outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier && !this.isConstName((outer as Ast.VariableDeclaration).name)) {
+          f.hiddenBy ??= at;
+        } else if (outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier) {
+          // `const rows = helper.rows(); rows.push(doc)`: what goes into the list it gives back may go into it.
+          const alias = this.checker.getSymbolAtLocation((outer as Ast.VariableDeclaration).name);
+          if (alias && this.fillsOf((outer as Ast.VariableDeclaration).name as Ast.Identifier, label, undefined, true)) f.hiddenBy ??= at;
+        }
+      }
+      return;
+    }
+    if (!called) return;
+    const method = access.name.text;
+    const args = (call as Ast.CallExpression).arguments;
+    if (method === 'push' || method === 'unshift' || method === 'add') filled.push(...args);
+    else if (method === 'splice') filled.push(...args.slice(2));
+    else if (method === 'fill') filled.push(...args.slice(0, 1));
+    // A Map's keys and values both: `[...map]` hands out pairs of them.
+    else if (method === 'set') filled.push(...args.slice(0, 2));
+  }
+
+  // `shared`: a copy of it (`new Map(groups)`), which shares the lists in it but not itself: what is put into those
+  // lists counts, and what is put into the copy itself (`copy.set(key, other)`) is the copy's alone.
+  private fillScan(f: FillSearch, binding: Ast.Node, owner: Sync.Symbol, depth: number, shared = false): void {
+    const k = this.kind;
+    const { member } = f;
+    for (const handle of this.referencesTo(owner)) {
+      const reference = handle.resolve();
+      if (!reference || same(reference, binding)) continue;
+      let node = this.unwrapped(reference);
+      if (member) {
+        // Only `acc.open` puts into or hands on the list; `acc.done` is another, and `acc` handed on hands on all of them.
+        const access = node.parent;
+        if (access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, node)) {
+          if ((access as Ast.PropertyAccessExpression).name.text !== member) continue;
+          node = this.unwrapped(access);
+        } else if (access?.kind === k.ElementAccessExpression && same((access as Ast.ElementAccessExpression).expression, node)) {
+          // `groups[todo.done ? 'a' : 'b']` is this member's list when the key may name it, another's when it cannot;
+          // written whole (`groups[key] = list`), it may be any.
+          const outer = this.unwrapped(access).parent;
+          const assigned = !!outer && this.isAssignment(outer) && same(this.skipOuter(outer.left), access);
+          if (assigned) f.escape ??= node;
+          else if (this.mayBeKey((access as Ast.ElementAccessExpression).argumentExpression, member)) this.fillUse(f, this.unwrapped(access), depth);
+          continue;
+        }
+      }
+      this.fillUse(f, node, depth, shared);
+    }
+  }
+
+  // A list in it, or taken out of it, is the container's own: what is put into it is put into the container.
+  private fillList(f: FillSearch, node: Ast.Node, depth: number): void {
+    const k = this.kind;
+    if (depth >= 8) f.escape ??= node;
+    else if (node.kind === k.Identifier) {
+      const alias = this.checker.getSymbolAtLocation(node);
+      if (alias) this.fillScan(f, node, alias, depth + 1);
+    } else if (node.kind === k.ArrayBindingPattern || node.kind === k.ObjectBindingPattern) {
+      for (const element of (node as Ast.ArrayBindingPattern).elements) {
+        const bound = element.kind === k.BindingElement ? (element as Ast.BindingElement).name : undefined;
+        if (bound && this.isContainerType(this.typeAt(bound))) this.fillList(f, bound, depth);
+      }
+    } else this.fillUse(f, node, depth + 1);
+  }
+
+  private fillUse(f: FillSearch, start: Ast.Node, depth: number, shared = false): void {
+    const k = this.kind;
+    const { label, member, typedBy, filled } = f;
+    let node = start;
+    // Each list of it handed to a function of the project (`fill(todo, ...lists)`): handed on.
+    const spread = node.parent?.kind === k.SpreadElement && node.parent.parent?.kind === k.CallExpression ? node.parent.parent as Ast.CallExpression : undefined;
+    if (spread && !typedBy && this.holdsContainers(this.typeAt(node))) {
+      const at = spread.arguments.findIndex((each) => same(each, node.parent));
+      const put = this.calleeBodies(spread).flatMap((fn) => this.putsOf(fn, at))[0];
+      if (put) f.heldWhy ??= `"${label}" is handed on at line ${this.lineOf(spread)} ("${this.shortText(spread)}"), where data is put into its lists at ${this.host.position(put.at)}, ` +
+        `which the compiler does not follow through a rest parameter. Hand "${label}" itself to a parameter of its own, or fill it where it is read`;
+      return;
+    }
+    if (!member && !typedBy) {
+      // A list in it (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`, `const list = rec[key] ?? (rec[key] = [])`):
+      // what is put into that list is put into it (what reads it hands out the lists' items too).
+      const element = this.elementOfContainer(node, (at: Ast.Node) => this.unwrapped(at));
+      // `rows[1] ??= todo`: put in where nothing was there.
+      const place = node.parent?.kind === k.ElementAccessExpression || node.parent?.kind === k.PropertyAccessExpression ? this.unwrapped(node.parent) : undefined;
+      if (!shared && element && place?.parent && this.isAssignment(place.parent) && same(place.parent.left, place) && this.keepsWhatIsSet(place.parent)) filled.push(place.parent.right);
+      if (element) {
+        let at = element;
+        while (at.parent?.kind === k.ConditionalExpression && !same((at.parent as Ast.ConditionalExpression).condition, at)) at = this.unwrapped(at.parent);
+        const up = at.parent;
+        if (up?.kind === k.VariableDeclaration && same((up as Ast.VariableDeclaration).initializer, at) && (up as Ast.VariableDeclaration).name.kind === k.Identifier) {
+          // (An item, `const selected = byId.get(id)`, is data: what is written into it is said there.)
+          if (!this.facts.direct(this.withoutNullish(this.typeAt((up as Ast.VariableDeclaration).name))).length) this.fillList(f, (up as Ast.VariableDeclaration).name, depth);
+        } else if (this.isContainerType(this.typeAt(at))) this.fillList(f, at, depth);
+        else if (up?.kind === k.PropertyAccessExpression && same((up as Ast.PropertyAccessExpression).expression, at)) this.fillPutBy(f, up as Ast.PropertyAccessExpression);
+        return;
+      }
+      // Lists taken out of it (`for (const list of m.values())`, `m.forEach((list) => ...)`, `Object.values(rec)`).
+      const taken = this.takenOut(node, (at: Ast.Node) => this.unwrapped(at));
+      if (taken) {
+        for (const item of taken) this.fillList(f, item, depth);
+        return;
+      }
+    }
+    // `(open ? a : b).push(todo)`: either one is filled. (A package's object after a test, `return ok && box`: where the
+    // whole goes, it goes.)
+    const after = (at: Ast.Node) => !!typedBy && at.parent?.kind === k.BinaryExpression && same((at.parent as Ast.BinaryExpression).right, at) &&
+      [k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken].includes((at.parent as Ast.BinaryExpression).operatorToken.kind);
+    while ((node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) || after(node)) node = this.unwrapped(node.parent!);
+    const parent = node.parent;
+    if (!parent) return;
+    // A list of a hook's dependencies (`useEffect(() => ..., [box])`): React compares what is in it, nothing reads through it.
+    if (this.isDependencyList(parent)) return;
+    // Rendered, or a prop (`<List rows={open} />`): a component of the project that puts data into it is refused there.
+    // So too in an object or a list written in the prop (`<Rows value={{ open, done }}>`).
+    if (!typedBy) {
+      let written: Ast.Node | undefined = parent;
+      while (written && (written.kind === k.ShorthandPropertyAssignment || written.kind === k.PropertyAssignment || written.kind === k.ObjectLiteralExpression ||
+        written.kind === k.ArrayLiteralExpression || this.isWrapper(written))) written = written.parent;
+      if (written?.kind === k.JsxExpression || written?.kind === k.JsxSpreadAttribute) return;
+    }
+    if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
+      if (shared) return;
+      // `rec.own = todo` on a record puts it in, as `rec[key] = todo` does.
+      const outer = parent.parent;
+      if (!member && outer && this.isAssignment(outer) && same(outer.left, parent) && this.keepsWhatIsSet(outer) && this.isRecordType(this.typeAt(node))) {
+        filled.push(outer.right);
+        return;
+      }
+      this.fillPutBy(f, parent as Ast.PropertyAccessExpression);
+      return;
+    }
+    // Tested (`if (!list)`, `list === undefined`, `list ? ... : ...`, `list && ...`): read.
+    if ((parent.kind === k.ConditionalExpression && same((parent as Ast.ConditionalExpression).condition, node)) ||
+        (parent.kind === k.BinaryExpression && (parent as Ast.BinaryExpression).operatorToken.kind === k.AmpersandAmpersandToken && same((parent as Ast.BinaryExpression).left, node))) return;
+    if ((parent.kind === k.PrefixUnaryExpression && (parent as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) ||
+        (parent.kind === k.IfStatement && same((parent as Ast.IfStatement).expression, node)) ||
+        (parent.kind === k.BinaryExpression && [k.EqualsEqualsEqualsToken, k.ExclamationEqualsEqualsToken, k.EqualsEqualsToken, k.ExclamationEqualsToken]
+          .includes((parent as Ast.BinaryExpression).operatorToken.kind))) return;
+    if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
+      // `list[i] = todo` puts it in; `list[0]` reads. (A package's object by key, `box['add'](todo)`: not followed.)
+      const outer = parent.parent;
+      if (!shared && outer && this.isAssignment(outer) && same(outer.left, parent) && this.keepsWhatIsSet(outer)) filled.push(outer.right);
+      else if (typedBy) f.hiddenBy ??= parent;
+      return;
+    }
+    // Assigned (`list = list.concat(todo)`): what it is assigned is followed with the binding's writes.
+    if (this.isAssignment(parent) && same(parent.left, node)) return;
+    // Read where it is: iterated (also its keys), spread into a list, returned, or given to code out of sight (which does not write it).
+    // (Copied into an object, `{ ...acc, [key]: [...(acc[key] ?? []), todo] }`, it is read: the copy is another object.)
+    // (A package's object returned or exported leaves sight: where it goes, its methods may put more in.)
+    if (typedBy && (parent.kind === k.ReturnStatement || parent.kind === k.ExportAssignment || parent.kind === k.ExportSpecifier ||
+        (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node)))) {
+      f.escape ??= node;
+      f.returned ??= node;
+      return;
+    }
+    // (A package's object spread into another, `{ ...box }`: the copy shares what it keeps.)
+    if (typedBy && parent.kind === k.SpreadAssignment) {
+      f.hiddenBy ??= parent.parent;
+      return;
+    }
+    if (parent.kind === k.ForOfStatement || parent.kind === k.ForInStatement || parent.kind === k.SpreadElement || parent.kind === k.SpreadAssignment ||
+        parent.kind === k.ReturnStatement) return;
+    // Returned as an arrow function's body (`(kept, todo) => (todo.done ? kept : [...kept, todo])`).
+    if (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node)) return;
+    // Returned in an object the function makes (`return { open, done }`): read where it is too.
+    if ((parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node))) &&
+        this.skipOuterUp(parent.parent?.parent).kind === k.ReturnStatement) {
+      if (typedBy) {
+        f.escape ??= node;
+        f.returned ??= node;
+      }
+      return;
+    }
+    // Kept in an object made here (`const lists = { open, done }`), and filled through it (`lists.open.push(todo)`).
+    if (!member && node.kind === k.Identifier &&
+        (parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node)))) {
+      const literal = parent.parent;
+      const holder = literal && this.skipOuterUp(literal.parent);
+      const property = this.nameOfProperty((parent as Ast.PropertyAssignment).name);
+      if (literal?.kind === k.ObjectLiteralExpression && holder?.kind === k.VariableDeclaration && property &&
+          same(this.skipOuter((holder as Ast.VariableDeclaration).initializer!), literal) &&
+          (holder as Ast.VariableDeclaration).name.kind === k.Identifier && this.isConstName((holder as Ast.VariableDeclaration).name)) {
+        const held = (holder as Ast.VariableDeclaration).name as Ast.Identifier;
+        const through = this.fillsOf(held, `${held.text}.${property}`, property, false, typedBy);
+        if (typeof through === 'string') f.heldWhy ??= through;
+        else if (through) filled.push(...through);
+        return;
+      }
+    }
+    if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
+      const declared = (parent as Ast.VariableDeclaration).name;
+      // Taken apart (`const [first, ...rest] = list`): read. (A package's object's methods taken off it, `const { add } = box`: not followed.)
+      if (declared.kind === k.ArrayBindingPattern || declared.kind === k.ObjectBindingPattern) {
+        if (typedBy) f.hiddenBy ??= parent;
+        return;
+      }
+      // Another name for it (`const out = list`): what goes through that name counts too. (For a member, `const out =
+      // acc.open`, the list itself.)
+      if (member && declared.kind === k.Identifier && this.isConstName(declared) && depth < 8) {
+        const through = this.fillsOf(declared as Ast.Identifier, label, undefined, true, typedBy);
+        if (typeof through === 'string') f.heldWhy ??= through;
+        else if (through) filled.push(...through);
+        return;
+      }
+      const alias = !member && declared.kind === k.Identifier && this.isConstName(declared) ? this.checker.getSymbolAtLocation(declared) : undefined;
+      if (alias && depth < 8) {
+        this.fillScan(f, declared, alias, depth + 1, shared);
+        return;
+      }
+    }
+    // A copy (`const copy = new Map(groups)`, `new Map(groups).get(key)!.push(todo)`) holds the same lists: what is put
+    // into them through it is put into these. What is put into the copy itself (`copy.set(key, other)`) is not (see `shared`).
+    if (!member && parent.kind === k.NewExpression && this.isContainer(parent) && same((parent as Ast.NewExpression).arguments?.[0], node) && depth < 8) {
+      // Held in a `let` too: what it holds later only adds.
+      const copy = this.unwrapped(parent);
+      const declared = copy.parent?.kind === k.VariableDeclaration && same((copy.parent as Ast.VariableDeclaration).initializer, copy) ? (copy.parent as Ast.VariableDeclaration).name : undefined;
+      const alias = declared?.kind === k.Identifier ? this.checker.getSymbolAtLocation(declared) : undefined;
+      if (alias) this.fillScan(f, declared!, alias, depth + 1, true);
+      else this.fillUse(f, copy, depth + 1, true);
+      return;
+    }
+    if (typedBy && parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node) && this.keptByHook(parent as Ast.CallExpression, depth, {
+      put: (current) => this.fillUse(f, current, depth + 1),
+      held: (binding, symbol) => this.fillScan(f, binding, symbol, depth + 1),
+      hidden: (at) => { f.hiddenBy ??= at; },
+    })) return;
+    if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, node)) {
+      if (this.fillCall(f, node, parent)) return;
+    }
+    f.escape ??= node;
+  }
+
+  /** A call or `new` it is handed to (not the one it is the callee of): what the function puts in. True where that settles it. */
+  private fillCall(f: FillSearch, node: Ast.Node, parent: Ast.Node): boolean {
+    const k = this.kind;
+    const { label, member, typedBy, filled } = f;
+    // `Array.prototype.push.call(list, todo)`: a method run on it, which may put data in.
+    const callee = this.skipOuter((parent as Ast.CallExpression).expression);
+    // (The container itself, not the member filled.)
+    const whole = node.kind === k.Identifier;
+    const indirect = callee.kind === k.PropertyAccessExpression && ['call', 'apply'].includes((callee as Ast.PropertyAccessExpression).name.text);
+    // `const add = flag ? addTodo : addOther; add(list, todo)`: what each function it may be puts in, not the one the
+    // checker names; one the compiler cannot follow, or code that does not show what it puts in, hands it on.
+    const values = !indirect && parent.kind === k.CallExpression ? this.valueCallees(parent as Ast.CallExpression) : undefined;
+    if (values) {
+      const fns = values.unknown || (member && whole) ? [] : values.fns.map((fn) => this.implementationOf(fn) ?? fn);
+      const puts = fns.map((fn) => (fn.body ? this.helperFills(parent as Ast.CallExpression, fn, node, label, typedBy) : undefined));
+      if (fns.length && puts.every((put) => put !== undefined)) {
+        for (const put of puts) {
+          if (typeof put === 'string') f.heldWhy ??= put;
+          else filled.push(...put!);
+        }
+        return true;
+      }
+      f.escape ??= node;
+      return true;
+    }
+    const declaration = this.signatureOf(parent as Ast.CallExpression).declaration;
+    const fn = declaration && !isExternalPath(declaration.path) ? declaration.resolve() : undefined;
+    if (!indirect && (!fn || (this.isFnNode(fn) && !fn.body))) {
+      // A package's object handed to code out of sight with what it holds (`addAll(box, rows)`), or that gives it back or
+      // keeps it (`useRef(box)`, `keep(box)`, `list.push(box)`): what goes into it there is not followed.
+      if (typedBy) {
+        const callee = this.skipOuter((parent as Ast.CallExpression).expression);
+        const itself = [this.withoutNullish(this.typeAt(node))];
+        if ((parent as Ast.CallExpression).arguments?.some((arg) => !same(arg, node) && this.takesIn(this.typeAt(arg), typedBy, true, 0) !== 'none') ||
+            this.takesIn(this.typeAt(parent), itself, true, 0) !== 'none' ||
+            (callee.kind === k.PropertyAccessExpression && this.takesIn(this.typeAt((callee as Ast.PropertyAccessExpression).expression), itself, true, 0) !== 'none')) f.hiddenBy ??= parent;
+      }
+      return true;
+    }
+    // A function of this module that fills it (`addTo(groups, key, todo)`): what it puts in, as this call passes it.
+    if (!indirect && fn && this.isFnNode(fn) && parent.kind === k.CallExpression) {
+      const put = this.helperFills(parent as Ast.CallExpression, fn, node, label, typedBy, whole ? member : undefined);
+      if (put) {
+        if (typeof put === 'string') f.heldWhy ??= put;
+        else filled.push(...put);
+        return true;
+      }
+    }
+  return false;
+  }
+}
+
+/** What one search of `fillsOf` has found so far, as it follows the uses of a container. */
+class FillSearch {
+  readonly filled: Ast.Node[] = [];
+  escape: Ast.Node | undefined;
+  // (A package's object returned: where it goes, its methods may put other data in, whether or not anything is put in here.)
+  returned: Ast.Node | undefined;
+  // (A package's object given data some other way than as what it holds: `from(() => rows)`, `group().add(row)`.)
+  hiddenBy: Ast.Node | undefined;
+  heldWhy: string | undefined;
+  readonly label: string;
+  readonly member: string | undefined;
+  readonly typedBy: readonly Sync.Type[] | undefined;
+
+  constructor(label: string, member: string | undefined, typedBy: readonly Sync.Type[] | undefined) {
+    this.label = label;
+    this.member = member;
+    this.typedBy = typedBy;
   }
 }

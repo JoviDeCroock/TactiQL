@@ -153,7 +153,7 @@ The **Takes** column says which of three things a place uses:
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
-| `fillsOf` | 1 | code | What a list is filled with by a helper: `valueCallees` first, each helper's puts (ef52e601: `addSecond`'s were missed). One it cannot follow is a hand-off. | `soundness/src/soundness/grouping.ts` |
+| `fillCall` | 1 | code | What a list is filled with by a helper: `valueCallees` first, each helper's puts (ef52e601: `addSecond`'s were missed). One it cannot follow is a hand-off. | `soundness/src/soundness/grouping.ts` |
 
 ### `analysis/returns/returned-values.ts`
 
@@ -1137,7 +1137,7 @@ analysis.
 | `unknownLeaf` | 1 | nodes | an imported const's initializer (a literal) |
 | `reassignedBinding` | 1 | own |  |
 | `lateFrom` | 1 | nodes | the kind of the declaration of each name a passed value reads, and for a parameter of M's code the call its function is given to (a message and recipe only) |
-| `fillsOf` | 2 | nodes | the body of a helper a call runs |
+| `fillCall` | 2 | nodes | the body of a helper a call runs |
 | `isContainer` | 1 | path |  |
 | `actionsOfUncached` | 1 | nodes | a declaration's kind and initializer |
 | `unbound` | 2 | nodes | the kind of a method's declaration |
