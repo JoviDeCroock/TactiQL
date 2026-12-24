@@ -32,6 +32,8 @@ import { renamedNote } from './reports/snapshot-diff.ts';
 import { runSteps, type Steps } from './shared/steps.ts';
 import { UnfetchedReads } from './compiler/unfetched-reads.ts';
 import { ownFrame, within } from './checker/text-reads.ts';
+import { NewNotes } from './compiler/new-notes.ts';
+import { splitFileOf } from './project/split-modules.ts';
 
 /**
  * What bundler plugins share: `@tactiql/vite-plugin` and `@tactiql/unplugin` (esbuild,
@@ -210,6 +212,7 @@ export class BuildSession {
   private missing: string[] = [];
   /** The reads that end in no query, for a production build to say. */
   private readonly unfetched = new UnfetchedReads();
+  private readonly newNotes = new NewNotes();
   /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
   private snapshotTimer: ReturnType<typeof setTimeout> | undefined;
   /** A write `scheduleSnapshot` asked for that is not done: waiting for its delay, or under way in steps (`run`). */
@@ -289,7 +292,7 @@ export class BuildSession {
     this.seen.clear();
     this.accounted.clear();
     this.missing = [];
-    this.notesOf.clear();
+    this.newNotes.clear();
     const { config } = this.options;
     // Bundlers name modules by their real path; the project's files must have the same names.
     const real = realpath(root);
@@ -390,6 +393,12 @@ export class BuildSession {
     return this.missing;
   }
 
+  /** The project's file a module is compiled as: the one its id names, also with a query (see split-modules.ts). */
+  private fileOf(id: string, code: string): string | undefined {
+    if (this.accepts(id)) return id;
+    return splitFileOf(id, code, (file) => (this.accepts(file) ? [this.compiler!.sourceTextOf(file), this.handed.get(file)?.code, readText(file)] : undefined), this.log);
+  }
+
   /** Whether a module is one the compiler may rewrite. */
   accepts(id: string): boolean {
     return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !isPackagePath(id) && id !== this.config.output &&
@@ -403,29 +412,19 @@ export class BuildSession {
    * of the build tool asks, when several each keep a result (Vite's environments; see `followUp`).
    */
   transform(id: string, code: string, by = ''): SessionResult | undefined {
-    if (!this.compiler || !this.accepts(id)) return undefined;
-    const waited = this.behind.has(id);
-    const last = this.handed.get(id)?.output;
-    const result = this.compile(id, code);
+    const file = this.fileOf(id, code);
+    if (file === undefined) return undefined;
+    const waited = this.behind.has(file);
+    const last = this.handed.get(file)?.output;
+    const result = this.compile(file, code);
     if (!result) return undefined;
-    const taken = this.taken.get(id);
+    const taken = this.taken.get(file);
     if (taken) taken.add(by);
-    else if (waited && digestOf(result) !== last) this.taken.set(id, new Set([by]));
-    this.hand(id, code, result);
+    else if (waited && digestOf(result) !== last) this.taken.set(file, new Set([by]));
+    this.hand(file, code, result);
     if (result.errors.length) this.failed = true;
-    return { ...result, notes: this.introduced(id, result.notes) };
-  }
-
-  /** The notes of each module's last compile handed out, by place and text (see `SessionResult`). */
-  private notesOf = new Map<string, Set<string>>();
-
-  /** The notes a module's compile has that its last one did not. */
-  private introduced(id: string, notes: readonly Diagnostic[]): Diagnostic[] {
-    // By text, not offset: a line added above it does not make it new.
-    const key = (note: Diagnostic) => `${note.code}\0${note.file}\0${note.message}`;
-    const before = this.notesOf.get(id);
-    this.notesOf.set(id, new Set(notes.map(key)));
-    return notes.filter((note) => !before?.has(key(note)));
+    // Said for the file itself: a part taken out of it repeats only what stops it.
+    return file === id ? { ...result, notes: this.newNotes.of(file, result.notes) } : { ...result, warnings: [], notes: [] };
   }
 
   /**
@@ -439,12 +438,13 @@ export class BuildSession {
    */
   cacheKey(id: string, code: string): string | false | undefined {
     if (!this.compiler) return false;
-    if (!this.accepts(id)) return undefined;
-    const result = this.compile(id, code);
-    this.prepared.set(id, { code, result });
+    const file = this.fileOf(id, code);
+    if (file === undefined) return undefined;
+    const result = this.compile(file, code);
+    this.prepared.set(file, { code, result });
     if (!result) return undefined;
     // On a hit the tool runs the cached output, which is this one, without a transform.
-    this.hand(id, code, result);
+    this.hand(file, code, result);
     if (result.errors.length) return false;
     if (result.code === undefined) return undefined;
     const verify = this.options.verify ?? this.mode.serve;
@@ -636,7 +636,7 @@ export class BuildSession {
     this.snapshotTracker = undefined;
     this.snapshotChanges.clear();
     this.snapshotReached.clear();
-    this.notesOf.clear();
+    this.newNotes.clear();
     for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...compiler.manifestFiles(), ...config.configFiles]) this.remember(known);
     this.account(compiler);
     this.missing = compiler.missingPackages();

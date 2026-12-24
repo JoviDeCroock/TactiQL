@@ -142,25 +142,30 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
       if (keepsSnapshot(watch)) session.scheduleSnapshot();
     },
 
-    transform(code, id) {
-      const result = session.transform(id, code, this.environment.name);
-      if (!result) return;
-      // Vite shows the frame (code frame, related locations, help) under the message.
-      const message = (diagnostic: Diagnostic) => {
-        const { text: _, ...error } = session.message(diagnostic, id, code);
-        return error;
-      };
-      // A note once, on the compile that introduces it (see `SessionResult.notes`).
-      for (const diagnostic of [...result.warnings, ...result.notes]) this.warn(message(diagnostic));
-      if (result.errors.length) this.error(message(result.errors[0]!));
-      // The files its output depends on. The dev server watches its root itself and hears
-      // of a change through `hotUpdate`, which names the modules whose output it changes: a
-      // watch file there would make Vite compile again every module that lists it.
-      for (const dependency of result.dependencies) {
-        if (vite.command !== 'serve' || !watchedByServer(dependency)) this.addWatchFile(dependency);
-      }
-      if (result.code === undefined) return;
-      return { code: result.code, map: result.map as never };
+    // Before every other plugin's, wherever it is in the list: one that takes a file apart (a code splitter) leaves text
+    // that is no longer what the type checker reads.
+    transform: {
+      order: 'pre',
+      handler(code, id) {
+        const result = session.transform(id, code, holderOf(this.environment.name, id));
+        if (!result) return;
+        // Vite shows the frame (code frame, related locations, help) under the message.
+        const message = (diagnostic: Diagnostic) => {
+          const { text: _, ...error } = session.message(diagnostic, id, code);
+          return error;
+        };
+        // A note once, on the compile that introduces it (see `SessionResult.notes`).
+        for (const diagnostic of [...result.warnings, ...result.notes]) this.warn(message(diagnostic));
+        if (result.errors.length) this.error(message(result.errors[0]!));
+        // The files its output depends on. The dev server watches its root itself and hears
+        // of a change through `hotUpdate`, which names the modules whose output it changes: a
+        // watch file there would make Vite compile again every module that lists it.
+        for (const dependency of result.dependencies) {
+          if (vite.command !== 'serve' || !watchedByServer(dependency)) this.addWatchFile(dependency);
+        }
+        if (result.code === undefined) return;
+        return { code: result.code, map: result.map as never };
+      },
     },
 
     hotUpdate({ type, file }) {
@@ -273,14 +278,20 @@ function holdWhileAnswering(session: BuildSession, devServer: ViteDevServer): vo
   });
 }
 
+/** Who holds what a transform gave: an environment, by the module's query (a part of a file is a module of its own). */
+function holderOf(environment: string, id: string): string {
+  return id.includes('?') ? environment + id.slice(id.indexOf('?')) : environment;
+}
+
 /** Sends each module a save left behind (see `BuildSession.followUp`) to every environment of the dev server, as an update of its own. */
 function reloadLeftBehind(devServer: ViteDevServer): NonNullable<BuildSession['followUp']> {
   return (modules) => {
     for (const environment of Object.values(devServer.environments)) {
       for (const [id, holders] of modules) {
         // One that asked for it since the save has it: another's request (a render on the server) is not the browser's.
-        if (holders.has(environment.name)) continue;
-        for (const module of environment.moduleGraph.getModulesByFile(id) ?? []) void environment.reloadModule(module);
+        for (const module of environment.moduleGraph.getModulesByFile(id) ?? []) {
+          if (!holders.has(holderOf(environment.name, module.id ?? id))) void environment.reloadModule(module);
+        }
       }
     }
   };

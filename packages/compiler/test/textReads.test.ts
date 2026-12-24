@@ -124,8 +124,9 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'project/server.ts': { loads: "the server graph's, read under its own frame (WHOLE_PROJECT for whoever takes the graph)" },
   'project/server-run.ts': Object.fromEntries(['params', 'run', 'seen', 'sites'].map((name) => [name, "one walk of the server graph's (`serverRun`), made and dropped under its frame"])),
   'schema/schema.ts': { possible: 'the schema' },
+  'compiler/new-notes.ts': { byModule: 'a build session\'s: the text of the notes it handed out' },
   'reports/snapshot.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
-  'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'retryConfig', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'notesOf', 'behind', 'taken', 'ahead'].map((name) =>
+  'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'retryConfig', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'behind', 'taken', 'ahead'].map((name) =>
     [name, "a build session's file times, results it handed out and digests of files (`account`, under its own frame)"])),
   'reports/why.ts': Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
   'reports/why-module.ts': {

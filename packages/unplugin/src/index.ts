@@ -10,6 +10,8 @@ export type { TactiqlUnpluginOptions } from './options.ts';
 const starting = new WeakMap<BuildSession, Promise<void>>();
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
+/** A module of one, also with a query (a code splitter's part of a file: the session tells which it compiles). */
+const MODULE = /\.[cm]?[jt]sx?(?:\?.*)?$/;
 
 /** What a webpack or Rspack compiler is to this plugin. */
 interface WebpackLike {
@@ -237,7 +239,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
     },
 
     transform: {
-      filter: { id: { include: SOURCE, exclude: /\/node_modules\// } },
+      filter: { id: { include: MODULE, exclude: /\/node_modules\// } },
       handler(this: UnpluginBuildContext & UnpluginContext, code: string, id: string) {
         if (unavailable) {
           // This compilation cannot emit. Do not have webpack try (and cache a

@@ -212,11 +212,10 @@ import { TodoList } from '../TodoList';
 export const Route = createFileRoute('/')({ component: () => <QueryRoot><TodoList /></QueryRoot> });
 ```
 
-- **Keep components that read data out of route files**, like `TodoList` here. TanStack Start moves a
-  route's component to a module of its own, which TactiQL does not compile. The page then fails with
-  "startQuery() reached the runtime without being compiled".
-- **Do not type the router's context with `Api`.** The generated route tree then fails with
-  TACTIQL1160.
+**On version 0.1.0**, keep components that read data out of route files, like `TodoList` here, and do not
+type the router's context with `Api`. TactiQL 0.1.0 does not compile a component in a route file, and the
+page fails with "startQuery() reached the runtime without being compiled". With `Api` in the context, the
+generated route tree fails with TACTIQL1160. Later versions have neither limit.
 
 ## React Router
 
