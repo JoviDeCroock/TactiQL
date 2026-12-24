@@ -136,6 +136,8 @@ export abstract class PassedThrough extends ExpectedTypes {
    */
   protected spreadPassThrough(input: Input, overridden: ReadonlySet<string | undefined>, context: SinkContext, under?: string): void {
     const { node, entry } = context;
+    // `setForm({ ...form, text })`: a copy put into the state reads none of its fields (see `givenToState`).
+    if (this.givenToState(node)) return;
     // Resolved only for a property that is passed on: one written after the spread is not read from it.
     let resolved: Value | undefined;
     const valueOf = () => resolved ??= this.resolve(input.expression);

@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import type { Suite } from './suite.ts';
 
 export function state(suite: Suite): void {
-  const { compile, errors, failures } = suite;
+  const { compile, errors, failures, flat } = suite;
 
   /**
    * Schema data kept in state or in a store (the owner's feedback of Dec 11, #4): one cause,
@@ -39,6 +39,36 @@ export function state(suite: Suite): void {
     expect(document('Reordered')).toMatch(/\btext\b/);
     // Pages appended from the component's own query.
     expect(document('Accumulated')).toMatch(/\bdone\b/);
+  });
+
+  it('follows a state that is an object: what it holds at first may be no data, and each member is what is put there', () => {
+    const { operations, diagnostics } = compile('heldObjects.tsx');
+    expect(failures(diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`)).toEqual([]);
+    const document = (name: string) => flat(operations.find((operation) => operation.name === `heldObjects_${name}Query`)!.document);
+    expect(document('HeldWizard')).toContain('author { __typename name }');
+    expect(document('HeldWizard')).not.toContain('@include');
+    expect(document('HeldEmpty')).toMatch(/\btext\b/);
+    expect(document('HeldNull')).toMatch(/\bdone\b/);
+    expect(document('HeldPicked')).toMatch(/\btags\b/);
+    expect(document('HeldConst')).toContain('comments(first: 2)');
+    expect(document('HeldFirst')).toMatch(/\btext\b/);
+    expect(document('HeldReduced')).toMatch(/\btext\b/);
+    // `setForm({ ...form, text })` puts a copy into the state and reads none of it: only what the form shows is fetched
+    // (was every field of the todo, each comment among them).
+    expect(document('HeldFormPage')).toContain('fragment heldObjects_HeldForm_todo on Todo { __typename text }');
+  });
+
+  it('refuses a state that is an object where a member holds data it cannot trace, at the member', () => {
+    const { diagnostics } = compile('heldObjectsRefused.tsx');
+    const said = failures(diagnostics).filter((diagnostic) => diagnostic.message.includes('across renders (useState), and'))
+      .map((diagnostic) => /, and (.*?) \(/.exec(diagnostic.message)?.[1]);
+    expect(said.sort()).toEqual([
+      '"modal" may be changed in place at heldObjectsRefused.tsx:31:30',
+      '"setForm" is given at heldObjectsRefused.tsx:25:75',
+      '"setModal" is given at heldObjectsRefused.tsx:14:72',
+      '"setModal" is given at heldObjectsRefused.tsx:19:24',
+      '"setModal" is given at heldObjectsRefused.tsx:8:78',
+    ]);
   });
 
   it('fetches a read through state with the first part and under no condition, whatever the data it is set from is read for elsewhere', () => {

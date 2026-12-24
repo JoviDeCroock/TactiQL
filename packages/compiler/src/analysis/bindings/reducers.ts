@@ -102,20 +102,12 @@ export abstract class Reducers extends HeldState {
    * follows, plain values or nothing. (A member deeper down is said where it is read.)
    */
   private untracedMember(values: readonly Ast.Node[]): string | undefined {
-    const k = this.kind;
     for (const value of values) {
-      const literal = this.skipOuter(value);
-      if (literal.kind !== k.ObjectLiteralExpression) continue;
-      for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
-        const member = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : undefined;
-        if (!member || this.isNullish(member) || this.isEmptyArray(member)) continue;
-        const found = this.resolve(member);
-        if (found === CYCLE || found.targets.length || found.members || found.lazy || found.param) continue;
-        if (found.why || this.carriedAt(member).length) {
-          return value === values[0]
-            ? `${this.usedAt('useReducer', 'given', member)}, which is not data of a query the compiler follows here`
-            : `its reducer returns \`${this.foreignText(member)}\` at ${this.host.position(member)}, which is not data of a query the compiler follows here`;
-        }
+      const member = this.lostMember(value);
+      if (member) {
+        return value === values[0]
+          ? `${this.usedAt('useReducer', 'given', member)}, which is not data of a query the compiler follows here`
+          : `its reducer returns \`${this.foreignText(member)}\` at ${this.host.position(member)}, which is not data of a query the compiler follows here`;
       }
     }
     return undefined;
@@ -339,6 +331,23 @@ export abstract class Reducers extends HeldState {
     const state = pattern.elements[0];
     return same(pattern.elements[1], setter) && state?.kind === k.BindingElement && pattern.parent.kind === k.VariableDeclaration &&
       !!this.heldState(state as Ast.BindingElement);
+  }
+
+  /**
+   * Whether what a call is given goes into a state the compiler follows (`setSelected(todo)`, `dispatch({ todo })`,
+   * `useState({ step: 1, todo: todos[0] })`): what is read through the state is selected where it is read, so the call
+   * itself reads nothing.
+   */
+  protected givenToState(call: Ast.Node): boolean {
+    const k = this.kind;
+    if (call.kind !== k.CallExpression) return false;
+    const callee = (call as Ast.CallExpression).expression;
+    if (this.followedSetter(callee) || this.followedDispatch(callee)) return true;
+    let made = call;
+    while (made.parent && this.isWrapper(made.parent)) made = made.parent;
+    const pattern = made.parent?.kind === k.VariableDeclaration ? (made.parent as Ast.VariableDeclaration).name : undefined;
+    const state = pattern?.kind === k.ArrayBindingPattern ? (pattern as Ast.ArrayBindingPattern).elements[0] : undefined;
+    return state?.kind === k.BindingElement && !!(this.heldState(state as Ast.BindingElement) ?? this.heldReducer(state as Ast.BindingElement));
   }
 
   /** The names the second element of `const [a, b] = call(...)` declares anywhere in this module: what may be a state's setter. */

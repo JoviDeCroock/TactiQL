@@ -143,23 +143,58 @@ export abstract class HeldState extends StateChanges {
     // Values that need the state come last, so they see what the others give it.
     const values = [...bound.values].sort((a, b) => Number(this.mentions(a, element)) - Number(this.mentions(b, element)));
     const targets: Target[] = [];
+    let boxes = false;
+    // Given in useState(...) itself, or to the setter (in a call or an update).
+    const setter = pattern.elements[1];
+    const setterName = setter?.kind === k.BindingElement && (setter as Ast.BindingElement).name?.kind === k.Identifier
+      ? ((setter as Ast.BindingElement).name as Ast.Identifier).text : 'useState';
+    const lost = (value: Ast.Node): undefined => {
+      const inside = value.getStart(this.sourceFile) >= made.getStart(this.sourceFile) && value.end <= made.end;
+      return refuse(`${this.usedAt(inside ? 'useState' : setterName, 'given', value)}, which is not data of a query the compiler follows here`);
+    };
     for (const value of values) {
       if (this.isNullish(value) || this.isEmptyArray(value)) continue;
       const { unknownYet } = this;
       const found = this.resolve(value);
       if (found === CYCLE || (this.unknownYet !== unknownYet && !found.targets.length)) continue;
-      if (!found.targets.length || found.why) {
-        // Given in useState(...) itself, or to the setter (in a call or an update).
-        const setter = pattern.elements[1];
-        const inside = value.getStart(this.sourceFile) >= made.getStart(this.sourceFile) && value.end <= made.end;
-        const by = !inside && setter?.kind === k.BindingElement && (setter as Ast.BindingElement).name?.kind === k.Identifier
-          ? ((setter as Ast.BindingElement).name as Ast.Identifier).text : 'useState';
-        return refuse(`${this.usedAt(by, 'given', value)}, which is not data of a query the compiler follows here`);
-      }
+      // An object the code makes holds what its members hold (`{ step: 2, todo }`), or no data (`{ step: 1 }`, before one is picked).
+      const box = !!found.members || !!found.lazy || this.skipOuter(value).kind === k.ObjectLiteralExpression;
+      if (found.why || !(found.targets.length || box)) return lost(value);
+      boxes ||= box;
       targets.push(...found.targets);
-      this.statesResolving.set(key, { targets: lateTargets(dedupeTargets(targets)) });
+      if (targets.length) this.statesResolving.set(key, { targets: lateTargets(dedupeTargets(targets)) });
     }
-    return targets.length ? this.heldRounds(key, this.text(element.name!), values) : undefined;
+    if (!targets.length && !boxes) return undefined;
+    const held = this.heldRounds(key, this.text(element.name!), values);
+    if (!heldSize(held)) return undefined;
+    // Each member of what it is given, once the state is known (`[...held.picked, todo]` reads it).
+    if (boxes) {
+      this.statesResolving.set(key, held);
+      for (const value of values) {
+        const member = this.lostMember(value);
+        if (member) return lost(member);
+      }
+    }
+    return held;
+  }
+
+  /**
+   * The member of an object the code makes (`{ picked: JSON.parse(text) as Todo }`) that holds data the compiler cannot
+   * trace; undefined when each member is data it follows, plain values or nothing. (A member deeper down is said where it
+   * is read.)
+   */
+  protected lostMember(value: Ast.Node): Ast.Node | undefined {
+    const made = this.resolve(value);
+    if (made === CYCLE) return undefined;
+    for (const members of made.members?.values() ?? []) {
+      for (const member of members) {
+        if (this.isNullish(member) || this.isEmptyArray(member)) continue;
+        const found = this.resolve(member);
+        if (found === CYCLE || found.targets.length || found.members || found.lazy || found.param) continue;
+        if (found.why || this.carriedAt(member).length) return member;
+      }
+    }
+    return undefined;
   }
 
   /**
