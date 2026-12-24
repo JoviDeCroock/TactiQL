@@ -903,10 +903,13 @@ analysis.
 | `keysOfType` | 1 | own |  |
 | `keysPassed` | 1 | own |  |
 | `impossibleCause` | 4 | nodes | a declaration's name and a callee's body (a message only) |
-| `castBack` | 1 | nodes | a declaration's type annotation |
 | `castToOneName` | 1 | own |  |
 | `lodashCall` | 2 | mixed | whether a call's declaration is lodash's (path), and its name (nodes) |
 | `mergesOnto` | 2 | mixed | whether a call's declaration is a library's (path), and that declaration, for its declared result and parameters (type) |
+| `castBack` | 2 | nodes | a declaration's type annotation, or a prop's in its parameter's pattern, and a const's initializer cast from another name (`const t = value as Todo`): which code a refusal is said with (a message only) |
+| `classComponentReading` | 3 | nodes | the declaration of the name a read comes from and of a list filled from props, and whether a receiver names that list (a message only) |
+| `moduleLevelWhy` | 1 | nodes | the file a const a member is read from is declared in, and whether it is module-level (a message only) |
+| `stateFunctionWhy` | 1 | own | the parameter a read starts from, a binding of M's code, and the function it belongs to (a message only) |
 | `originNodeOf` | 2 | mixed | whether a receiver is a library's (path); this module's own declarations |
 | `prototypeMethodWhy` | 1 | nodes | a class declaration's methods (a message only) |
 | `keptFunctionWhy` | 1 | own |  |
@@ -945,6 +948,7 @@ analysis.
 | `declaredAfter` | 1 | own |  |
 | `unknownLeaf` | 1 | nodes | an imported const's initializer (a literal) |
 | `reassignedBinding` | 1 | own |  |
+| `lateFrom` | 1 | nodes | the kind of the declaration of each name a passed value reads, and for a parameter of M's code the call its function is given to (a message and recipe only) |
 | `fillsOf` | 2 | nodes | the body of a helper a call runs |
 | `isContainer` | 1 | path |  |
 | `actionsOfUncached` | 1 | nodes | a declaration's kind and initializer |
@@ -1024,6 +1028,8 @@ analysis.
 | `unseen` | 2 | nodes | a run's declaration (`isActionRun`); through `builtPackage`, a `.d.ts` callee's parameter type syntax (a message only) |
 | `builtPackage` | 1 | nodes | the parameter type syntax of a callee declared in a `.d.ts` (a message only). A workspace package's `dist/` resolves to a project file, in the import closure |
 | `actionGiven` | 3 | nodes | a bound method's parameters |
+| `reportUnresolved` | 1 | nodes | the declaration of a list or object of functions changed at run time: its type syntax and whether it is a `const` (a message only) |
+| `localContextWhy` | 1 | nodes | the const a `.Provider` tag names: its initializer (`createContext`) and the function it is made in (a message and recipe only) |
 | `typedHolder` | 1 | own | a `const` of this module that holds functions under a type of its own (`Record<string, ...>`), its type syntax and first key (a message only) |
 | `typedComponentHolder` | 2 | own | a `const` of this module a component is picked from by a key, through a `const` the tag names: its type syntax and its value (a message only) |
 | `defaultExportedObject` | 2 | nodes | the declaration of a member of what a call's receiver is, and whether it is written in an object another module exports as default (a message only) |
