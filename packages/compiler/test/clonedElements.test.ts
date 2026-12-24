@@ -3,6 +3,7 @@
  * the clone in a `Tabs` that its children reach): what the component reads under a condition on such a prop is fetched, and
  * a field argument from one is said. An element only React holds keeps what is written on it: a field its props rule out is
  * not fetched. The names a clone sets count for the whole project, so each case has a prop name of its own (`ON`).
+ * A package's `cloneElement()` counts where the element reaches the package (`elementReach`, `package-clones.ts`).
  */
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../src/index.ts';
+import { clonesIn } from '../src/project/package-clones.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const TAB = "function Tab({ t, ON }: { t: Todo; ON?: boolean }) { return <b>{t.text}{ON ? t.author?.name : ''}</b>; }\n";
@@ -54,7 +56,7 @@ export function Page() {
 export function Elsewhere({ children }: { children: any }) { return cloneElement(children, { ELSEWHERE: true }); }
 `.replaceAll('ELSEWHERE', on in DROPPED ? 'ON' : 'none').replaceAll('ON', `on${indexOf(on) + 1}`);
 
-async function project(files: Record<string, string>) {
+async function project(files: Record<string, string>, packages: Record<string, string> = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-cloned-')));
   mkdirSync(join(root, 'src'));
   copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
@@ -63,6 +65,10 @@ async function project(files: Record<string, string>) {
   mkdirSync(join(root, 'node_modules', 'react'), { recursive: true });
   writeFileSync(join(root, 'node_modules', 'react', 'package.json'), JSON.stringify({ name: 'react', version: '19.0.0', types: 'index.d.ts' }));
   writeFileSync(join(root, 'node_modules', 'react', 'index.d.ts'), 'export function cloneElement(element: any, props?: any, ...children: any[]): any;\nexport const Children: { map(children: any, f: (child: any) => any): any };\n');
+  for (const [name, text] of Object.entries(packages)) {
+    mkdirSync(join(root, 'node_modules', name, '..'), { recursive: true });
+    writeFileSync(join(root, 'node_modules', name), text);
+  }
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', name), text);
   const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'tsrs' }));
   return { root, compiler, close: () => (compiler.close(), rmSync(root, { recursive: true, force: true })) };
@@ -120,5 +126,115 @@ describe('elements cloneElement() may change', () => {
     } finally {
       close();
     }
+  });
+
+  /** A component that reads the author under a prop of its own name, and a page that writes `body`, where `Tab` is it. */
+  const PACKAGED: Record<string, readonly [read: boolean, body: string, before?: string]> = {
+    'a prop the package names': [true, '<Tabs><Tab t={t} /></Tabs>', "import { Tabs } from 'tabs';"],
+    'over a constant written on it': [true, '<Tabs><Tab t={t} active={false} /></Tabs>', "import { Tabs } from 'tabs';"],
+    'a name the package does not set': [false, '<Tabs><Tab t={t} /></Tabs>', "import { Tabs } from 'tabs';"],
+    'props the package hands on': [true, '<Slot title="tip"><Tab t={t} /></Slot>', "import { Slot } from 'slot';"],
+    'handed on, but written on the element': [false, '<Slot title="tip"><Tab t={t} own={false} /></Slot>', "import { Slot } from 'slot';"],
+    'through a component of the project': [true, '<Mine><Tab t={t} /></Mine>', "import { Slot } from 'slot';\nfunction Mine({ children }: { children?: any }) { return <p><Slot>{children}</Slot></p>; }"],
+    'through its props': [true, '<Mine icon={<Tab t={t} />} />', "import { Slot } from 'slot';\nfunction Mine(props: { icon?: any }) { return <p><Slot>{props.icon}</Slot></p>; }"],
+    'a tag chosen as the code runs': [true, '<Button asChild><Tab t={t} /></Button>', "import { Slot } from 'slot';\nfunction Button({ asChild, ...rest }: { asChild?: boolean; children?: any }) { const C: any = asChild ? Slot : 'button'; return <C {...rest} />; }"],
+    'from a function a prop holds': [true, '<Slot of={() => <Tab t={t} />} />', "import { Slot } from 'slot';"],
+    'kept in a const': [true, '<Slot>{tab}</Slot>', "import { Slot } from 'slot';"],
+    'a component whose module clones nothing': [false, '<Card><Tab t={t} /></Card>', "import { Card } from 'kit/card';"],
+    'a component whose import clones': [true, '<Popup><Tab t={t} /></Popup>', "import { Popup } from 'kit/popup';"],
+    'a package without React': [false, '<Tabs><Tab t={t} /></Tabs>', "import { Tabs } from 'no-react';"],
+    'React itself': [false, '<Suspense><Tab t={t} /></Suspense>', "import { Suspense } from 'react';"],
+    'a context of the project': [false, '<Theme value={1}><Tab t={t} /></Theme>', "import { createContext } from 'react';\nconst Theme = createContext(0);"],
+    'a component of the project that renders it': [false, '<Layout><Tab t={t} /></Layout>', 'function Layout({ children }: { children?: any }) { return <main><p>{children}</p></main>; }'],
+  };
+  const NAMES: Record<string, string> = { 'a prop the package names': 'selected', 'over a constant written on it': 'active', 'a name the package does not set': 'compact', 'handed on, but written on the element': 'own' };
+  const PACKAGES = {
+    'react/package.json': JSON.stringify({ name: 'react', version: '19.0.0', types: 'index.d.ts' }),
+    'react/index.d.ts': 'export const Suspense: (props: { children?: any }) => any;\nexport function createContext<T>(value: T): (props: { value: T; children?: any }) => any;\n',
+    // Its code is in another directory than its declarations: all of it is read.
+    'tabs/package.json': JSON.stringify({ name: 'tabs', version: '1.0.0', types: 'types/index.d.ts', peerDependencies: { react: '*' } }),
+    'tabs/types/index.d.ts': 'export function Tabs(props: { children?: any }): any;\n',
+    'tabs/lib/index.js': "exports.Tabs = (p) => r.cloneElement(p.children, { selected: true, 'active': 1 });",
+    // Beside its declarations: read with what it imports.
+    'kit/package.json': JSON.stringify({ name: 'kit', version: '1.0.0', peerDependencies: { react: '*' } }),
+    'kit/card.d.ts': 'export function Card(props: { children?: any }): any;\n',
+    'kit/card.js': "import { box } from './box';\nexport const Card = (p) => box(p.children);",
+    'kit/box.js': 'export const box = (x) => x;',
+    'kit/popup.d.ts': 'export function Popup(props: { children?: any }): any;\n',
+    'kit/popup.js': "import { Slot } from 'slot';\nexport const Popup = (p) => jsx(Slot, p);",
+    'slot/package.json': JSON.stringify({ name: 'slot', version: '1.0.0', main: 'index.js', types: 'index.d.ts', peerDependencies: { react: '*' } }),
+    'slot/index.d.ts': 'export function Slot(props: { [name: string]: any }): any;\n',
+    'slot/index.js': 'exports.Slot = ({ children, ...rest }) => React.cloneElement(children, merge(rest, children.props));',
+    'no-react/package.json': JSON.stringify({ name: 'no-react', version: '1.0.0', main: 'index.js', types: 'index.d.ts' }),
+    'no-react/index.d.ts': 'export function Tabs(props: { children?: any }): any;\n',
+    'no-react/index.js': 'exports.Tabs = (p) => p.children;',
+  };
+  const packaged = (name: string, body: string, before: string, on = NAMES[name] ?? 'title') => `${before}
+import { startQuery, type Todo } from './graphql';
+function Tab({ t, ${on} }: { t: Todo; ${on}?: any }) { return <b>{t.text}{${on} ? t.author?.name : ''}</b>; }
+export function Page() { const t = startQuery().todo({ id: 'x' })!; const tab = <Tab t={t} />; return ${body}; }
+`;
+
+  it("fetches what a prop asks for that a package's cloneElement() may set, and leaves out the rest", { timeout: compileLimit(3) }, async () => {
+    const all = Object.entries(PACKAGED);
+    const { compiler, close } = await project(Object.fromEntries(all.map(([name, [, body, before = '']], index) => [
+      `Packaged${index}.tsx`, packaged(name, body, before).replace(name === 'kept in a const' ? /$^/ : 'const tab = <Tab t={t} />; ', ''),
+    ])), PACKAGES);
+    try {
+      const { operations, diagnostics } = compiler.check();
+      expect(diagnostics.map((each) => `${each.file} ${each.message}`)).toEqual([]);
+      expect(Object.fromEntries(all.map(([name], index) => [name, operations.some((each) => each.file!.endsWith(`/Packaged${index}.tsx`) && each.document.includes('author'))])))
+        .toEqual(Object.fromEntries(all.map(([name, [read]]) => [name, read])));
+    } finally {
+      close();
+    }
+  });
+
+  it('follows an edit of the component between the element and the package', { timeout: compileLimit(3) }, async () => {
+    const plain = 'export function Frame({ children }: { children?: any }) { return <p>{children}</p>; }\n';
+    const { root, compiler, close } = await project({ 'Page.tsx': packaged('', '<Frame><Tab t={t} /></Frame>', "import { Frame } from './Frame';").replace('const tab = <Tab t={t} />; ', ''), 'Frame.tsx': plain }, PACKAGES);
+    const read = () => flat(compiler.check().operations);
+    const write = (text: string) => {
+      writeFileSync(join(root, 'src', 'Frame.tsx'), text);
+      compiler.update({ changed: [join(root, 'src', 'Frame.tsx')] });
+    };
+    try {
+      expect(read()).not.toContain('author');
+      write("import { Slot } from 'slot';\nexport function Frame({ children }: { children?: any }) { return <Slot title=\"tip\">{children}</Slot>; }\n");
+      expect(read()).toMatch(/author \{[^}]*name/);
+      write(plain);
+      expect(read()).not.toContain('author');
+    } finally {
+      close();
+    }
+  });
+});
+
+describe('the names a cloneElement() in JavaScript sets', () => {
+  it.each<[string, string[]]>([
+    ['React.cloneElement(child, { selected: a === b, "aria-x": 1, onChange })', ['aria-x', 'onChange', 'selected']],
+    ['(0, r.cloneElement)(e, _extends({}, props, { in: true, style: _extends({ top: 1 }, s) }))', ['in', 'style', 'top']],
+    ['cloneElement(f(a, { no: 1 }), /* { no: 1 } */ { yes: x ? { deep: 1 } : no, })', ['deep', 'yes']],
+    ['const childProps = { open: true, "no:": 1 };\n  return cloneElement(child, childProps);', ['open']],
+    ['let e={open:!0,size:"a,b: c"};return(0,n.cloneElement)(t,e)', ['open', 'size']],
+    ['cloneElement(child, { onClick: function (e) { stop(e); label: 1 }, last: 1 })', ['last', 'onClick']],
+    ['cloneElement(child)', []],
+    ['import { cloneElement } from "react"; const all = { none: 1 };', []],
+  ])('%s', (text, names) => {
+    expect([...clonesIn(text).names].sort()).toEqual(names);
+  });
+
+  it.each<[string, boolean]>([
+    ['cloneElement(child, { selected: true })', false],
+    ['cloneElement(child, void 0, more)', false],
+    ['const own = { a: 1 }; cloneElement(child, own)', false],
+    ['const own = { a: 1 }; own.b = 2; cloneElement(child, own)', true],
+    ['cloneElement(child, { ...props, a: 1 })', true],
+    ['cloneElement(child, { [name]: 1 })', true],
+    ['cloneElement(child, merge(a, child.props))', true],
+    ['(0, r.jsx)(child.type, { ...child.props, a: 1 })', true],
+    ['function cloneElement(element, config, children) {}', false],
+  ])('may set any prop: %s is %s', (text, open) => {
+    expect(clonesIn(text).open).toBe(open);
   });
 });

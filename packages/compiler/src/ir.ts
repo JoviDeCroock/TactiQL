@@ -345,6 +345,8 @@ export interface PassedValues {
   readonly open: ReadonlySet<number>;
   /** The `cloneElement()` that may set any prop of this element: properties not listed are unknown. */
   readonly cloned?: { readonly text: string } | undefined;
+  /** Where the element starts, when it may reach code that clones it with props of its own (see `staysAsWritten` and `elementReach`). */
+  readonly leaves?: number | undefined;
   /** Positional arguments from this index on are unknown (`f(...args)`, callbacks). */
   readonly restFrom: number | undefined;
 }

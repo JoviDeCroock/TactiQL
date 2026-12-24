@@ -44,6 +44,7 @@ export abstract class Snapshots extends Analyses {
     this.manifests.clear();
     this.manifestsInSnapshot = undefined;
     this.formMakers.clear();
+    this.packageClones.clear();
     this.checker = project.checker;
     this.languageService = project.languageService;
     const generated = within(ownFrame(), () => this.program.getSourceFile(config.output));
@@ -92,6 +93,10 @@ export abstract class Snapshots extends Analyses {
       fragmentOf: (spread) => {
         this.linkUsesOf()?.analyses.add(spread.file);
         return this.analyze(spread.file)?.fragments.get(spread.name);
+      },
+      clonedByPackages: (spread, written) => {
+        this.linkUsesOf()?.analyses.add(spread.file);
+        return this.clonedByPackages(spread, written);
       },
       inProject: (file) => {
         this.linkUsesOf()?.analyses.add(file);

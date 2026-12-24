@@ -49,6 +49,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   strangerNames: 'module names by file name (`names` and `baseNames` of the uses)',
   packageDirs: 'whether a directory is a package: the file system',
   manifests: "which files TactiQL's own packages publish: package.json files, read again with each snapshot; a change of one is a change of the options (`manifestFiles`)",
+  packageClones: 'what installed packages set on elements: their JavaScript, which an install changes, and so the program',
   manifestsInSnapshot: "the package.json files nearest the program's files: the file system, by file name",
   filesInSnapshot: "the program's file names",
   wrapsRuntime: "whether the runtime's package is in the program: the program's file names",
@@ -71,6 +72,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'project/config.ts': {
     imported: 'digests of the config modules Node imported, checked against disk before opening a compiler. No analysis frame reads them.',
   },
+  'project/package-clones.ts': { scripts: 'the JavaScript of installed packages, read again when a file has changed' },
   'shared/own-packages.ts': Object.fromEntries(['byDir', 'byFile'].map((name) => [name, "package.json files read from the file system, emptied with each snapshot (the compiler's `manifests`); a change of one is a change of the options"])),
   'compiler/compiler-state.ts': {
     baseNamesOfChanged: 'file names',

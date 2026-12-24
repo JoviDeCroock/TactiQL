@@ -5,9 +5,9 @@ import type { FnNode } from '../analysis-types.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath, type CopyHooks, type LeafHooks } from '../builtins.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
-import { PassedArguments } from '../places/passed-arguments.ts';
+import { ElementReaches } from '../places/element-reach.ts';
 
-export abstract class HiddenHolders extends PassedArguments {
+export abstract class HiddenHolders extends ElementReaches {
   /** Getters and setters defined on objects of this module, by the object's declaration (see `definedAccessorsOf`). */
   private definedAccessors: Map<string, FnNode[] | 'unknown'> | undefined;
 

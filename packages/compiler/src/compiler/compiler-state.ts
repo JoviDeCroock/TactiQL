@@ -14,6 +14,7 @@ import { same } from '../shared/node-keys.ts';
 import { type AnalysisHost, type WritesOfType } from '../analysis/analysis-types.ts';
 import { type Binders, type Consumer, type Member, type Passed } from '../analysis/analysis-results.ts';
 import { CallerIndex } from '../project/callers.ts';
+import { type ClonedNames } from '../project/package-clones.ts';
 import { checkerProcessOf, transportOf, type Ast, type Backend, type CheckerProcess, type Sync } from '../checker/backend.ts';
 import { guardTransport, type RequestWatch } from '../checker/checker-failure.ts';
 import { limitsOf, startWatchdog, type Watchdog } from '../checker/checker-watchdog.ts';
@@ -88,6 +89,8 @@ export abstract class CompilerState {
   protected manifestsInSnapshot: readonly string[] | undefined;
   /** The packages a module may import a react-hook-form form from (see `formPackages`), of the program. */
   protected formMakers = new ReadingCache<'', FormPackages>();
+  /** What the packages of the program set on elements they are given (see `clonedByPackages`), by the declarations asked of. */
+  protected readonly packageClones = new Map<string, ClonedNames>();
   protected languageService!: Sync.LanguageService;
   protected analyses = new Map<string, ModuleAnalysis | null>();
   /** How many `analyze` calls are running, one inside another (see `analyze`). */

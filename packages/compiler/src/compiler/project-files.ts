@@ -8,10 +8,12 @@ import { parse } from 'graphql';
 import '../analysis/analysis-frames.ts';
 import { isExternalPath } from '../analysis/builtins.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
+import { clonesBehind, codeOf, packageAt, RENDERERS, rendersReact, type ClonedNames } from '../project/package-clones.ts';
 import { moduleNameOf, moduleNamesFor, moduleParts } from '../project/module-names.ts';
 import { type CheckerProcess } from '../checker/backend.ts';
 import { CheckerEnded, type RequestWatch } from '../checker/checker-failure.ts';
 import { SchemaModel } from '../schema/schema.ts';
+import { type SpreadNode } from '../ir.ts';
 import { currentFrame, readText, within, type ReadFrame } from '../checker/text-reads.ts';
 import { type FormPackages, type UpdateOptions, generatedFiles, writeSchemaModule, type Source, FORM_PACKAGE } from './compiler-types.ts';
 import { CompilerStart } from './compiler-start.ts';
@@ -171,6 +173,35 @@ export abstract class ProjectFiles extends CompilerStart {
       this.manifestsInSnapshot = [...found].sort();
     }
     return [...this.manifestsInSnapshot];
+  }
+
+  /** A module's analysis (in `Analyses`). */
+  protected abstract analysisOf(file: string): ModuleAnalysis | undefined;
+
+  /**
+   * What the packages an element reaches (`ModuleAnalysis.elementReach`) may set on it, from their `cloneElement()` calls:
+   * for one that may go anywhere, every declaration file of the program whose package depends on React or Preact. `written`:
+   * whether the names matter when any prop may be set (the element has the prop). An install changes the program, which
+   * makes a new snapshot.
+   */
+  clonedByPackages(spread: SpreadNode, written: boolean): ClonedNames {
+    const { files, unseen } = this.analysisOf(spread.file)!.elementReach(spread.passed.leaves!);
+    const key = `${written ? '=' : ''}${unseen ? '*' : files.join('\n')}`;
+    let set = this.packageClones.get(key);
+    if (!set) this.packageClones.set(key, set = clonesBehind(unseen ? this.elementPackageFiles() : files, this.config.root, !written));
+    return set;
+  }
+
+  /** The program's files of the packages that depend on React or Preact. */
+  private elementPackageFiles(): string[] {
+    const renders = new Map<string, boolean>();
+    return this.programFiles().filter((file) => {
+      const at = packageAt(file);
+      if (!at || RENDERERS.has(at.name)) return false;
+      let depends = renders.get(at.directory);
+      if (depends === undefined) renders.set(at.directory, depends = rendersReact(codeOf(at, this.config.root)));
+      return depends;
+    });
   }
 
   /**

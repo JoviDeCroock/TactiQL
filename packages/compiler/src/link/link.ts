@@ -37,6 +37,7 @@ import {
   type VariableDef,
   ambientKey,
 } from '../ir.ts';
+import type { ClonedNames } from '../project/package-clones.ts';
 import { literalToValue, truthy } from '../shared/literal.ts';
 import { printArguments, type KeyFragment } from '../shared/print.ts';
 import { argumentKey, asComputed, bySite, collectVariables, composed, constant, evaluate, hash, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, substitute, substituteArguments, variable, type Env } from './link-functions.ts';
@@ -51,6 +52,8 @@ export interface LinkHost {
   readonly operationDirectives?: readonly OperationDirective[] | undefined;
   /** The fragment a spread refers to, from the analysis of the module defining it. */
   fragmentOf(spread: SpreadNode): FragmentIR | undefined;
+  /** The props the installed packages an element reaches may set on it (see `Compiler.clonedByPackages`). */
+  clonedByPackages?(spread: SpreadNode, written: boolean): ClonedNames;
   /** Whether a module is part of the TypeScript project, so the compiler analyzes it. */
   inProject?(file: string): boolean;
   /** Whether the analysis of a module of the project reported an error, which says what it could not make. */

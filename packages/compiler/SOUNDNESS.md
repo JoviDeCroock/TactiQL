@@ -361,10 +361,13 @@ These places take the checker's one function and have no fixture for a value of 
 
 None is known to be wrong. A fixture that shows one wrong moves it into the table with its fix.
 
-Known, and not said: a package that clones the elements it is given with a prop of its choosing (`<Tabs><Tab todo={todo} />
-</Tabs>` of a library that sets `selected`). `Tab` reads a field under `selected`, which nothing passes in the project, so
-the field is left out and only the development guard says so. A `cloneElement()` of the project counts for every element that
-may reach it (`staysAsWritten` in `analysis/places.ts`, `clonedElements.test.ts`).
+A `cloneElement()` of the project counts for every element that may reach it (`staysAsWritten` in
+`analysis/places/passed-arguments.ts`), and a package's where the element reaches the package, also through components of the
+project (`elementReach` in `analysis/places/element-reach.ts`): a condition on a prop the package's JavaScript may set
+(`project/package-clones.ts`) is then fetched (`clonedElements.test.ts`). A constant written on the element counts where the
+package only hands on props of its own, as `Slot` does, which the element's win over. Known, and not said: a field argument
+from a prop a package sets keeps the value written on the element or its default; a package whose code is not JavaScript under
+`node_modules`; and Next.js's `<Link legacyBehavior>`, which sets `href` and handlers.
 
 ## The backstop: reads that land in no operation
 
@@ -1218,6 +1221,7 @@ analysis.
 | `writtenAgain` | 1 | own |  |
 | `typedByFlow` | 1 | own |  |
 | `clonesInto` | 1 | identity |  |
+| `givenTo` | 1 | nodes | the file a tag is declared in, and whether it is a context: a const's initializer (`createContext`) |
 | `hiddenByAny` | 1 | identity |  |
 | `fillsFollowed` | 1 | own |  |
 | `madeMember` | 1 | own |  |

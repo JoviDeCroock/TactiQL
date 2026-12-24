@@ -181,7 +181,8 @@ export abstract class AmbientBindings extends LinkProblems {
         out.set(arg.name, this.computedBinding(arg, rootArgs, spread, child, root));
         continue;
       }
-      const passed = lookup(spread, arg);
+      const written = lookup(spread, arg);
+      const passed = this.setByPackage(spread, arg, written) ?? written;
       if (arg.use === 'value' && passed?.kind === 'computed') {
         out.set(arg.name, this.computedBinding(asComputed(arg), rootArgs, spread, child, root));
         continue;
@@ -194,6 +195,20 @@ export abstract class AmbientBindings extends LinkProblems {
       }
     }
     return out;
+  }
+
+  /**
+   * A prop a condition reads that the element does not have, or has as a constant, but that a package's `cloneElement()` may
+   * set where the element reaches it (`<Tabs><Tab todo={todo} /></Tabs>`, and `selected` by Material UI): not known. A field
+   * argument keeps what is written.
+   */
+  private setByPackage(spread: SpreadNode, arg: FragmentArgument, passed: PassedValue | undefined): PassedValue | undefined {
+    const [name] = arg.slot.path;
+    if (arg.use === 'value' || spread.passed.leaves === undefined || name === undefined || (passed && passed.kind !== 'literal')) return undefined;
+    const set = this.linker.host.clonedByPackages?.(spread, !!passed);
+    // What the code writes on an element wins over props a package hands on (`Slot`), not over one it names.
+    if (!set || !(set.names.has(name) || (set.open && !passed))) return undefined;
+    return { kind: 'unknown', reason: 'cloned', text: name, start: spread.start, end: spread.end };
   }
 
   /** Guards widen whenever the value is not known as the query starts: fetch regardless. */

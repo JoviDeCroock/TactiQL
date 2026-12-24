@@ -1338,10 +1338,10 @@ fragment TodoItem_todo_0dd82ab3 on Todo {
   can't be decided when the query starts (`showAuthor={todo.done}`, a spread
   `{...rest}` after the prop, a prop the component reassigns), the field is fetched
   regardless. So is one on a prop that a `cloneElement()` in your code sets, for an element that
-  may reach it (`<Tabs><Tab todo={todo} /></Tabs>`). The compiler does not see inside a
-  library that clones its children: a component written for one to add a prop to
-  (`selected`, from a tab bar) should read what that prop decides in the component around it, or
-  read it whatever the prop says. In development a read that was not fetched throws.
+  may reach it (`<Tabs><Tab todo={todo} /></Tabs>`), and one on a prop that a library's
+  component may add to the elements you give it: `selected` by Material UI's `Tabs`, any prop
+  by Radix UI's `Slot` and `asChild`. To leave the field out there, write the prop on the element:
+  `<Slot><TodoCard todo={todo} compact={false} /></Slot>`.
 
 By default the compiler compiles fragment arguments away: each fragment is specialized
 per distinct set of argument values (`TodoItem_todo_0dd82ab3` above), so documents are plain

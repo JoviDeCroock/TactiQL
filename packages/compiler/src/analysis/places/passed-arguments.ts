@@ -13,6 +13,8 @@ import { FragmentGuards } from './fragment-guards.ts';
 
 export abstract class PassedArguments extends FragmentGuards {
   private passedCache = new Map<string, PassedValues>();
+  /** The elements that may reach a clone, by where they start (see `PassedValues.leaves`). */
+  protected readonly leaving = new Map<number, Ast.Node>();
   /** Consumer fragments of what a function of the module that starts a query returns. */
   protected callConsumers = new Set<FragmentIR>();
   /** An ambient value as an operation computes it where it starts, and where it is read (see `AmbientValue`) (in `ArgumentSites`). */
@@ -362,14 +364,21 @@ export abstract class PassedArguments extends FragmentGuards {
       }
     }
 
-    const clones = this.isCallLike(node) || this.staysAsWritten(node) ? undefined : this.host.clonedProps();
+    const leaves = !this.isCallLike(node) && !this.staysAsWritten(node);
+    const clones = leaves ? this.host.clonedProps() : undefined;
     for (const name of clones?.names ?? []) {
       if (!isSchemaSlot(0, name)) values.set(passedValueKey(0, name), { ...this.unknownPassed('cloned', node), text: this.cloneText(clones!.at.get(name)!) });
     }
     if (clones?.any) for (const [key, value] of values) if (value.kind !== 'unknown') values.set(key, { ...this.unknownPassed('cloned', node), text: this.cloneText(clones.any) });
-    const passed: PassedValues = { values, literal, open, restFrom, ...(clones?.any ? { cloned: { text: this.cloneText(clones.any) } } : {}) };
+    const passed: PassedValues = { values, literal, open, restFrom, ...(leaves ? { leaves: this.leavingFrom(node as Ast.JsxOpeningElement) } : {}), ...(clones?.any ? { cloned: { text: this.cloneText(clones.any) } } : {}) };
     this.passedCache.set(cacheKey, passed);
     return passed;
+  }
+
+  private leavingFrom(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): number {
+    const start = node.getStart(this.sourceFile);
+    this.leaving.set(start, node.kind === this.kind.JsxOpeningElement ? node.parent : node);
+    return start;
   }
 
   private cloneText(call: Ast.Node): string {

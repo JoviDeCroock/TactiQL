@@ -72,6 +72,14 @@ export interface ClonedProps {
   readonly at: ReadonlyMap<string, Ast.Node>;
 }
 
+/** Where an element goes once it is written, but for the DOM and React (see `ModuleAnalysis.elementReach`). */
+export interface ElementReach {
+  /** The files that declare the packages' components it is given to. */
+  readonly files: readonly string[];
+  /** It may go to code the compiler does not follow it to. */
+  readonly unseen: boolean;
+}
+
 /** The functions callers bind to a callback parameter, as far as the compiler can find them. */
 export interface Binders {
   readonly fns: readonly FnNode[];
