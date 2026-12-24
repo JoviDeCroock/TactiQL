@@ -11,7 +11,7 @@
  */
 import { Client } from '@urql/core';
 import { expect, it } from 'vitest';
-import { compactPlaces, queryPlaces } from '../../compiler/src/link/refetch-rule.ts';
+import { compactPlaces, queryPlaces } from '../../compiler/src/link/query-places.ts';
 import { nullableShapes } from '../../compiler/src/analysis/nullable-shapes.ts';
 import { SchemaModel } from '../../compiler/src/schema/schema.ts';
 import type { OperationArtifact } from '../src/index.ts';

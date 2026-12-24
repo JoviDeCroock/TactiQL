@@ -12,7 +12,9 @@ import { emptyPartsOf, labelsTwice, operationParts, partRetry, type EmptyPart, t
 import { codes, type Code, type Diagnostic, type ExtraArgs } from '../diagnostics/diagnostics.ts';
 import { pageLists } from '../link/lists.ts';
 import { nullableShapes } from '../analysis/nullable-shapes.ts';
-import { rootList, abstractResultTypes, carriedTypes, compactPlaces, selectionsOn, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets } from '../link/refetch-rule.ts';
+import { abstractResultTypes, carriedTypes, compactPlaces, selectionsOn, insertedAt, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces } from '../link/query-places.ts';
+import { insertTargets, removeTargets } from '../link/list-asks.ts';
+import { rootList } from '../link/refetch-rule.ts';
 import { guardVariables, skipInfo } from '../link/skip.ts';
 import { type InsertCheck, type OperationIR, type SelectionSet } from '../ir.ts';
 import { shorterQuery } from '../link/optimize-query.ts';

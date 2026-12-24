@@ -20,7 +20,8 @@ import { operationDirectivesOf, type DirectiveVariable } from '../schema/directi
 import { fieldsReadBy, SharedFields } from '../link/shared-fields.ts';
 import type { RefetchOption } from '../analysis/mutation-options.ts';
 import { keysProblems } from '../analysis/optimistic.ts';
-import { abstractResultTypes, insertedAt, namedResultTypes, pagedArguments, type InsertTarget, type QueryPlaces } from '../link/refetch-rule.ts';
+import { abstractResultTypes, insertedAt, namedResultTypes, pagedArguments, type QueryPlaces } from '../link/query-places.ts';
+import type { InsertTarget } from '../link/list-asks.ts';
 import { type SkipInfo } from '../link/skip.ts';
 import { type FieldNode, type OperationIR, type OperationType, type RootIR, type SelectionSet, type VariableDef } from '../ir.ts';
 import { type LinkResult } from '../link/link.ts';

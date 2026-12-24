@@ -86,8 +86,11 @@ export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './reports/fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './reports/fixture.ts';
 export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite, WhyUntyped } from './reports/why.ts';
-export { afterMutation, afterMutationGraphcache, afterMutationLines, compactPlaces, countsAsReturned, eventLines, keptAfter, keptLines, laterMount, laterMountLine, pagedArguments, mutationAsks, patchAsks, patchLines, patchReaches, queryPlaces, refetchLines, selectionsOn, type KeptAfter, type LaterMount, type MutationAsk, type MutationCache, type PatchAsk, type PatchCall, type PatchReach } from './link/refetch-rule.ts';
-export type { AfterMutation, CompactPlaces, QueryPlaces } from './link/refetch-rule.ts';
+export { compactPlaces, countsAsReturned, pagedArguments, queryPlaces, selectionsOn } from './link/query-places.ts';
+export { eventLines, laterMount, laterMountLine, patchAsks, patchLines, patchReaches, type LaterMount, type PatchAsk, type PatchCall, type PatchReach } from './link/list-asks.ts';
+export { afterMutation, afterMutationGraphcache, afterMutationLines, keptAfter, keptLines, mutationAsks, refetchLines, type KeptAfter, type MutationAsk, type MutationCache } from './link/refetch-rule.ts';
+export type { CompactPlaces, QueryPlaces } from './link/query-places.ts';
+export type { AfterMutation } from './link/refetch-rule.ts';
 export {
   LIST_ITEM_COST,
   parseSnapshot,
