@@ -34,7 +34,7 @@
  * Escaped identifiers and strings (`use\u0054`, `'\x75seT'`) are tokenized decoded as well.
  */
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, posix, resolve } from 'node:path';
 import type { Ast, Sync } from '../checker/backend.ts';
 import { OPERATION_ENTRIES } from '../analysis/analyze-tables.ts';
 import { TACTIQL_PACKAGES } from './config.ts';
@@ -103,6 +103,13 @@ const NONE: readonly string[] = Object.freeze([]);
 const JS_EXTENSIONS = ['.js', '.jsx', '.mjs', '.cjs'];
 const SCRIPT_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', ...JS_EXTENSIONS];
 const isPackageFile = (file: string) => file.includes('/node_modules/');
+
+/** Whether an import written in a package's file is a relative one that stays in that package. */
+function withinPackage(file: string, specifier: string): boolean {
+  if (!/^\.\.?(\/|$)/.test(specifier)) return false;
+  const root = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+\//.exec(file)?.[0];
+  return root !== undefined && posix.join(posix.dirname(file), specifier).startsWith(root);
+}
 /** The package a bare specifier names (`@scope/name/path`, `name/path`). */
 const packageNameOf = (specifier: string) => specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/');
 /** The package a file under `node_modules` is of. */
@@ -356,12 +363,7 @@ export class CallerIndex {
       const chunk = external.slice(i, i + 32);
       const sources = api.batch(...chunk.map((file) => program.getSourceFile.gen(file))) as (Ast.SourceFile | undefined)[];
       if (sources.some((source) => !source || this.referencesProject(source))) return (this.packagesReachProject = true);
-      const loaded = sources.filter((source) => !!source);
-      const temporary = loaded.filter((source) => !this.resolutions.has(source.fileName));
-      this.resolve(loaded);
-      const reaches = loaded.some((source) => this.resolutions.get(source.fileName)!.targets.some((file) => file && this.files.has(file)));
-      for (const source of temporary) this.resolutions.delete(source.fileName);
-      if (reaches) return (this.packagesReachProject = true);
+      if (this.importingProject(sources.filter((source) => !!source)).length) return (this.packagesReachProject = true);
     }
     return (this.packagesReachProject = false);
   }
@@ -564,10 +566,10 @@ export class CallerIndex {
       }
       const names = [...packages];
       const sources = this.api!.batch(...names.map((name) => program.getSourceFile.gen(name))) as (Ast.SourceFile | undefined)[];
-      this.resolve(sources.filter((source) => !!source));
+      const bridging = this.importingProject(sources.filter((source) => !!source));
+      this.resolve(bridging);
       const bridges = new Map<string, Indexed>();
-      for (const source of sources) {
-        if (!source || !this.resolutions.get(source.fileName)!.targets.some((target) => target && this.files.has(target))) continue;
+      for (const source of bridging) {
         const known = this.bridges.get(source.fileName);
         bridges.set(source.fileName, known?.source === source ? known : { source, tokens: tokenize(source.text) });
       }
@@ -593,6 +595,17 @@ export class CallerIndex {
     }
   }
 
+  /** The files of packages that import a project file. A relative import that stays in its package names none: only the others are asked of the checker. */
+  private importingProject(sources: readonly Ast.SourceFile[]): Ast.SourceFile[] {
+    const imports = sources.flatMap((source) =>
+      (source.imports as readonly Ast.StringLiteral[]).filter((specifier) => !withinPackage(source.fileName, specifier.text)).map((specifier) => [source, specifier] as const));
+    const importing = new Set<Ast.SourceFile>();
+    this.targetsOf(imports).forEach((target, index) => {
+      if (target && this.files.has(target)) importing.add(imports[index]![0]);
+    });
+    return [...importing];
+  }
+
   /** Resolves the imports of the files whose resolution is not known for this text. */
   private resolve(sources: Ast.SourceFile[]): void {
     const program = this.program!;
@@ -600,18 +613,25 @@ export class CallerIndex {
     if (!stale.length) return;
     const pairs: [Ast.SourceFile, Ast.StringLiteral][] = [];
     for (const source of stale) for (const specifier of source.imports) pairs.push([source, specifier as Ast.StringLiteral]);
-    const resolved = this.api!.batch(...pairs.map(([source, specifier]) => program.getResolvedModuleFromModuleSpecifier.gen(specifier, source.fileName))) as (Sync.ResolvedModule | undefined)[];
+    const targets = this.targetsOf(pairs);
+    for (const source of stale) this.resolutions.set(source.fileName, { source, specifiers: [], targets: [] });
+    pairs.forEach(([source, specifier], index) => {
+      const resolution = this.resolutions.get(source.fileName)!;
+      resolution.specifiers.push(specifier.text);
+      resolution.targets.push(targets[index]);
+    });
+  }
+
+  /** The file each import names, as the program spells it. */
+  private targetsOf(imports: readonly (readonly [Ast.SourceFile, Ast.StringLiteral])[]): (string | undefined)[] {
+    if (!imports.length) return [];
+    const program = this.program!;
+    const resolved = this.api!.batch(...imports.map(([source, specifier]) => program.getResolvedModuleFromModuleSpecifier.gen(specifier, source.fileName))) as (Sync.ResolvedModule | undefined)[];
     // The program's own name for a file, which resolution may spell differently (symlinks).
     const unknown = [...new Set(resolved.flatMap((module) => (module?.resolvedFileName && !this.canonical.has(module.resolvedFileName) ? [module.resolvedFileName] : [])))];
     const files = this.api!.batch(...unknown.map((name) => program.getSourceFile.gen(name))) as (Ast.SourceFile | undefined)[];
     unknown.forEach((name, index) => this.canonical.set(name, files[index]?.fileName));
-    for (const source of stale) this.resolutions.set(source.fileName, { source, specifiers: [], targets: [] });
-    pairs.forEach(([source, specifier], index) => {
-      const resolution = this.resolutions.get(source.fileName)!;
-      const target = resolved[index]?.resolvedFileName;
-      resolution.specifiers.push(specifier.text);
-      resolution.targets.push(target === undefined ? undefined : this.canonical.get(target));
-    });
+    return resolved.map((module) => (module?.resolvedFileName === undefined ? undefined : this.canonical.get(module.resolvedFileName)));
   }
 }
 

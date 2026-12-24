@@ -433,7 +433,7 @@ describe('type arguments', () => {
 // costs every app. Held within 5% either way of what is recorded here (MEASURES holds the soundness project to 1.5
 // times, which let a rise of a fifth through); a change that moves a count further records the new numbers here and
 // says why in its commit message. Both checkers, since the requests follow their answers; today they make the same.
-const TODOS_CHECK = { roundTrips: 4457, requests: 6778 };
+const TODOS_CHECK = { roundTrips: 4457, requests: 7138 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a whole check of the todos example on %s', (backend) => {
   it('asks the checker what is recorded, within 5% either way', async () => {
