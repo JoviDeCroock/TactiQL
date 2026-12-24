@@ -5509,6 +5509,13 @@ export abstract class PackageForms extends ReturnSummaries {
       this.assignOnto(call as Ast.CallExpression);
       return;
     }
+    // lodash's `fill(rows, todo)` puts it into a list that is there already, as `rows.fill(todo)` does. (Into one made in
+    // the call, `fill(Array(3), todo)`: read of what it gives back.)
+    if (call.kind === this.kind.CallExpression && call.arguments && call.arguments.length > 1 && this.chainStart(call.arguments[0]!).kind === this.kind.Identifier &&
+      this.lodashCall(call as Ast.CallExpression) === 'fill' && this.holdsData(call.arguments[1]!)) {
+      this.reportPutElsewhere(call.arguments[1]!, call.arguments[0]!, this.shortText(call));
+      return;
+    }
     if (call.kind === this.kind.NewExpression) {
       // `new Map<string, unknown>([[todo.id, todo]])`, `new Set<object>(todos)`, `new Map<object, number>([[todo, 1]])`:
       // what it is made with is put in. (A WeakMap's keys cannot be listed: only its values are read back.)
@@ -6416,6 +6423,15 @@ export abstract class PackageForms extends ReturnSummaries {
     }
   }
 
+  /** The function of lodash a call is of (`fill` of `_.fill(rows, todo)`), not of lodash/fp, whose functions write into nothing. */
+  private lodashCall(call: Ast.CallExpression): string | undefined {
+    const from = this.isExternalCall(call) ? this.signatureOf(call).declaration : undefined;
+    if (!from || !/[\\/]lodash[^\\/]*[\\/](?!fp)/.test(from.path)) return undefined;
+    const name = (from.resolve() as { name?: Ast.Node } | undefined)?.name;
+    // (A function held in a const, `fill: LoDashStatic['fill']` of @types/lodash-es: as the call names it.)
+    return name ? this.foreignText(name) : this.calleeMember(call.expression)?.name ?? this.shortText(call.expression);
+  }
+
   /**
    * `Object.assign(holder, ...)`, also under another name (`const { assign } = Object`), and a library's call declared to
    * give back its first argument with the others merged into it (lodash's `assign`, `merge`, `defaults`: `TObject &
@@ -6428,8 +6444,9 @@ export abstract class PackageForms extends ReturnSummaries {
     const member = this.calleeMember(call.expression);
     if ((member?.name === 'assign' || member?.name === 'defineProperties') && this.isGlobalObject(member.receiver, 'Object')) return true;
     if ([k.ObjectLiteralExpression, k.ArrayLiteralExpression].includes(this.skipOuter(call.arguments[0]!).kind)) return false;
-    const from = this.isExternalCall(call) ? this.signatureOf(call).declaration : undefined;
-    if (!from || !(/[\\/]lodash[^\\/]*[\\/](?!fp)/.test(from.path) || this.skipOuterUp(call.parent).kind === k.ExpressionStatement)) return false;
+    if (!this.lodashCall(call) && !(this.skipOuterUp(call.parent).kind === k.ExpressionStatement && this.isExternalCall(call))) return false;
+    const from = this.signatureOf(call).declaration;
+    if (!from) return false;
     const resolved = from.resolve();
     if (!resolved) return false;
     const declared = this.facts.declaredSignature(resolved);

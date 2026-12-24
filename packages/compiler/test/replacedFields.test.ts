@@ -97,6 +97,22 @@ ${DRAFT}`],
 `],
   "another library's, for the write alone": [`const c = { ...list[0]! }; extend(c, { author: first.author }); return c.author?.name;`, `import { extend } from 'extends';
 `],
+  "lodash's fill": [`const rows = [...list]; fill(rows, first, 1); return rows.map((t) => t.author?.name);`, `import { fill } from 'lodash-es';\n`],
+  "lodash's fill of a draft": [`return edit(list, (d) => { fill(d, first, 1); }).map((t) => t.author?.name);`, `import { fill } from 'lodash-es';\n${DRAFT}`],
+};
+/** Handed whole, spread into the object of a call of a package that takes any object and gives back none of it: it may read any field. */
+const WHOLE: Record<string, string> = {
+  'a spread': `return t('title', { ...first });`,
+  'a spread beside a member of its own': `return t('title', { ...first, count: 1 });`,
+  'a spread with a field written anew': `return t('title', { ...first, text: 'x' });`,
+  'a copy held in a const': `const values = { ...first }; return t('title', values);`,
+  'the data itself': `return t('title', first);`,
+};
+/** Copies whose object fields nothing reads: neither they nor their keys are fetched. */
+const NARROW: Record<string, readonly [body: string, before?: string]> = {
+  'state': [`const [s] = useState({ ...first }); return s.text;`],
+  'a ref': [`const s = useRef({ ...first, n: 1 }); return s.current.text;`],
+  "lodash's pick": [`return pick({ ...first }, ['text']).text;`, `import { pick } from 'lodash-es';\n`],
 };
 /** The same calls where they write no data into what is there, or give a copy. */
 const CLEAN: Record<string, readonly [body: string, before?: string]> = {
@@ -107,9 +123,13 @@ const CLEAN: Record<string, readonly [body: string, before?: string]> = {
 `],
   "another library's copy": [`return extend(list[0]!, { author: first.author }).author?.name;`, `import { extend } from 'extends';
 `],
+  "lodash's fill of plain values": [`const rows = [1, 2]; fill(rows, 3); return [rows, first.author?.name];`, `import { fill } from 'lodash-es';\n`],
   'a record a reduce fills': [`return list.reduce((by, t) => Object.assign(by, { [t.id]: t }), {} as Record<string, Todo>)[key]?.author?.name;`],
 };
-const cases = Object.entries({ ...FOLLOWED, ...REPORTED, ...CLEAN });
+const cases = [
+  ...Object.entries({ ...FOLLOWED, ...REPORTED, ...CLEAN, ...NARROW }),
+  ...Object.entries(WHOLE).map(([name, body]): [string, readonly [string, string]] => [name, [body, `import { t } from 'translate';\n`]]),
+];
 const fileOf = (name: string) => `case${cases.findIndex(([each]) => each === name)}.tsx`;
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a copy with a field written anew, on %s', (backend) => {
@@ -131,8 +151,12 @@ export const authorOf = (todo: Todo) => todo.author?.name;
       'lodash-es': 'export function assign<TObject, TSource>(object: TObject, source: TSource): TObject & TSource;\n' +
         'export function merge<TObject, TSource>(object: TObject, source: TSource): TObject & TSource;\n' +
         'export function merge<TObject, TSource1, TSource2>(object: TObject, source1: TSource1, source2: TSource2): TObject & TSource1 & TSource2;\n' +
+        'export function fill<T>(array: any[], value: T): T[];\n' +
+        'export function fill<T, U>(array: ArrayLike<U>, value: T, start?: number, end?: number): (T | U)[];\n' +
+        'export function pick<T extends object, U extends keyof T>(object: T, props: U[]): Pick<T, U>;\n' +
         'export function defaults<TObject, TSource>(object: TObject, source: TSource): NonNullable<TSource & TObject>;\n',
       extends: 'export function extend<A, B>(target: A, source: B): A & B;\n',
+      translate: 'type Options = { count?: number } & { [key: string]: any };\nexport function t<Key extends string, T extends Options>(key: Key, options: T): string;\n',
       drafts: 'export type Draft<T> = { -readonly [K in keyof T]: T[K] };\nexport function edit<T>(from: T, recipe: (draft: Draft<T>) => void): T;\n',
     };
     for (const [name, types] of Object.entries(packages)) {
@@ -171,6 +195,17 @@ export function Page({ id: key }: { id: string }) {
 
   it.each(Object.keys(REPORTED))('says so where the copy is handed on, or the field set later: %s', (name) => {
     expect(errors(name)).toContain('TACTIQL1007');
+  });
+
+  it.each(Object.keys(WHOLE))('says that a package may read any field of it: %s', (name) => {
+    expect(errors(name)).toEqual(['TACTIQL1352']);
+  });
+
+  it.each(Object.keys(NARROW))('fetches no object field nothing reads of a copy: %s', (name) => {
+    expect(errors(name)).toEqual([]);
+    const document = checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ');
+    expect(document).toMatch(/\btext\b/);
+    expect(document).not.toMatch(/\b(author|comments)\b/);
   });
 
   it.each(Object.keys(CLEAN))('says nothing of %s', (name) => {

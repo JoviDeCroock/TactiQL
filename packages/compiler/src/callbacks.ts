@@ -3901,6 +3901,10 @@ export abstract class Callbacks extends PackageForms {
     // Spread into an object written in a call to a library whose type lets it read anything (`isEqual({ ...todo }, {})`):
     // every field the data has is handed, as the data itself would be (`libraryReadsAnything`).
     if (!context.fn && expected && this.libraryReadsAnything(input, context, expected)) return;
+    // At a place of the library's own type parameter (i18next's `t<T extends TOptions>(key, options: T)`): what the call's
+    // other positions name of the data, or that nothing does, as for the data itself.
+    if (!context.fn && input.spread && input.name === undefined && this.isCallLike(node) && this.facts.direct(given).length &&
+      this.libraryKeys({ ...input, spread: false }, context, true)) return;
     const wanted = expected && !this.isLoose(expected) ? this.withoutNullish(this.constraintOf(expected)) : undefined;
     // The object as written: in place, or a const of this module holding it (`const props = { rows: todos }`).
     let written: Ast.Node | undefined;
@@ -5504,7 +5508,8 @@ export abstract class Callbacks extends PackageForms {
     return this.libraryKeys(input, context);
   }
 
-  private libraryKeys(input: Input, context: SinkContext): boolean {
+  /** (`inside`: the data is spread into the object the call is given, `t('title', { ...todo, count })`, whose other members name nothing.) */
+  private libraryKeys(input: Input, context: SinkContext, inside = false): boolean {
     const k = this.kind;
     const node = context.node;
     if (input.nested?.length || input.spread) return false;
@@ -6481,6 +6486,7 @@ export abstract class Callbacks extends PackageForms {
         }
         if (spread) shift = 0;
         const index = at + shift;
+        if (inside && index === input.index) return;
         argumentIndex = index;
         namingArgument = argument;
         walk(spread ? (argument as Ast.SpreadElement).expression : argument, spread ? [] : [this.facts.parameterType(declared, index)], false, false, [], 0);
@@ -6874,6 +6880,14 @@ export abstract class Callbacks extends PackageForms {
       }
       return this.diagnostics.length > saidBefore;
     }
+    // Strings at a place of a type parameter that takes any string (i18next's `t('title', todo)`, whose key type mentions the
+    // options') of a call that gives back no data, none of them a field or near one: they name nothing of the data.
+    const noKeys = call && !names.size && unfielded.size > 0 && !this.typeHolds(this.typeAt(node)) && [...unfielded].every(([name, at]) => {
+      const place = ((node as Ast.CallExpression).arguments ?? []).findIndex((argument) => argument.pos <= at.pos && at.end <= argument.end);
+      return place >= 0 && this.unionMembers([this.facts.parameterType(declared, place)]).some((member) => member.isTypeParameter()) &&
+        !this.misspeltNear(typenames, name.split('.'), 0, item);
+    });
+    if (noKeys) unfielded.clear();
     for (const [name, at] of unfielded) if (outside(at)) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
     // A package that reads its items by the keys a map beside them names reads by a default name the keys it leaves out (or
     // all of them, with no map: chart.js's `x`, `y` and `r`). Where the item type has a field by such a name that the map
@@ -6955,7 +6969,7 @@ export abstract class Callbacks extends PackageForms {
     // `utils.json_to_sheet(todos)`, `useForm({ values: todo })`): the library consumed the data where it may read any field.
     // (Not a call with a string at a name position that names no field: it names something, said above or the rows' own.)
     if (call && !curried && !names.size && !unfielded.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
-      this.consumedWhole(node as Ast.CallExpression, declared, own, tied, input, typenames)) {
+      (noKeys || this.consumedWhole(node as Ast.CallExpression, declared, own, tied, input, typenames))) {
       const list = this.facts.isList(this.withoutNullish(given));
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       // (The paths the code names around the call, `fp.map('author.name')(todos)`, kept where they are: see `namedPaths`.)
