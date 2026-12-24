@@ -522,6 +522,8 @@ export abstract class Resolution extends ContextData {
     const node = this.skipOuter(expression);
     if (depth > 8) return false;
     const part = (value: Ast.Node) => !this.carriedAt(value).length || this.madeHere(value, depth + 1, kept);
+    // `Array<Todo>()`, `new Array<Todo>()`: an empty list, as `[] as Todo[]` is.
+    if ((node.kind === k.CallExpression || node.kind === k.NewExpression) && this.isEmptyArray(node)) return true;
     switch (node.kind) {
       case k.NullKeyword:
         return true;

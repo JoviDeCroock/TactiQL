@@ -6704,6 +6704,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('pages-review-StructuredRest.ts', 'StructuredRest')).value).toEqual(['todo 3']);
   });
 
+  it('follows a reduce whose seed is Array<Todo>() or new Array<Todo>(), as [] as Todo[]', async () => {
+    // Was (Saleor): TACTIQL1001 at the seed.
+    expect((await run('emptyListSeeds.ts', 'SeedsCalled')).value).toEqual(['todo 1', 'todo 2']);
+    expect((await run('emptyListSeeds.ts', 'SeedsMade')).value).toEqual(['user 2', 'user 1']);
+  });
+
   /** A whole check of the soundness project, once: it is what reports what only the whole project shows. */
   let whole: ReturnType<Compiler['check']> | undefined;
   const wholeCheck = () => whole ??= ownCompiler.check();
