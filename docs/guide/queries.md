@@ -256,6 +256,14 @@ conversions or operators over those props, or values [every query can
 compute](components.md#values-every-query-can-compute). See [Fragment
 arguments](components.md#fragment-arguments).
 
+All of a field's arguments may be one constant object, `user.avatar(SMALL)`, or one of two objects a prop
+picks: `user.avatar(big ? { size: 96 } : { size: 32 })`.
+
+### Arguments in a loop
+
+A query asks for a field once for each argument it knows when it starts, so the item of a loop cannot be
+an argument. Write one call for each value: `user.avatar({ size: 24 })` and `user.avatar({ size: 48 })`.
+
 ## Skip a query
 
 There is no `pause` option. Write the condition around the reads:

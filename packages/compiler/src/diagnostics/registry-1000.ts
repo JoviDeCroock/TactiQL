@@ -528,6 +528,15 @@ export const registry1000 = {
           'export function load(client: Client, filter: { limit: number; text: string }) {\n  const api = connect(client);\n  {{recipe}}\n}',
         reads: ['Query.todos', 'Todo.text'],
       },
+      {
+        id: 'one-call-per-value',
+        when: 'An argument is each item of a list in a loop',
+        title: 'Write one call for each value the loop takes',
+        before: 'return SIZES.map((size) => viewer?.avatar({ size }));',
+        after: 'return [viewer?.avatar({ size: 24 }), viewer?.avatar({ size: 48 })];',
+        setup: 'const SIZES = [24, 48] as const;\nexport function Avatars() {\n  const viewer = startQuery().viewer;\n  {{recipe}}\n}',
+        reads: ['Query.viewer', 'User.avatar'],
+      },
     ],
   },
   TACTIQL1005: {
@@ -610,6 +619,16 @@ export const registry1000 = {
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return <CommentsContext value={todo?.comments({ first: 2 }) ?? []}><Comments /></CommentsContext>;\n}",
         setup: "import { createContext, useContext } from 'react';\n{{recipe}}",
         reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'one-call-per-value',
+        when: 'A field argument is each item of a list in a loop',
+        title: 'Write one call for each value the loop takes',
+        before: 'return SIZES.map((size) => <img key={size} src={user.avatar({ size }) ?? undefined} />);',
+        after: 'return [<img key={24} src={user.avatar({ size: 24 }) ?? undefined} />, <img key={48} src={user.avatar({ size: 48 }) ?? undefined} />];',
+        setup: 'const SIZES = [24, 48] as const;\nfunction Avatars({ user }: { user: User }) {\n  {{recipe}}\n}\n' +
+          'export function Page() {\n  const viewer = startQuery().viewer;\n  return viewer && <Avatars user={viewer} />;\n}',
+        reads: ['Query.viewer', 'User.avatar'],
       },
     ],
   },

@@ -11,6 +11,9 @@ import type { Ast, Sync } from '../checker/backend.ts';
 import { isExternalPath } from './builtins.ts';
 import { keyOf, same } from '../shared/node-keys.ts';
 
+/** Methods of a list that call the function they are given once per item. */
+const LOOP_METHODS = new Set(['map', 'forEach', 'flatMap', 'filter', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every']);
+
 export abstract class FragmentArguments extends AmbientValues {
   /** The calls `calleeBodies` is finding the functions of, with those found so far (a call that comes back to itself). */
   private readonly bodiesInProgress = new Map<string, { fns: FnNode[]; again: boolean }>();
@@ -485,6 +488,75 @@ export abstract class FragmentArguments extends AmbientValues {
     const loops = [k.ForStatement, k.ForOfStatement, k.ForInStatement, k.WhileStatement, k.DoStatement];
     for (let node = at.parent; node && !same(node, fn); node = node.parent) if (loops.includes(node.kind) && within(first, node)) return true;
     return false;
+  }
+
+  /**
+   * For TACTIQL1004 and TACTIQL1005: a field argument that is each item of a list in a loop (see `loopItemIn`), and what
+   * to write instead: a call for each value, written out where the list's values are literals written out.
+   */
+  protected loopAdvice(expression: Ast.Node): { at: Ast.Node; message: string } | undefined {
+    const k = this.kind;
+    const loop = this.loopItemIn(expression);
+    if (!loop) return undefined;
+    // The field's call, with the item replaced by each value (`avatar({ size: 24 })`), where the argument is the item itself.
+    let call: Ast.Node | undefined = expression.parent;
+    while (call && call.kind !== k.CallExpression && !this.isFunctionBoundary(call)) call = call.parent;
+    const node = this.skipOuter(expression);
+    const whole = node.kind === k.Identifier && (node as Ast.Identifier).text === loop.item;
+    let calls: string[] | undefined;
+    if (whole && loop.values && call?.kind === k.CallExpression) {
+      const callee = this.skipOuter((call as Ast.CallExpression).expression);
+      const field = callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : undefined;
+      const start = (call as Ast.CallExpression).arguments.pos;
+      const source = this.sourceFile.text.slice(start, (call as Ast.CallExpression).arguments.end);
+      const from = expression.getStart(this.sourceFile) - start;
+      const shorthand = expression.parent?.kind === k.ShorthandPropertyAssignment;
+      calls = field === undefined ? undefined : loop.values.map((value) =>
+        `${field}(${source.slice(0, from)}${shorthand ? `${loop.item}: ` : ''}${value}${source.slice(from + this.text(expression).length)})`.replace(/\(\s+/, '('));
+    }
+    return {
+      at: expression,
+      message: `"${loop.item}" is each item of "${this.text(loop.list)}" in turn, and a query asks for a field once for each argument value it ` +
+        'knows when it starts, not once for each pass of a loop. ' +
+        (calls ? `Write one call for each value: ${calls.join(' and ')}.`
+          : 'Write one call for each value the loop takes, or render a child component for each value that starts a query of its own with the value as a prop.'),
+    };
+  }
+
+  /**
+   * A name in `expression` that is each item of a list in a loop: the first parameter of a function handed to a list's
+   * method that calls it per item (`SIZES.map((size) => ...)`), or the variable a `for...of` loop declares. With the list,
+   * and the values its items are where the list is a `const` of an array of literals written out (`[24, 48] as const`).
+   */
+  protected loopItemIn(expression: Ast.Node): { item: string; list: Ast.Node; values?: string[] } | undefined {
+    const k = this.kind;
+    for (const reference of this.referencesIn(expression)) {
+      let name: Ast.Node = reference;
+      while (name.kind === k.PropertyAccessExpression || name.kind === k.ElementAccessExpression) name = (name as Ast.PropertyAccessExpression).expression;
+      name = this.skipOuter(name);
+      if (name.kind !== k.Identifier) continue;
+      const declaration = this.declarationOf(name);
+      let list: Ast.Node | undefined;
+      if (declaration?.kind === k.Parameter && (declaration.parent as FnNode | undefined)?.parameters[0] === declaration) {
+        const callback = declaration.parent!;
+        const call = callback.parent;
+        const callee = call?.kind === k.CallExpression && (call as Ast.CallExpression).arguments[0] === callback ? this.skipOuter((call as Ast.CallExpression).expression) : undefined;
+        if (callee?.kind === k.PropertyAccessExpression && LOOP_METHODS.has((callee as Ast.PropertyAccessExpression).name.text)) list = (callee as Ast.PropertyAccessExpression).expression;
+      } else if (declaration?.kind === k.VariableDeclaration && declaration.parent?.parent?.kind === k.ForOfStatement) {
+        list = (declaration.parent.parent as Ast.ForOfStatement).expression;
+      }
+      if (!list) continue;
+      // (The literals a `const` list holds, as written: `const SIZES = [24, 48] as const`.)
+      const held = this.skipOuter(list);
+      const variable = held.kind === k.Identifier ? this.declarationOf(held) : undefined;
+      const initializer = variable?.kind === k.VariableDeclaration && this.isConstName((variable as Ast.VariableDeclaration).name) && (variable as Ast.VariableDeclaration).initializer
+        ? this.skipOuter((variable as Ast.VariableDeclaration).initializer!) : held;
+      const elements = initializer.kind === k.ArrayLiteralExpression ? (initializer as Ast.ArrayLiteralExpression).elements : undefined;
+      const literal = (element: Ast.Node) => element.kind === k.NumericLiteral || element.kind === k.StringLiteral || element.kind === k.TrueKeyword || element.kind === k.FalseKeyword;
+      const values = elements?.length && elements.length <= 8 && elements.every(literal) ? elements.map((element) => this.text(element)) : undefined;
+      return { item: (name as Ast.Identifier).text, list, ...(values ? { values } : {}) };
+    }
+    return undefined;
   }
 
   /** The longest references (`p.opts.n`) in an expression, each once. */

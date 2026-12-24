@@ -6,7 +6,7 @@
  */
 import { getNullableType, isEnumType, isInputObjectType, isListType, isNonNullType, isScalarType, type GraphQLInputType } from 'graphql';
 import type { ArgumentSite } from './analysis-results.ts';
-import type { AmbientValueRead, FieldSite, FnNode, OperationMeta, PagesMeta, Place } from './analysis-types.ts';
+import type { AmbientRead, AmbientValueRead, FieldSite, FnNode, OperationMeta, PagesMeta, Place } from './analysis-types.ts';
 import { constant, within } from './analyze-functions.ts';
 import type { Ast, Sync } from '../checker/backend.ts';
 import { isExternalPath } from './builtins.ts';
@@ -61,6 +61,27 @@ export abstract class ArgumentSites extends ModuleSyntax {
     const nullable = getNullableType(type) as GraphQLInputType;
     if (isListType(nullable) || isInputObjectType(nullable)) return undefined;
     const known = this.typeAt(expression);
+    if (known.flags & TypeFlags.NumberLiteral) return constant(String((known as Sync.NumberLiteralType).value));
+    if (known.flags & TypeFlags.StringLiteral) {
+      const value = (known as Sync.StringLiteralType).value;
+      return constant(isEnumType(nullable) ? value : JSON.stringify(value));
+    }
+    return undefined;
+  }
+
+  /**
+   * A member of an arguments object the checker knows exactly (`size` of `const SMALL = { size: 16 } as const`), as
+   * `constantValue` takes `SMALL.size`: a literal.
+   */
+  private constantMember(expression: Ast.Node, member: string, type: GraphQLInputType): ArgValue | undefined {
+    const { TypeFlags } = this.host.backend.sync;
+    const nullable = getNullableType(type) as GraphQLInputType;
+    if (isListType(nullable) || isInputObjectType(nullable) || !this.isEffectFree(expression)) return undefined;
+    const object = this.typeAt(expression);
+    if (object.flags & TypeFlags.Union) return undefined;
+    const property = this.checker.getPropertyOfType(object, member);
+    const known = property && this.checker.getTypeOfSymbol(property);
+    if (!known) return undefined;
     if (known.flags & TypeFlags.NumberLiteral) return constant(String((known as Sync.NumberLiteralType).value));
     if (known.flags & TypeFlags.StringLiteral) {
       const value = (known as Sync.StringLiteralType).value;
@@ -154,6 +175,17 @@ export abstract class ArgumentSites extends ModuleSyntax {
     return undefined;
   }
 
+  /**
+   * A member of an arguments object that every operation computes for itself (see `ambientOf`): the object read at
+   * `member` where the query starts (`SMALL.size` for `user.avatar(SMALL)`). Undefined where the object may be missing.
+   */
+  private ambientMember(expression: Ast.Node, member: string): AmbientRead | undefined {
+    const read = this.ambientOf(expression);
+    if (!read || 'fail' in read) return read;
+    if (this.mayBeNullish(expression)) return undefined;
+    return { ...read, template: ['(', ...read.template, `).${member}`] };
+  }
+
   protected dynamicValue(expression: Ast.Node, type: GraphQLInputType, path: readonly string[], root: RootIR, member?: string): ArgValue | undefined {
     const hint = path[path.length - 1]!;
     // A nested feed's page parameter where page one is read: its default, written into the parent's document.
@@ -165,15 +197,17 @@ export abstract class ArgumentSites extends ModuleSyntax {
     }
     // Inlining drops the expression, so only one that cannot have effects (`next()` typed 'fixed' can).
     // (A member of an arguments object, `member`, is a variable read from it: see `argumentsOfObject`.)
-    const constant = member !== undefined ? undefined : (this.isEffectFree(expression) ? this.constantValue(expression, type) : undefined) ?? this.foldedValue(expression, type);
+    const constant = member !== undefined ? (root.kind !== 'operation' ? this.constantMember(expression, member, type) : undefined)
+      : (this.isEffectFree(expression) ? this.constantValue(expression, type) : undefined) ?? this.foldedValue(expression, type);
     if (constant !== undefined) {
       if (constant.kind === 'constant') this.recordArgument(expression, root, path, { literal: constant.text });
       return constant;
     }
     if (root.kind !== 'operation') {
       const hook = this.consumers.get(root);
-      // A value every operation computes for itself needs no argument: see `ambientOf`.
-      const ambient = member === undefined ? this.ambientOf(expression) : undefined;
+      // A value every operation computes for itself needs no argument: see `ambientOf`. (A member of an arguments object
+      // that is one, `user.avatar(SMALL)` of a module-level `const SMALL = { size: 16 }`: that member of it, `SMALL.size`.)
+      const ambient = member === undefined ? this.ambientOf(expression) : this.ambientMember(expression, member);
       if (ambient && 'fail' in ambient) {
         this.report('error', codes.ambientContext, ambient.fail.node, ambient.fail.message);
         return undefined;
@@ -227,6 +261,12 @@ export abstract class ArgumentSites extends ModuleSyntax {
           `query computes for itself. A list filtered by local state is its own query: ${START_PAGES}((query, after = null) => …).`);
         return undefined;
       }
+      // Each item of a list in a loop: no one value the callers can pass.
+      const loop = this.loopAdvice(expression);
+      if (loop) {
+        this.report('error', codes.dynamicInFragment, loop.at, loop.message, { recipe: 'one-call-per-value' });
+        return undefined;
+      }
       if (fn && (reference.kind === this.kind.Identifier || reference.kind === this.kind.PropertyAccessExpression) &&
           same(this.resolve(reference).param?.fn, fn)) {
         this.report('error', codes.dynamicInFragment, expression,
@@ -238,7 +278,7 @@ export abstract class ArgumentSites extends ModuleSyntax {
       const values = 'A value every query can compute for itself needs no prop: a module-level const, a module-level signal ' +
         '(currency.value), useContext(Ctx) of a module-level context, and operators over them, without other calls.';
       // Computed from props (`n * 2`): a fragment argument each spread computes.
-      const computed = fn && member === undefined ? this.computedArgument(root, fn, expression, type, path) : undefined;
+      const computed = fn ? this.computedArgument(root, fn, expression, type, path, member) : undefined;
       if (computed && 'kind' in computed) return computed;
       if (computed) {
         const part = this.text(computed.fail);
@@ -351,6 +391,9 @@ export abstract class ArgumentSites extends ModuleSyntax {
           this.report('error', codes.notHoistable, expression,
             `"${this.text(expression)}" must be known when ${START_QUERY}() runs, but "${this.text(late.name)}" is declared after the query starts ` +
             `(line ${this.lineOf(late)}). Declare it before ${START_QUERY}(): move "${this.codeLine(late)}" above it.`, { recipe: 'declare-before' });
+        } else if (!reassigned && !change && this.loopAdvice(expression)) {
+          const loop = this.loopAdvice(expression)!;
+          this.report('error', codes.notHoistable, loop.at, loop.message, { recipe: 'one-call-per-value' });
         } else {
           this.report('error', codes.notHoistable, reassigned ? expression : at,
             `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, and the language's ` +

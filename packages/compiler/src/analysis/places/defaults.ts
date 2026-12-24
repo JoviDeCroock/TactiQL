@@ -303,9 +303,9 @@ export abstract class Defaults extends Storage {
    * when the expression reads no prop; the first part that is something else otherwise.
    */
   protected computedArgument(
-    fragment: FragmentIR, fn: FnNode, expression: Ast.Node, type: GraphQLInputType, path: readonly string[],
+    fragment: FragmentIR, fn: FnNode, expression: Ast.Node, type: GraphQLInputType, path: readonly string[], member?: string,
   ): ArgValue | { fail: Ast.Node; prop: string; ambient?: true } | undefined {
-    const over = this.computedOver(fn, expression);
+    const over = this.computedOver(fn, expression, member);
     if (!over || !('computed' in over)) return over;
     const { computed } = over;
     const printedType = String(type);
@@ -319,9 +319,11 @@ export abstract class Defaults extends Storage {
 
   /**
    * An expression as a computation over the props of `fn` (see `ComputedArgument`), or
-   * the first part of it that cannot be one; undefined when it reads no prop.
+   * the first part of it that cannot be one; undefined when it reads no prop. With `member`,
+   * the expression is an arguments object, and the computation is of that member of it: each
+   * side of `?:` an object literal (`big ? { size: 96 } : { size: 32 }` is `big ? 96 : 32`).
    */
-  protected computedOver(fn: FnNode, expression: Ast.Node): { computed: ComputedArgument } | { fail: Ast.Node; prop: string; ambient?: true } | undefined {
+  protected computedOver(fn: FnNode, expression: Ast.Node, member?: string): { computed: ComputedArgument } | { fail: Ast.Node; prop: string; ambient?: true } | undefined {
     const leaves: { slot: ArgSlot; defaults: SlotDefaults; label: string; node: Ast.Node }[] = [];
     const template: (string | number)[] = [];
     let failed: { fail: Ast.Node; ambient?: true } | undefined;
@@ -471,7 +473,40 @@ export abstract class Defaults extends Storage {
       }
       return fail(node);
     };
-    const complete = visit(expression, 0);
+    // The member of an arguments object: through parentheses and each side of `?:`, the value of its property in an
+    // object literal (`undefined` where it has none), the last one written. Nothing else: a spread or a method may set it.
+    const project = (expression: Ast.Node, name: string, depth: number): boolean => {
+      if (depth > 32) return fail(expression);
+      const node = this.skipOuter(expression);
+      if (node.kind === k.ParenthesizedExpression) return project((node as Ast.ParenthesizedExpression).expression, name, depth + 1);
+      if (node.kind === k.ConditionalExpression) {
+        const conditional = node as Ast.ConditionalExpression;
+        if (!operand(conditional.condition, depth + 1)) return false;
+        template.push(' ? (');
+        if (!project(conditional.whenTrue, name, depth + 1)) return false;
+        template.push(') : (');
+        if (!project(conditional.whenFalse, name, depth + 1)) return false;
+        template.push(')');
+        return true;
+      }
+      if (node.kind !== k.ObjectLiteralExpression) {
+        const ambient = node.kind === k.Identifier || node.kind === k.PropertyAccessExpression ? this.ambientOf(node) : undefined;
+        return fail(node, ambient && !('fail' in ambient) ? true : undefined);
+      }
+      let value: Ast.Node | undefined;
+      for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) return fail(property);
+        const written = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+        if (written === undefined) return fail(property);
+        if (written === name) value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name;
+      }
+      if (!value) {
+        template.push('undefined');
+        return true;
+      }
+      return operand(value, depth + 1);
+    };
+    const complete = member === undefined ? visit(expression, 0) : project(expression, member, 0);
     // A prop after the part that failed: named all the same.
     if (!complete && !leaves.length) {
       // (A method called on a prop, `size.toFixed(2)`: the prop is its receiver.)

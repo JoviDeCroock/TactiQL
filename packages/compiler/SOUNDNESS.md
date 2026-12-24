@@ -1096,6 +1096,7 @@ analysis.
 | `mergesOnto` | 2 | mixed | whether a call's declaration is a library's (path), and that declaration, for its declared result and parameters (type) |
 | `castBack` | 2 | nodes | a declaration's type annotation, or a prop's in its parameter's pattern, and a const's initializer cast from another name (`const t = value as Todo`): which code a refusal is said with (a message only) |
 | `classComponentReading` | 3 | nodes | the declaration of the name a read comes from and of a list filled from props, and whether a receiver names that list (a message only) |
+| `loopItemIn` | 2 | nodes | whether a name in a field argument is declared as the first parameter of a function a list's method is given or by a `for...of` loop, and the literals a `const` list it goes over is written with (a message only) |
 | `moduleLevelWhy` | 1 | nodes | the file a const a member is read from is declared in, and whether it is module-level (a message only) |
 | `stateFunctionWhy` | 1 | own | the parameter a read starts from, a binding of M's code, and the function it belongs to (a message only) |
 | `originNodeOf` | 2 | mixed | whether a receiver is a library's (path); this module's own declarations |

@@ -147,6 +147,33 @@ export function callArguments(suite: Suite): void {
     expect(self.code).toContain('{ size: $tactiql_default.size }');
   });
 
+  it('takes an arguments object in a function given data that each query computes: a module-level const of one, a spread of it, or one of two literals chosen by a parameter', async () => {
+    expect(errors('argumentObjectsHeld.ts')).toEqual([]);
+    for (const [fn, size, variables] of [['ConstObject', 16, {}], ['PlainObject', 20, { PLAIN: 20 }], ['ImportedObject', 32, { AVATAR: 32 }],
+      ['SpreadObject', 20, { PLAIN: 20 }]] as const) {
+      const ran = await run('argumentObjectsHeld.ts', fn);
+      expect([fn, ran.value, ran.sent[0]!.variables]).toEqual([fn, [`avatar-${size}`], variables]);
+    }
+    for (const [big, size] of [[true, 96], [false, 32]] as const) {
+      const ran = await run('argumentObjectsHeld.ts', 'EitherObject', big);
+      expect([ran.value, ran.sent[0]!.variables]).toEqual([[`avatar-${size}`], { size }]);
+    }
+  });
+
+  it('says why an arguments object in a function given data is not one each query computes, and to write one call per value of a loop', () => {
+    const reported = compile('argumentObjectsHeldErrors.ts').diagnostics;
+    expect(reported.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '9:22 TACTIQL1005[take-as-prop]', '13:3 TACTIQL1004[compute-final-value]', '18:28 TACTIQL1005[compute-in-parent]', '21:30 TACTIQL1005[compute-in-parent]',
+      '25:44 TACTIQL1005[one-call-per-value]', '29:58 TACTIQL1005[one-call-per-value]', '40:47 TACTIQL1004[one-call-per-value]',
+    ]);
+    const why = reported.map((d) => d.message);
+    expect(why[2]).toContain('with "LARGE", a value every query computes for itself');
+    expect(why[4]).toBe('"size" is each item of "SIZES" in turn, and a query asks for a field once for each argument value it knows when it starts, ' +
+      'not once for each pass of a loop. Write one call for each value: avatar({ size: 24 }) and avatar({ size: 48 }).');
+    expect(why[5]).toContain('"size" is each item of "sizes" in turn');
+    expect(why[6]).toBe(why[4]);
+  });
+
   it('computes module values read through a namespace import, a static of a class or a default export inside a definition, api.query() and a page function', async () => {
     expect(errors('moduleValuesDefined.ts')).toEqual([]);
     // defineQuery(): in its body, and as an argument's default.
