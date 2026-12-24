@@ -109,6 +109,42 @@ describe('esbuild', () => {
   });
 });
 
+describe('reads that end in no query (TACTIQL1020), which only the whole project tells', () => {
+  /** `lost.ts` hands `line` to a wrapper that calls it through a rest parameter: nothing hands it the todo. */
+  const lost = (name: string) => {
+    const root = project(name);
+    writeFileSync(join(root, 'src', 'lost.ts'), "import { startQuery, type Todo } from './graphql.ts';\n" +
+      'const later = <A extends unknown[]>(run: (...args: A) => string) => (...args: A) => run(...args);\n' +
+      'const line = later((todo: Todo) => `${todo.text}!`);\n' +
+      "export const lines = () => startQuery().todos({ limit: 1 }).map((todo) => line(todo));\n");
+    writeFileSync(join(root, 'src', 'entry.ts'), "export { lines } from './lost.ts';\nexport * from './app.ts';\n");
+    return root;
+  };
+  const config = { schema: 'schema.graphql' };
+
+  it('fail a production build with esbuild, and are left to the runtime in development', async () => {
+    const root = lost('esbuild-lost');
+    const build = (mode: string, entry = 'src/entry.ts') => esbuild.build({
+      absWorkingDir: root, entryPoints: [entry], bundle: true, write: false, external: ['@tactiql/runtime', '@tactiql/runtime/*'],
+      define: { 'process.env.NODE_ENV': `"${mode}"` }, plugins: [tactiqlEsbuild({ config })], logLevel: 'silent',
+    }).then(() => [], (error: esbuild.BuildFailure) => error.errors);
+    const errors = await build('production');
+    expect(errors.map((error) => error.text.split(':')[0])).toEqual([expect.stringContaining('TACTIQL1020')]);
+    expect(errors[0]!.location).toMatchObject({ file: 'src/lost.ts', line: 3 });
+    expect(await build('development')).toEqual([]);
+    // A module that is not in the bundle does not fail it.
+    expect(await build('production', 'src/app.ts')).toEqual([]);
+  });
+
+  it('fail a production build with Rolldown', async () => {
+    const root = lost('rolldown-lost');
+    const failure = await rolldown({ cwd: root, input: join(root, 'src', 'entry.ts'), external: [/^@tactiql\/runtime/], plugins: [tactiqlRolldown({ root, production: true, config })] })
+      .then(async (bundle) => { try { await bundle.generate({}); } finally { await bundle.close(); } })
+      .then(() => undefined, (error: Error) => error);
+    expect(failure?.message).toContain('TACTIQL1020');
+  });
+});
+
 describe('rolldown', () => {
   it('compiles the project and emits the manifest into the output when it is inside it', async () => {
     const root = project('rolldown');

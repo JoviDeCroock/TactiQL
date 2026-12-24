@@ -30,6 +30,7 @@ import {
 } from './reports/snapshot.ts';
 import { renamedNote } from './reports/snapshot-diff.ts';
 import { runSteps, type Steps } from './shared/steps.ts';
+import { UnfetchedReads } from './compiler/unfetched-reads.ts';
 import { ownFrame, within } from './checker/text-reads.ts';
 
 /**
@@ -207,6 +208,8 @@ export class BuildSession {
   private closedManifest: { text: string } | { error: unknown } | undefined;
   /** Where packages the project imports would appear (see `Compiler.missingPackages`). */
   private missing: string[] = [];
+  /** The reads that end in no query, for a production build to say. */
+  private readonly unfetched = new UnfetchedReads();
   /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
   private snapshotTimer: ReturnType<typeof setTimeout> | undefined;
   /** A write `scheduleSnapshot` asked for that is not done: waiting for its delay, or under way in steps (`run`). */
@@ -1106,7 +1109,7 @@ export class BuildSession {
       const held = this.compiler!.sourceTextOf(id);
       return held !== undefined && held !== sourceText(code) ? this.compiler!.reachedFrom([id]) : undefined;
     });
-    const result = this.compiler!.transform(id, code, {
+    const compiled = this.compiler!.transform(id, code, {
       verify: this.options.verify ?? this.mode.serve,
       stripDocuments: stripsDocuments(this.config, this.mode),
       hot: this.mode.hot,
@@ -1117,7 +1120,10 @@ export class BuildSession {
       if (known) for (const file of before) known.add(file);
       else this.ahead.set(id, before);
     }
-    if (!result) return undefined;
+    if (!compiled) return undefined;
+    // (Not after a change, in a build that watches: each would check the project again.)
+    const lost = this.mode.production && !this.mode.serve && !this.changes ? this.unfetched.of(this.compiler!, id) : [];
+    const result = lost.length ? { ...compiled, diagnostics: [...compiled.diagnostics, ...lost] } : compiled;
     this.remember(id);
     // The files whose change can change it, for `rebuild` to look at: those it lists, the
     // modules importing those whose importers it searched, every one for a module computed

@@ -102,6 +102,22 @@ describe('vite plugin', () => {
   });
 });
 
+describe('reads that end in no query (TACTIQL1020), which only the whole project tells', () => {
+  it('fail a production build, and are left to the runtime in development', async () => {
+    const root = project('lost');
+    writeFileSync(join(root, 'src', 'app.ts'), "import { startQuery, type Todo } from './graphql';\n" +
+      'const later = <A extends unknown[]>(run: (...args: A) => string) => (...args: A) => run(...args);\n' +
+      'const line = later((todo: Todo) => `${todo.text}!`);\n' +
+      "export const lines = () => startQuery().todos({ limit: 1 }).map((todo) => line(todo));\n");
+    const plugin = { config: { schema: 'schema.graphql' } };
+    for (const ssr of [false, true]) {
+      const failure = await bundle(root, plugin, { ssr }).then(() => undefined, (error: Error & { errors?: Error[] }) => error.errors?.[0] ?? error);
+      expect(failure?.message).toContain('TACTIQL1020');
+    }
+    expect(await bundle(root, plugin, { mode: 'development' })).toContain('startQuery');
+  });
+});
+
 describe('the cache key of a module', () => {
   const config = { schema: 'schema.graphql', persisted: { stripDocuments: 'production' as const } };
   async function session(root: string, options: BuildOptions = { config }, mode = { serve: true, production: false }) {
