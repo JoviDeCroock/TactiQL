@@ -6,11 +6,16 @@ import type { FnNode, Input, ParamPath, Target, Value, Write } from '../analysis
 import { EMPTY, WIDE_KEY } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
+import { within } from '../analyze-functions.ts';
+import { ITEM_CALLBACKS } from '../builtins.ts';
 import { checkBody, type Builtin } from '../generic-effects.ts';
 import type { FragmentIR } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { companionPath } from '../../schema/companions.ts';
 import { FilledContainers } from './filled-containers.ts';
+
+/** Methods of a list that read it and leave it as it is: a list of keys used only so holds the keys the call wrote. */
+const READ_ONLY_LIST_METHODS = new Set([...ITEM_CALLBACKS, 'includes', 'indexOf', 'lastIndexOf', 'join', 'slice', 'at', 'concat', 'entries', 'keys', 'values', 'toSorted', 'toReversed']);
 
 export abstract class Sinks extends FilledContainers {
   /** The literal a `const` of another module of the project holds, when it is a list or an object written out there (`export const columns: Column<Todo>[] = [{ cell: ... }]`) that neither that module nor this one adds to: a registry of functions, followed like one written in this module (in `PickedValues`). */
@@ -173,9 +178,7 @@ export abstract class Sinks extends FilledContainers {
         if (index !== undefined) fields = this.returnedKeyNames(call.arguments[index]);
       }
       if (!fields) {
-        this.report('error', codes.computedKey, input.expression,
-          `Cannot tell which field "${this.text(call.expression)}" reads on "${this.text(input.expression)}". Pass a literal field name or a union of field names, or pass an object with the fields it needs.`,
-          { recipe: 'type-key' });
+        this.reportUnboundKey(key, fn, this.text(call.expression), input.expression);
         return true;
       }
       for (const field of fields) names.add(field);
@@ -202,6 +205,154 @@ export abstract class Sinks extends FilledContainers {
         { recipe: 'narrow-key' });
     }
     return true;
+  }
+
+  /**
+   * The keys a name stands for that a list of keys hands out one at a time: the item an item callback of the list takes
+   * first (`keys.map((key) => row[key])`) or a `for...of` loop over it declares (`for (const key of keys) out[key] =
+   * row[key]`), the list a parameter of `fn` it never assigns: each key the call gives there (see `listedKeys`).
+   */
+  protected eachKeyOf(key: Ast.Node, fn: FnNode, call: Ast.CallExpression): readonly string[] | undefined {
+    const each = this.keyItemOf(key, fn);
+    const index = each && !each.written ? this.unwrittenParameter(fn, each.list, true) : undefined;
+    return index === undefined ? undefined : this.listedKeys(call, fn, index);
+  }
+
+  /**
+   * The list a name in `fn` is each item of: the receiver of the item callback that takes it first (`keys.map((key) =>
+   * ...)`), or what the `for...of` loop that declares it goes over; with the first place the name is assigned, if any.
+   */
+  private keyItemOf(key: Ast.Node, fn: FnNode): { list: Ast.Node; item: Ast.Identifier; written?: Ast.Node } | undefined {
+    const k = this.kind;
+    const name = this.skipOuter(key);
+    if (name.kind !== k.Identifier) return undefined;
+    const text = (name as Ast.Identifier).text;
+    // (The nearest function or loop around it that declares that name, by the uses of its name.)
+    for (let up: Ast.Node | undefined = name.parent; up && !same(up, fn); up = up.parent) {
+      let declared: Ast.Node | undefined;
+      let list: Ast.Node | undefined;
+      if (up.kind === k.ArrowFunction || up.kind === k.FunctionExpression) {
+        declared = (up as FnNode).parameters[0]?.name;
+        const outer = up.parent;
+        const builtin = outer?.kind === k.CallExpression && (outer as Ast.CallExpression).arguments[0] === up ? this.builtinCalled(outer as Ast.CallExpression) : undefined;
+        if (builtin?.receiver && ITEM_CALLBACKS.has(builtin.name)) list = builtin.receiver;
+      } else if (up.kind === k.ForOfStatement) {
+        const initializer = (up as Ast.ForOfStatement).initializer;
+        declared = initializer.kind === k.VariableDeclarationList ? (initializer as Ast.VariableDeclarationList).declarations[0]?.name : undefined;
+        list = (up as Ast.ForOfStatement).expression;
+      } else continue;
+      if (declared?.kind !== k.Identifier || (declared as Ast.Identifier).text !== text) continue;
+      const uses = this.usesOf(declared as Ast.Identifier);
+      if (!list || !uses.some((use) => same(use, name))) return undefined;
+      const writes: Write[] = [];
+      const written = uses.find((use) => (this.classifyWrite(use, writes), writes.length > 0));
+      return { list, item: declared as Ast.Identifier, ...(written ? { written } : {}) };
+    }
+    return undefined;
+  }
+
+  /**
+   * The keys a call gives a parameter that is a list of keys: each argument from there on, for a rest parameter
+   * (`pick(xs, 'text', 'done')`), or the literal items of the list it passes (`pick(row, ['text', 'done'])`), or the
+   * names its items' type can be. Undefined where the function may change the list (see `keyListChange`).
+   */
+  protected listedKeys(call: Ast.CallExpression, fn: FnNode, index: number): readonly string[] | undefined {
+    const { TypeFlags } = this.host.backend.sync;
+    if (this.keyListChange(fn, index)) return undefined;
+    const literals = (type: Sync.Type): string[] | undefined => {
+      const names: string[] = [];
+      for (const member of type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]) {
+        if (member.flags & TypeFlags.StringLiteral) names.push((member as Sync.StringLiteralType).value);
+        else if (member.flags & TypeFlags.NumberLiteral) names.push(String((member as Sync.NumberLiteralType).value));
+        else return undefined;
+      }
+      return names;
+    };
+    if (fn.parameters[index]?.dotDotDotToken) {
+      const names: string[] = [];
+      for (const given of call.arguments.slice(index)) {
+        const each = given.kind === this.kind.SpreadElement ? undefined : this.computedNames(given);
+        if (!each) return undefined;
+        names.push(...each);
+      }
+      return names;
+    }
+    const given = call.arguments[index];
+    if (!given || given.kind === this.kind.SpreadElement) return undefined;
+    const literal = this.skipOuter(given);
+    if (literal.kind === this.kind.ArrayLiteralExpression) {
+      const names: string[] = [];
+      for (const element of (literal as Ast.ArrayLiteralExpression).elements) {
+        const each = element.kind === this.kind.SpreadElement ? undefined : this.computedNames(element);
+        if (!each) return undefined;
+        names.push(...each);
+      }
+      return names;
+    }
+    const items = this.listItemTypes(this.withoutNullish(this.typeAt(this.skipOuter(given))));
+    return items.length === 1 ? literals(items[0]!) : undefined;
+  }
+
+  /**
+   * The first use of the list of keys `fn` takes at parameter `index` that may change what it holds: anything but a
+   * `for...of` loop over it, its length, a copy of it, or a built-in method that only reads it (`keys.map(...)`). A
+   * list the body adds to (`keys.push(extra)`) or hands on holds other keys than the call wrote. Undefined where none may.
+   */
+  protected keyListChange(fn: FnNode, index: number, depth = 0): Ast.Node | undefined {
+    const k = this.kind;
+    const parameter = fn.parameters[index];
+    if (parameter?.name.kind !== k.Identifier) return parameter;
+    for (const use of this.usesOf(parameter.name as Ast.Identifier)) {
+      let at: Ast.Node = use;
+      while (at.parent && this.isWrapper(at.parent)) at = at.parent;
+      const parent = at.parent;
+      if (parent?.kind === k.ForOfStatement && (parent as Ast.ForOfStatement).expression === at) continue;
+      if (parent?.kind === k.SpreadElement) continue;
+      if (parent?.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === at) {
+        const name = (parent as Ast.PropertyAccessExpression).name.text;
+        if (name === 'length') continue;
+        const call = parent.parent;
+        const builtin = call?.kind === k.CallExpression && (call as Ast.CallExpression).expression === parent ? this.builtinCalled(call as Ast.CallExpression) : undefined;
+        if (builtin?.name === name && READ_ONLY_LIST_METHODS.has(name)) continue;
+        if (builtin) return call;
+      }
+      // Handed on to a function of the project that leaves it as it is (`pluck(xs, keys)`).
+      if (parent?.kind === k.CallExpression && (parent as Ast.CallExpression).expression !== at && depth < 4) {
+        const call = parent as Ast.CallExpression;
+        const at2 = call.arguments.indexOf(at as Ast.Expression);
+        const callee = call.arguments.slice(0, at2 + 1).every((arg) => arg.kind !== k.SpreadElement) ? this.onlyFunctionCalled(call) : undefined;
+        if (callee && callee.parameters[at2] && !callee.parameters[at2]!.dotDotDotToken && !this.keyListChange(callee, at2, depth + 1)) continue;
+        return call;
+      }
+      return parent && this.isAssignment(parent) ? parent : at;
+    }
+    return undefined;
+  }
+
+  /**
+   * Why a generic function's read by `key` is not followed, where `key` is each item of a list (see `keyItemOf`): the
+   * item is assigned, the list is no list of keys the call gives, or the function may change it. Undefined for any other key.
+   */
+  protected unfollowedKeyItem(key: Ast.Node, fn: FnNode): string | undefined {
+    const each = within(key, fn) ? this.keyItemOf(key, fn) : undefined;
+    if (!each) return undefined;
+    const where = (node: Ast.Node) => `"${this.shortText(node)}", ${node.getSourceFile().fileName === this.file ? `line ${this.lineOf(node)}` : this.host.position(node)}`;
+    if (each.written) return `it assigns "${each.item.text}" another key (${where(each.written.parent ?? each.written)})`;
+    const index = this.unwrittenParameter(fn, each.list, true);
+    if (index === undefined) return `"${each.item.text}" is each item of "${this.shortText(each.list)}", which is no list of keys the call gives`;
+    const changed = this.keyListChange(fn, index);
+    if (changed) return `the list of keys it is given may hold other keys than the call wrote by the time it is read (${where(changed)})`;
+    return undefined;
+  }
+
+  /** TACTIQL1013 at the data a generic function reads by `key`, a key the compiler cannot tie to what the call gives. */
+  protected reportUnboundKey(key: Ast.Node | undefined, fn: FnNode, callee: string, data: Ast.Node): void {
+    const why = key && this.unfollowedKeyItem(key, fn);
+    this.report('error', codes.computedKey, data, why
+      ? `Cannot tell which fields "${callee}" reads on "${this.text(data)}": ${why}. Read it by each key of a list parameter the function leaves as the call ` +
+        'wrote it (for (const key of keys) or keys.map((key) => ...)), or pass an object with the fields it needs.'
+      : `Cannot tell which field "${callee}" reads on "${this.text(data)}". Pass a literal field name or a union of field names, or pass an object with the fields it needs.`,
+    { recipe: 'type-key' });
   }
 
   /** Whether an expression is written in the fixture given to the testing module's `mockClient()` or `defineFixture()`. */

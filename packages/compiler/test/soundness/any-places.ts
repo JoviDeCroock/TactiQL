@@ -209,6 +209,27 @@ export function anyPlaces(suite: Suite): void {
     expect(rootFields(all.genericKnown_RestSpreadQuery!, 'todos')).toEqual(['text']);
   });
 
+  it.each<[string, string[], unknown]>([
+    ['LoopPick', ['done', 'text'], ['todo 1', false]],
+    ['LoopPickRest', ['done', 'text'], false],
+    ['LoopPickConst', ['text'], 'todo 1'],
+  ])('follows a generic pick that copies each key the call gives in a for...of loop: %s', async (name, fields, value) => {
+    expect(rootFields(documents('genericLoopKeys.ts')[`genericLoopKeys_${name}Query`]!, 'todo')).toEqual(fields);
+    expect((await run('genericLoopKeys.ts', name)).value).toEqual(value);
+  });
+
+  it('says why a generic pick reads by keys other than the call wrote: the list changed or handed on, the key assigned, every key of the object', () => {
+    const diagnostics = failures(compile('genericLoopKeysErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '14 TACTIQL1013 type-key', '23 TACTIQL1013 type-key', '37 TACTIQL1013 type-key', '50 TACTIQL1013 type-key', '60 TACTIQL1007 type-with-fields',
+    ]);
+    const why = diagnostics.map((diagnostic) => diagnostic.message);
+    expect(why[0]).toContain('may hold other keys than the call wrote by the time it is read ("keys.push(extra)", line 7)');
+    expect(why[1]).toContain('("keys.push(extra)", line 18)');
+    expect(why[2]).toContain('("addDone(keys as string[])", line 30)');
+    expect(why[3]).toContain('it assigns "k" another key ("k = other", line 43)');
+  });
+
   it('says where a generic helper hands the data in an object it makes to a function of the app no type parameter follows it into', () => {
     const diagnostics = failures(compile('genericHandedErrors.ts').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['13 TACTIQL1007 type-with-fields']);

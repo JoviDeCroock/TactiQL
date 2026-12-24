@@ -2,9 +2,9 @@
  * Calls of the project's own generic functions with schema data (`pluck(todos, 'text')`): the summary of such a
  * function (see generic-effects.ts) applied to what it is called with.
  */
-import type { CallLike, FnNode, Input, SinkContext, Target, Write } from '../analysis-types.ts';
+import type { CallLike, FnNode, Input, SinkContext, Target } from '../analysis-types.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
-import { FILLERS, isExternalPath, ITEM_CALLBACKS } from '../builtins.ts';
+import { FILLERS, isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { checkBody, type Builtin, type Called, type EffectKey, type Effects, type GenericFn, type Unresolved } from '../generic-effects.ts';
 import { within } from '../analyze-functions.ts';
@@ -37,6 +37,8 @@ export abstract class GenericCalls extends FormValues {
   protected abstract builtinCalled(call: Ast.CallExpression | Ast.NewExpression): Builtin | undefined;
   /** Whether an expression is data typed with some of a schema type's fields holding a whole schema object, from a class component's this.props, which the compiler does not trace (in `Sinks`). */
   protected abstract untracedProjection(expression: Ast.Node): boolean;
+  /** TACTIQL1013 at the data a generic function reads by `key`, a key the compiler cannot tie to what the call gives (in `Sinks`). */
+  protected abstract reportUnboundKey(key: Ast.Node | undefined, fn: FnNode, callee: string, data: Ast.Node): void;
 
   /**
    * The functions of the project a call whose callee the checker does not name may run (`flag ? pick : other`), when
@@ -623,9 +625,8 @@ export abstract class GenericCalls extends FormValues {
       for (const step of read.path) {
         const names = call.kind === this.kind.CallExpression ? this.boundKey(step, call as Ast.CallExpression, fn) : 'names' in step ? step.names : undefined;
         if (!names) {
-          this.report('error', codes.computedKey, input.expression,
-            `Cannot tell which field "${callee}" reads on "${this.text(input.expression)}". Pass a literal field name or a union of field names, or pass an object with the fields it needs.`,
-            { recipe: 'type-key' });
+          const at = this.skipOuter(read.at);
+          this.reportUnboundKey(at.kind === this.kind.ElementAccessExpression ? (at as Ast.ElementAccessExpression).argumentExpression : undefined, fn, callee, input.expression);
           return true;
         }
         each = each.flatMap((path) => names.map((name) => [...path, name]));
@@ -863,74 +864,5 @@ export abstract class GenericCalls extends FormValues {
     if (!item || !this.withoutNullish(item).isTypeParameter()) return false;
     const base = this.checker.getBaseConstraintOfType(this.withoutNullish(item));
     return !!base && this.checker.getPropertiesOfType(base).length > 0;
-  }
-
-  /**
-   * The keys a name stands for that an item callback of a list of keys takes first (`keys.map((key) => row[key])`), the
-   * list a parameter of `fn` it never assigns: each key the call gives there (see `listedKeys`).
-   */
-  protected eachKeyOf(key: Ast.Node, fn: FnNode, call: Ast.CallExpression): readonly string[] | undefined {
-    const name = this.skipOuter(key);
-    if (name.kind !== this.kind.Identifier) return undefined;
-    // (The nearest function around it that takes that name first, by the uses of its name.)
-    let callback: FnNode | undefined;
-    for (let up: Ast.Node | undefined = name.parent; up && !same(up, fn); up = up.parent) {
-      if (up.kind !== this.kind.ArrowFunction && up.kind !== this.kind.FunctionExpression) continue;
-      const first = (up as FnNode).parameters[0];
-      if (first?.name.kind !== this.kind.Identifier || (first.name as Ast.Identifier).text !== (name as Ast.Identifier).text) continue;
-      callback = up as FnNode;
-      break;
-    }
-    const declared = callback?.parameters[0];
-    if (!declared || !this.usesOf(declared.name as Ast.Identifier).some((use) => same(use, name))) return undefined;
-    const writes: Write[] = [];
-    for (const use of this.usesOf(declared.name as Ast.Identifier)) this.classifyWrite(use, writes);
-    if (writes.length) return undefined;
-    const outer = callback!.parent;
-    if (outer?.kind !== this.kind.CallExpression || (outer as Ast.CallExpression).arguments[0] !== callback) return undefined;
-    const builtin = this.builtinCalled(outer as Ast.CallExpression);
-    if (!builtin?.receiver || !ITEM_CALLBACKS.has(builtin.name)) return undefined;
-    const index = this.unwrittenParameter(fn, builtin.receiver, true);
-    return index === undefined ? undefined : this.listedKeys(call, fn, index);
-  }
-
-  /**
-   * The keys a call gives a parameter that is a list of keys: each argument from there on, for a rest parameter
-   * (`pick(xs, 'text', 'done')`), or the literal items of the list it passes (`pick(row, ['text', 'done'])`).
-   */
-  protected listedKeys(call: Ast.CallExpression, fn: FnNode, index: number): readonly string[] | undefined {
-    const { TypeFlags } = this.host.backend.sync;
-    const literals = (type: Sync.Type): string[] | undefined => {
-      const names: string[] = [];
-      for (const member of type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]) {
-        if (member.flags & TypeFlags.StringLiteral) names.push((member as Sync.StringLiteralType).value);
-        else if (member.flags & TypeFlags.NumberLiteral) names.push(String((member as Sync.NumberLiteralType).value));
-        else return undefined;
-      }
-      return names;
-    };
-    if (fn.parameters[index]?.dotDotDotToken) {
-      const names: string[] = [];
-      for (const given of call.arguments.slice(index)) {
-        const each = given.kind === this.kind.SpreadElement ? undefined : this.computedNames(given);
-        if (!each) return undefined;
-        names.push(...each);
-      }
-      return names;
-    }
-    const given = call.arguments[index];
-    if (!given || given.kind === this.kind.SpreadElement) return undefined;
-    const literal = this.skipOuter(given);
-    if (literal.kind === this.kind.ArrayLiteralExpression) {
-      const names: string[] = [];
-      for (const element of (literal as Ast.ArrayLiteralExpression).elements) {
-        const each = element.kind === this.kind.SpreadElement ? undefined : this.computedNames(element);
-        if (!each) return undefined;
-        names.push(...each);
-      }
-      return names;
-    }
-    const items = this.listItemTypes(this.withoutNullish(this.typeAt(this.skipOuter(given))));
-    return items.length === 1 ? literals(items[0]!) : undefined;
   }
 }
