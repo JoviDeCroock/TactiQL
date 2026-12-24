@@ -37,7 +37,6 @@ const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
   'compiler/src/analysis/hoisting/quiet-code.ts codeMayThrow': 350,
   'compiler/src/analysis/resolution/resolved-calls.ts resolveCall': 300,
   'compiler/src/analysis/spreads/list-writes.ts unreadUse': 300,
-  'compiler/src/compiler/insert-plans.ts insertDiagnostics': 350,
   'runtime/src/bindings.ts createBindings': 1250,
   'runtime/src/list-overlays.ts pass': 400,
   'runtime/src/pages.ts createPages': 1800,

@@ -14,6 +14,21 @@ import { within } from '../checker/text-reads.ts';
 import { compareText, type ListRead, type DataView, type Source, type ConnectionReads } from './compiler-types.ts';
 import { Edits } from './edits.ts';
 
+/** What the checks of one operation's inserts and optimistic values share: what they say, and the modules they read. */
+interface InsertReport {
+  readonly operation: OperationIR;
+  readonly analysis: ModuleAnalysis;
+  readonly diagnostics: Diagnostic[];
+  readonly readers: Set<string>;
+  readonly counted: Map<InsertCheck, { what: string; reader: string; given?: true }>;
+  readonly valueReported: Set<string>;
+  readonly describe: (source: Source) => { file: string; start: number; end: number; text: string };
+  readonly itemFields: (sources: readonly Source[], type: string) => Map<string, { name: string; args: number; nested: Source[]; readers: Source[] }>;
+}
+type Check = InsertCheck & { readonly value?: { readonly only: string; readonly check: ValueCheck; readonly first: boolean } };
+type ValuedCheck = Check & { readonly value: NonNullable<Check['value']> };
+type Lack = { what: string; call: string; reader: Source; when?: string; member?: string; at?: string };
+
 export abstract class InsertPlans extends Edits {
   /**
    * The selections of the items of the list an insert names, in every query or fragment of the
@@ -302,7 +317,6 @@ export abstract class InsertPlans extends Edits {
     // A value an optimistic value writes whole is checked like an insert's, once per type its
     // object can be, against the reads of the field on that type: the object of that type with
     // the field, as written (a type no query reads the field on needs nothing).
-    type Check = InsertCheck & { readonly value?: { readonly only: string; readonly check: ValueCheck; readonly first: boolean } };
     const checks: Check[] = [...operation.inserts ?? [], ...operation.removeLists ?? []];
     for (const value of operation.values ?? []) {
       value.parents.forEach((member, index) => {
@@ -318,296 +332,315 @@ export abstract class InsertPlans extends Edits {
     }
     /** A value's missing field, once for every type its object can be that reads it the same way. */
     const valueReported = new Set<string>();
+    const r: InsertReport = { operation, analysis, diagnostics, readers, counted, valueReported, describe, itemFields };
     for (const check of checks) {
-      let sources: Source[] = [];
-      if (check.value) {
-        // The sets that read the field on objects of this type.
-        const seen = new Set<SelectionSet>();
-        for (const read of this.readsOf(check.value.only)) {
-          if (!this.applies(read.owner.type, check.type) || seen.has(read.owner)) continue;
-          seen.add(read.owner);
-          sources.push({ set: read.owner, root: read.root, path: read.path.slice(0, -1) });
-        }
-        // An object patched per set of arguments keeps what it does not write: only its arguments are checked.
-        if (check.value.check.part) {
-          if (check.value.first) diagnostics.push(...this.valueArguments(operation, check.value.check, analysis, readers, describe));
-          continue;
-        }
-        // An object with key fields a query reads under the field (a connection's nodes): a value
-        // written whole cannot hold it, the objects are found by their key fields.
-        const keyed = this.keyedBelow(itemFields, sources, check.type, check.value.only);
-        if (keyed) {
-          const once = `${check.value.check.start}:keyed`;
-          if (valueReported.has(once)) continue;
-          valueReported.add(once);
-          // Only a list is written whole here: an object, with arguments or without, is patched.
-          const reader = describe(keyed.reader);
-          const message = `"${check.value.only}" in the optimistic value of ${check.where} would be written whole, and ${reader.text} reads ${keyed.type} under it ` +
-            `(${[check.value.only, keyed.path].filter(Boolean).join('.')}), which has key fields: a list written whole replaces what each query shows there, and ` +
-            `cannot hold objects found by their key fields. Leave "${check.value.only}" out: it shows what the mutation returns ` +
-            '(lists of objects with key fields change with insert and remove).';
-          const { start, end } = check.value.check;
-          const diagnostic = analysis.diagnostic('error', codes.optimisticList, start, end, message, { recipe: 'field' });
-          diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${keyed.type} is read here`)];
-          diagnostics.push(diagnostic);
-          continue;
-        }
-        if (check.value.first) diagnostics.push(...this.valueArguments(operation, check.value.check, analysis, readers, describe));
-        // In the order of the files and the places they are in: the reader a message names is the first one's.
-        sources.sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
-        for (const source of sources) readers.add(source.root.file);
-      } else {
-      const connection: ConnectionReads = { counted: [], edge: [] };
-      sources = this.insertSources(check, readers, connection);
-      const first = connection.counted[0];
-      if (first) counted.set(check, { what: first.what, reader: describe(first.reader).text });
-      if (check.removes) continue;
-      // `insert.edge` into a list with no edges: nothing to give the fields to.
-      if (check.edge && !connection.edgeType && check.at) {
-        diagnostics.push(analysis.diagnostic('error', codes.insertValue, check.at.start, check.at.end,
-          `${check.where} gives insert.edge (${check.edge.text}), but ${check.into} is no connection with edges: its items are the objects themselves. ` +
-          'Leave edge out.', { recipe: 'edge' }));
-        continue;
-      }
-      // An edge's own fields: insert.edge gives them (`edge: { starredAt }`), or the row cannot show until the server answers.
-      const ungiven = connection.edge.filter((each) => !check.edge?.fields.includes(each.what.split('.')[1]!));
-      const edge = ungiven[0];
-      if (edge && check.at) {
-        const reader = describe(edge.reader);
-        const field = edge.what.split('.')[1]!;
-        const names = [...new Set(ungiven.map((each) => each.what.split('.')[1]!))];
-        const example = names.map((name) => `${name}: …`).join(', ');
-        const diagnostic = analysis.diagnostic('error', codes.insertValue, check.at.start, check.at.end,
-          `${reader.text} reads "${field}" on each edge of ${check.into}, ` +
-          (check.edge
-            ? `which insert.edge of ${check.where} (${check.edge.text}) does not give: the row cannot show until the server answers. ` +
-              `Add ${names.map((name) => `"${name}"`).join(', ')} to edge (edge: { ${[...check.edge.fields.map((name) => `${name}: …`), example].join(', ')} }).`
-            : `which the insert of ${check.where} has no value for: it writes the edge's node, and the rest of an edge (${edge.what}) is not in the value. ` +
-              `The row cannot show until the server answers. Give the edge's fields with the insert (insert: { into, value, edge: { ${example} } }), ` +
-              'or leave insert out: the list is asked again once the mutation succeeds, and shows the row with its edge as the server has it.'),
-          { recipe: 'edge' });
-        diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field} is read here`)];
-        diagnostics.push(diagnostic);
-        continue;
-      }
-      // What insert.edge gives is the client's: no result carries an edge's own field, so the list is asked for the server's,
-      // as for the cursor (an event's row asks nothing: its edge stays as given until the list is next asked).
-      const given = connection.edge[0];
-      if (given && !counted.has(check) && operation.operation === 'mutation') counted.set(check, { what: given.what, reader: describe(given.reader).text, given: true });
-      if (check.feed) {
-        const feeds = this.feedsOf(check.feed());
-        if (feeds.lost !== undefined && check.at) {
-          const advice = feeds.unprovided !== undefined
-            ? `Provide ${feeds.unprovided} with the feed in the component that starts it (<${feeds.unprovided} value={feed}>), or start the feed in a hook this component calls.`
-            : 'Hand the feed down as a prop from the component that starts it, or start it in a hook this component calls.';
-          const diagnostic = analysis.diagnostic('warning', codes.insertFeedUnchecked, check.at.start, check.at.end,
-            `The value ${check.where} inserts into ${check.into} is ${feeds.pages.length ? 'checked only against the feeds the compiler can follow it to' : 'not checked against what the feed\'s items read'}: ` +
-            `the compiler cannot follow the feed to its startPages() past ${feeds.lost}. A field the items read that the value lacks is not reported, ` +
-            `and the list would not show the new object until the server answers. ${advice}`, { recipe: feeds.unprovided !== undefined ? 'provide' : 'hand-down' });
-          diagnostics.push(diagnostic);
-        }
-      }
-      }
-      if (!sources.length) continue;
+      const sources = check.value ? this.valueSources(r, check as ValuedCheck) : this.insertChecked(r, check);
+      if (!sources?.length) continue;
       const reported = new Set<string>();
-      /** Query data written for a field: it has to select what the list's items read under it, as its own query or fragment does. */
-      /**
-       * The arguments a read gives the field at `key`, as code (`size: 24`): a variable as the
-       * reader wrote it, a value every query computes (`size: AVATAR`) and an operation's
-       * variable by its expression, a fragment's argument by its name.
-       */
-      const writtenAs = (reader: Source, name: string): string => {
-        const root = reader.root;
-        const ambient = 'ambient' in root && Array.isArray(root.ambient) ? root.ambient.find((value) => value.name === name) : undefined;
-        if (ambient) return ambient.text;
-        const variable = 'variables' in root ? root.variables.find((each) => each.name === name) : undefined;
-        return variable?.expr ?? name;
-      };
-      const argumentsOf = (reader: Source, key: string) => (reader.set.fields.get(key)?.args ?? [])
-        .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? writtenAs(reader, arg.value.name) : printValue(arg.value)}`).join(', ');
-      /**
-       * The first field `demand` reads on an object of `type` that `view` does not select. Below a field of an
-       * interface or union, each member the data may be is checked: `member` is the one at the deepest such
-       * field above what is missing, and `at` the path to that field (empty: the data itself).
-       */
-      type Lack = { what: string; call: string; reader: Source; when?: string; member?: string; at?: string };
-      const lacking = (view: DataView, demand: readonly Source[], type: string, prefix: string): Lack | undefined => {
-        const keys = this.identityOf(type);
-        const has = view.fields(type);
-        for (const [key, field] of itemFields(demand, type)) {
-          if (field.name.startsWith('__') || keys.includes(field.name)) continue;
-          const found = has.get(key);
-          // A field with arguments is read as a call, with the arguments of the read that needs it.
-          const call = field.args ? `${prefix}${field.name}({ ${argumentsOf(field.readers[0]!, key)} })` : `${prefix}${field.name}`;
-          if (!found) return { what: `${prefix}${field.name}`, call, reader: field.readers[0]! };
-          // Selected only when a condition holds: not there when it does not.
-          if (found.when !== undefined) return { what: `${prefix}${field.name}`, call, reader: field.readers[0]!, when: found.when };
-          const definition = this.schema.field(type, field.name);
-          const named = definition && getNamedType(definition.type);
-          if (!named || !field.nested.length || !isCompositeType(named)) continue;
-          for (const member of isObjectType(named) ? [named.name] : this.schema.possibleTypes(named.name)) {
-            const deeper = lacking(found.nested, field.nested, member, `${prefix}${field.name}.`);
-            if (deeper) return deeper.member !== undefined || isObjectType(named) ? deeper : { ...deeper, member, at: `${prefix}${field.name}` };
+      for (const value of check.values) this.insertFill(r, check, reported, value, sources, '', undefined, check.value?.only);
+    }
+    return { diagnostics, readers: [...readers], counted };
+  }
+
+  /** An optimistic value's check: the sets that read its field, or undefined where it is said or needs nothing more. */
+  private valueSources(r: InsertReport, check: ValuedCheck): Source[] | undefined {
+    const { operation, analysis, diagnostics, readers, describe, itemFields, valueReported } = r;
+    const sources: Source[] = [];
+    // The sets that read the field on objects of this type.
+    const seen = new Set<SelectionSet>();
+    for (const read of this.readsOf(check.value.only)) {
+      if (!this.applies(read.owner.type, check.type) || seen.has(read.owner)) continue;
+      seen.add(read.owner);
+      sources.push({ set: read.owner, root: read.root, path: read.path.slice(0, -1) });
+    }
+    // An object patched per set of arguments keeps what it does not write: only its arguments are checked.
+    if (check.value.check.part) {
+      if (check.value.first) diagnostics.push(...this.valueArguments(operation, check.value.check, analysis, readers, describe));
+      return undefined;
+    }
+    // An object with key fields a query reads under the field (a connection's nodes): a value
+    // written whole cannot hold it, the objects are found by their key fields.
+    const keyed = this.keyedBelow(itemFields, sources, check.type, check.value.only);
+    if (keyed) {
+      const once = `${check.value.check.start}:keyed`;
+      if (valueReported.has(once)) return undefined;
+      valueReported.add(once);
+      // Only a list is written whole here: an object, with arguments or without, is patched.
+      const reader = describe(keyed.reader);
+      const message = `"${check.value.only}" in the optimistic value of ${check.where} would be written whole, and ${reader.text} reads ${keyed.type} under it ` +
+        `(${[check.value.only, keyed.path].filter(Boolean).join('.')}), which has key fields: a list written whole replaces what each query shows there, and ` +
+        `cannot hold objects found by their key fields. Leave "${check.value.only}" out: it shows what the mutation returns ` +
+        '(lists of objects with key fields change with insert and remove).';
+      const { start, end } = check.value.check;
+      const diagnostic = analysis.diagnostic('error', codes.optimisticList, start, end, message, { recipe: 'field' });
+      diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${keyed.type} is read here`)];
+      diagnostics.push(diagnostic);
+      return undefined;
+    }
+    if (check.value.first) diagnostics.push(...this.valueArguments(operation, check.value.check, analysis, readers, describe));
+    // In the order of the files and the places they are in: the reader a message names is the first one's.
+    sources.sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
+    for (const source of sources) readers.add(source.root.file);
+    return sources;
+  }
+
+  /** An insert's check: the reads of the list's items, or undefined where it is said or needs nothing more. */
+  private insertChecked(r: InsertReport, check: Check): Source[] | undefined {
+    const { operation, analysis, diagnostics, readers, counted, describe } = r;
+    const connection: ConnectionReads = { counted: [], edge: [] };
+    const sources = this.insertSources(check, readers, connection);
+    const first = connection.counted[0];
+    if (first) counted.set(check, { what: first.what, reader: describe(first.reader).text });
+    if (check.removes) return undefined;
+    // `insert.edge` into a list with no edges: nothing to give the fields to.
+    if (check.edge && !connection.edgeType && check.at) {
+      diagnostics.push(analysis.diagnostic('error', codes.insertValue, check.at.start, check.at.end,
+        `${check.where} gives insert.edge (${check.edge.text}), but ${check.into} is no connection with edges: its items are the objects themselves. ` +
+        'Leave edge out.', { recipe: 'edge' }));
+      return undefined;
+    }
+    // An edge's own fields: insert.edge gives them (`edge: { starredAt }`), or the row cannot show until the server answers.
+    const ungiven = connection.edge.filter((each) => !check.edge?.fields.includes(each.what.split('.')[1]!));
+    const edge = ungiven[0];
+    if (edge && check.at) {
+      const reader = describe(edge.reader);
+      const field = edge.what.split('.')[1]!;
+      const names = [...new Set(ungiven.map((each) => each.what.split('.')[1]!))];
+      const example = names.map((name) => `${name}: …`).join(', ');
+      const diagnostic = analysis.diagnostic('error', codes.insertValue, check.at.start, check.at.end,
+        `${reader.text} reads "${field}" on each edge of ${check.into}, ` +
+        (check.edge
+          ? `which insert.edge of ${check.where} (${check.edge.text}) does not give: the row cannot show until the server answers. ` +
+            `Add ${names.map((name) => `"${name}"`).join(', ')} to edge (edge: { ${[...check.edge.fields.map((name) => `${name}: …`), example].join(', ')} }).`
+          : `which the insert of ${check.where} has no value for: it writes the edge's node, and the rest of an edge (${edge.what}) is not in the value. ` +
+            `The row cannot show until the server answers. Give the edge's fields with the insert (insert: { into, value, edge: { ${example} } }), ` +
+            'or leave insert out: the list is asked again once the mutation succeeds, and shows the row with its edge as the server has it.'),
+        { recipe: 'edge' });
+      diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field} is read here`)];
+      diagnostics.push(diagnostic);
+      return undefined;
+    }
+    // What insert.edge gives is the client's: no result carries an edge's own field, so the list is asked for the server's,
+    // as for the cursor (an event's row asks nothing: its edge stays as given until the list is next asked).
+    const given = connection.edge[0];
+    if (given && !counted.has(check) && operation.operation === 'mutation') counted.set(check, { what: given.what, reader: describe(given.reader).text, given: true });
+    if (check.feed) {
+      const feeds = this.feedsOf(check.feed());
+      if (feeds.lost !== undefined && check.at) {
+        const advice = feeds.unprovided !== undefined
+          ? `Provide ${feeds.unprovided} with the feed in the component that starts it (<${feeds.unprovided} value={feed}>), or start the feed in a hook this component calls.`
+          : 'Hand the feed down as a prop from the component that starts it, or start it in a hook this component calls.';
+        const diagnostic = analysis.diagnostic('warning', codes.insertFeedUnchecked, check.at.start, check.at.end,
+          `The value ${check.where} inserts into ${check.into} is ${feeds.pages.length ? 'checked only against the feeds the compiler can follow it to' : 'not checked against what the feed\'s items read'}: ` +
+          `the compiler cannot follow the feed to its startPages() past ${feeds.lost}. A field the items read that the value lacks is not reported, ` +
+          `and the list would not show the new object until the server answers. ${advice}`, { recipe: feeds.unprovided !== undefined ? 'provide' : 'hand-down' });
+        diagnostics.push(diagnostic);
+      }
+    }
+    return sources;
+  }
+
+  /** `member`: the value is the object of a field of an interface or union (or an item of a list of one), of this member. */
+  private insertFill(r: InsertReport, check: Check, reported: Set<string>, value: WrittenObject, sources: readonly Source[], prefix: string, member?: string, only?: string): void {
+    const { analysis, diagnostics, readers, describe, itemFields, valueReported } = r;
+    if (value.whole) {
+      // The value is query data (`value: label`): what its query selects of it has to cover what the list's items read.
+      for (const source of value.whole.sources()) {
+        const view = this.dataView(source, itemFields);
+        const missing = view && this.lacking(r, view, sources, value.type, '');
+        if (!missing) continue;
+        const reader = describe(missing.reader);
+        const counted = source.root.kind === 'fragment'
+          ? ` (Checked against what ${source.root.name} (${basename(source.root.file)}:${this.locate(source.root.file, source.root.start, source.root.end, '').line}) ` +
+            `selects of ${value.whole.text}, the component's own reads: what other components read of the same object, in the queries that render it, ` +
+            'is not counted, as it may not be there in each of them.)'
+          : '';
+        const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
+          `${value.whole.text}, the value ${check.where} inserts into ${check.into}, is query data ` +
+          (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) +
+          `, which ${reader.text} reads on each item of that list: without it the list cannot show the new object until the server answers. ` +
+          `Read ${value.whole.text}.${missing.call} where ${value.whole.text} comes from${missing.when !== undefined ? ', where no condition is around the read' : ''} (so its query fetches it), ` +
+          `or write the value as an object literal with every field the list's items read.${missing.when === undefined ? counted : ''}`, { recipe: 'data' });
+        diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
+        diagnostics.push(diagnostic);
+        readers.add(source.root.file);
+        break;
+      }
+      return;
+    }
+    const keys = this.identityOf(value.type);
+    for (const field of itemFields(sources, value.type).values()) {
+      if (field.name.startsWith('__') || (only === undefined ? keys.includes(field.name) : field.name !== only)) continue;
+      const written = value.fields.get(field.name);
+      const definition = this.schema.field(value.type, field.name);
+      const named = definition && getNamedType(definition.type);
+      const abstract = !!named && isCompositeType(named) && !isObjectType(named);
+      // Query data written for it, in each arm of a condition (`me ? viewer : null`).
+      for (const data of named && isCompositeType(named) ? value.data?.get(field.name) ?? [] : []) {
+        for (const source of data.sources()) {
+          const view = this.dataView(source, itemFields);
+          if (!view) continue;
+          // Of an interface or union: the member the data is, or each it may be.
+          const own = this.dataType(source);
+          const members = !abstract
+            ? [named!.name]
+            : own !== undefined && !this.schema.isAbstract(own)
+              ? [own]
+              : this.schema.possibleTypes(named!.name).filter((possible) => own === undefined || this.schema.possibleTypes(own).includes(possible));
+          let missing: Lack | undefined;
+          for (const each of members) {
+            missing = this.lacking(r, view, field.nested, each, '');
+            if (missing && abstract && missing.member === undefined) missing = { ...missing, member: each, at: '' };
+            if (missing) break;
           }
-        }
-        return undefined;
-      };
-      /** The type query data is of: its root's, or the field's at the end of its path. */
-      const dataType = (source: DataSource): string | undefined => {
-        let sets: SelectionSet[] = [source.root.set];
-        for (const key of source.path) {
-          const next: SelectionSet[] = [];
-          const visit = (set: SelectionSet) => {
-            const field = set.fields.get(key);
-            if (field?.set) next.push(field.set);
-            for (const inline of set.inline.values()) visit(inline);
-          };
-          sets.forEach(visit);
-          sets = next;
-        }
-        return sets[0]?.type;
-      };
-      /** `member`: the value is the object of a field of an interface or union (or an item of a list of one), of this member. */
-      const fill = (value: WrittenObject, sources: readonly Source[], prefix: string, member?: string, only?: string) => {
-        if (value.whole) {
-          // The value is query data (`value: label`): what its query selects of it has to cover what the list's items read.
-          for (const source of value.whole.sources()) {
-            const view = this.dataView(source, itemFields);
-            const missing = view && lacking(view, sources, value.type, '');
-            if (!missing) continue;
-            const reader = describe(missing.reader);
-            const counted = source.root.kind === 'fragment'
-              ? ` (Checked against what ${source.root.name} (${basename(source.root.file)}:${this.locate(source.root.file, source.root.start, source.root.end, '').line}) ` +
-                `selects of ${value.whole.text}, the component's own reads: what other components read of the same object, in the queries that render it, ` +
-                'is not counted, as it may not be there in each of them.)'
-              : '';
-            const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
-              `${value.whole.text}, the value ${check.where} inserts into ${check.into}, is query data ` +
-              (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) +
-              `, which ${reader.text} reads on each item of that list: without it the list cannot show the new object until the server answers. ` +
-              `Read ${value.whole.text}.${missing.call} where ${value.whole.text} comes from${missing.when !== undefined ? ', where no condition is around the read' : ''} (so its query fetches it), ` +
-              `or write the value as an object literal with every field the list's items read.${missing.when === undefined ? counted : ''}`, { recipe: 'data' });
+          if (!missing) continue;
+          const id = `${value.start}:${field.name}:data:${data.text}`;
+          if (reported.has(id)) break;
+          reported.add(id);
+          const reader = describe(missing.reader);
+          const first = missing.what.split('.')[0]!;
+          // Data a component receives: what its query selects of the object is more than the component reads (other
+          // readers add theirs) in some of the queries that render it, maybe not in each: its own reads are what is sure.
+          const counted = source.root.kind === 'fragment'
+            ? ` (Checked against what ${source.root.name} (${basename(source.root.file)}:${this.locate(source.root.file, source.root.start, source.root.end, '').line}) ` +
+              `selects of ${data.text}, the component's own reads: what other components read of the same object, in the queries that render it, ` +
+              'is not counted, as it may not be there in each of them.)'
+            : '';
+          // The read that selects it: through a check of the member where the data may be another one.
+          const known = missing.member === undefined || (missing.at === '' && own === missing.member);
+          const base = missing.at ? `${data.text}.${missing.at}` : data.text;
+          const read = known
+            ? `${data.text}.${missing.call}`
+            : `${base}${missing.at ? '?' : ''}.__typename === '${missing.member}' ? ${base}.${missing.call.slice(missing.at ? missing.at.length + 1 : 0)} : null`;
+          const literal = missing.at === '' && known && missing.member !== undefined
+            ? `{ __typename: '${missing.member}', id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`
+            : `{ id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`;
+          const where = missing.member === undefined ? '' : missing.at ? ` when its ${missing.at} is a ${missing.member}` : ` when it is a ${missing.member}`;
+          if (check.value) {
+            const diagnostic = analysis.diagnostic('error', codes.optimisticValue, value.start, value.end,
+              `${data.text} in the optimistic value of ${check.where} is query data written for ${check.into}, ` +
+              (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
+              `${reader.text} reads on each ${field.name === check.value.only ? '' : `${prefix}${field.name} of each `}${named!.name} of ${check.type}.${check.value.only}${where}: ` +
+              `the value replaces what that query shows there, so it cannot show it until the server answers. Read ${known ? read : `it, ${read},`} ` +
+              `where ${data.text} comes from (so its query fetches it), or write the items as object literals with what the queries read.`, { recipe: 'data' });
             diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
             diagnostics.push(diagnostic);
             readers.add(source.root.file);
             break;
           }
-          return;
-        }
-        const keys = this.identityOf(value.type);
-        for (const field of itemFields(sources, value.type).values()) {
-          if (field.name.startsWith('__') || (only === undefined ? keys.includes(field.name) : field.name !== only)) continue;
-          const written = value.fields.get(field.name);
-          const definition = this.schema.field(value.type, field.name);
-          const named = definition && getNamedType(definition.type);
-          const abstract = !!named && isCompositeType(named) && !isObjectType(named);
-          // Query data written for it, in each arm of a condition (`me ? viewer : null`).
-          for (const data of named && isCompositeType(named) ? value.data?.get(field.name) ?? [] : []) {
-            for (const source of data.sources()) {
-              const view = this.dataView(source, itemFields);
-              if (!view) continue;
-              // Of an interface or union: the member the data is, or each it may be.
-              const own = dataType(source);
-              const members = !abstract
-                ? [named!.name]
-                : own !== undefined && !this.schema.isAbstract(own)
-                  ? [own]
-                  : this.schema.possibleTypes(named!.name).filter((possible) => own === undefined || this.schema.possibleTypes(own).includes(possible));
-              let missing: Lack | undefined;
-              for (const each of members) {
-                missing = lacking(view, field.nested, each, '');
-                if (missing && abstract && missing.member === undefined) missing = { ...missing, member: each, at: '' };
-                if (missing) break;
-              }
-              if (!missing) continue;
-              const id = `${value.start}:${field.name}:data:${data.text}`;
-              if (reported.has(id)) break;
-              reported.add(id);
-              const reader = describe(missing.reader);
-              const first = missing.what.split('.')[0]!;
-              // Data a component receives: what its query selects of the object is more than the component reads (other
-              // readers add theirs) in some of the queries that render it, maybe not in each: its own reads are what is sure.
-              const counted = source.root.kind === 'fragment'
-                ? ` (Checked against what ${source.root.name} (${basename(source.root.file)}:${this.locate(source.root.file, source.root.start, source.root.end, '').line}) ` +
-                  `selects of ${data.text}, the component's own reads: what other components read of the same object, in the queries that render it, ` +
-                  'is not counted, as it may not be there in each of them.)'
-                : '';
-              // The read that selects it: through a check of the member where the data may be another one.
-              const known = missing.member === undefined || (missing.at === '' && own === missing.member);
-              const base = missing.at ? `${data.text}.${missing.at}` : data.text;
-              const read = known
-                ? `${data.text}.${missing.call}`
-                : `${base}${missing.at ? '?' : ''}.__typename === '${missing.member}' ? ${base}.${missing.call.slice(missing.at ? missing.at.length + 1 : 0)} : null`;
-              const literal = missing.at === '' && known && missing.member !== undefined
-                ? `{ __typename: '${missing.member}', id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`
-                : `{ id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`;
-              const where = missing.member === undefined ? '' : missing.at ? ` when its ${missing.at} is a ${missing.member}` : ` when it is a ${missing.member}`;
-              if (check.value) {
-                const diagnostic = analysis.diagnostic('error', codes.optimisticValue, value.start, value.end,
-                  `${data.text} in the optimistic value of ${check.where} is query data written for ${check.into}, ` +
-                  (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
-                  `${reader.text} reads on each ${field.name === check.value.only ? '' : `${prefix}${field.name} of each `}${named!.name} of ${check.type}.${check.value.only}${where}: ` +
-                  `the value replaces what that query shows there, so it cannot show it until the server answers. Read ${known ? read : `it, ${read},`} ` +
-                  `where ${data.text} comes from (so its query fetches it), or write the items as object literals with what the queries read.`, { recipe: 'data' });
-                diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
-                diagnostics.push(diagnostic);
-                readers.add(source.root.file);
-                break;
-              }
-              const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
-                `${field.name}: ${data.text} in the value ${check.where} inserts into ${check.into} is query data ` +
-                (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
-                `${reader.text} reads on the ${prefix}${field.name} of each item of that list${where}: without it the list cannot show the new object until ` +
-                `the server answers. ${known ? `Read ${read}` : `Read it where ${data.text} comes from, ${read}`}${known ? ` where ${data.text} comes from` : ''}` +
-                `${missing.when !== undefined ? ', where no condition is around the read' : ''} (so its query fetches it)` +
-                (known ? `, or write ${field.name} as an object literal: ${literal}.` : '.') +
-                (missing.when === undefined ? counted : ''), { recipe: 'data' });
-              diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
-              diagnostics.push(diagnostic);
-              readers.add(source.root.file);
-              break;
-            }
-          }
-          if (written) {
-            for (const nested of written) fill(nested, field.nested, `${prefix}${field.name}.`, abstract ? nested.type : undefined);
-            continue;
-          }
-          const id = `${value.start}:${field.name}`;
-          if (reported.has(id)) continue;
-          reported.add(id);
-          const reader = describe(field.readers[0]!);
-          const type = definition ? String(definition.type) : '';
-          const list = type.startsWith('[');
-          const nullable = !type.endsWith('!');
-          const what = `${prefix}${field.name}`;
-          if (check.value) {
-            const once = `${value.start}:${what}:${reader.text}`;
-            if (valueReported.has(once)) continue;
-            valueReported.add(once);
-            const path = prefix ? `${check.into}.${prefix.slice(check.value.only.length + 1)}` : check.into;
-            const diagnostic = analysis.diagnostic('error', codes.optimisticValue, value.start, value.end,
-              `The ${value.type} written for ${path.replace(/\.$/, '')} in the optimistic value of ${check.where} has no "${field.name}", which ` +
-              `${reader.text} reads there${member !== undefined ? ` when it is a ${member}` : ''} on a ${check.type}: the value replaces what that query ` +
-              `shows, so it cannot show it until the server answers. Write ${field.name} in it` +
-              (field.args ? ` (${field.name}: value for every set of arguments, or ${field.name}: (args) => value)` : '') +
-              (list ? `: ${field.name}: [] for none, or its items` : nullable ? `, or ${field.name}: null` : '') + '.', { recipe: 'fill' });
-            diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field.name} is read here`)];
-            diagnostics.push(diagnostic);
-            continue;
-          }
-          const message = `The value ${check.where} inserts into ${check.into} has no "${what}", which ${reader.text} reads on ${prefix ? `the ${prefix.slice(0, -1)} of each item` : `each ${value.type}`} ` +
-              `of that list${prefix && member !== undefined ? ` when it is a ${member}` : ''}: without it the list cannot show the new object until the server answers. Write ${field.name} in it` +
-              (field.args ? ' (once: a new object has the same value whatever arguments it is read with)' : '') +
-              (list ? `: ${field.name}: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... })))` : nullable ? `, or ${field.name}: null` : '') +
-              '. (Other lists of the same type show it only where it has every field their items read.)';
-          const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end, message, { recipe: 'fill' });
-          diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field.name} is read here`)];
+          const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
+            `${field.name}: ${data.text} in the value ${check.where} inserts into ${check.into} is query data ` +
+            (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
+            `${reader.text} reads on the ${prefix}${field.name} of each item of that list${where}: without it the list cannot show the new object until ` +
+            `the server answers. ${known ? `Read ${read}` : `Read it where ${data.text} comes from, ${read}`}${known ? ` where ${data.text} comes from` : ''}` +
+            `${missing.when !== undefined ? ', where no condition is around the read' : ''} (so its query fetches it)` +
+            (known ? `, or write ${field.name} as an object literal: ${literal}.` : '.') +
+            (missing.when === undefined ? counted : ''), { recipe: 'data' });
+          diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
           diagnostics.push(diagnostic);
+          readers.add(source.root.file);
+          break;
         }
-      };
-      for (const value of check.values) fill(value, sources, '', undefined, check.value?.only);
+      }
+      if (written) {
+        for (const nested of written) this.insertFill(r, check, reported, nested, field.nested, `${prefix}${field.name}.`, abstract ? nested.type : undefined);
+        continue;
+      }
+      const id = `${value.start}:${field.name}`;
+      if (reported.has(id)) continue;
+      reported.add(id);
+      const reader = describe(field.readers[0]!);
+      const type = definition ? String(definition.type) : '';
+      const list = type.startsWith('[');
+      const nullable = !type.endsWith('!');
+      const what = `${prefix}${field.name}`;
+      if (check.value) {
+        const once = `${value.start}:${what}:${reader.text}`;
+        if (valueReported.has(once)) continue;
+        valueReported.add(once);
+        const path = prefix ? `${check.into}.${prefix.slice(check.value.only.length + 1)}` : check.into;
+        const diagnostic = analysis.diagnostic('error', codes.optimisticValue, value.start, value.end,
+          `The ${value.type} written for ${path.replace(/\.$/, '')} in the optimistic value of ${check.where} has no "${field.name}", which ` +
+          `${reader.text} reads there${member !== undefined ? ` when it is a ${member}` : ''} on a ${check.type}: the value replaces what that query ` +
+          `shows, so it cannot show it until the server answers. Write ${field.name} in it` +
+          (field.args ? ` (${field.name}: value for every set of arguments, or ${field.name}: (args) => value)` : '') +
+          (list ? `: ${field.name}: [] for none, or its items` : nullable ? `, or ${field.name}: null` : '') + '.', { recipe: 'fill' });
+        diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field.name} is read here`)];
+        diagnostics.push(diagnostic);
+        continue;
+      }
+      const message = `The value ${check.where} inserts into ${check.into} has no "${what}", which ${reader.text} reads on ${prefix ? `the ${prefix.slice(0, -1)} of each item` : `each ${value.type}`} ` +
+          `of that list${prefix && member !== undefined ? ` when it is a ${member}` : ''}: without it the list cannot show the new object until the server answers. Write ${field.name} in it` +
+          (field.args ? ' (once: a new object has the same value whatever arguments it is read with)' : '') +
+          (list ? `: ${field.name}: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... })))` : nullable ? `, or ${field.name}: null` : '') +
+          '. (Other lists of the same type show it only where it has every field their items read.)';
+      const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end, message, { recipe: 'fill' });
+      diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field.name} is read here`)];
+      diagnostics.push(diagnostic);
     }
-    return { diagnostics, readers: [...readers], counted };
+  }
+
+  /** Query data written for a field: it has to select what the list's items read under it, as its own query or fragment does. */
+  /**
+   * The arguments a read gives the field at `key`, as code (`size: 24`): a variable as the
+   * reader wrote it, a value every query computes (`size: AVATAR`) and an operation's
+   * variable by its expression, a fragment's argument by its name.
+   */
+  private writtenAs(reader: Source, name: string): string {
+    const root = reader.root;
+    const ambient = 'ambient' in root && Array.isArray(root.ambient) ? root.ambient.find((value) => value.name === name) : undefined;
+    if (ambient) return ambient.text;
+    const variable = 'variables' in root ? root.variables.find((each) => each.name === name) : undefined;
+    return variable?.expr ?? name;
+  }
+
+  private argumentsOf(reader: Source, key: string): string {
+    return (reader.set.fields.get(key)?.args ?? [])
+      .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? this.writtenAs(reader, arg.value.name) : printValue(arg.value)}`).join(', ');
+  }
+
+  /**
+   * The first field `demand` reads on an object of `type` that `view` does not select. Below a field of an
+   * interface or union, each member the data may be is checked: `member` is the one at the deepest such
+   * field above what is missing, and `at` the path to that field (empty: the data itself).
+   */
+  private lacking(r: InsertReport, view: DataView, demand: readonly Source[], type: string, prefix: string): Lack | undefined {
+    const { itemFields } = r;
+    const keys = this.identityOf(type);
+    const has = view.fields(type);
+    for (const [key, field] of itemFields(demand, type)) {
+      if (field.name.startsWith('__') || keys.includes(field.name)) continue;
+      const found = has.get(key);
+      // A field with arguments is read as a call, with the arguments of the read that needs it.
+      const call = field.args ? `${prefix}${field.name}({ ${this.argumentsOf(field.readers[0]!, key)} })` : `${prefix}${field.name}`;
+      if (!found) return { what: `${prefix}${field.name}`, call, reader: field.readers[0]! };
+      // Selected only when a condition holds: not there when it does not.
+      if (found.when !== undefined) return { what: `${prefix}${field.name}`, call, reader: field.readers[0]!, when: found.when };
+      const definition = this.schema.field(type, field.name);
+      const named = definition && getNamedType(definition.type);
+      if (!named || !field.nested.length || !isCompositeType(named)) continue;
+      for (const member of isObjectType(named) ? [named.name] : this.schema.possibleTypes(named.name)) {
+        const deeper = this.lacking(r, found.nested, field.nested, member, `${prefix}${field.name}.`);
+        if (deeper) return deeper.member !== undefined || isObjectType(named) ? deeper : { ...deeper, member, at: `${prefix}${field.name}` };
+      }
+    }
+    return undefined;
+  }
+
+  /** The type query data is of: its root's, or the field's at the end of its path. */
+  private dataType(source: DataSource): string | undefined {
+    let sets: SelectionSet[] = [source.root.set];
+    for (const key of source.path) {
+      const next: SelectionSet[] = [];
+      const visit = (set: SelectionSet) => {
+        const field = set.fields.get(key);
+        if (field?.set) next.push(field.set);
+        for (const inline of set.inline.values()) visit(inline);
+      };
+      sets.forEach(visit);
+      sets = next;
+    }
+    return sets[0]?.type;
   }
 
   /**
