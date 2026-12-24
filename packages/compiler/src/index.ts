@@ -59,7 +59,8 @@ export type {
 export type { BackendName, CheckerProcess } from './checker/backend.ts';
 export type { ArgumentSite, FixtureSite, ReadProvenance, StructuralSelection } from './analysis/analysis-results.ts';
 export type { ModuleAnalysis } from './analysis/module/module-analysis.ts';
-export { callsOnLine, droppedIn, formatConditions, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './reports/why.ts';
+export { formatConditions } from './reports/why-conditions.ts';
+export { callsOnLine, droppedIn, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './reports/why.ts';
 export { boundLine, LIMIT_ARGUMENTS, listBounds, listLabel, listLimit, type ListBound, type ListField, type ListStep } from './reports/list-bounds.ts';
 export { lensesIn, resolveLens, type Lens, type LensAfter, type LensList, type LensOperation, type LensOptions } from './editor/lenses.ts';
 export { fieldReads, generatedMember, hoverAt, listHintsIn, readAt, readsAt, readsIn, schemaAt, schemaCoordinate, UnknownCoordinate, type FieldCoordinate, type FieldRead, type HoverOptions, type ListHint, type ListHintOptions, type ReadAt, type ReadDiagnostic, type ReadHover, type ReadOperation, type ReadOptions, type ReadRoot, type ReadsAt, type SchemaDefinition } from './reports/reads.ts';

@@ -22,7 +22,8 @@ import type { RootIR, SelectionSet } from '../ir.ts';
 import { within } from '../checker/text-reads.ts';
 import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from '../shared/nearest-names.ts';
-import { formatConditions, plainSchemaReadAt, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
+import { formatConditions } from './why-conditions.ts';
+import { plainSchemaReadAt, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
 export interface FieldCoordinate {

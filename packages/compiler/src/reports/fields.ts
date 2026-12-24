@@ -30,7 +30,8 @@ import { runSteps, type Steps } from '../shared/steps.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import { conditionsOf, implied } from '../link/later.ts';
-import { conditionsAt, formatConditions, guardedAt, structuralSites, whyFile, type WhyDroppedGuard, type WhyGuarded, type WhyOptions } from './why.ts';
+import { conditionsAt, formatConditions } from './why-conditions.ts';
+import { guardedAt, structuralSites, whyFile, type WhyDroppedGuard, type WhyGuarded, type WhyOptions } from './why.ts';
 
 export const BECAUSE_KINDS = ['read', 'structural', 'call', 'key', 'typename', 'cache', 'otherQueries', 'feed', 'entity', 'optimistic', 'siteKey'] as const;
 export type BecauseKind = (typeof BECAUSE_KINDS)[number];

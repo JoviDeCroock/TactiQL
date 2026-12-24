@@ -15,7 +15,6 @@ const LONG_FILES: Readonly<Record<string, number>> = {
   'compiler/src/build.ts': 1250,
   'compiler/src/reports/fixture.ts': 1100,
   'compiler/src/reports/snapshot.ts': 1200,
-  'compiler/src/reports/why.ts': 1600,
   'runtime/src/bindings.ts': 1850,
   'runtime/src/client.ts': 1450,
   'runtime/src/hydration.ts': 1950,

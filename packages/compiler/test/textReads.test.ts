@@ -127,8 +127,9 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'reports/snapshot.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
   'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'retryConfig', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'notesOf', 'behind', 'taken', 'ahead'].map((name) =>
     [name, "a build session's file times, results it handed out and digests of files (`account`, under its own frame)"])),
-  'reports/why.ts': {
-    ...Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts', 'schemaFieldNames', 'documents', 'files', 'structural'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
+  'reports/why.ts': Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
+  'reports/why-module.ts': {
+    ...Object.fromEntries(['schemaFieldNames', 'documents', 'files', 'structural'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
     bounds: "an operation's list bounds by its id, parsed from its document and the schema: no source text",
   },
   'reports/scope.ts': Object.fromEntries(['states', 'computedNames', 'executorFields'].map((name) => [name, 'CLI questions after a check (`tactiql scope`): nothing kept'])),
