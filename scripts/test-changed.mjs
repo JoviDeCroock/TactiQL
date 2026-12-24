@@ -389,7 +389,7 @@ if (unread.length) console.log(`  read by no test: ${unread.join(', ')}`);
 for (const test of all) builtFor(test);
 if (unfollowed.size) console.log(`  ${unfollowed.size} test(s) name a package in a way the script does not follow, and run for any change of its build (--unfollowed lists them).`);
 if (args.includes('--unfollowed')) for (const [test, packages] of unfollowed) console.log(`    ${test}: ${packages.join(', ')}`);
-if (matrixReasons.length) console.log(`  and the edit matrix (pnpm test:matrix, hours: run it alone on a quiet machine; not run here), for: ${matrixReasons.join(', ')}`);
+if (matrixReasons.length) console.log(`  and the edit matrix (pnpm test:matrix:ci, on GitHub; not run here), for: ${matrixReasons.join(', ')}`);
 // After --list the script ends by itself: process.exit() drops what the reader of a pipe has not taken yet, on Linux the end of a long list.
 if (!list) {
   // TACTIQL_TESTS=changed: a test may run less of itself here than in pnpm test (the library oracle, one backend).

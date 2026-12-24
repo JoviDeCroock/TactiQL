@@ -2,6 +2,8 @@
  * The edit matrix (`editMatrix.ts`) as a test: one file per fixture and backend, each a whole
  * matrix of every module of the fixture. The files run one after another (`vitest.matrix.config.ts`);
  * each takes an hour or more. It must find nothing, and must have edited every module.
+ * `TACTIQL_MATRIX_PART=2/6` runs the second of six parts of each: every sixth group and every sixth
+ * kind of edit of the whole project. `pnpm test:matrix:ci` runs all parts of all files on GitHub.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,10 +17,10 @@ import { closeMatrixParser, groupsOf, runMatrix, type MatrixFinding, type Matrix
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** A local run can take longer than the machine stays awake. Never reuse a group in CI,
+/** A local run can take longer than the machine stays awake. Never reuse a group in CI, in a part,
  * on a dirty checkout or after the compiler, checker or fixture (including generated files) changes. */
 function checkpoints(fixture: string, backend: BackendName, sources: string[]): Pick<MatrixOptions, 'resume' | 'onGroup'> {
-  if (process.env.CI || process.env.TACTIQL_MATRIX_RESUME !== '1') return {};
+  if (process.env.CI || process.env.TACTIQL_MATRIX_PART || process.env.TACTIQL_MATRIX_RESUME !== '1') return {};
   const git = (...args: string[]) => spawnSync('git', args, { cwd: here, encoding: 'utf8' });
   const status = git('status', '--porcelain');
   const head = git('rev-parse', 'HEAD');
@@ -62,6 +64,15 @@ function checkpoints(fixture: string, backend: BackendName, sources: string[]): 
  */
 export const NOT_YET_MEASURED = 1800;
 
+/** The part of a run split over machines, as `TACTIQL_MATRIX_PART` gives it: whether this one has the item at an index. */
+function part(): (index: number) => boolean {
+  const given = process.env.TACTIQL_MATRIX_PART;
+  if (!given) return () => true;
+  const [, own, of] = (/^([1-9]\d*)\/([1-9]\d*)$/.exec(given) ?? []).map(Number);
+  if (!own || !of || own > of) throw new Error(`TACTIQL_MATRIX_PART is ${given}: write the part and the number of parts, 2/6`);
+  return (index) => index % of === own - 1;
+}
+
 export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName, quietSeconds: number): void {
   afterAll(() => closeMatrixParser());
   it(`compiles the ${fixture} fixture after every edit of every module as a cold build does, on ${backend}`, async () => {
@@ -70,10 +81,13 @@ export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName, q
     const at = (file: string) => file.replace(/^.*?\/src\//, 'src/');
     const describe = (finding: MatrixFinding) => `${finding.where}: ${finding.edit}, step ${finding.step}: ${at(finding.module)} (${finding.what})`;
     const trace = process.env.TACTIQL_MATRIX_TRACE;
+    const mine = part();
     let printed = 0;
     const { counts, findings } = await runMatrix({
       backend,
       fixture: root,
+      groups: mine,
+      wholeProject: mine,
       ...checkpoints(fixture, backend, [...shared, ...groups.flat()]),
       onFinding(finding) {
         // A run can take hours. Show the first differences while it continues through every edit.
@@ -87,8 +101,8 @@ export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName, q
     });
     if (trace) console.log(`${fixture} (${backend}): ${counts.groups} groups, ${counts.steps} steps, ${counts.outputs} outputs, ${counts.snapshots} snapshots, ${findings.length} differences`, counts.edits);
     expect(findings.map(describe)).toEqual([]);
-    // Every module was edited: each can have a line added above everything, and be deleted.
-    const modules = groups.flat().length;
+    // Every module (of this part) was edited: each can have a line added above everything, and be deleted.
+    const modules = groups.filter((_group, index) => mine(index)).flat().length;
     expect(counts.edits['a line added above everything']).toBe(modules);
     expect(counts.edits['the module deleted, then created again']).toBe(modules);
     expect(counts.steps).toBeGreaterThan(modules * 4);

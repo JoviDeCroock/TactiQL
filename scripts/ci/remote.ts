@@ -2,6 +2,7 @@
 /**
  * `pnpm test:ci`: every check of CI, for the commit checked out here, without a pull request. It pushes the
  * commit to a branch `ci/<commit>`, says how each job ends as it does, and removes the branch.
+ * `pnpm test:matrix:ci` does the same with a branch `matrix/<commit>`, on which the edit matrix runs (matrix.yml).
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -12,8 +13,8 @@ interface Job { databaseId: number; name: string; status: string; conclusion: st
 
 if (run('git', 'status', '--porcelain', '--untracked-files=no')) throw new Error('CI tests a commit, and files here have changes that are not in one. Commit them first.');
 const commit = run('git', 'rev-parse', 'HEAD');
-const branch = `ci/${commit.slice(0, 12)}`;
-const runs = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'ci.yml', '--branch', branch, '--json', 'databaseId,url')) as Run[];
+const branch = `${process.argv[2] ?? 'ci'}/${commit.slice(0, 12)}`;
+const runs = () => JSON.parse(run('gh', 'run', 'list', '--branch', branch, '--json', 'databaseId,url')) as Run[];
 
 /** The part of a job's log that says why it failed: Vitest's report of its failures, else how the log ends. */
 function reasonOf(log: string): string {

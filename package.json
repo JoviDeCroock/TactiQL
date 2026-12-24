@@ -16,6 +16,7 @@
     "test:changed": "node scripts/test-changed.mjs",
     "test:ci": "node scripts/ci/remote.ts",
     "test:matrix": "vitest run --config vitest.matrix.config.ts",
+    "test:matrix:ci": "node scripts/ci/remote.ts matrix",
     "test:compiler": "vitest run packages/compiler/",
     "test:runtime": "tsc -b packages/runtime --singleThreaded && vitest run packages/runtime/",
     "test:cli": "tsc -b --singleThreaded && vitest run packages/cli/",

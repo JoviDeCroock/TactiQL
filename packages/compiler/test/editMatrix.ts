@@ -711,12 +711,12 @@ export interface MatrixOptions {
   readonly resume?: MatrixProgress;
   /** Called after each group, with the totals so far. */
   readonly onGroup?: (done: number, total: number, counts: MatrixCounts, differences: number) => void;
-  /** The groups to edit, by index (all by default; for exploring, never in a test). */
+  /** The groups to edit, by index (all by default): those of one part of a run split over machines. */
   readonly groups?: (index: number) => boolean;
   /** Only place the groups (no edits): for exploring, never in a test. */
   readonly placeOnly?: boolean;
-  /** Whether to make each kind of edit in every module at once in the whole project (by default). */
-  readonly wholeProject?: boolean;
+  /** Whether to make each kind of edit in every module at once in the whole project (by default), or which kinds, by index. */
+  readonly wholeProject?: boolean | ((kind: number) => boolean);
 }
 
 function writeAll(writes: readonly Write[]): { file: string; event: 'create' | 'update' | 'delete' }[] {
@@ -968,7 +968,8 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
     const deferred = new Set(counts.entangled);
     const wholeEdits = options.placeOnly ? [] : editsIn(groups.flat().filter((file) => deferred.has(rel(file))), (file) => file, files);
     // What reaches a module other than through imports: each kind of edit in every module at once.
-    for (const kind of options.wholeProject === false ? [] : kinds) {
+    const { wholeProject = true } = options;
+    for (const kind of kinds.filter((_kind, index) => typeof wholeProject === 'function' ? wholeProject(index) : wholeProject)) {
       if (kind === 'the module deleted, then created again') continue;
       const byStep: Write[][] = [];
       const claimed = new Set<string>();

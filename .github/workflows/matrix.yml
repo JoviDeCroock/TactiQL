@@ -1,0 +1,35 @@
+name: Edit matrix
+
+# The whole edit matrix (`pnpm test:matrix`), split over runners. It is no check of a merge:
+# `pnpm test:matrix:ci` pushes a commit to a branch of matrix/ to run it.
+on:
+  push:
+    branches: ['matrix/**']
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: ${{ matrix.fixture }} ${{ matrix.backend }} ${{ matrix.part }}
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [soundness, app]
+        backend: [tsrs, typescript]
+        part: [1/5, 2/5, 3/5, 4/5, 5/5]
+    env:
+      TACTIQL_MATRIX_PART: ${{ matrix.part }}
+      TACTIQL_MATRIX_TRACE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22.x
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6, reads packageManager
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run --config vitest.matrix.config.ts editMatrix.${{ matrix.fixture }}.${{ matrix.backend }}.matrix.ts
