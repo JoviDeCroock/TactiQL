@@ -1056,6 +1056,8 @@ describe('what an edit costs a session', () => {
 
   it('the markup of a component every feature renders: no document changes', () => {
     expect([small.edits.widelyMarkup!.affected, large.edits.widelyMarkup!.affected]).toEqual([[], []]);
+    // No code changed (`Compiler.changedNoCode`): no other module is compiled to know it, where all were (10,505 requests).
+    expect(large.edits.widelyMarkup!.requests).toBeLessThan(small.edits.utility!.requests);
   });
 
   it('the requests of a component every feature renders and of a comment at the end of a global declaration file, held to their record', () => {
@@ -1067,7 +1069,7 @@ describe('what an edit costs a session', () => {
     console.log(`checker requests on ${backend}, ${SMALL} and ${LARGE} features: ${JSON.stringify(made)}`);
     // Counts are the same on every run and under any load. At most 1.5 times the record (as `MEASURES`): a count that
     // goes up is a finding; one that goes down is recorded again.
-    const RECORDED = { widelyMarkup: [2705, 10_505], widely: [2706, 10_506], global: [6] };
+    const RECORDED = { widelyMarkup: [27, 27], widely: [2649, 10_269], global: [6] };
     for (const name of ['widelyMarkup', 'widely', 'global'] as const) {
       made[name].forEach((count, index) => expect(count, `${name} at ${[SMALL, LARGE][index]} features: recorded ${RECORDED[name][index]}`).toBeLessThanOrEqual(Math.ceil(RECORDED[name][index]! * 1.5)));
     }

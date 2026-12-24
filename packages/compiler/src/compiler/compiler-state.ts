@@ -234,6 +234,8 @@ export abstract class CompilerState {
   protected edit: EditEffect | undefined;
   /** The files the last update changed only after their last token (see `afterLastToken`). */
   protected inertInUpdate: ReadonlySet<string> = new Set();
+  /** The files whose code the last update left as it was (see `changedNoCode`). */
+  protected noCodeInUpdate: ReadonlySet<string> = new Set();
 
   /** What `lastEdit` still owes of the last edit: the frames that fall by what modules read on a type. */
   protected editRest: (() => void) | undefined;

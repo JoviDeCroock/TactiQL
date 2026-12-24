@@ -1,7 +1,8 @@
 /**
  * A change after the last token of a file (comments or blank lines at its end) changes nothing another module reads of it
  * (`Compiler.changedOnlyAtEnd`): a build session reports no module for it, and the project's queries are kept. This holds
- * that to a cold compile: a seeded sequence of edits of the bench's app (`bench/app.ts`), at the end of a file and
+ * that to a cold compile, and the same of a change of comments, of the page's text or of a class in the middle of a file
+ * (`Compiler.changedNoCode`): a seeded sequence of edits of the bench's app (`bench/app.ts`), at the end of a file and
  * elsewhere, each taken by one build session the way a dev server takes it (the edited module and the modules `changed`
  * reports are compiled again), and after each step every module the session handed out is what a new session compiles
  * it to, on both checkers. `TACTIQL_TRAILING_STEPS` sets the steps (24 by default), `TACTIQL_TRAILING_SEED` the seed.
@@ -39,6 +40,8 @@ interface Kind {
   readonly name: string;
   /** Whether the edit changes the file only after its last token. */
   readonly atEnd: boolean;
+  /** Whether it changes only what no other module reads. */
+  readonly noCode?: boolean;
   readonly apply: (text: string, original: string, file: string, n: number) => string;
 }
 
@@ -58,6 +61,12 @@ const KINDS: readonly Kind[] = [
     atEnd: false,
     apply: (text, _, file, n) => `${text}\n${declaration(file) ? `declare const extra${n}: number;` : `export const extra${n} = ${n};`}\n`,
   },
+  // What no other module reads, in the middle of a file (`Compiler.changedNoCode`).
+  { name: 'a comment before a return', atEnd: false, noCode: true, apply: (text, _, __, n) => text.replace(/^( *)return /m, `$1// step ${n}\n$1return `) },
+  { name: 'a class of a host element', atEnd: false, noCode: true, apply: (text, _, __, n) => text.replace(/<(b|p|li|ul|span|section|h1)(?: className="[^"]*")?(?=[ >])/, `<$1 className="c${n}"`) },
+  { name: 'the text of a host element', atEnd: false, noCode: true, apply: (text, _, __, n) => text.replace(/<(b|p|li|span|h1)([^<>{}]*)>(?:step \d+)?/, `<$1$2>step ${n}`) },
+  // The same places, with a change of the code.
+  { name: 'an attribute the element reads', atEnd: false, apply: (text, _, __, n) => text.replace(/<(b|p|li|ul|span|section|h1)(?: tabIndex=\{\d+\})?(?=[ >])/, `<$1 tabIndex={${n}}`) },
   { name: 'the file as it was', atEnd: false, apply: (_, original) => original },
 ];
 
@@ -92,6 +101,7 @@ describe('a change at the end of a file', () => {
       for (const file of session.compiler!.sourceFiles()) handed.set(file, shown(root, session.transform(file, readFileSync(file, 'utf8'))));
       const next = random(SEED + (backend === 'tsrs' ? 1 : 0));
       const atEnd = { quiet: 0, reported: 0 };
+      let noCode = 0;
       for (let step = 0; step < STEPS; step++) {
         const file = files[Math.floor(next() * files.length)]!;
         const kind = KINDS[Math.floor(next() * KINDS.length)]!;
@@ -110,6 +120,10 @@ describe('a change at the end of a file', () => {
           expect([...counts.values()].reduce((sum, count) => sum + count, 0), where).toBeLessThan(400);
         } else if (kind.atEnd && text !== before) {
           atEnd.reported++;
+        } else if (kind.noCode && text !== before && session.compiler!.changedNoCode(file)) {
+          noCode++;
+          expect(affected, where).toEqual([]);
+          expect([...counts.values()].reduce((sum, count) => sum + count, 0), where).toBeLessThan(400);
         }
         const cold = await started(root, backend);
         try {
@@ -118,10 +132,11 @@ describe('a change at the end of a file', () => {
           cold.close();
         }
       }
-      console.log(`${backend}: ${STEPS} steps, ${atEnd.quiet} edits at the end of a file reported nothing, ${atEnd.reported} were compiled as other edits`);
+      console.log(`${backend}: ${STEPS} steps, ${atEnd.quiet} edits at the end of a file reported nothing, ${atEnd.reported} were compiled as other edits, ${noCode} edits of no code reported nothing`);
       // The sequence reaches the cutoff: most edits at the end of a file are taken as such (one after an unclosed
       // comment, or at the end of a file whose end was glued to its last token, is not).
       expect(atEnd.quiet, JSON.stringify(atEnd)).toBeGreaterThan(0);
+      expect(noCode).toBeGreaterThan(0);
     } finally {
       session.close();
     }

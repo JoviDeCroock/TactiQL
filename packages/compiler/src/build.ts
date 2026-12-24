@@ -137,6 +137,8 @@ interface Handed {
   output: string;
   /** What that output depends on (see `Compiler.dependencyOf`). */
   depends: ModuleDependencies;
+  /** Whether that output may name a place in a file: it has a diagnostic, or `file.tsx:12` in its code. */
+  places: boolean;
 }
 
 export class BuildSession {
@@ -564,9 +566,13 @@ export class BuildSession {
     if (this.watchingSharedReads) this.watchProjectFiles();
     // Each change only after the last token of its file (comments or blank lines at its end): no module reads anything
     // that changed, so none but the changed ones compiles to something else (`Compiler.changedOnlyAtEnd`).
-    const quiet = !schema && !everything && !packages.length && !ahead.length &&
-      changes.every((change) => change.event === 'update' && updated.includes(change.file) && compiler.changedOnlyAtEnd(change.file));
-    const affected = quiet ? [] : this.affected(changes.map((change) => change.file), { reached, everything });
+    const told = (unchanged: (file: string) => boolean) => !schema && !everything && !packages.length && !ahead.length &&
+      changes.every((change) => change.event === 'update' && updated.includes(change.file) && unchanged(change.file));
+    const quiet = told((file) => compiler.changedOnlyAtEnd(file));
+    // Each change in what no other module reads (comments, the text of the page, a class): only a module whose output
+    // names a line can compile to something else.
+    const noCode = !quiet && told((file) => compiler.changedNoCode(file));
+    const affected = quiet ? [] : this.affected(changes.map((change) => change.file), { reached, everything, noCode });
     for (const file of ahead) this.ahead.delete(file);
     // The snapshot follows the modules: another schema or tsconfig is a new one, and so is a file
     // that appears or goes away (any import may resolve elsewhere: every module may change).
@@ -647,11 +653,14 @@ export class BuildSession {
    * `everything`), the ones that compile to something else now.
    * A module that changes is compiled once: the result waits for its `transform`.
    *
+   * With `noCode`, no code of these files changed (see `Compiler.changedNoCode`): of the modules that depend on them only
+   * those whose output names a place in a file are compiled.
+   *
    * With a `followUp`, a module whose operations select what every query reads on a type is not compiled while that
    * index has modules to analyse: it is left `behind`, compiled after the change in steps, and sent then if it changed.
    * The index is what makes such a save cost every module an edit can reach, and nothing else the save changes needs it.
    */
-  affected(files: readonly string[], options: { reached?: ReadonlySet<string>; everything?: boolean } = {}): string[] {
+  affected(files: readonly string[], options: { reached?: ReadonlySet<string>; everything?: boolean; noCode?: boolean } = {}): string[] {
     const compiler = this.compiler;
     if (!compiler) return [];
     const changed = new Set(files);
@@ -673,6 +682,8 @@ export class BuildSession {
       // A module named apart from the files of its name, one of which came or went.
       else if (last.depends.baseNames.some((name) => changedNames.has(name))) candidates.add(id);
     }
+    // Nothing they read changed: those whose output names a place in a file, which may have moved.
+    if (options.noCode) for (const id of candidates) if (this.handed.get(id)?.places === false) candidates.delete(id);
     // A query in an unrelated module can change the fields returned by a mutation
     // or subscription even when there is no import between them.
     const later = !!this.followUp && compiler.sharedFieldsStale;
@@ -1140,7 +1151,7 @@ export class BuildSession {
   /** Records what the build tool got for a module: what a later change is compared with. */
   private hand(id: string, code: string, result: SessionResult): void {
     this.forget(id);
-    this.handed.set(id, { code, output: digestOf(result), depends: result.depends });
+    this.handed.set(id, { code, output: digestOf(result), depends: result.depends, places: result.diagnostics.length > 0 || /\.[cm]?[jt]sx?:\d/.test(result.code ?? '') });
     for (const dependency of result.depends.files) {
       let modules = this.dependents.get(dependency);
       if (!modules) this.dependents.set(dependency, (modules = new Set()));

@@ -218,27 +218,31 @@ export abstract class ProjectQueries extends ProjectFiles {
     return false;
   }
 
-  protected invalidateFieldContributions(files: readonly string[]): void {
-    if (!this.queryFields.initialized) return;
-    const region = !this.projectWideLookup && files.length ? this.callerIndex().selectionRegion(files, this.config.output, this.callerNames, this.watchesImporters) : undefined;
-    if (region) {
-      const members = [...this.searchedMembers];
-      // A member called by type can acquire its first implementation in an unrelated
-      // module. Test the old and new region for the names actually queried, misses included.
-      for (const file of region) {
-        const analysis = members.length ? this.analysisOf(file) : undefined;
-        if (analysis && members.some((name) => analysis.membersNamed(name).length)) {
-          this.queryFields.invalidate();
-          this.invalidateQueries();
-          return;
-        }
-      }
-      this.queryFields.invalidate(region);
-      this.invalidateQueries(region);
-    } else {
-      this.queryFields.invalidate();
-      this.invalidateQueries();
+  /**
+   * The modules whose part of the project's queries a change of these files can change, in the program held now;
+   * undefined for all of them. Taken before an update and after it: a caller may stop reading one module and start
+   * reading another.
+   */
+  protected contributionRegion(files: readonly string[]): ReadonlySet<string> | undefined {
+    if (!this.queryFields.initialized || this.projectWideLookup || !files.length) return undefined;
+    const region = this.callerIndex().selectionRegion(files, this.config.output, this.callerNames, this.watchesImporters);
+    if (!region) return undefined;
+    const members = [...this.searchedMembers];
+    // A member called by type can acquire its first implementation in an unrelated
+    // module. Test the old and new region for the names actually queried, misses included.
+    for (const file of region) {
+      const analysis = members.length ? this.analysisOf(file) : undefined;
+      if (analysis && members.some((name) => analysis.membersNamed(name).length)) return undefined;
     }
+    return region;
+  }
+
+  /** The project's queries of a region (see `contributionRegion`) are taken again when next asked for; all of them for undefined. */
+  protected invalidateFieldContributions(region: ReadonlySet<string> | undefined): void {
+    if (!this.queryFields.initialized) return;
+    if (region) this.queryFields.invalidate(region);
+    else this.queryFields.invalidate();
+    this.invalidateQueries(region);
   }
 
   protected readsOf(name: string): readonly ListRead[] {

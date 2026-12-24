@@ -15,6 +15,7 @@ import { type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { fieldsReadBy, type Fields } from '../link/shared-fields.ts';
 import { entered, ownFrame, WHOLE_PROJECT, within } from '../checker/text-reads.ts';
 import { type EditEffect, type PendingEdit, onlyTrivia, declaresItsText, FIELDS_ON, fieldsOn, CARRIED, type UpdateOptions, type Carried, sameCarried } from './compiler-types.ts';
+import { sameCode } from './same-code.ts';
 import { Snapshots } from './snapshots.ts';
 
 export abstract class Edits extends Snapshots {
@@ -88,8 +89,10 @@ export abstract class Edits extends Snapshots {
     let quiet = edited.length > 0 && !semantic.length && !created.length && !deleted.length;
     const local = semantic.length > 0 && !created.length && !deleted.length && semantic.every((file) => this.isProjectSource(file));
     const changes = local ? semantic : [];
-    // Both sides of an import edit count: a caller may stop reading one module and start reading another.
-    if (!quiet) this.invalidateFieldContributions(changes);
+    // Both sides of an import edit count. Let go of once the new program is there to tell whether the code changed at all.
+    const region = quiet ? undefined : this.contributionRegion(changes);
+    const were = changes.map((file) => within(ownFrame(), () => this.program.getSourceFile(file)));
+    let noCode = new Set<string>();
     const previousFiles = this.queryFields.initialized ? this.programFiles() : undefined;
     const previous = this.snapshot;
     const layer = [...this.overlay, ...once];
@@ -114,6 +117,17 @@ export abstract class Edits extends Snapshots {
         this.queryFields.invalidate();
         this.invalidateQueries();
       }
+      // (The nodes of the program before are read while its snapshot is there.)
+      if (!moved.length && local) {
+        const { SyntaxKind } = this.backend.ast;
+        const kept = changes.filter((file, index) => within(ownFrame(), () => {
+          const [was, is] = [were[index], this.program.getSourceFile(file)];
+          return !!was && !!is && sameCode(was, is, SyntaxKind);
+        }));
+        noCode = new Set(kept);
+        if (kept.length === changes.length) quiet = true;
+      }
+      if (!quiet) this.invalidateFieldContributions(region);
     } catch (error) {
       // The checker refused the update (two spellings of one file, a path it cannot take) or took it and has no
       // project after it: back to the snapshot, overlay and shadowed files before, which the next update builds on.
@@ -123,6 +137,7 @@ export abstract class Edits extends Snapshots {
       this.edit = undefined;
       this.editRest = undefined;
       this.inertInUpdate = new Set();
+      this.noCodeInUpdate = new Set();
       if (this.snapshot !== previous) {
         const failed = this.snapshot;
         this.snapshot = previous;
@@ -140,9 +155,10 @@ export abstract class Edits extends Snapshots {
         this.queryFields.invalidate();
         this.invalidateQueries();
       }
-      else if (!quiet) this.invalidateFieldContributions(changes);
+      else if (!quiet) this.invalidateFieldContributions(this.contributionRegion(changes));
     }
     this.inertInUpdate = new Set(inert.keys());
+    this.noCodeInUpdate = noCode;
     this.editRest = undefined;
     this.edit = pending && within(ownFrame(), () => this.editAfter({ ...pending, inert: this.inertInUpdate }));
     if (!this.queryFields.initialized) {
@@ -193,6 +209,16 @@ export abstract class Edits extends Snapshots {
    */
   changedOnlyAtEnd(file: string): boolean {
     return this.inertInUpdate.has(this.knownName(file));
+  }
+
+  /**
+   * Whether the last update changed no code of this file: comments, white space, the text of a host element or a string
+   * attribute only the page shows (see `sameCode`), or only what comes after its last token. Its nodes may have moved, so
+   * a module whose output names a place in it (a diagnostic's line) may say another; nothing else it compiles to changes.
+   */
+  changedNoCode(file: string): boolean {
+    const name = this.knownName(file);
+    return this.noCodeInUpdate.has(name) || this.inertInUpdate.has(name);
   }
 
   /**
