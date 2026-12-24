@@ -2486,6 +2486,69 @@ export function $Draft() {
 }
 `,
   },
+  // A class component that maps a list of its props: the class is named, with the function component to write.
+  K1001cm: {
+    reported: ["TACTIQL1001[function-component]"],
+    says: 'function $Table({ rows }: { rows: readonly Todo[] }) { ... }',
+    reads: ["Todo.author", "User.name"],
+    before: `import { Component } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+class $Table extends Component<{ rows: readonly Todo[] }> {
+  render() {
+    return <ul>{this.props.rows.map((row) => <li key={row.id}>{row.author.name}</li>)}</ul>;
+  }
+}
+
+export function $Page() {
+  return <$Table rows={startQuery().todos({ limit: 2 })} />;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $Table({ rows }: { rows: readonly Todo[] }) {
+  return <ul>{rows.map((row) => <li key={row.id}>{row.author.name}</li>)}</ul>;
+}
+
+export function $Page() {
+  return <$Table rows={startQuery().todos({ limit: 2 })} />;
+}
+`,
+  },
+  // Iterated with for...of into a list of the class: the class again, not how the list is filled.
+  K1001cf: {
+    reported: ["TACTIQL1001[function-component]"],
+    says: 'is a class component',
+    omits: 'is filled in a step',
+    reads: ["Todo.text"],
+    before: `import { Component } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+class $List extends Component<{ rows: readonly Todo[] }> {
+  render() {
+    const list: Todo[] = [];
+    for (const row of this.props.rows) list.push(row);
+    return <p>{list.map((todo) => todo.text).join()}</p>;
+  }
+}
+
+export function $Page() {
+  return <$List rows={startQuery().todos({ limit: 2 })} />;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $List({ rows }: { rows: readonly Todo[] }) {
+  const list: Todo[] = [];
+  for (const row of rows) list.push(row);
+  return <p>{list.map((todo) => todo.text).join()}</p>;
+}
+
+export function $Page() {
+  return <$List rows={startQuery().todos({ limit: 2 })} />;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

@@ -2592,7 +2592,7 @@ export abstract class Resolution extends ContextData {
    * gives a class (`class Row extends Component<{ todo: Todo }>`), also as a parameter of a
    * method it calls (`componentDidUpdate(prev)`).
    */
-  protected classComponentReading(node: Ast.Node): KeptHolder | undefined {
+  protected classComponentReading(node: Ast.Node, depth = 0): KeptHolder | undefined {
     const k = this.kind;
     let owner: Ast.Node | undefined = node;
     while (owner && owner.kind !== k.ClassDeclaration && owner.kind !== k.ClassExpression) owner = owner.parent;
@@ -2617,6 +2617,34 @@ export abstract class Resolution extends ContextData {
       // `const { todo } = this.props`, then `todo.text`.
       let origin: Ast.Node | undefined = this.originNodeOf(node);
       for (let at = origin; at && at !== owner && !reads; at = at.parent) reads = given.has(at);
+      // An item of a list of the props: `this.props.rows.map((row) => ...)`, `for (const row of this.props.rows)`.
+      const declared = origin?.kind === k.Identifier ? this.declarationOf(origin) ?? origin : origin;
+      for (let at = declared?.parent, steps = 0; at && at !== owner && !reads && steps < 4; at = at.parent, steps++) {
+        if (at.kind === k.CallExpression) {
+          const callee = (at as Ast.CallExpression).expression;
+          const member = this.calleeMember(callee);
+          reads = props(callee) || (depth < 2 && !!member && this.skipOuter(member.receiver).kind === k.Identifier && !!this.classComponentReading(member.receiver, depth + 1));
+        } else if (at.kind === k.ForOfStatement) reads = props((at as Ast.ForOfStatement).expression);
+      }
+      // A list of the class filled with them: `const list: Todo[] = []; for (const row of this.props.rows) list.push(row)`.
+      // (What the read comes from is the list's initializer, `[]`, or the list's name.)
+      const variable = origin?.parent?.kind === k.VariableDeclaration && same((origin.parent as Ast.VariableDeclaration).initializer, origin) ? origin.parent
+        : this.skipOuter(node).kind === k.Identifier ? this.declarationOf(this.skipOuter(node)) : undefined;
+      if (!reads && depth < 2 && variable?.kind === k.VariableDeclaration && (variable as Ast.VariableDeclaration).name.kind === k.Identifier) {
+        const declared = variable;
+        const name = ((variable as Ast.VariableDeclaration).name as Ast.Identifier).text;
+        const visit = (at: Ast.Node): void => {
+          if (reads) return;
+          const member = at.kind === k.CallExpression ? this.calleeMember((at as Ast.CallExpression).expression) : undefined;
+          const receiver = member && this.skipOuter(member.receiver);
+          if (receiver?.kind === k.Identifier && (receiver as Ast.Identifier).text === name && same(this.declarationOf(receiver), declared) &&
+              ['push', 'unshift', 'add', 'set'].includes(member!.name ?? '')) {
+            reads = (at as Ast.CallExpression).arguments.some((argument) => !!this.classComponentReading(argument, depth + 1));
+          }
+          at.forEachChild(visit);
+        };
+        visit(owner);
+      }
       while (origin && origin.kind !== k.VariableDeclaration && (origin.kind === k.BindingElement || origin.kind === k.ObjectBindingPattern || origin.kind === k.ArrayBindingPattern)) origin = origin.parent;
       const initializer = origin?.kind === k.VariableDeclaration ? (origin as Ast.VariableDeclaration).initializer : undefined;
       reads ||= !!initializer && props(initializer);
