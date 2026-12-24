@@ -2876,6 +2876,43 @@ export function $List() {
 }
 `,
   },
+  // A context made in the component that starts the query and provided there: both steps at once, module level and above it.
+  K1136p: {
+    reported: ["TACTIQL1136[module-level-context]"],
+    says: 'export const ctx = createContext(...), and read it with useContext() of that const. Provide it, if at all, above the component that starts the query',
+    reads: ["Todo.comments", "Comment.body"],
+    before: `import { createContext, useContext, useMemo, type Context } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function Latest({ todo, ctx }: { todo: Todo; ctx: Context<number> }) {
+  return <p>{todo.comments({ first: useContext(ctx) }).map((comment) => comment.body).join(', ')}</p>;
+}
+
+export function $One() {
+  const todo = startQuery().todo({ id: '1' });
+  const Count = useMemo(() => createContext(2), []);
+  return todo && <Count.Provider value={3}><Latest todo={todo} ctx={Count} /></Count.Provider>;
+}
+`,
+    after: `import { createContext, useContext } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+export const $Count = createContext(2);
+
+function Latest({ todo }: { todo: Todo }) {
+  return <p>{todo.comments({ first: useContext($Count) }).map((comment) => comment.body).join(', ')}</p>;
+}
+
+function Screen() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <Latest todo={todo} />;
+}
+
+export function $One() {
+  return <$Count.Provider value={3}><Screen /></$Count.Provider>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

@@ -138,7 +138,8 @@ export abstract class AmbientValues extends AnalysisSurface {
             message:
               `"${this.text(argument)}" is not a module-level const made with createContext(), so the query cannot read the same context where ` +
               `it starts. Declare it once at the top of a module, export const ${/^[A-Za-z_$][\w$]*$/.test(this.text(argument)) ? this.text(argument) : 'MyContext'} = createContext(...), ` +
-              `and read it with ${hook.name}() of that const.`,
+              `and read it with ${hook.name}() of that const. Provide it, if at all, above the component that starts the query, where the query reads ` +
+              'it: a provider in that component, around this one, gives this read another value (or pass the value as a prop).',
           });
           return undefined;
         }

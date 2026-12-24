@@ -71,7 +71,7 @@ each cause; `tactiql check --json` names the one that fits (`recipe.id`).
 | TACTIQL1128 | The arguments of `insert.into` do not trace to a query | Name the list the way the component's query reads it, without function calls |
 | TACTIQL1129 | `insert.value` is not an object of the list, or lacks a field the list reads | An object literal with key fields (`id: temporaryId()`) and every field the list's items read (`null` / `[]` for none yet); lists as `[]`, literals or `xs.map(...)`; query data that selects what the list reads; into a connection's edges, the edge's own fields the page reads in `insert.edge` (`edge: { starredAt }`, without `node` and `cursor`), or leave `insert` out |
 | TACTIQL1135 | A value every query computes for itself is not exported | Export the const, signal, context or class (for a static) from its module |
-| TACTIQL1136 | A context read is not of a module-level context | Create it once at the top of a module: `export const Ctx = createContext(...)` |
+| TACTIQL1136 | A context read is not of a module-level context | Create it once at the top of a module: `export const Ctx = createContext(...)`, and provide it above the component that starts the query |
 | TACTIQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop (a reader of a hook's or a context's data: render it outside the provider) |
 | TACTIQL1138 | A context is read where a query starts outside components | Take the value as a prop, and make it part of the definition's argument |
 | TACTIQL1139 | Schema data passed through a context cannot be followed | Provide query data (or an object literal or `useMemo` holding it); give the context a `null` default |
