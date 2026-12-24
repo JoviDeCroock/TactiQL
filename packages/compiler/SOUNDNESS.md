@@ -1134,6 +1134,7 @@ analysis.
 | `sliceOf` | 1 | identity |  |
 | `accumulates` | 1 | identity |  |
 | `importedLet` | 1 | nodes | whether an imported binding is a `let` |
+| `moduleLet` | 1 | nodes | whether a module-level binding, imported or not, is a `let` (a message only) |
 | `queryDataIn` | 1 | own |  |
 | `declaredAfter` | 1 | own |  |
 | `unknownLeaf` | 1 | nodes | an imported const's initializer (a literal) |

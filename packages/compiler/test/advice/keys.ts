@@ -2,6 +2,57 @@
 import type { Case } from './case.ts';
 
 export const keys: Record<string, Case> = {
+  // A module's `let` in the argument, its own and one it imports: what to change is the declaration.
+  K1005v: {
+    reported: ['TACTIQL1005[take-as-prop]'],
+    says: 'Declare it with const if it never changes.',
+    omits: 'neither a constant nor a parameter',
+    reads: ['User.avatar'],
+    before: `import { startQuery, type User } from './graphql';
+let size = 24;
+export function $Avatar({ user }: { user: User }) {
+  return <img src={user.avatar({ size })} />;
+}
+export function $Page() {
+  return <$Avatar user={startQuery().viewer} />;
+}
+`,
+    after: `import { startQuery, type User } from './graphql';
+const size = 24;
+export function $Avatar({ user }: { user: User }) {
+  return <img src={user.avatar({ size })} />;
+}
+export function $Page() {
+  return <$Avatar user={startQuery().viewer} />;
+}
+`,
+  },
+  K1005w: {
+    reported: ['TACTIQL1005[take-as-prop]'],
+    says: 'pass it to $Avatar as a prop',
+    omits: 'neither a constant nor a parameter',
+    reads: ['User.avatar'],
+    before: {
+      'Lib.ts': 'export let size = 24;\nexport const grow = () => { size *= 2; };\n',
+      '.tsx': `import { startQuery, type User } from './graphql';
+import { size } from './$Lib';
+export function $Avatar({ user }: { user: User }) {
+  return <img src={user.avatar({ size })} />;
+}
+export function $Page() {
+  return <$Avatar user={startQuery().viewer} />;
+}
+`,
+    },
+    after: `import { startQuery, type User } from './graphql';
+export function $Avatar({ user, size }: { user: User; size: number }) {
+  return <img src={user.avatar({ size })} />;
+}
+export function $Page() {
+  return <$Avatar user={startQuery().viewer} size={24} />;
+}
+`,
+  },
   // A search package's keys held in a list of the module: the list written in the call.
   K1013k: {
     reported: ["TACTIQL1013[keys-in-the-call]"],

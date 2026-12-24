@@ -150,6 +150,16 @@ export abstract class Assignments extends Expressions {
     return found;
   }
 
+  /** The name of a `let` or `var` at the top of a module, this one or the one it is imported from, that `node` reads. */
+  protected moduleLet(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const root = this.rootOf(node);
+    if (root.kind !== k.Identifier || this.isGlobalObject(root, (root as Ast.Identifier).text)) return undefined;
+    const declaration = this.declarationOf(root as Ast.Identifier);
+    if (declaration?.kind !== k.VariableDeclaration || this.isConstName((declaration as Ast.VariableDeclaration).name)) return undefined;
+    return declaration.parent?.parent?.parent?.kind === k.SourceFile ? (root as Ast.Identifier).text : undefined;
+  }
+
   /** A const of this module an argument reads that is declared after the query starts, in the same function. */
   protected declaredAfter(expression: Ast.Node, meta: OperationMeta): Ast.VariableDeclaration | undefined {
     for (const reference of this.referencesIn(expression)) {

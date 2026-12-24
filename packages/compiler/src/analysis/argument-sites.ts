@@ -42,6 +42,8 @@ export abstract class ArgumentSites extends ModuleSyntax {
   protected abstract foreignDataIn(node: Ast.Node, meta: PagesMeta): Ast.Identifier[];
   /** An imported binding declared with `let` or `var`, which its own module may change (in `Assignments`). */
   protected abstract importedLet(expression: Ast.Node): string | undefined;
+  /** The name of a `let` or `var` at the top of a module, this one or the one it is imported from (in `Assignments`). */
+  protected abstract moduleLet(node: Ast.Node): string | undefined;
   /** An argument of a field read from a mutation/subscription result that is not known when it is sent (in `ArgumentValues`). */
   protected abstract notKnownWhenSent(expression: Ast.Node, operation: OperationIR, change?: string, at?: Ast.Node, extra?: Pick<Diagnostic, 'related'>): void;
   /** The first call in an expression, outside the functions written in it. */ /** The first part of a fragment's argument that is neither a constant nor a value every query can compute (see `ambientOf`): a call, or a name, `prop` when it is a parameter of the fragment's function. For TACTIQL1005. / /** Schema data an argument is computed from (`query.viewer` in `const n = query.viewer?.name.length`): the reads in the expression, and in the initializers of this module's consts it reads (in `Assignments`). */
@@ -186,6 +188,17 @@ export abstract class ArgumentSites extends ModuleSyntax {
     return { ...read, template: ['(', ...read.template, `).${member}`] };
   }
 
+  /** TACTIQL1005 for an argument that reads a module's `let`: false where `node` reads none. */
+  private reportModuleLet(node: Ast.Node, owner: string): boolean {
+    const changing = this.moduleLet(node);
+    if (!changing) return false;
+    this.report('error', codes.dynamicInFragment, node,
+      `"${changing}" is not a const: its module may change it at any time, so no query can compute it for itself. ` +
+      `Declare it with const if it never changes. If it does, pass it to ${owner} as a prop, or keep it in a module-level signal (${changing}.value).`,
+      { recipe: 'take-as-prop' });
+    return true;
+  }
+
   protected dynamicValue(expression: Ast.Node, type: GraphQLInputType, path: readonly string[], root: RootIR, member?: string): ArgValue | undefined {
     const hint = path[path.length - 1]!;
     // A nested feed's page parameter where page one is read: its default, written into the parent's document.
@@ -310,6 +323,7 @@ export abstract class ArgumentSites extends ModuleSyntax {
       // Which part is the problem: something other than a prop (a local, a call).
       const leaf = this.unknownLeaf(expression, fn);
       const part = leaf && !same(this.skipOuter(leaf.node), this.skipOuter(expression)) ? `"${this.text(leaf.node)}" in ` : '';
+      if (leaf && this.reportModuleLet(leaf.node, owner)) return undefined;
       this.report('error', codes.dynamicInFragment, leaf && part ? leaf.node : expression,
         `${part}"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +
         `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result. ${values}`, { recipe: 'take-as-prop' });
