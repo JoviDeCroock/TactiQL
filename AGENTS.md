@@ -113,7 +113,7 @@ catches costs CPU on each run and gives no extra safety, so do not add it.
   must fail ```` ```tsx error TACTIQL1010 ````. A `graphql` block must equal what `tactiql print`
   prints for its section.
 - Two sections are mirrored and must stay equal: Patterns in `docs/guide/patterns.md` and
-  `packages/cli/agents.md`; "A part that may come later" in `docs/guide/later.md` and
+  `packages/cli/agents.md`; "Without `@defer`: a query of its own" in `docs/guide/later.md` and
   `packages/cli/topics/later-parts.md`, which also shows the test.
 - `docs/guide/errors.md` must list every code in the registry. A new diagnostic needs a registry
   entry with its recipes (compiled by `packages/compiler/test/recipes.test.ts`) and a row there.

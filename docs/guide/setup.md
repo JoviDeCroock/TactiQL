@@ -136,8 +136,28 @@ npm install @tactiql/runtime @urql/core @urql/preact
 npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
 ```
 
-Import `Provider` from `@tactiql/runtime/preact`. `init` sets `runtime: '@tactiql/runtime/preact'` in the
-config when the app has Preact and no React. The rest of this page is the same.
+`init` sets `runtime: '@tactiql/runtime/preact'` in the config when the app has Preact and no React. The
+components are written as on this page. The entry point differs:
+
+```tsx fragment
+// src/main.tsx
+import { Provider } from '@tactiql/runtime/preact';
+import { render } from 'preact';
+import { connect } from './graphql';
+import { QueryRoot } from './QueryRoot';
+import { TodoList } from './TodoList';
+
+const api = connect({ url: '/graphql' });
+
+render(
+  <Provider value={api.client}>
+    <QueryRoot><TodoList /></QueryRoot>
+  </Provider>,
+  document.getElementById('app')!, // the id in your index.html
+);
+```
+
+See also [tests](testing.md#preact) and [server rendering](ssr.md#preact) in Preact.
 
 ### Next.js
 

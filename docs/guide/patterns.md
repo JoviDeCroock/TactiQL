@@ -208,11 +208,11 @@ import { isRefreshing, refetch, startQuery } from './graphql';
 export function Inbox() {
   const query = startQuery();
   const todos = query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>);
-  return <div><button disabled={isRefreshing(query)} onClick={() => refetch(query)}>Refresh</button><ul>{todos}</ul></div>;
+  return <div><button disabled={isRefreshing(query)} onClick={() => refetch(query).catch(() => alert('Could not refresh.'))}>Refresh</button><ul>{todos}</ul></div>;
 }
 ```
 
-The data stays on screen while the request runs. A child that needs to refresh takes an `onRefresh`
+The data stays on screen while the request runs, and also when it fails: `refetch` then rejects. A child that needs to refresh takes an `onRefresh`
 prop. See [Refetching](loading.md#refetching).
 
 **6. Page numbers.** The page is a query argument, and one page shows at a time.

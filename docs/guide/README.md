@@ -8,6 +8,8 @@ New here? Take one of these routes:
 - **See it work.** [Change one row](../../examples/countries/README.md#change-one-row) of an example
   app and watch a field appear in its query.
 - **Use your own API.** [Set up TactiQL](setup.md), then read [Reading data](queries.md).
+  The same page covers [Preact](setup.md#preact). For Next.js, start at
+  [Next.js](bundlers.md#nextjs).
 - **Already on urql, Apollo Client or Relay?** [Move one screen over](adopting.md) and keep the
   rest as it is.
 - **Stuck on an error?** Run `npx --no -- tactiql explain <code>` or look it up in

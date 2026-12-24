@@ -8,6 +8,7 @@ again, and how to change that.
 - [A query's list that a mutation leaves alone](#a-querys-list-that-a-mutation-leaves-alone)
 - [Keys](#keys): how the cache tells objects apart
 - [Opting in to the normalized cache](#opting-in-to-the-normalized-cache)
+- [Details](#details): results that are a union, failures, coming back to a screen
 
 TactiQL runs on urql. By default it uses urql's *document cache*, which stores each query's result
 as a whole. A *normalized cache*, which stores one record per object, is opt-in.
@@ -126,50 +127,6 @@ With the document cache, `refetch: false` can still cost a request later. urql d
 results of the returned types, so a query that subscribes again asks once. Preact's bindings do
 that after a re-render.
 
-### Results that are an interface or a union
-
-A mutation can return a type such as `Todo | ValidationError`. Fields are selected only for the
-types your code narrows to. Here `retitleTodo` returns that union and `pin` returns a `Node`; the Todos
-schema has neither:
-
-```tsx
-// src/Retitle.tsx
-import { useState } from 'react';
-import { startMutation } from './graphql';
-
-export function Retitle({ id }: { id: string }) {
-  const mutation = startMutation();
-  const [status, setStatus] = useState('');
-  async function retitle(text: string) {
-    const result = await mutation.retitleTodo({ id, text });
-    // Narrowed to Todo: the result carries what a page holding the todo reads of it, and
-    // the page is updated from it. `pin` returns a Node the code does not narrow: its id
-    // only, and that page is asked again.
-    setStatus(result.__typename === 'Todo' ? `Renamed to “${result.text}”` : result.message);
-  }
-  return (
-    <p>
-      <button onClick={() => void retitle('Renamed')}>Rename</button>{' '}
-      <button onClick={() => void mutation.pin({ id })}>Pin</button> <output>{status}</output>
-    </p>
-  );
-}
-```
-
-Narrowed to `Todo`, the result has `text`, and a page that shows it is updated. `pin` returns a
-`Node` that the code does not narrow. Its result has the id only, so that page is asked again.
-
-### When a mutation fails
-
-A failed mutation without data refetches nothing. With the document cache, one that rejects with
-partial data still refetches the queries that hold the types in that data.
-
-### Coming back to a screen
-
-When you leave a screen, TactiQL keeps what it showed. If you return and nothing on it needs
-asking again, it shows at once with later changes applied and sends no request. A client keeps the
-last 50 queries this way. This applies to the document cache in the browser.
-
 ## A query's list that a mutation leaves alone
 
 A list is asked again after a mutation because an item may have moved in, out or within it. If a
@@ -252,17 +209,21 @@ from loaded data, or when your app works offline. It adds weight to the bundle, 
    and your bundler plugin keeps it current.
 4. Pass its options to the client:
 
-```ts fragment
+```ts
+// src/client.ts
 import { normalizedCache } from '@tactiql/runtime/graphcache';
-import { graphcache } from './graphql.cache';
+import { fetchExchange } from 'urql';
+import { connect } from './graphql';
+import { graphcache } from './graphql.cache'; // { possibleTypes, keys }
 
-normalizedCache({ ...graphcache, updates }); // graphcache = { possibleTypes, keys }
+const updates = {}; // your Graphcache updates
+export const api = connect({ url: '/graphql', exchanges: [normalizedCache({ ...graphcache, updates }), fetchExchange] });
 ```
 
 `normalizedCache()` takes the same options as Graphcache's `cacheExchange()`. Use it instead of that
 one: on plain `cacheExchange()`, a TactiQL screen can stay in its loading state when Graphcache drops
-a request. [Coming from urql and Graphcache](adopting.md#coming-from-urql-and-graphcache) shows a
-whole client.
+a request. To move an existing client over, see [Coming from urql and
+Graphcache](adopting.md#coming-from-urql-and-graphcache).
 
 **What is generated.** `possibleTypes` needs Graphcache 8.1 or newer (TACTIQL1250). `keys` come from
 your config, and entries you write after the spread win. `updates`, `optimistic` and `resolvers`
@@ -277,6 +238,52 @@ all embedded on purpose, set `embedKeyless: true`. Types with a field of type `I
 **Do not put `relayPagination()` on a field that [`startPages()`](pagination.md#pagination) reads.**
 It merges all pages into each answer.
 
+## Details
+
+### Results that are an interface or a union
+
+A mutation can return a type such as `Todo | ValidationError`. Fields are selected only for the
+types your code narrows to. Here `retitleTodo` returns that union and `pin` returns a `Node`; the Todos
+schema has neither:
+
+```tsx
+// src/Retitle.tsx
+import { useState } from 'react';
+import { startMutation } from './graphql';
+
+export function Retitle({ id }: { id: string }) {
+  const mutation = startMutation();
+  const [status, setStatus] = useState('');
+  async function retitle(text: string) {
+    const result = await mutation.retitleTodo({ id, text });
+    // Narrowed to Todo: the result carries what a page holding the todo reads of it, and
+    // the page is updated from it. `pin` returns a Node the code does not narrow: its id
+    // only, and that page is asked again.
+    setStatus(result.__typename === 'Todo' ? `Renamed to “${result.text}”` : result.message);
+  }
+  return (
+    <p>
+      <button onClick={() => void retitle('Renamed')}>Rename</button>{' '}
+      <button onClick={() => void mutation.pin({ id })}>Pin</button> <output>{status}</output>
+    </p>
+  );
+}
+```
+
+Narrowed to `Todo`, the result has `text`, and a page that shows it is updated. `pin` returns a
+`Node` that the code does not narrow. Its result has the id only, so that page is asked again.
+
+### When a mutation fails
+
+A failed mutation without data refetches nothing. With the document cache, one that rejects with
+partial data still refetches the queries that hold the types in that data.
+
+### Coming back to a screen
+
+When you leave a screen, TactiQL keeps what it showed. If you return and nothing on it needs
+asking again, it shows at once with later changes applied and sends no request. A client keeps the
+last 50 queries this way. This applies to the document cache in the browser.
+
 ### What Graphcache asks again
 
 Graphcache writes the result into every query that holds the object. A query is asked again, once,
@@ -290,7 +297,7 @@ When a mutation returns an object that no query in the cache holds, such as a ne
 itself asks the queries that show other orders. It does so whatever `refetch` says. An `updates`
 function for that mutation prevents it.
 
-## Details
+### Other cases
 
 **Older answers.** A request sent before a mutation cannot bring old values back over its result.
 Once the mutation settles, no query on screen shows an older value of a returned object, unless

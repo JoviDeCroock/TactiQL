@@ -2,11 +2,14 @@
 
 Render your components in a test on a mock client that answers from a fixture. No server needed.
 
-- [Test a screen](#test-a-screen), with [Vitest](#with-vitest)
-- [Write a fixture](#write-a-fixture): arguments, errors, pending requests
-- Test [mutations](#mutations), [subscriptions](#subscriptions), [refreshes](#pending-requests) and
-  [server components](#server-components-and-actions)
+- [Test a screen](#test-a-screen), then [click and type](#click-and-type), in React or
+  [Preact](#preact)
+- [Set up Vitest](#with-vitest)
+- [Write a fixture](#write-a-fixture): arguments, errors, pending requests, [mutations](#mutations)
 - [Components given data](#components-given-data), without a query
+- Special cases: [subscriptions](#subscriptions),
+  [server components](#server-components-and-actions), [what a test reads](#what-a-test-reads) and
+  [live queries](#live-queries)
 
 To find out why your app sent a request, see [Why did it fetch?](debugging.md)
 
@@ -52,37 +55,82 @@ it('greets the viewer', async () => {
 
 React 19's `prerender` waits for the query and gives you the HTML.
 
-To click and type, use React Testing Library:
-`npm install -D @testing-library/react @testing-library/dom`. Put a boundary around the component,
-because it suspends while the query loads. This tests the `SaveTodo` button of
-[Mutations](mutations.md#pending-state-useaction):
-
-```tsx fragment
-// src/SaveTodo.test.tsx
-import { Provider } from '@tactiql/runtime/react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
-import { mockClient } from './graphql.testing';
-import { QueryRoot } from './QueryRoot';
-import { SaveTodo } from './SaveTodo';
-
-afterEach(cleanup);
-
-it('saves the todo when clicked', async () => {
-  const saved: string[] = [];
-  const client = mockClient({
-    mutation: { addTodo: ({ text }) => (saved.push(text), { id: 't1', text }) },
-  });
-  render(<Provider value={client}><QueryRoot><SaveTodo text="Write" /></QueryRoot></Provider>);
-  fireEvent.click(await screen.findByText('Save'));
-  await expect.poll(() => saved).toEqual(['Write']);
-});
-```
-
 The printed fixture covers every query, mutation and subscription of the screen and the components
 below it. It also shows the props the screen needs.
 
 A component that starts a query without a `Provider` above it throws, naming `mockClient`.
+
+### Click and type
+
+Use React Testing Library: `npm install -D @testing-library/react @testing-library/dom`. A screen that
+starts a query suspends while it loads. Render it inside `QueryRoot` and wait for its text with
+`findByText`:
+
+```tsx
+// src/OpenTodos.tsx
+import { isRefreshing, refetch, startQuery } from './graphql';
+
+export function OpenTodos() {
+  const query = startQuery();
+  const todos = query.todos({ limit: 5 });
+  return (
+    <section>
+      <button disabled={isRefreshing(query)} onClick={() => refetch(query).catch(() => alert('Could not refresh.'))}>Refresh</button>
+      <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+    </section>
+  );
+}
+
+// src/OpenTodos.test.tsx
+import { Provider } from '@tactiql/runtime/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it } from 'vitest';
+import { mockClient } from './graphql.testing';
+import { OpenTodos } from './OpenTodos';
+import { QueryRoot } from './QueryRoot';
+
+afterEach(cleanup);
+
+it('shows a new todo after a click on Refresh', async () => {
+  const todos = [{ id: 't1', text: 'Write' }];
+  const client = mockClient({ query: { todos: () => todos } });
+  render(<Provider value={client}><QueryRoot><OpenTodos /></QueryRoot></Provider>);
+  await screen.findByText('Write');
+
+  todos.push({ id: 't2', text: 'Test' });
+  fireEvent.click(screen.getByText('Refresh'));
+  await screen.findByText('Test');
+});
+
+it('disables Refresh until the answer is in', async () => {
+  const todos = [{ id: 't1', text: 'Write' }];
+  let hold: Promise<void> | undefined;
+  const client = mockClient({ query: { todos: async () => (await hold, todos) } });
+  render(<Provider value={client}><QueryRoot><OpenTodos /></QueryRoot></Provider>);
+  const button = await screen.findByText<HTMLButtonElement>('Refresh');
+
+  let answer = () => {};
+  hold = new Promise((resolve) => (answer = resolve)); // from here on, answers wait for the test
+  fireEvent.click(button);
+  await expect.poll(() => button.disabled).toBe(true);
+  answer();
+  await expect.poll(() => button.disabled).toBe(false);
+});
+```
+
+The second test holds the answer back: its fixture returns a promise that the test resolves.
+
+### Preact
+
+Install `@testing-library/preact` and change two imports. The tests above then work as they are:
+
+```tsx fragment
+import { Provider } from '@tactiql/runtime/preact';
+import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
+```
+
+`prerender` is React's. For the first test, render `Header` the same way and wait for
+`screen.findByText('Hello, Ada')`.
 
 ### With Vitest
 
@@ -115,7 +163,7 @@ name.
 | An interface or union | An object with its `__typename` |
 | A GraphQL error | A function that throws |
 | A failed request | `throw mockClient.networkError()` in a function |
-| A request still on its way | A function that returns a promise |
+| A request still on its way | A function that returns a promise, as in [Click and type](#click-and-type) |
 | A subscription | An async generator that yields one value per event |
 
 The component gets exactly what its query selects. If the fixture lacks a selected field, the test
@@ -153,7 +201,42 @@ export const fixture = defineFixture({
 });
 ```
 
-### Subscriptions
+### Components given data
+
+To render a component that takes data as a prop, make the data with `mock<T>()`. Give only the
+fields the component reads:
+
+```tsx
+// src/TodoCard.tsx
+import type { Todo } from './graphql';
+
+export function TodoCard({ todo }: { todo: Todo }) {
+  return <article><h2>{todo.text}</h2>{todo.comments({ first: 2 }).map((comment) => <p key={comment.id}>{comment.body}</p>)}</article>;
+}
+```
+
+```tsx
+// src/TodoCard.test.tsx
+import { mock } from '@tactiql/runtime/testing';
+import { renderToString } from 'react-dom/server';
+import { expect, it } from 'vitest';
+import type { Todo } from './graphql';
+import { TodoCard } from './TodoCard';
+
+it('shows the text and two comments', () => {
+  const todo = mock<Todo>({ text: 'Write tests', comments: ({ first }) => [{ id: 'c1', body: `first ${first}` }] });
+  expect(renderToString(<TodoCard todo={todo} />)).toBe('<article><h2>Write tests</h2><p>first 2</p></article>');
+});
+```
+
+- `npx --no -- tactiql print --fixture TodoCard` prints that call. For an interface or union, choose
+  the type with `--type User`.
+- Reading a field you left out throws and names it.
+- Without `mock()`, a plain object works only for components that read no field with arguments
+  (TACTIQL1110).
+- If a custom scalar is an object, name its fields: `mock(data, { scalars: ['price'] })`.
+
+## Subscriptions
 
 The test decides when each event arrives. Here a comment is added to a list with
 [`insert`](subscriptions.md#a-subscriptions-events-in-a-list), and the log shows that no query was
@@ -222,60 +305,7 @@ Throwing from the generator is an error of the subscription and ends it.
 With Graphcache, the last event is delivered a second time when the subscription ends, as urql does.
 Write its `updates` function so that running twice does no harm.
 
-### Pending requests
-
-Return a promise to hold an answer until the test lets it go:
-
-```tsx
-// src/OpenTodos.tsx
-import { isRefreshing, refetch, startQuery } from './graphql';
-
-export function OpenTodos() {
-  const query = startQuery();
-  const todos = query.todos({ limit: 5 });
-  return (
-    <section style={{ opacity: isRefreshing(query) ? 0.6 : 1 }}>
-      <button onClick={() => void refetch(query)}>Refresh</button>
-      <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
-    </section>
-  );
-}
-
-// src/OpenTodos.test.tsx
-import { Provider } from '@tactiql/runtime/react';
-import { act } from 'react';
-import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
-import { QueryBoundary } from './graphql';
-import { defineFixture, mockClient } from './graphql.testing';
-import { OpenTodos } from './OpenTodos';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const todos = [{ id: 't1', text: 'Write' }];
-let hold = false;
-let answer = () => {};
-const fixture = defineFixture({
-  // While `hold` is set, the answer waits for the test.
-  query: { todos: () => (hold ? new Promise<typeof todos>((resolve) => (answer = () => resolve(todos))) : todos) },
-});
-
-it('dims the list while it is asked again, until the answer is in', async () => {
-  const container = document.createElement('div');
-  const root = createRoot(container);
-  await act(async () => root.render(<Provider value={mockClient(fixture)}><QueryBoundary fallback="Failed"><OpenTodos /></QueryBoundary></Provider>));
-  await vi.waitFor(() => expect(container.textContent).toBe('RefreshWrite'));
-  const list = () => container.querySelector('section')!;
-  hold = true;
-  await act(async () => container.querySelector('button')!.click());
-  await vi.waitFor(() => expect(list().style.opacity).toBe('0.6'));
-  await act(async () => answer());
-  await vi.waitFor(() => expect(list().style.opacity).toBe('1'));
-  await act(async () => root.unmount());
-});
-```
-
-### Server components and actions
+## Server components and actions
 
 Let `getApi()` return `connect(mockClient(...))`. With Vitest, mock the module that exports it:
 
@@ -335,6 +365,11 @@ it('toggles the todo it is given', async () => {
 For a page with `<Hydrate>`, use one mock client for the api and for a `Provider` above the page:
 
 ```tsx
+// src/todoQueries.ts
+import { defineQuery } from './graphql';
+
+export const todoById = defineQuery((query, id: string) => query.todo({ id }));
+
 // src/TodoPage.tsx
 import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from './api';
@@ -380,7 +415,7 @@ it('renders the todo page', async () => {
 [`examples/next/test`](../../examples/next/test) has more: a server action, an optimistic mutation in
 a client component, and a feed.
 
-### What a test reads
+## What a test reads
 
 A test's reads do not change what your app fetches. If a test reads a field of an app query that the
 app itself does not read, that is TACTIQL1320:
@@ -431,42 +466,9 @@ it('loads the text, and the status in a query of its own', async () => {
 Queries that only tests start are left out of the persisted manifest. The config's
 [`tests`](configuration.md#every-option) globs say which files are tests.
 
-### Components given data
+## Live queries
 
-To render a component that takes data as a prop, make the data with `mock<T>()`. Give only the
-fields the component reads:
-
-```tsx
-// src/TodoCard.tsx
-import type { Todo } from './graphql';
-
-export function TodoCard({ todo }: { todo: Todo }) {
-  return <article><h2>{todo.text}</h2>{todo.comments({ first: 2 }).map((comment) => <p key={comment.id}>{comment.body}</p>)}</article>;
-}
-```
-
-```tsx
-// src/TodoCard.test.tsx
-import { mock } from '@tactiql/runtime/testing';
-import { renderToString } from 'react-dom/server';
-import { expect, it } from 'vitest';
-import type { Todo } from './graphql';
-import { TodoCard } from './TodoCard';
-
-it('shows the text and two comments', () => {
-  const todo = mock<Todo>({ text: 'Write tests', comments: ({ first }) => [{ id: 'c1', body: `first ${first}` }] });
-  expect(renderToString(<TodoCard todo={todo} />)).toBe('<article><h2>Write tests</h2><p>first 2</p></article>');
-});
-```
-
-- `npx --no -- tactiql print --fixture TodoCard` prints that call. For an interface or union, choose
-  the type with `--type User`.
-- Reading a field you left out throws and names it.
-- Without `mock()`, a plain object works only for components that read no field with arguments
-  (TACTIQL1110).
-- If a custom scalar is an object, name its fields: `mock(data, { scalars: ['price'] })`.
-
-**Live queries.** For a component that takes [a live query's](signals.md) data
+For a component that takes [a live query's](signals.md) data
 as a prop, put the mock in a signal: `signal(mock<Todo>({ text: 'Write tests' }))`. For one that reads
 the live query itself, use `mockLive()` from `@tactiql/runtime/testing`:
 

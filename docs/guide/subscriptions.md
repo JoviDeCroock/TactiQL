@@ -139,7 +139,8 @@ $ tactiql print LiveComments_commentAddedSubscription
 ### When the list needs a refetch
 
 An event adds a row and nothing else. A `totalCount` or `pageInfo` next to the rows keeps its old
-value, and TACTIQL1364 warns about it. Ask the list again on each event with `refetch`:
+value, and TACTIQL1364 warns about it. Ask the list again on each event with `refetch`. `LiveLabels` uses
+a schema like GitHub's (`Issue.labels`, `labelAdded`, `labelRemoved`), which the Todos schema lacks:
 
 ```tsx
 // src/LiveLabels.tsx

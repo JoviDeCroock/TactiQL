@@ -76,7 +76,7 @@ defineQuery((query, { status = null, page = 0 }: Filter = {}) => query.todos({ s
 ```
 
 The callback returns a field, or several in an object or a tuple. When a condition on the argument
-excludes every field, nothing is sent, as in [Not running a query](queries.md#skip-a-query).
+excludes every field, nothing is sent, as in [Skip a query](queries.md#skip-a-query).
 
 ### The `api`
 
@@ -151,24 +151,6 @@ the navigation waits for the data.
   policy](loading.md#request-policies).
 - If the preload failed, the render asks again.
 
-### Details
-
-**Cancelling.** `preload`, `fetch`, `pages` and `query` take an `AbortSignal` as `signal`. When it
-aborts, the promise rejects at once, and the request is aborted if nothing else reads it. A mutation
-can't be cancelled once sent.
-
-**Sending data on.** `JSON.stringify(todos)` and `Response.json(todos)` are errors (TACTIQL1351),
-because the query has only the fields your code reads by name. Name them:
-`JSON.stringify(todos.map((t) => ({ id: t.id, text: t.text })))`. For `postMessage` and
-`console.log` you get a warning when nothing reads a field (TACTIQL1096).
-
-**Duplicates.** Two definitions that send the same request and read the same fields get a warning
-(TACTIQL1094).
-
-**Values captured by `api.query`** are copied when you call it, so changing them later doesn't
-affect a request in flight. If you hand a whole object to a function inside the callback, read what
-an argument needs into a `const` first.
-
 ## The same object again, by its key
 
 A component that gets an object can load more of it in a request of its own. Call
@@ -238,11 +220,6 @@ A few more rules:
   alone.
 - Two components with the same object share one request.
 - `keepPrevious` keeps old data of the same object only. For another object the component suspends.
-- For an object an optimistic insert added, it waits until the mutation returns the real key.
-- With Graphcache, inserting a todo makes every row's own query run again. An updater for the
-  mutation, even an empty one, prevents that: `updates: { Mutation: { addTodo: () => {} } }`.
-- In Next.js, rows under a server component's list are asked while the HTML renders, and once per
-  row in the browser after a soft navigation.
 
 ## Operation directives
 
@@ -321,6 +298,32 @@ the others again.
 **With server rendering**, `<Hydrate>` needs to know the values: pass `directives`, or
 `directives={false}` for none. See [Directive values from a
 cookie](signed-in.md#directive-values-from-a-cookie).
+
+## Details
+
+**Cancelling.** `preload`, `fetch`, `pages` and `query` take an `AbortSignal` as `signal`. When it
+aborts, the promise rejects at once, and the request is aborted if nothing else reads it. A mutation
+can't be cancelled once sent.
+
+**Sending data on.** `JSON.stringify(todos)` and `Response.json(todos)` are errors (TACTIQL1351),
+because the query has only the fields your code reads by name. Name them:
+`JSON.stringify(todos.map((t) => ({ id: t.id, text: t.text })))`. For `postMessage` and
+`console.log` you get a warning when nothing reads a field (TACTIQL1096).
+
+**Duplicates.** Two definitions that send the same request and read the same fields get a warning
+(TACTIQL1094).
+
+**Values captured by `api.query`** are copied when you call it, so changing them later doesn't
+affect a request in flight. If you hand a whole object to a function inside the callback, read what
+an argument needs into a `const` first.
+
+**An object read again by its key:**
+
+- For an object an optimistic insert added, it waits until the mutation returns the real key.
+- With Graphcache, inserting a todo makes every row's own query run again. An updater for the
+  mutation, even an empty one, prevents that: `updates: { Mutation: { addTodo: () => {} } }`.
+- In Next.js, rows under a server component's list are asked while the HTML renders, and once per
+  row in the browser after a soft navigation.
 
 ---
 

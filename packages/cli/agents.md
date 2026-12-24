@@ -154,7 +154,7 @@ import { isRefreshing, refetch, startQuery } from './graphql';
 export function Inbox() {
   const query = startQuery();
   const todos = query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>);
-  return <div><button disabled={isRefreshing(query)} onClick={() => refetch(query)}>Refresh</button><ul>{todos}</ul></div>;
+  return <div><button disabled={isRefreshing(query)} onClick={() => refetch(query).catch(() => alert('Could not refresh.'))}>Refresh</button><ul>{todos}</ul></div>;
 }
 ```
 

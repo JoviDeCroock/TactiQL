@@ -114,7 +114,8 @@ concrete types, and fields with arguments become methods. The compiler then foll
 3. **A parameter typed by its fields works as well.** A component that takes `{ name: string }`
    accepts schema data or any plain object, and selects exactly the fields its type names.
 4. **Fields with arguments are methods that take an object**: `todo.comments({ first: 2 })`. When
-   all arguments are optional you can write `query.todos` or `query.todos({ limit: 5 })`.
+   all arguments are optional and the field can't be null, you can leave out the call: `query.todos`.
+   Always call a field that may be null, such as `issue.labels()` in GitHub's schema.
 5. **A condition around a read becomes `@include`** when it can be decided as the query starts.
    Otherwise the field is always fetched. This holds for `if`, `&&`, `||` and `?:`.
 6. **Checking `__typename` narrows a union.** Reads after `node.__typename === 'User'` go into
@@ -289,8 +290,8 @@ The condition must be known when the query starts. With a call such as
 
 ## Costs to know
 
-- Giving one item of a list to a component fetches that component's fields for every item. With
-  `todos.find(...)`, the object comes out of the list, so each item may be the one. When the schema
+- Giving one item of a list to a component fetches that component's fields for every item. TactiQL
+  can't know which todo `todos.find(...)` returns: the object comes out of the list, so each item may be the one. When the schema
   fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
   `tactiql diff` points it out when [a change adds such a cost](costs.md#what-a-change-costs).
 - `todo.comments().length` fetches the id of every comment to count them. Use a count field when the

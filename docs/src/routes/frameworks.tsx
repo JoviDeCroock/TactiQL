@@ -1,5 +1,6 @@
 import { Code, Guide } from '../reading';
 import { base, metadata } from '../guides';
+import { preactMain } from '../quickstart';
 
 export function head() {
   return metadata('Preact and Next.js', 'Install the Preact bindings or fetch a shared query in a Next.js server component.');
@@ -17,7 +18,8 @@ import preact from '@preact/preset-vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({ plugins: [tactiql(), preact()] });`}</Code>
-    <p>Use <code>Provider</code> from <code>@tactiql/runtime/preact</code> with your client. Inside it, wrap query components in the generated <code>QueryRoot</code>. The component still imports <code>startQuery</code> and schema types from <code>./graphql</code>.</p>
+    <p>Write <code>CountryCard</code> as in the <a href={base + 'get-started'}>installation guide</a>. It imports <code>startQuery</code> from <code>./graphql</code> in Preact too. The entry point differs:</p>
+    <Code file="src/main.tsx">{preactMain}</Code>
     <h2>Next.js App Router</h2>
     <Code file="Terminal">{`npm install @tactiql/next @tactiql/runtime @urql/core urql
 npm install -D @tactiql/cli @tactiql/compiler`}</Code>
@@ -25,7 +27,7 @@ npm install -D @tactiql/cli @tactiql/compiler`}</Code>
     <Code file="next.config.ts">{`import { withTactiql } from '@tactiql/next';
 
 export default withTactiql({});`}</Code>
-    <p>A shared definition gives the query a name you can use on the server and in the browser. The example uses the Countries schema from the installation guide.</p>
+    <p>A shared definition gives the query a name you can use on the server and in the browser. The example uses the Countries schema from the installation guide. If your app has no <code>src/</code> directory, leave <code>src/</code> out of the paths.</p>
     <Code file="src/queries.ts">{`import { defineQuery } from './graphql';
 
 export const countryByCode = defineQuery(

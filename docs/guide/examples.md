@@ -36,7 +36,7 @@ Find a feature in working code.
 | Preact signals as arguments | [rick-and-morty/src/queries.ts](../../examples/rick-and-morty/src/queries.ts#L18-L26) |
 | Data through context | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L38), [todos/src/TodoItem.tsx](../../examples/todos/src/TodoItem.tsx#L13) |
 | Keep ids in state, find the objects in the data ([pattern 3](patterns.md#patterns)) | [pokedex/src/App.tsx](../../examples/pokedex/src/App.tsx#L13-L18), [pokedex/src/Team.tsx](../../examples/pokedex/src/Team.tsx#L5-L6) |
-| Not running a query: a detail pane with nothing picked | [countries/src/CountryDetails.tsx](../../examples/countries/src/CountryDetails.tsx#L9-L11), [countries/test/App.test.tsx](../../examples/countries/test/App.test.tsx) |
+| [Skip a query](queries.md#skip-a-query): a detail pane with nothing picked | [countries/src/CountryDetails.tsx](../../examples/countries/src/CountryDetails.tsx#L9-L11), [countries/test/App.test.tsx](../../examples/countries/test/App.test.tsx) |
 | `keepPrevious` | [countries/src/useCountries.ts](../../examples/countries/src/useCountries.ts#L1-L10), [todos/src/Search.tsx](../../examples/todos/src/Search.tsx#L5) |
 | Request policies | [preact/src/Viewer.tsx](../../examples/preact/src/Viewer.tsx#L25-L28), [worker/src/report.ts](../../examples/worker/src/report.ts#L32) |
 | A polling query (`startQuery(definition, { pollInterval })`) | [session/src/Notes.tsx](../../examples/session/src/Notes.tsx#L13), [session/test/Notes.test.tsx](../../examples/session/test/Notes.test.tsx) |

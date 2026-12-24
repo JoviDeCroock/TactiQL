@@ -43,6 +43,21 @@ createRoot(document.getElementById('root')!).render(
   </Provider>,
 );`;
 
+export const preactMain = `import { Provider } from '@tactiql/runtime/preact';
+import { render } from 'preact';
+import { CountryCard } from './CountryCard';
+import { connect } from './graphql';
+import { QueryRoot } from './QueryRoot';
+
+const api = connect({ url: 'https://countries.trevorblades.com/graphql' });
+
+render(
+  <Provider value={api.client}>
+    <QueryRoot><CountryCard code="BE" /></QueryRoot>
+  </Provider>,
+  document.getElementById('app')!,
+);`;
+
 export const countryTest = `import { Provider } from '@tactiql/runtime/react';
 import { prerender } from 'react-dom/static';
 import { expect, it } from 'vitest';

@@ -214,6 +214,7 @@ is a path:
 ```tsx
 // src/TodoTable.tsx
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
+import { useMemo } from 'react';
 import { startQuery, type Todo } from './graphql';
 
 const columns: ColumnDef<Todo>[] = [
@@ -223,7 +224,8 @@ const columns: ColumnDef<Todo>[] = [
 
 export function TodoTable() {
   const todos = startQuery().todos({ limit: 20 });
-  const table = useReactTable({ data: [...todos], columns, getCoreRowModel: getCoreRowModel() });
+  const data = useMemo(() => [...todos], [todos]);
+  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() });
   return (
     <table>
       <tbody>
@@ -238,6 +240,9 @@ export function TodoTable() {
 }
 ```
 
+Keep `data` in `useMemo`. TanStack Table resets its state when it gets a new array, so with pagination a
+new one on every render can loop.
+
 With `createColumnHelper()` or an `accessorFn`, `Todo` rows are refused (TACTIQL1001), because the
 compiler can't tell which query the rows came from. Make plain rows from the query's data, and type
 the columns by that row:
@@ -245,6 +250,7 @@ the columns by that row:
 ```tsx
 // src/TodoRowsTable.tsx
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
+import { useMemo } from 'react';
 import { startQuery } from './graphql';
 
 interface Row { id: string; text: string; author: string }
@@ -257,8 +263,8 @@ const columns = [
 
 export function TodoRowsTable() {
   const todos = startQuery().todos({ limit: 20 });
-  const rows = todos.map((todo): Row => ({ id: todo.id, text: todo.text, author: todo.author.name }));
-  const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.id });
+  const data = useMemo(() => todos.map((todo): Row => ({ id: todo.id, text: todo.text, author: todo.author.name })), [todos]);
+  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.id });
   return (
     <table>
       <tbody>
@@ -436,7 +442,7 @@ The last one, for a chart whose `data` is typed `any[]`:
 
 ```tsx error TACTIQL1352
 // src/StatusChart.tsx
-import { BarChart } from 'charts';
+import { BarChart } from 'charts'; // your chart library
 import { startQuery } from './graphql';
 export function StatusChart() {
   const todos = startQuery().todos({ limit: 20 });
@@ -446,7 +452,7 @@ export function StatusChart() {
 
 ```tsx
 // src/StatusChart.tsx
-import { BarChart } from 'charts';
+import { BarChart } from 'charts'; // your chart library
 import { startQuery } from './graphql';
 export function StatusChart() {
   const todos = startQuery().todos({ limit: 20 });

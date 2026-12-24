@@ -62,7 +62,7 @@ too, so they need no `subscriptionExchange`.
   there is nothing to run, and every query fails.
 - **[`<Later>`](later.md#a-slow-part-of-a-page) does not work.** The exchange does not run `@defer`,
   and it fails every query when the schema declares the directive. Give a slow part
-  [a query of its own](later.md#a-part-that-may-come-later) instead.
+  [a query of its own](later.md#without-defer-a-query-of-its-own) instead.
 - **Vitest needs one copy of `graphql`.** Add
   `server: { deps: { inline: ['@urql/exchange-execute'] } }` to `test`, as the example's
   [`vitest.config.ts`](../../examples/rest/vitest.config.ts) does. Otherwise `graphql` throws

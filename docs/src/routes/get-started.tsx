@@ -31,6 +31,7 @@ npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin`}</Code>
     <Code file="src/CountryCard.tsx">{countryCard}</Code>
     <h2>Connect to the API</h2>
     <p>The schema tells TactiQL which fields exist. <code>connect()</code> takes the address to fetch them from. If your app already has an urql Provider, keep that client and put <code>QueryRoot</code> around the screen that reads data.</p>
+    <p>If your API needs a token, pass <code>{'fetchOptions: () => ({ headers: { authorization: `Bearer ${token}` } })'}</code> to <code>connect()</code> as well.</p>
     <Code file="src/main.tsx">{main}</Code>
     <Code file="Terminal">{'npm run dev'}</Code>
     <p>Open the address Vite prints. The page should show <strong>Belgium</strong>.</p>

@@ -137,7 +137,8 @@ function to a client component.
 ### Mutations and server actions
 
 In a client component, use `startMutation()` as [everywhere else](mutations.md). In a server action,
-run the mutation on the request's api:
+run the mutation on the request's api. Render the button that calls it below a `<Hydrate>`, which gives
+`useClient()` its client:
 
 ```tsx
 // src/app/actions.ts

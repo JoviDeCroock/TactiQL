@@ -9,6 +9,7 @@ On this page:
 - [Data through context](#data-through-context), such as the signed-in user
 - [Values every query can compute](#values-every-query-can-compute), such as a currency
 - [Fragment arguments](#fragment-arguments): props that change what is fetched
+- [Details](#details): limits of context, one object with two sets of arguments
 
 If a child needs a todo, start with a prop typed `Todo`, as in [Reading data](queries.md#queries).
 
@@ -99,24 +100,6 @@ export function Remembered({ children }: { children: ReactNode }) {
 }
 ```
 
-### Limits of context
-
-| What you write | What to write instead |
-| --- | --- |
-| A `Map`, a `Set` or a record of schema objects as the value (TACTIQL1001) | Provide the list and look the item up in the reader |
-| A field argument from the reader's own props or state (TACTIQL1005) | A constant, or [a value every query can compute](#values-every-query-can-compute) |
-| Schema data more than three objects deep in the value (TACTIQL1001) | A flatter value |
-| `<Ctx.Consumer>` with a function the compiler can't find, such as a prop (TACTIQL1139) | The function written in place, or `useContext(Ctx)` |
-
-A value that is one type of a union, as in
-`result.__typename === 'User' && <Person value={result}>`, gets the readers' fields under
-`... on User`. A reader may provide the context again with more in it:
-`<Ctx value={{ ...ctx, extra }}>`.
-
-**A feed in a context.** You can provide what `startPages()` returned, alone or as a member of an
-object. What readers read of `feed.pages` joins the feed's query, and they can call
-`feed.loadMore()` and `refetch(feed)`. Type the context with `Pages` from the generated module.
-
 ## Values every query can compute
 
 A currency, a locale or a display density applies to the whole app. You don't have to pass it as a
@@ -168,10 +151,6 @@ Prefer a prop for anything that isn't global. A few rules apply:
 - **Context does not reach a definition.** `defineQuery()` runs outside components, so a component
   that reads a context this way can't take a definition's data (TACTIQL1138). Pass the value as the
   definition's argument and as a prop.
-
-A signal's `.peek()` works too. In a component that receives data it is computed as `.value` is. In
-the component that starts the query it does not subscribe, so setting the signal starts nothing
-until something else renders the component.
 
 ## Fragment arguments
 
@@ -241,6 +220,26 @@ Material UI's `Tabs`, or any prop under Radix UI's `Slot` and `asChild`. The sam
 your own `cloneElement()` sets. Write the prop on the element to keep the condition:
 `<Slot><TodoCard todo={todo} compact={false} /></Slot>`.
 
+## Details
+
+### Limits of context
+
+| What you write | What to write instead |
+| --- | --- |
+| A `Map`, a `Set` or a record of schema objects as the value (TACTIQL1001) | Provide the list and look the item up in the reader |
+| A field argument from the reader's own props or state (TACTIQL1005) | A constant, or [a value every query can compute](#values-every-query-can-compute) |
+| Schema data more than three objects deep in the value (TACTIQL1001) | A flatter value |
+| `<Ctx.Consumer>` with a function the compiler can't find, such as a prop (TACTIQL1139) | The function written in place, or `useContext(Ctx)` |
+
+A value that is one type of a union, as in
+`result.__typename === 'User' && <Person value={result}>`, gets the readers' fields under
+`... on User`. A reader may provide the context again with more in it:
+`<Ctx value={{ ...ctx, extra }}>`.
+
+**A feed in a context.** You can provide what `startPages()` returned, alone or as a member of an
+object. What readers read of `feed.pages` joins the feed's query, and they can call
+`feed.loadMore()` and `refetch(feed)`. Type the context with `Pages` from the generated module.
+
 ### One object, two values
 
 Two components can ask for the same field of the same object with different arguments:
@@ -275,6 +274,12 @@ arguments](https://github.com/graphql/graphql-spec/pull/1081) syntax, such as gr
 `experimentalFragmentArguments`. The [persisted manifest](persisted.md) then holds
 `...TodoItem_todo(comments: 5, showAuthor: $detailed)`. The client still sends the plain document,
 or only the id when documents are stripped, because urql can't parse the new syntax yet.
+
+### Reading a signal without subscribing
+
+A signal's `.peek()` works too. In a component that receives data it is computed as `.value` is. In
+the component that starts the query it does not subscribe, so setting the signal starts nothing
+until something else renders the component.
 
 ---
 

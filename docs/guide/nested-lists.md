@@ -101,7 +101,8 @@ TactiQL uses the first of these that applies:
 `tactiql print` shows which one is used. When none works you get TACTIQL1165, with the config line
 to add.
 
-A `Board` here has no id, so later pages take the path of `BoardScreen`'s query:
+The Todos schema has no type without an id, so this sample adds one: `board(name: String!): Board`, where
+`Board` has a `name` and `todoPages`. Later pages take the path of `BoardScreen`'s query:
 
 ```tsx
 // src/BoardTodos.tsx

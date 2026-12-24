@@ -316,7 +316,7 @@ writes it.
 | `@required(action: THROW)` | A null check where you read it: `if (!issue.author) throw ...` |
 | Client schema extensions, Relay Resolvers | Functions of the data, and React state, a context or a signal ([Client state](client-state.md)) |
 | `@defer` | `<Later>` ([A slow part of a page](later.md#a-slow-part-of-a-page)) |
-| `@stream` | Not supported. Use a feed ([A part that may come later](later.md#a-part-that-may-come-later)) |
+| `@stream` | Not supported. Use a feed ([Without `@defer`](later.md#without-defer-a-query-of-its-own)) |
 | Persisted queries | `persisted: true` ([Persisted operations](persisted.md)) |
 | An operation directive of the schema | `operationDirectives` in the config ([Operation directives](definitions.md#operation-directives)) |
 | `MockPayloadGenerator` | `mock()` and `mockClient()` ([Testing](testing.md#testing)) |

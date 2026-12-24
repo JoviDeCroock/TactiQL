@@ -6,7 +6,7 @@ supports `@defer`, and a second query when it doesn't.
 On this page:
 
 - [A slow part of a page](#a-slow-part-of-a-page): `<Later>`, one request answered in parts
-- [A part that may come later](#a-part-that-may-come-later): a query of its own, without `@defer`
+- [Without `@defer`](#without-defer-a-query-of-its-own): a query of its own for the slow part
 - [Details](#details): failures, refetches, feeds, tests
 
 To stream the parts from a server that renders HTML, or to answer `@defer` from your own GraphQL
@@ -98,7 +98,7 @@ If that covers everything inside a `<Later>`, there is nothing to defer and you 
 - A part with a field that may be left out, such as `{open && todo.status}` with `open` a prop or
   state of the component, shows its children once the whole response is complete.
 
-## A part that may come later
+## Without `@defer`: a query of its own
 
 Use this for a server without `@defer`, or for a part that another request should fetch.
 Give the slow part its own component with its own query, and preload both queries together. For a

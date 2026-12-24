@@ -191,7 +191,7 @@ export function RecentTodos({ limit }: { limit: number }) {
   const todos = query.todos({ limit });
   return (
     <section aria-busy={isRefreshing(query)}>
-      <button onClick={() => void refetch(query)}>Refresh</button>
+      <button onClick={() => refetch(query).catch(() => alert('Could not refresh.'))}>Refresh</button>
       {isRefreshing(query) && <small>Updating…</small>}
       <ul style={{ opacity: isStale(query) ? 0.5 : 1 }}>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
     </section>
@@ -227,7 +227,7 @@ Opening a component sends at most one request, whatever the policy.
 
 **On a server-rendered page**, the first render in the browser uses the server's data and sends nothing,
 even with `cache-and-network` or `network-only`. The policy applies from the next request on: new
-arguments, or the component opening again.
+arguments, a `refetch`, or the component opening again.
 
 If your client has no cache exchange, components that are mounted together and read the same query
 share one request. After the last one unmounts, the next mount asks again.

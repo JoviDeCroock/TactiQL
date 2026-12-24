@@ -22,11 +22,17 @@ npx --no -- tactiql init
 Add the plugin to your bundler. For webpack:
 
 ```ts fragment
-// webpack.config.js
+// webpack.config.mjs
 import tactiql from '@tactiql/unplugin/webpack';
 
-export default { /* your config */ plugins: [tactiql()] };
+export default {
+  // Keep your entry, output and module rules.
+  plugins: [tactiql()],
+};
 ```
+
+The plugin is an ES module. If your config uses `require`, write
+`const { default: tactiql } = require('@tactiql/unplugin/webpack')`.
 
 For esbuild:
 
@@ -39,7 +45,10 @@ await build({ entryPoints: ['src/main.tsx'], bundle: true, outdir: 'dist', plugi
 ```
 
 `@tactiql/unplugin/rollup`, `@tactiql/unplugin/rolldown` and `@tactiql/unplugin/rspack` work the same
-way. Then [render your first query](setup.md#render-your-first-query).
+way.
+
+Then [render your first query](setup.md#render-your-first-query). Start the app with your own command,
+such as `npx webpack serve`, where that page runs Vite.
 
 The plugin generates the schema module when the build starts, compiles your modules, fails the build
 on an error and writes the [persisted manifest](persisted.md). In watch mode, a change recompiles
@@ -95,8 +104,8 @@ npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.
    export default withTactiql({ /* your Next.js config */ });
    ```
 
-5. Fetch in a page. This one uses the Todos schema and a `src/` directory. Put your API's address in
-   `connect()`:
+5. Fetch in a page. This one uses the Todos schema. Put your API's address in `connect()`. If your
+   app has no `src/` directory, leave `src/` out of the paths; the imports stay the same:
 
 ```tsx
 // src/queries.ts

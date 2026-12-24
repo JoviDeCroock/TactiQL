@@ -207,6 +207,8 @@ function writeProject({ files }: Pick<Snippets, 'files'>, options: { serverCompo
   writeFileSync(join(dir, 'root', 'zustand.d.ts'), ZUSTAND_TYPES);
   writeFileSync(join(dir, 'root', 'tanstack-table.d.ts'), TANSTACK_TABLE_TYPES);
   writeFileSync(join(dir, 'root', 'libraries.d.ts'), LIBRARY_TYPES);
+  // Samples that wrap a screen in the QueryRoot "tactiql init" writes.
+  const queryRoot = [...files.values()].some((text) => text.includes("from './QueryRoot'")) && !files.has('src/QueryRoot.tsx');
   if (signals) {
     mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
     symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')), join(dir, 'node_modules', '@preact', 'signals-core'));
@@ -250,6 +252,7 @@ function writeProject({ files }: Pick<Snippets, 'files'>, options: { serverCompo
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
   }
+  if (queryRoot) writeFileSync(join(dir, 'src', 'QueryRoot.tsx'), QUERY_ROOT);
   return { dir, sources };
 }
 
@@ -279,6 +282,14 @@ const NEXT_TYPES = `declare module 'next/cache' {
 declare module 'next/headers' {
   export function cookies(): Promise<{ get(name: string): { value: string } | undefined }>;
   export function headers(): Promise<Headers>;
+}
+`;
+
+/** The boundary the samples import from `./QueryRoot`, shorter than the one `tactiql init` writes. */
+const QUERY_ROOT = `import type { ReactNode } from 'react';
+import { QueryBoundary } from './graphql';
+export function QueryRoot({ children }: { children: ReactNode }) {
+  return <QueryBoundary pending="Loading" fallback={(error) => error.message}>{children}</QueryBoundary>;
 }
 `;
 
@@ -344,6 +355,15 @@ const LIBRARY_TYPES = `declare module 'lodash' {
     : P extends keyof T ? T[P] : undefined;
   export function sortBy<T>(collection: List<T> | null | undefined, ...iteratees: Array<Many<ListIteratee<T>>>): T[];
   export function get<TObject, TPath extends string>(data: TObject, path: TPath): string extends TPath ? any : GetFieldType<TObject, TPath>;
+}
+declare module '@testing-library/react' {
+  export function cleanup(): void;
+  export function render(ui: unknown): void;
+  export const fireEvent: { click(element: Element): boolean };
+  export const screen: {
+    getByText<T extends HTMLElement = HTMLElement>(text: string): T;
+    findByText<T extends HTMLElement = HTMLElement>(text: string): Promise<T>;
+  };
 }
 declare module 'charts' {
   export function BarChart(props: { data: any[]; dataKey: string }): null;
@@ -613,7 +633,7 @@ describe('documented patterns compile and print the documents shown', { timeout:
     const later = doc('docs/guide/later.md');
     // The topic also shows the test an agent writes for it.
     const app = (files: Map<string, string>) => [...files].filter(([file]) => !file.includes('.test.')).map(([file, text]) => [file, text.trimEnd()]);
-    expect(app(snippets(later, '## A part that may come later').files)).toEqual(app(topic.files));
+    expect(app(snippets(later, '## Without `@defer`: a query of its own').files)).toEqual(app(topic.files));
     expect(later).toContain('Give the slow part its own component with its own query, and preload both queries together. For a\nlist that arrives page by page, use a [feed]');
   });
 

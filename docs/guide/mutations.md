@@ -33,8 +33,8 @@ export function AddTodo() {
 }
 ```
 
-The call rejects when it fails. [`useAction`](#pending-state-useaction) catches that and gives you the
-error to show.
+The call rejects when it fails. In an app, wrap it in [`useAction`](#pending-state-useaction), as
+`SaveTodo` below does: it catches the error and gives it to you to show.
 
 As with queries, the fields you read are the fields you ask for:
 

@@ -47,7 +47,7 @@ fragment Capital_country on Country {
     <p>To leave the previous result visible while the next code loads, use <code>startQuery({'{ keepPrevious: true }'})</code>. For an indicator, save the query in a variable and call the generated <code>isStale(query)</code>.</p>
     <h2>Show loading, errors and a refresh</h2>
     <p>The <code>QueryRoot</code> from the installation guide shows a loading message for the first request, and an error with a Retry button when it fails. To give one part of a page its own, wrap it in a <code>QueryBoundary</code>:</p>
-    <Code file="src/main.tsx · one part of the page">{`import { QueryBoundary } from './graphql';
+    <Code file="inside a component · one part of the page">{`import { QueryBoundary } from './graphql';
 
 <QueryBoundary
   pending={<p>Loading the country…</p>}

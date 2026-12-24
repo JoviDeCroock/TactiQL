@@ -138,15 +138,42 @@ An api with `shared: true` may serve every request, for data that is the same fo
 
 ## TanStack Start
 
-This is an outline: it shows where TactiQL goes in an app that already runs on TanStack Start. For a
-complete app with every file, start from [`examples/ssr`](../../examples/ssr).
-
-1. In `getRouter()`, make an api with `connect()` and put it in the router's context. `getRouter()` runs
-   once per request, so each visitor gets an api of their own.
-2. In the root route, render `<Hydrate api={api} url="/graphql">` around the `<Outlet />`.
-3. Write your own server entry, which sends what `<Hydrate>` fetched along with the HTML:
+Set TactiQL up [as on Vite](setup.md#setup). `init` adds `tactiql()` to the plugins next to
+`tanstackStart()`. Then add three files:
 
 ```tsx fragment
+// src/api.ts
+import { createIsomorphicFn } from '@tanstack/react-start';
+import { getRequestHeader } from '@tanstack/react-start/server';
+import { connect } from './graphql';
+
+const url = 'http://localhost:4000/graphql'; // the server needs the full address
+
+// On the server: an api per request, with this visitor's cookie.
+export const createApi = createIsomorphicFn()
+  .server(() => connect({ url, fetchOptions: { headers: { cookie: getRequestHeader('cookie') ?? '' } }, stream: true }))
+  .client(() => connect({ url }));
+
+// src/router.tsx
+import { Hydrate } from '@tactiql/runtime/react';
+import { createRouter } from '@tanstack/react-router';
+import { createApi } from './api';
+import { routeTree } from './routeTree.gen';
+
+export function getRouter() {
+  const api = createApi();
+  return createRouter({
+    routeTree,
+    InnerWrap: ({ children }) => <Hydrate api={api} url="http://localhost:4000/graphql">{children}</Hydrate>,
+  });
+}
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: ReturnType<typeof getRouter>;
+  }
+}
+
 // src/server.tsx
 import { hydrationStream } from '@tactiql/runtime/react';
 import { createSsrStreamResponse, renderRouterToStream } from '@tanstack/react-router/ssr/server';
@@ -163,44 +190,137 @@ const fetch = createStartHandler(
 export default createServerEntry({ fetch });
 ```
 
-## React Router
+`getRouter()` runs once per request on the server, so each visitor gets an api of their own.
 
-This too is an outline, for framework mode.
-
-1. Make a React context for the api, `ApiContext`, and render
-   `<Hydrate api={use(ApiContext)} url="/graphql">` around the `<Outlet />` in `app/root.tsx`.
-2. In `app/entry.client.tsx`, wrap `<HydratedRouter />` in `<ApiContext value={connect({ url: '/graphql' })}>`.
-3. In `app/entry.server.tsx`, make the api for the request. Run `npx react-router reveal` to get that
-   file; `readyOption` and the parts left out here are in it:
+Render your screens from the routes:
 
 ```tsx fragment
-// app/entry.server.tsx, in handleRequest
-const api = connect({ url: endpoint, fetchOptions: { headers: { cookie: request.headers.get('cookie') ?? '' } }, stream: true });
-const html = hydrationStream();
-const { pipe, abort } = renderToPipeableStream(
-  html.wrap(<ApiContext value={api}><ServerRouter context={routerContext} url={request.url} /></ApiContext>),
-  {
-    [readyOption]() {
-      const body = new PassThrough();
-      // ...
-      pipe(html.into(body));
-    },
-    // ...
-  },
-);
+// src/routes/index.tsx
+import { createFileRoute } from '@tanstack/react-router';
+import { QueryRoot } from '../QueryRoot';
+import { TodoList } from '../TodoList';
+
+export const Route = createFileRoute('/')({ component: () => <QueryRoot><TodoList /></QueryRoot> });
 ```
+
+- **Keep components that read data out of route files**, like `TodoList` here. TanStack Start moves a
+  route's component to a module of its own, which TactiQL does not compile. The page then fails with
+  "startQuery() reached the runtime without being compiled".
+- **Do not type the router's context with `Api`.** The generated route tree then fails with
+  TACTIQL1160.
+
+## React Router
+
+These steps are for framework mode. Set TactiQL up [as on Vite](setup.md#setup). The app's code is in
+`app/`, so set `output: 'app/graphql.ts'` in `tactiql.config.ts`, and move `graphql.ts`,
+`graphql.testing.ts` and `QueryRoot.tsx` from `src/` to `app/`.
+
+Run `npx react-router reveal` to get the two entry files. Then pass the api through a context:
+
+```tsx fragment
+// app/api.ts
+import { createContext } from 'react';
+import type { Api } from './graphql';
+
+export const ApiContext = createContext<Api | null>(null);
+
+// app/root.tsx: keep the rest of the file
+import { Hydrate } from '@tactiql/runtime/react';
+import { use } from 'react';
+import { ApiContext } from './api';
+
+export default function App() {
+  return <Hydrate api={use(ApiContext)!} url="http://localhost:4000/graphql"><Outlet /></Hydrate>;
+}
+
+// app/entry.client.tsx
+import { startTransition, StrictMode } from 'react';
+import { hydrateRoot } from 'react-dom/client';
+import { HydratedRouter } from 'react-router/dom';
+import { ApiContext } from './api';
+import { connect } from './graphql';
+
+const api = connect({ url: 'http://localhost:4000/graphql' });
+
+startTransition(() => {
+  hydrateRoot(document, <StrictMode><ApiContext value={api}><HydratedRouter /></ApiContext></StrictMode>);
+});
+```
+
+In `app/entry.server.tsx`, make the api for the request, wrap the tree and pipe through `html`:
+
+```diff
++import { hydrationStream } from '@tactiql/runtime/react';
++import { ApiContext } from './api';
++import { connect } from './graphql';
+
++    const api = connect({
++      url: 'http://localhost:4000/graphql',
++      fetchOptions: { headers: { cookie: request.headers.get('cookie') ?? '' } },
++      signal: request.signal,
++      stream: true,
++    });
++    const html = hydrationStream();
+     const { pipe, abort } = renderToPipeableStream(
+-      <ServerRouter context={routerContext} url={request.url} />,
++      html.wrap(<ApiContext value={api}><ServerRouter context={routerContext} url={request.url} /></ApiContext>),
+       {
+         [readyOption]() {
+           // ...
+-          pipe(body);
++          pipe(html.into(body));
+```
+
+Render screens from your routes, each in `<QueryRoot>`.
 
 ## Preact
 
-Preact has no server components and no `<Hydrate>`. Render on the server with urql's `ssrExchange`:
+Preact has no server components and no `<Hydrate>`. Use urql's `ssrExchange` to carry the data from the
+server to the browser. Install `preact-render-to-string`, and put the screen in an `App` that both
+entries render:
 
-1. Render with `renderToStringAsync` from `preact-render-to-string`. It waits for every
-   `startQuery()`.
-2. Send `ssr.extractData()` with the HTML.
-3. In the browser, call `hydrate()` with a client that has
-   `ssrExchange({ isClient: true, initialState })`. The first render sends no request.
+```tsx fragment
+// src/entry-server.tsx
+import { afterCacheExchange } from '@tactiql/runtime';
+import { Provider } from '@tactiql/runtime/preact';
+import { cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
+import { renderToStringAsync } from 'preact-render-to-string';
+import { App } from './App';
+import { connect } from './graphql';
 
-For live queries, `await api.preload(definition, arg)` before you render.
+// One api per request, with this visitor's cookie.
+export async function render(cookie: string) {
+  const ssr = ssrExchange({ isClient: false });
+  const api = connect({
+    url: 'http://localhost:4000/graphql',
+    fetchOptions: { headers: { cookie } },
+    exchanges: [cacheExchange, afterCacheExchange(), ssr, fetchExchange],
+  });
+  const html = await renderToStringAsync(<Provider value={api.client}><App /></Provider>);
+  const data = JSON.stringify(ssr.extractData()).replaceAll('<', '\\u003c');
+  return `<div id="app">${html}</div><script>window.__DATA__ = ${data}</script>`;
+}
+
+// src/entry-client.tsx
+import { afterCacheExchange } from '@tactiql/runtime';
+import { Provider } from '@tactiql/runtime/preact';
+import { cacheExchange, fetchExchange, ssrExchange, type SSRData } from '@urql/core';
+import { hydrate } from 'preact';
+import { App } from './App';
+import { connect } from './graphql';
+
+const { __DATA__ } = window as unknown as { __DATA__: SSRData };
+const ssr = ssrExchange({ isClient: true, initialState: __DATA__ });
+const api = connect({ url: '/graphql', exchanges: [cacheExchange, afterCacheExchange(), ssr, fetchExchange] });
+
+hydrate(<Provider value={api.client}><App /></Provider>, document.getElementById('app')!);
+```
+
+`renderToStringAsync` waits for every `startQuery()`, and the first render in the browser sends no
+request. Put what `render()` returns in your page's `<body>`, before the script of the client entry.
+Escaping `<` keeps text from your API from closing the script tag.
+
+For [live queries](signals.md), `await api.preload(definition, arg)` before you render.
 
 ---
 

@@ -42,7 +42,7 @@ export function AllTodos() {
       <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <TodoRow key={edge.cursor} todo={edge.node} />)}</ul>
       {feed.error && <p>The next todos could not load. <button onClick={() => feed.retry()}>Try again</button></p>}
       {feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>}
-      <button onClick={() => refetch(feed)}>Refresh</button>
+      <button onClick={() => refetch(feed).catch(() => alert('Could not refresh.'))}>Refresh</button>
     </section>
   );
 }
@@ -61,7 +61,12 @@ export function RecentTodos() {
     (query, offset = 0) => query.todos({ limit: 11, offset }),
     (page, offset) => (page.length > 10 ? offset + 10 : undefined),
   );
-  return feed.pages.flatMap((page) => page.slice(0, 10)).map((todo) => <p key={todo.id}>{todo.text}</p>);
+  return (
+    <section>
+      {feed.pages.flatMap((page) => page.slice(0, 10)).map((todo) => <p key={todo.id}>{todo.text}</p>)}
+      {feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>}
+    </section>
+  );
 }
 ```
 
