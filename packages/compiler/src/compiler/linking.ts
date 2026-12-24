@@ -22,6 +22,7 @@ import { testReadProblems } from '../project/test-reads.ts';
 import { verifyInfo } from '../link/verify.ts';
 import { within } from '../checker/text-reads.ts';
 import { listFieldsOf, type LinkedOperation, newUses, frameOf, unique, mergeEntities, laterDefersNothing } from './compiler-types.ts';
+import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { SiteKeys } from './site-keys.ts';
 
 export abstract class Linking extends SiteKeys {
@@ -45,18 +46,181 @@ export abstract class Linking extends SiteKeys {
   private linkOnce(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
     if (cached) return cached;
-    if (operation.derived) {
-      // Never sent: each parent's route has a pages operation of its own.
-      const stub: LinkedOperation = {
-        name: operation.name, kind: operation.operation, file: operation.file, document: '', sent: '', persistedDocument: '', id: '',
-        variables: operation.variables, dependencies: [], fragments: [], typenames: [], guards: [], derived: true, diagnostics: [],
-        feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
-      };
-      this.links.set(operation, stub);
-      return stub;
-    }
+    if (operation.derived) return this.derivedLink(operation);
 
     const owner = this.analysisOf(operation.file)!;
+    const linking = this.linking;
+    const { result, empty, deferred, carried, test, events, insertedInto } = this.linkedDocument(operation, owner);
+    // A read the analysis rejected (an argument it could not move to the query start, a
+    // field called without its arguments) leaves the document incomplete: validating it
+    // only repeats that error as a compiler bug. The error at the read is the one to fix.
+    const rejected = [operation.file, ...result.fragments.map((fragment) => fragment.file)]
+      .some((file) => this.analyze(file)?.diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
+    // Two parts with one label (`<Later>`): said below at each site, not as a document the compiler got wrong.
+    const sameLabel = (problem: { code: string; message: string }) => problem.code === codes.invalidDocument && /"defer\(label:\)".*must be unique/.test(problem.message);
+    const problems = (rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems).filter((problem) => !sameLabel(problem));
+    const diagnostics = problems.map((problem) => {
+      if ((problem.code === codes.invalidDocument || problem.code === codes.incompleteImplementation) && !problem.at && problem.origins) {
+        const traced = this.traceInvalid(operation, result, problem);
+        if (traced) return traced;
+      }
+      const at = problem.at;
+      const analysis = at ? this.analysisOf(at.file) : undefined;
+      // The site's own advice replaces the recipe's text; the recipe it names stays.
+      const extra = [{ help: problem.help, recipe: problem.recipe, fix: problem.fix }] as ExtraArgs<Code>;
+      const diagnostic = analysis && at
+        ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message, ...extra)
+        : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message, ...extra);
+      if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
+      return diagnostic;
+    });
+    // `<Later>` (see later.ts): where step 1 builds no part, and parts that bring nothing.
+    let parts = result.problems.every(sameLabel) && result.document.includes('@defer') ? operationParts(this.schema.schema, result.document) : [];
+    let retries: PartRetryWay[] = [];
+    if (parts.length) ({ parts, retries } = this.laterParts(operation, result, parts, diagnostics));
+    // A `<Later>` all of whose sites the first part has: it defers nothing (one with a site that brings
+    // something does defer, and its other sites are simply in the first part).
+    if (empty.length) this.emptyLaterParts(operation, result, empty, deferred, diagnostics);
+    // What tests read of an app operation's data: only what its document has (see test-reads.ts).
+    if (!test && this.config.tests.length && !result.problems.length) {
+      this.linking = owner.file;
+      try {
+        diagnostics.push(...testReadProblems(this.testReadsHost(), operation, result.document));
+      } finally {
+        this.linking = linking;
+      }
+    }
+    const { inserted, replaced, counted } = this.insertChecks(operation, owner, result, events, insertedInto, diagnostics);
+    // The feeds of `remove: { from: feed }`: where the compiler follows each.
+    const removedFrom = operation.removeFeeds?.map((origin) => this.feedNames(origin));
+
+    // The manifest's text and the id's hash are of the bytes urql sends, so a server that checks
+    // a text against its id (automatic persisted queries) accepts what arrives.
+    // The test fragments that read something of this operation's data, which it leaves out.
+    const reads = (set: SelectionSet) => set.fields.size > 0 || set.spreads.size > 0 || set.inline.size > 0;
+    const leftOut = result.leftOut
+      .filter((fragment) => reads(this.standIns.get(fragment)?.set ?? fragment.set))
+      .map((fragment) => ({ name: fragment.name, file: fragment.file }));
+    const shorter = this.config.optimizeQueries && operation.operation === 'query' && !rejected &&
+      !result.problems.length && result.native === undefined && !deferred.size
+      ? shorterQuery(this.schema.schema, result.document) : undefined;
+    const sent = shorter ?? asSent(result.document);
+    const persistedDocument = result.native ?? sent;
+    const entities = mergeEntities(result.entities, operation.entities);
+    // Where the result holds the object each insert is confirmed by: null there, it inserted nothing.
+    const insertedPlaces = operation.operation === 'mutation' && operation.inserts?.length && !result.problems.length
+      ? insertedAt(this.schema, result.document, [...new Set(operation.inserts.map((check) => check.type))], (type) => this.identityOf(type))
+      : undefined;
+    // The one query whose data a list removed from is read from where the call names it (none for a
+    // fragment's props, a nested feed's later pages, or data of two queries): `tactiql print` says it is asked.
+    const heldBy = (check: InsertCheck) => {
+      const sources = check.held?.() ?? [];
+      const names = new Set(sources.map((source) => source.root.kind === 'operation' && source.root.operation === 'query' && !source.root.derived ? source.root.name : ''));
+      return names.size === 1 && !names.has('') ? [...names][0] : undefined;
+    };
+    const linked: LinkedOperation = {
+      name: operation.name,
+      kind: operation.operation,
+      file: operation.file,
+      document: result.document,
+      ...(shorter ? { optimized: true as const } : {}),
+      sent,
+      persistedDocument,
+      id: createHash('sha256').update(persistedDocument).digest('hex'),
+      variables: result.variables,
+      ...(result.directiveVariables ? { directiveVariables: result.directiveVariables } : {}),
+      // With the modules whose fragment was left out because they reported an error: `check` of this module names that error.
+      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...(removedFrom?.flatMap((each) => each.files) ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
+      fragments: result.fragments.map((fragment) =>
+        result.merged.includes(fragment.name)
+          ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
+          : { name: fragment.name, file: fragment.file }),
+      typenames: result.typenames,
+      places: operation.operation === 'query' && !result.problems.length
+        ? queryPlaces(this.schema, result.document, (type) => this.identityOf(type), this.config.refetch)
+        : undefined,
+      skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
+      guards: !result.problems.length ? guardVariables(result.document) : [],
+      ...(parts.length ? { parts } : {}),
+      ...(retries.length ? { retries } : {}),
+      entities,
+      directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
+        ? mutationResultTypes(this.schema, result.document, entities)
+        : undefined,
+      namedResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
+        ? namedResultTypes(this.schema, result.document, entities)
+        : undefined,
+      abstractResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
+        ? abstractResultTypes(this.schema, result.document, entities)
+        : undefined,
+      ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
+      ...(operation.refetch ? { refetch: operation.refetch } : {}),
+      ...(operation.insertCall ? { inserts: true } : {}),
+      ...(operation.inserts?.length
+        ? {
+          insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names,
+            operation.refetch?.kind === 'false' ? replaced : undefined, (check) => check.feed && (replaced(check) ? this.pagesByCursor(check.feed) : false), insertedPlaces, counted),
+        }
+        : {}),
+      ...(insertedPlaces && Object.keys(insertedPlaces).length ? { inserted: insertedPlaces } : {}),
+      ...(operation.removeCall ? { removes: operation.removeCall } : {}),
+      ...(operation.removeFromFeed ? { removesFromFeed: operation.removeFromFeed } : {}),
+      // Each feed it removes from, followed to its startPages(): `tactiql print` asks those alone.
+      ...(removedFrom?.length && removedFrom.every((each) => each.names) ? { removesFromFeeds: [...new Set(removedFrom.flatMap((each) => each.names!))].sort() } : {}),
+      // Each list read from query data it removes from (`remove: { from: issue.labels({ first: 10 }) }`): `tactiql print` asks the queries that hold it.
+      ...(operation.removeLists?.length ? { removesFromLists: removeTargets(operation.removeLists, this.schema.queryType ?? 'Query', counted, heldBy) } : {}),
+      // A subscription: what its event cannot bring of what queries read (`tactiql print` says it, with the way out).
+      ...(result.unbrought?.length ? { unbrought: result.unbrought } : {}),
+      // The lists asked again whatever refetch says: a page reads their count or cursors (TACTIQL1363).
+      ...(() => {
+        const asks = { ...(operation.inserts?.some((check) => counted(check)) ? { insert: true as const } : {}), ...(operation.removeLists?.some((check) => counted(check)) ? { remove: true as const } : {}) };
+        return Object.keys(asks).length ? { counted: asks } : {};
+      })(),
+      annotated: result.annotated,
+      feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent, path: operation.route?.path },
+      pagedBy: operation.operation === 'query' && !result.problems.length && owner.isFeed(operation)
+        ? pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type)))
+        : undefined,
+      ...(operation.operation === 'query' && owner.isPreviousFeed(operation) ? { direction: 'previous' as const } : {}),
+      ...(() => {
+        // A query's own, as its definition writes it, with the arguments down to its lists.
+        if (operation.operation === 'query' && operation.stableUnder && !owner.isFeed(operation) && !result.problems.length) {
+          return { stableUnder: operation.stableUnder.fields, listedBy: pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type))) };
+        }
+        const stable = operation.operation === 'query' && owner.isPages(operation) ? owner.stableUnderOf(operation) : undefined;
+        return stable === undefined || stable === 'unknown' ? {} : { stableUnder: stable };
+      })(),
+      ...(test ? { test: true as const } : {}),
+      ...(leftOut.length ? { leftOut } : {}),
+      diagnostics,
+    };
+    if (carried) this.carried.set(linked, carried);
+    else if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
+    this.links.set(operation, linked);
+    if (result.routes.length) {
+      linked.routes = result.routes.map((route) => ({ feed: route.feed.name, path: route.path, pages: this.link(route.pages), operation: route.pages, bind: route.bind }));
+      for (const route of linked.routes) diagnostics.push(...route.pages.diagnostics);
+    }
+    this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
+    // What a guard the query cannot keep covers (TACTIQL1342) is made when asked (`notes`), from the linked document.
+    if (!rejected && !result.problems.length) this.noted.set(linked, operation);
+    return linked;
+  }
+
+  /** (An operation never sent: see `linkOnce`.) */
+  private derivedLink(operation: OperationIR): LinkedOperation {
+    // Never sent: each parent's route has a pages operation of its own.
+    const stub: LinkedOperation = {
+      name: operation.name, kind: operation.operation, file: operation.file, document: '', sent: '', persistedDocument: '', id: '',
+      variables: operation.variables, dependencies: [], fragments: [], typenames: [], guards: [], derived: true, diagnostics: [],
+      feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
+    };
+    this.links.set(operation, stub);
+    return stub;
+  }
+
+  /** (The document of an operation, linked under the frame of its module: see `linkOnce`.) */
+  private linkedDocument(operation: OperationIR, owner: ModuleAnalysis) {
     const linking = this.linking;
     this.linking = owner.file;
     let result: LinkResult;
@@ -95,110 +259,85 @@ export abstract class Linking extends SiteKeys {
     } finally {
       this.linking = linking;
     }
-    // A read the analysis rejected (an argument it could not move to the query start, a
-    // field called without its arguments) leaves the document incomplete: validating it
-    // only repeats that error as a compiler bug. The error at the read is the one to fix.
-    const rejected = [operation.file, ...result.fragments.map((fragment) => fragment.file)]
-      .some((file) => this.analyze(file)?.diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
-    // Two parts with one label (`<Later>`): said below at each site, not as a document the compiler got wrong.
-    const sameLabel = (problem: { code: string; message: string }) => problem.code === codes.invalidDocument && /"defer\(label:\)".*must be unique/.test(problem.message);
-    const problems = (rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems).filter((problem) => !sameLabel(problem));
-    const diagnostics = problems.map((problem) => {
-      if ((problem.code === codes.invalidDocument || problem.code === codes.incompleteImplementation) && !problem.at && problem.origins) {
-        const traced = this.traceInvalid(operation, result, problem);
-        if (traced) return traced;
-      }
-      const at = problem.at;
-      const analysis = at ? this.analysisOf(at.file) : undefined;
-      // The site's own advice replaces the recipe's text; the recipe it names stays.
-      const extra = [{ help: problem.help, recipe: problem.recipe, fix: problem.fix }] as ExtraArgs<Code>;
-      const diagnostic = analysis && at
-        ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message, ...extra)
-        : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message, ...extra);
-      if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
-      return diagnostic;
-    });
-    // `<Later>` (see later.ts): where step 1 builds no part, and parts that bring nothing.
-    let parts = result.problems.every(sameLabel) && result.document.includes('@defer') ? operationParts(this.schema.schema, result.document) : [];
+    return { result, empty, deferred, carried, test, events, insertedInto };
+  }
+
+  /** (How each `<Later>` part is asked again, and the parts that cannot be: see `linkOnce`.) */
+  private laterParts(operation: OperationIR, result: LinkResult, parts: ReturnType<typeof operationParts>, diagnostics: Diagnostic[]): { parts: ReturnType<typeof operationParts>; retries: PartRetryWay[] } {
     let retries: PartRetryWay[] = [];
-    if (parts.length) {
-      const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
-      const siteOf = (label: string) => {
-        for (const file of new Set(files)) {
-          const analysis = this.analysisOf(file);
-          const site = analysis?.laterSites.find((candidate) => candidate.label === label);
-          if (analysis && site) return { analysis, site };
-        }
-        return undefined;
-      };
-      // A mutation's or a subscription's result comes whole: no part of it can show earlier.
-      if (operation.operation !== 'query') {
-        for (const part of parts) {
-          const found = siteOf(part.label);
-          if (!found) continue;
-          const name = found.analysis.sourceText.slice(found.site.element.start + 1).match(/^[\w$.]+/)?.[0] ?? 'it';
-          diagnostics.push(found.analysis.diagnostic('error', codes.laterNotBuilt, found.site.element.start, found.site.element.end,
-            laterRefusal(operation.operation, name, operation.name), { recipe: 'outside-later' }));
-        }
-        parts = [];
-      } else {
-        // One label on two parts (two modules of one name, as for fragments): the response cannot tell them apart.
-        const twice = labelsTwice(result.document);
-        const seen = new Set<string>();
-        for (const part of parts) {
-          if (twice.has(part.label) && seen.has(part.label)) {
-            const sites = [...new Set(files)].flatMap((file) => {
-              const analysis = this.analysisOf(file);
-              return (analysis?.laterSites ?? []).filter((site) => site.label === part.label).map((site) => ({ analysis: analysis!, site }));
-            });
-            for (const [index, { analysis, site }] of sites.entries()) {
-              const others = sites.filter((_, other) => other !== index).map((other) => relative(this.config.root, other.site.file));
-              diagnostics.push(analysis.diagnostic('error', codes.duplicateName, site.element.start, site.element.end,
-                `The part "${part.label}" of ${operation.name} is also deferred by ${[...new Set(others)].join(', ')}: a response's parts are told apart by their labels. ` +
-                'The label is the function and component inside <Later>, after the module as fragment names have it: rename one of the functions or modules.', { recipe: 'rename' }));
-            }
-          }
-          seen.add(part.label);
-        }
-        // How a `<Later>`'s retry asks each part: alone, by its object's key, or the whole query (see later.ts).
-        retries = parts.map((part) => {
-          const way = partRetry(this.schema, result.document, part, (type) => this.identityOf(type), (type) => this.config.refetch[type]);
-          return 'retry' in way ? { label: part.label, retry: way.retry } : { label: part.label, whole: way.whole };
-        });
+    const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
+    const siteOf = (label: string) => {
+      for (const file of new Set(files)) {
+        const analysis = this.analysisOf(file);
+        const site = analysis?.laterSites.find((candidate) => candidate.label === label);
+        if (analysis && site) return { analysis, site };
       }
-    }
-    // A `<Later>` all of whose sites the first part has: it defers nothing (one with a site that brings
-    // something does defer, and its other sites are simply in the first part).
-    if (empty.length) {
-      const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
-      const sitesOf = (label: string) => {
-        for (const file of new Set(files)) {
-          const analysis = this.analysisOf(file);
-          const site = analysis?.laterSites.find((candidate) => candidate.label === label);
-          if (analysis && site) return { analysis, site };
-        }
-        return undefined;
-      };
-      const emptyLabels = new Set(empty.map((part) => part.label));
-      for (const part of empty) {
-        const found = sitesOf(part.label);
+      return undefined;
+    };
+    // A mutation's or a subscription's result comes whole: no part of it can show earlier.
+    if (operation.operation !== 'query') {
+      for (const part of parts) {
+        const found = siteOf(part.label);
         if (!found) continue;
-        const { analysis, site } = found;
-        const others = analysis.laterSites.filter((other) => other.later.start === site.later.start && deferred.has(other.label));
-        if (!others.every((other) => emptyLabels.has(other.label))) continue;
-        diagnostics.push(analysis.diagnostic('warning', codes.laterDefersNothing, site.element.start, site.element.end,
-          laterDefersNothing(operation.name, site.fragment, part), { recipe: 'component-inside' }));
+        const name = found.analysis.sourceText.slice(found.site.element.start + 1).match(/^[\w$.]+/)?.[0] ?? 'it';
+        diagnostics.push(found.analysis.diagnostic('error', codes.laterNotBuilt, found.site.element.start, found.site.element.end,
+          laterRefusal(operation.operation, name, operation.name), { recipe: 'outside-later' }));
       }
-    }
-    // What tests read of an app operation's data: only what its document has (see test-reads.ts).
-    if (!test && this.config.tests.length && !result.problems.length) {
-      this.linking = owner.file;
-      try {
-        diagnostics.push(...testReadProblems(this.testReadsHost(), operation, result.document));
-      } finally {
-        this.linking = linking;
+      parts = [];
+    } else {
+      // One label on two parts (two modules of one name, as for fragments): the response cannot tell them apart.
+      const twice = labelsTwice(result.document);
+      const seen = new Set<string>();
+      for (const part of parts) {
+        if (twice.has(part.label) && seen.has(part.label)) {
+          const sites = [...new Set(files)].flatMap((file) => {
+            const analysis = this.analysisOf(file);
+            return (analysis?.laterSites ?? []).filter((site) => site.label === part.label).map((site) => ({ analysis: analysis!, site }));
+          });
+          for (const [index, { analysis, site }] of sites.entries()) {
+            const others = sites.filter((_, other) => other !== index).map((other) => relative(this.config.root, other.site.file));
+            diagnostics.push(analysis.diagnostic('error', codes.duplicateName, site.element.start, site.element.end,
+              `The part "${part.label}" of ${operation.name} is also deferred by ${[...new Set(others)].join(', ')}: a response's parts are told apart by their labels. ` +
+              'The label is the function and component inside <Later>, after the module as fragment names have it: rename one of the functions or modules.', { recipe: 'rename' }));
+          }
+        }
+        seen.add(part.label);
       }
+      // How a `<Later>`'s retry asks each part: alone, by its object's key, or the whole query (see later.ts).
+      retries = parts.map((part) => {
+        const way = partRetry(this.schema, result.document, part, (type) => this.identityOf(type), (type) => this.config.refetch[type]);
+        return 'retry' in way ? { label: part.label, retry: way.retry } : { label: part.label, whole: way.whole };
+      });
     }
+    return { parts, retries };
+  }
+
+  /** (A `<Later>` that defers nothing: see `linkOnce`.) */
+  private emptyLaterParts(operation: OperationIR, result: LinkResult, empty: EmptyPart[], deferred: ReadonlySet<string>, diagnostics: Diagnostic[]): void {
+    const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
+    const sitesOf = (label: string) => {
+      for (const file of new Set(files)) {
+        const analysis = this.analysisOf(file);
+        const site = analysis?.laterSites.find((candidate) => candidate.label === label);
+        if (analysis && site) return { analysis, site };
+      }
+      return undefined;
+    };
+    const emptyLabels = new Set(empty.map((part) => part.label));
+    for (const part of empty) {
+      const found = sitesOf(part.label);
+      if (!found) continue;
+      const { analysis, site } = found;
+      const others = analysis.laterSites.filter((other) => other.later.start === site.later.start && deferred.has(other.label));
+      if (!others.every((other) => emptyLabels.has(other.label))) continue;
+      diagnostics.push(analysis.diagnostic('warning', codes.laterDefersNothing, site.element.start, site.element.end,
+        laterDefersNothing(operation.name, site.fragment, part), { recipe: 'component-inside' }));
+    }
+  }
+
+  /** (What the inserts, removes and events of an operation are checked for: see `linkOnce`.) */
+  private insertChecks(operation: OperationIR, owner: ModuleAnalysis, result: LinkResult, events: ReturnType<Linking['eventSelection']> | undefined,
+    insertedInto: ReturnType<Linking['insertedSelection']> | undefined, diagnostics: Diagnostic[]) {
     // What the inserts of a mutation write, against what their lists' items read.
     const inserted = operation.inserts || operation.removeLists || operation.values ? this.insertDiagnostics(operation) : undefined;
     if (inserted) diagnostics.push(...inserted.diagnostics);
@@ -330,120 +469,7 @@ export abstract class Linking extends SiteKeys {
       uses.anything = true;
       for (const reader of inserted?.readers ?? []) uses.analyses.add(reader);
     }
-    // The feeds of `remove: { from: feed }`: where the compiler follows each.
-    const removedFrom = operation.removeFeeds?.map((origin) => this.feedNames(origin));
-
-    // The manifest's text and the id's hash are of the bytes urql sends, so a server that checks
-    // a text against its id (automatic persisted queries) accepts what arrives.
-    // The test fragments that read something of this operation's data, which it leaves out.
-    const reads = (set: SelectionSet) => set.fields.size > 0 || set.spreads.size > 0 || set.inline.size > 0;
-    const leftOut = result.leftOut
-      .filter((fragment) => reads(this.standIns.get(fragment)?.set ?? fragment.set))
-      .map((fragment) => ({ name: fragment.name, file: fragment.file }));
-    const shorter = this.config.optimizeQueries && operation.operation === 'query' && !rejected &&
-      !result.problems.length && result.native === undefined && !deferred.size
-      ? shorterQuery(this.schema.schema, result.document) : undefined;
-    const sent = shorter ?? asSent(result.document);
-    const persistedDocument = result.native ?? sent;
-    const entities = mergeEntities(result.entities, operation.entities);
-    // Where the result holds the object each insert is confirmed by: null there, it inserted nothing.
-    const insertedPlaces = operation.operation === 'mutation' && operation.inserts?.length && !result.problems.length
-      ? insertedAt(this.schema, result.document, [...new Set(operation.inserts.map((check) => check.type))], (type) => this.identityOf(type))
-      : undefined;
-    // The one query whose data a list removed from is read from where the call names it (none for a
-    // fragment's props, a nested feed's later pages, or data of two queries): `tactiql print` says it is asked.
-    const heldBy = (check: InsertCheck) => {
-      const sources = check.held?.() ?? [];
-      const names = new Set(sources.map((source) => source.root.kind === 'operation' && source.root.operation === 'query' && !source.root.derived ? source.root.name : ''));
-      return names.size === 1 && !names.has('') ? [...names][0] : undefined;
-    };
-    const linked: LinkedOperation = {
-      name: operation.name,
-      kind: operation.operation,
-      file: operation.file,
-      document: result.document,
-      ...(shorter ? { optimized: true as const } : {}),
-      sent,
-      persistedDocument,
-      id: createHash('sha256').update(persistedDocument).digest('hex'),
-      variables: result.variables,
-      ...(result.directiveVariables ? { directiveVariables: result.directiveVariables } : {}),
-      // With the modules whose fragment was left out because they reported an error: `check` of this module names that error.
-      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...(removedFrom?.flatMap((each) => each.files) ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
-      fragments: result.fragments.map((fragment) =>
-        result.merged.includes(fragment.name)
-          ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
-          : { name: fragment.name, file: fragment.file }),
-      typenames: result.typenames,
-      places: operation.operation === 'query' && !result.problems.length
-        ? queryPlaces(this.schema, result.document, (type) => this.identityOf(type), this.config.refetch)
-        : undefined,
-      skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
-      guards: !result.problems.length ? guardVariables(result.document) : [],
-      ...(parts.length ? { parts } : {}),
-      ...(retries.length ? { retries } : {}),
-      entities,
-      directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
-        ? mutationResultTypes(this.schema, result.document, entities)
-        : undefined,
-      namedResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
-        ? namedResultTypes(this.schema, result.document, entities)
-        : undefined,
-      abstractResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
-        ? abstractResultTypes(this.schema, result.document, entities)
-        : undefined,
-      ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
-      ...(operation.refetch ? { refetch: operation.refetch } : {}),
-      ...(operation.insertCall ? { inserts: true } : {}),
-      ...(operation.inserts?.length
-        ? {
-          insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names,
-            operation.refetch?.kind === 'false' ? replaced : undefined, (check) => check.feed && (replaced(check) ? this.pagesByCursor(check.feed) : false), insertedPlaces, counted),
-        }
-        : {}),
-      ...(insertedPlaces && Object.keys(insertedPlaces).length ? { inserted: insertedPlaces } : {}),
-      ...(operation.removeCall ? { removes: operation.removeCall } : {}),
-      ...(operation.removeFromFeed ? { removesFromFeed: operation.removeFromFeed } : {}),
-      // Each feed it removes from, followed to its startPages(): `tactiql print` asks those alone.
-      ...(removedFrom?.length && removedFrom.every((each) => each.names) ? { removesFromFeeds: [...new Set(removedFrom.flatMap((each) => each.names!))].sort() } : {}),
-      // Each list read from query data it removes from (`remove: { from: issue.labels({ first: 10 }) }`): `tactiql print` asks the queries that hold it.
-      ...(operation.removeLists?.length ? { removesFromLists: removeTargets(operation.removeLists, this.schema.queryType ?? 'Query', counted, heldBy) } : {}),
-      // A subscription: what its event cannot bring of what queries read (`tactiql print` says it, with the way out).
-      ...(result.unbrought?.length ? { unbrought: result.unbrought } : {}),
-      // The lists asked again whatever refetch says: a page reads their count or cursors (TACTIQL1363).
-      ...(() => {
-        const asks = { ...(operation.inserts?.some((check) => counted(check)) ? { insert: true as const } : {}), ...(operation.removeLists?.some((check) => counted(check)) ? { remove: true as const } : {}) };
-        return Object.keys(asks).length ? { counted: asks } : {};
-      })(),
-      annotated: result.annotated,
-      feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent, path: operation.route?.path },
-      pagedBy: operation.operation === 'query' && !result.problems.length && owner.isFeed(operation)
-        ? pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type)))
-        : undefined,
-      ...(operation.operation === 'query' && owner.isPreviousFeed(operation) ? { direction: 'previous' as const } : {}),
-      ...(() => {
-        // A query's own, as its definition writes it, with the arguments down to its lists.
-        if (operation.operation === 'query' && operation.stableUnder && !owner.isFeed(operation) && !result.problems.length) {
-          return { stableUnder: operation.stableUnder.fields, listedBy: pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type))) };
-        }
-        const stable = operation.operation === 'query' && owner.isPages(operation) ? owner.stableUnderOf(operation) : undefined;
-        return stable === undefined || stable === 'unknown' ? {} : { stableUnder: stable };
-      })(),
-      ...(test ? { test: true as const } : {}),
-      ...(leftOut.length ? { leftOut } : {}),
-      diagnostics,
-    };
-    if (carried) this.carried.set(linked, carried);
-    else if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
-    this.links.set(operation, linked);
-    if (result.routes.length) {
-      linked.routes = result.routes.map((route) => ({ feed: route.feed.name, path: route.path, pages: this.link(route.pages), operation: route.pages, bind: route.bind }));
-      for (const route of linked.routes) diagnostics.push(...route.pages.diagnostics);
-    }
-    this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
-    // What a guard the query cannot keep covers (TACTIQL1342) is made when asked (`notes`), from the linked document.
-    if (!rejected && !result.problems.length) this.noted.set(linked, operation);
-    return linked;
+    return { inserted, replaced, counted };
   }
 
   /**
