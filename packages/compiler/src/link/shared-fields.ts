@@ -1,5 +1,9 @@
+/**
+ * Fields the project's queries read on each type: what one query adds so that another finds its
+ * data in the cache.
+ */
 import { walkSelectionSets, type Argument, type SelectionSet } from '../ir.ts';
-import type { ModuleAnalysis } from '../analysis/analyze.ts';
+import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { printArguments } from '../shared/print.ts';
 
 /** Per type, the entries read on it: by name, and `name(args)` with arguments. */

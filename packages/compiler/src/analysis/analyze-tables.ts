@@ -7,7 +7,7 @@ import type { KeyRewrites } from './analysis-results.ts';
 import { CONNECT, DEFINE_PAGES, DEFINE_QUERY, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from '../schema/codegen.ts';
 import type { PropertyNames } from '../checker/facts.ts';
 import type { PassedValues, SlotDefault } from '../ir.ts';
-import type { Target, Throwing, Value } from './analyze.ts';
+import type { Target, Throwing, Value } from './analysis-types.ts';
 
 /**
  * The names compiled code introduces, before `ModuleAnalysis.binding` makes them unique

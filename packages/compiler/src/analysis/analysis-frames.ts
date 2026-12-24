@@ -5,7 +5,7 @@
  * code, already under its frame; its public data was computed there. The lists must name every
  * public member (`Unlisted` below fails to compile otherwise).
  */
-import { ModuleAnalysis } from './analyze.ts';
+import { ModuleAnalysis } from './module/module-analysis.ts';
 import type { AnalysisHost } from './analysis-types.ts';
 import { frameMethods } from '../checker/text-reads.ts';
 

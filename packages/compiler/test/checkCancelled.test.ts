@@ -8,7 +8,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { ModuleAnalysis } from '../src/analysis/analyze.ts';
+import { ModuleAnalysis } from '../src/analysis/module/module-analysis.ts';
 import { CheckCancelled, Compiler, resolveConfig, type BackendName, type CheckResult } from '../src/index.ts';
 
 const example = realpathSync(join(import.meta.dirname, '../../../examples/todos'));

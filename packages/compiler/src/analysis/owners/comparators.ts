@@ -1,0 +1,278 @@
+/**
+ * Memo comparators, and parameters typed by what they read (`Pick<Todo, 'text'>`) rather than by the schema type.
+ */
+import type { FnNode } from '../analysis-types.ts';
+import type { Ast, Sync } from '../../checker/backend.ts';
+import { isExternalPath } from '../builtins.ts';
+import { tactiqlPackageOf } from '../../shared/own-packages.ts';
+import { keyOf, same } from '../../shared/node-keys.ts';
+import { RecordSlots } from './record-slots.ts';
+
+export abstract class Comparators extends RecordSlots {
+  /** memo comparators found, by function: why their parameters are not followed (see `comparatorWhy`). */
+  private comparators = new Map<string, string | undefined>();
+  /** The schema object type whose fields some of these properties are, declared in the generated module (a `Pick<>` or `Omit<>` keeps the field's declaration), when they are all one type's; the others are the app's own (`extra`) (in `ContextShapes`). */
+  protected abstract projectedFrom(properties: readonly Sync.Symbol[]): string | undefined;
+  /** A use of the props object a prop typed with some fields is read from (see `projectionHeld`) (in `ParameterTypes`). */
+  protected abstract propsUseHeld(node: Ast.Node, member: string, bound: Set<string>): boolean;
+
+  /**
+   * Members of a props object typed with some of a schema type's fields (`{ todo: Pick<Todo, 'text' | 'author'> }`, `Omit<>`,
+   * `Partial<Pick<>>`, an interface that extends one) that hold a whole schema object (`author: User`, a list of them): one
+   * slot each at the member's path, so what the function reads of it is followed, as for a parameter typed so itself. Its
+   * other fields stay what the type states, selected where the data is passed.
+   */
+  protected projectedSlots(type: Sync.Type): { path: readonly string[]; carried: readonly string[] }[] {
+    const { SymbolFlags, TypeFlags } = this.host.backend.sync;
+    const base = type.flags === TypeFlags.Object ? type : this.facts.nonNullable(type);
+    if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.isList(base)) return [];
+    const all = this.facts.mayHold(this.checker.getPropertiesOfType(base));
+    // A method is a function, none of whose properties is a schema type's field (a Map's, a Promise's: most of a library's).
+    const properties = all.filter((property) => !(property.flags & SymbolFlags.Method));
+    if (!properties.length) return [];
+    const types = this.facts.typesOfSymbols(properties);
+    // What each member is without null and undefined, then the properties of those that are objects: a round trip each for
+    // all the members, not one per member (most are a library's or a string: the props of an element, a Map's methods).
+    const members = this.facts.nonNullableEach(types);
+    const objects = members.flatMap((member, index) => (member.flags & (TypeFlags.Object | TypeFlags.Intersection) ? [index] : []));
+    if (!objects.length) return [];
+    const fields = this.facts.propertiesOfTypes(objects.map((index) => members[index]!));
+    const slots: { path: readonly string[]; carried: readonly string[] }[] = [];
+    objects.forEach((index, at) => {
+      const member = members[index]!;
+      // Asked only of a member that is some of a schema type's fields: whether it is the whole type (a slot of its own,
+      // see `recordSlots`) or a list (whose members are its methods, none a field).
+      if (!this.projectedFrom(fields[at]!) || this.facts.carried(member).length || this.facts.isList(member) || this.fixtureShape(member)) return;
+      for (const inner of this.recordSlots(member)) slots.push({ path: [properties[index]!.name, inner.name], carried: inner.carried });
+    });
+    return slots;
+  }
+
+  /**
+   * A mapped type of TactiQL's own packages over a schema type (`Answered<Query>` of a mock client's fixture, `Fixture<T>`):
+   * what a test writes for the mock to answer, never data a query fetched. (Every mapped type the runtime declares over the
+   * app's types is one of these; the app's data is typed by the generated module, `Pick<>`, `Omit<>`, or its own types.)
+   */
+  private fixtureShape(member: Sync.Type): boolean {
+    const { ObjectFlags, TypeFlags } = this.host.backend.sync;
+    // (With more beside it, `ExactFixture<>`'s check of the keys written: a fixture still.)
+    if (member.flags & TypeFlags.Intersection) return (member as Sync.UnionOrIntersectionType).getTypes().some((part) => this.fixtureShape(part));
+    if (!(member.flags & TypeFlags.Object) || !((member as Sync.ObjectType).objectFlags & ObjectFlags.Mapped)) return false;
+    const declarations = member.getSymbol()?.declarations ?? [];
+    return declarations.length > 0 && declarations.every((declaration) => !!tactiqlPackageOf(declaration.path));
+  }
+
+  /** A package's memo, also called through another name (`const compareWith = memo`). */
+  protected memoComparator(call: Ast.CallExpression): Ast.Node | undefined {
+    const compare = call.arguments[1];
+    return compare && this.isMemoSignature(this.signatureOf(call)) ? compare : undefined;
+  }
+
+  protected isMemoSignature(signature: Sync.Signature): boolean {
+    const declaration = signature.declaration;
+    if (declaration?.kind !== this.kind.FunctionDeclaration || !isExternalPath(declaration.path)) return false;
+    const fn = declaration.resolve() as Ast.FunctionDeclaration | undefined;
+    return fn?.name?.text === 'memo';
+  }
+
+  protected comparatorMessage(row: Ast.Node, name?: string): string {
+    const component = this.skipOuter(row);
+    const shown = (this.isFnNode(component) && this.functionName(component)) || this.shortText(component);
+    return `${name ? `"${name}"` : 'it'} is memo's comparator, which React calls with the props of "${shown}", and the compiler does not add what a ` +
+      `comparator reads to the query. Compare the data by identity (before.todo === after.todo), or hand what it compares as a prop of its ` +
+      `own where the data is passed (authorId={todo.author?.id}) and compare that`;
+  }
+
+  /**
+   * Why a function's parameters hold data the compiler cannot trace when it is memo's comparator (`memo(Row, (before, after)
+   * => ...)`, or a function of this module handed there by name): React calls it with the component's props, and what it
+   * reads of them is not added to the query. Reading schema data there is TACTIQL1001; comparing the data by identity or
+   * comparing other props reads none. (Following its reads into the component's fragment, as the component's own, is
+   * not done.)
+   */
+  protected comparatorWhy(fn: FnNode): string | undefined {
+    const key = keyOf(fn);
+    if (this.comparators.has(key)) return this.comparators.get(key);
+    const k = this.kind;
+    const memoCall = (call: Ast.Node | undefined, argument: Ast.Node): Ast.CallExpression | undefined => {
+      if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[1], argument)) return undefined;
+      return this.memoComparator(call as Ast.CallExpression) ? call as Ast.CallExpression : undefined;
+    };
+    let argument: Ast.Node = fn;
+    while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
+    let call = memoCall(argument.parent, argument);
+    let name = call ? undefined : fn.kind === k.FunctionDeclaration ? (fn as Ast.FunctionDeclaration).name?.text : undefined;
+    const holder = this.skipOuter(fn).parent;
+    if (!call && !name && holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).name.kind === k.Identifier) name = ((holder as Ast.VariableDeclaration).name as Ast.Identifier).text;
+    if (!call && name) {
+      const declared = fn.kind === k.FunctionDeclaration ? fn : holder;
+      const find = (node: Ast.Node): void => {
+        if (call) return;
+        if (node.kind === k.Identifier && (node as Ast.Identifier).text === name) {
+          // A call's second argument first, by syntax, then what the name is: a module that uses its functions otherwise
+          // (`todos.map(label)`) asks the checker nothing here.
+          const outer = this.outermost(node);
+          const parent = outer.parent;
+          if (parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[1], outer) && same(this.declarationOf(node), declared)) {
+            call = memoCall(parent, outer);
+          }
+        }
+        node.forEachChild(find);
+      };
+      fn.getSourceFile().forEachChild(find);
+    }
+    const why = call && this.comparatorMessage(call.arguments[0]!, name);
+    this.comparators.set(key, why);
+    return why;
+  }
+
+  /**
+   * Whether all a function does with a prop typed with some of a schema type's fields is what the compiler follows, so that
+   * its slots one member down (see `projectedSlots`) hold all it reads there: the prop is read by member (`todo.author`,
+   * `const { author } = todo`), tested, or handed whole to a component or to a function of the project, and the function
+   * itself is not handed to a library as a later argument (memo's comparator, which the library calls with the props).
+   * Anything else (`get(todo, 'author.name')`, a table's `data: [row]`, a copy) takes the prop where the compiler does not
+   * follow it: the prop gets no slots, and its whole schema object is said where the data is passed (TACTIQL1007), as
+   * before such a prop had them. Only syntax: an alias of the prop (`const t = todo`) is taken out of sight too.
+   */
+  protected projectionHeld(fn: FnNode, parameter: Ast.ParameterDeclaration, member: string): boolean {
+    return !this.projectionBlock(fn, parameter, member);
+  }
+
+  /** The first use that keeps a prop typed with some of a schema type's fields from its slots (see `projectionHeld`). */
+  protected projectionBlock(fn: FnNode, parameter: Ast.ParameterDeclaration, member: string): Ast.Node | undefined {
+    const k = this.kind;
+    if (!fn.body) return undefined;
+    // The function handed to a call after its first argument (`memo(Row, sameAuthor)`): the library calls it.
+    const names = new Set<string>();
+    if (fn.kind === k.FunctionDeclaration && (fn as Ast.FunctionDeclaration).name) names.add((fn as Ast.FunctionDeclaration).name!.text);
+    const holder = this.skipOuter(fn).parent;
+    if (holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).name.kind === k.Identifier) {
+      names.add(((holder as Ast.VariableDeclaration).name as Ast.Identifier).text);
+    }
+    let later: Ast.Node | undefined;
+    const findLater = (node: Ast.Node): void => {
+      if (later) return;
+      if (node.kind === k.Identifier && names.has((node as Ast.Identifier).text)) {
+        const outer = this.outermost(node);
+        const call = outer.parent;
+        if (call?.kind === k.CallExpression && (call as Ast.CallExpression).arguments.some((argument, at) => at > 0 && same(argument, outer))) later = node;
+      }
+      node.forEachChild(findLater);
+    };
+    if (names.size) fn.getSourceFile().forEachChild(findLater);
+    if (later) return later;
+    // The names the prop goes by in the body: the binding of the member, or the props object it is read from.
+    const props = new Set<string>();
+    const bound = new Set<string>();
+    const name = parameter.name;
+    if (name.kind === k.Identifier) props.add((name as Ast.Identifier).text);
+    else if (name.kind === k.ObjectBindingPattern) {
+      for (const element of (name as Ast.ObjectBindingPattern).elements) {
+        const local = element.name;
+        if (!local) continue;
+        if (element.dotDotDotToken) {
+          if (local.kind === k.Identifier) props.add((local as Ast.Identifier).text);
+          continue;
+        }
+        const key = element.propertyName ?? local;
+        if (key.kind !== k.Identifier || (key as Ast.Identifier).text !== member) continue;
+        // `{ todo: { author } }`: taken apart where it is received.
+        if (local.kind !== k.Identifier) continue;
+        bound.add((local as Ast.Identifier).text);
+      }
+    } else return parameter;
+    let blocked: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (blocked) return;
+      if (node.kind === k.Identifier && !this.isDeclarationName(node)) {
+        const text = (node as Ast.Identifier).text;
+        if (bound.has(text) ? !this.projectionUseHeld(node) : props.has(text) && !this.propsUseHeld(node, member, bound)) blocked = node;
+      }
+      node.forEachChild(visit);
+    };
+    // A name the walk binds (`const { todo } = props`) may be used above where it is bound, in a function written there
+    // (`const name = () => get(todo, 'author.name')`, a hoisted declaration): the walk is made again until it binds no
+    // new name, so that every use of each is looked at. It ends: `bound` only grows, and only by names written in `fn`.
+    for (let size = -1; !blocked && size !== bound.size;) {
+      size = bound.size;
+      fn.body.forEachChild(visit);
+    }
+    return blocked;
+  }
+
+  /** The expression a node is the value of, through parentheses, `!` and `as` (see `skipOuter`). */
+  protected outermost(node: Ast.Node): Ast.Node {
+    const k = this.kind;
+    let outer = node;
+    while (outer.parent && [k.ParenthesizedExpression, k.NonNullExpression, k.AsExpression, k.SatisfiesExpression, k.TypeAssertionExpression].includes(outer.parent.kind)) outer = outer.parent;
+    return outer;
+  }
+
+  /** Whether a name is the one a declaration or a binding gives, or a property's name, not a use of a value. */
+  protected isDeclarationName(node: Ast.Node): boolean {
+    const k = this.kind;
+    const parent = node.parent;
+    if (!parent) return false;
+    if ((parent.kind === k.PropertyAccessExpression) && same((parent as Ast.PropertyAccessExpression).name, node)) return true;
+    if ((parent.kind === k.PropertyAssignment || parent.kind === k.BindingElement || parent.kind === k.VariableDeclaration || parent.kind === k.Parameter ||
+      parent.kind === k.FunctionDeclaration || parent.kind === k.JsxAttribute) && same((parent as { name?: Ast.Node }).name, node)) return true;
+    return parent.kind === k.BindingElement && same((parent as Ast.BindingElement).propertyName, node);
+  }
+
+  /** A use of the prop typed with some fields (see `projectionHeld`): read by member, tested, taken apart, or handed whole to a component or a function of the project. */
+  protected projectionUseHeld(node: Ast.Node): boolean {
+    const k = this.kind;
+    const outer = this.outermost(node);
+    const parent = outer.parent;
+    if (!parent) return false;
+    switch (parent.kind) {
+      case k.PropertyAccessExpression:
+        return same((parent as Ast.PropertyAccessExpression).expression, outer);
+      case k.ElementAccessExpression:
+        return same((parent as Ast.ElementAccessExpression).expression, outer) &&
+          [k.StringLiteral, k.NoSubstitutionTemplateLiteral].includes((parent as Ast.ElementAccessExpression).argumentExpression.kind);
+      case k.VariableDeclaration:
+        return (parent as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern;
+      case k.PrefixUnaryExpression:
+      case k.TypeOfExpression:
+      case k.IfStatement:
+        return true;
+      case k.ConditionalExpression:
+        return same((parent as Ast.ConditionalExpression).condition, outer);
+      case k.BinaryExpression: {
+        const operator = (parent as Ast.BinaryExpression).operatorToken.kind;
+        return [k.EqualsEqualsEqualsToken, k.ExclamationEqualsEqualsToken, k.EqualsEqualsToken, k.ExclamationEqualsToken].includes(operator) ||
+          ([k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken].includes(operator) && same((parent as Ast.BinaryExpression).left, outer));
+      }
+      case k.JsxExpression:
+        return parent.parent?.kind === k.JsxAttribute;
+      case k.JsxSpreadAttribute:
+        return true;
+      case k.ShorthandPropertyAssignment:
+      case k.PropertyAssignment: {
+        // `Next({ todo, flag })`: an object written as the argument of a function of the project.
+        const object = parent.parent;
+        return !!object && object.kind === k.ObjectLiteralExpression && this.projectCallArgument(this.outermost(object));
+      }
+      case k.ArrayLiteralExpression: {
+        // The dependencies of a hook (`useMemo(() => ..., [todo])`): only the identity is read.
+        const call = this.outermost(parent).parent;
+        return call?.kind === k.CallExpression && !same((call as Ast.CallExpression).arguments[0], this.outermost(parent)) &&
+          /^use[A-Z]\w*$/.test(this.calleeText(call as Ast.CallExpression).split('.').at(-1) ?? '');
+      }
+      default:
+        return this.projectCallArgument(outer);
+    }
+  }
+
+  /** Whether an expression is an argument of a call of a function of the project, written with a body. */
+  protected projectCallArgument(outer: Ast.Node): boolean {
+    const call = outer.parent;
+    if (call?.kind !== this.kind.CallExpression || !(call as Ast.CallExpression).arguments.some((argument) => same(argument, outer))) return false;
+    let declaration = this.declarationOf((call as Ast.CallExpression).expression);
+    if (declaration?.kind === this.kind.VariableDeclaration) declaration = (declaration as Ast.VariableDeclaration).initializer;
+    declaration = declaration && this.skipOuter(declaration);
+    return !!declaration && this.isFnNode(declaration) && !!declaration.body && !isExternalPath(declaration.getSourceFile().fileName);
+  }
+}

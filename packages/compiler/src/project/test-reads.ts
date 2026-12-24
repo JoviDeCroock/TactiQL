@@ -12,7 +12,7 @@
  * app module) is checked whole, at the place it renders it.
  */
 import { Kind, parse, type DocumentNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
-import type { ModuleAnalysis } from '../analysis/analyze.ts';
+import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import type { FragmentIR, OperationIR, RootIR, SelectionSet, SpreadNode } from '../ir.ts';
 

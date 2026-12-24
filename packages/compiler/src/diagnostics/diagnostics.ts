@@ -1,3 +1,7 @@
+/**
+ * Diagnostics: their codes, what one holds, how it is written out, and the registry of codes with
+ * their recipes.
+ */
 import { readSourceText, sourceText } from '../shared/source-text.ts';
 import type { Topic } from './topics.ts';
 import { registry1000 } from './registry-1000.ts';

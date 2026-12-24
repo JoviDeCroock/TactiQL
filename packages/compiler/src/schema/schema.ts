@@ -1,3 +1,7 @@
+/**
+ * The schema as the compiler asks it, and how it is read: SDL files, introspection results, an
+ * endpoint.
+ */
 import { readSourceText } from '../shared/source-text.ts';
 import { isAbsolute, relative } from 'node:path';
 import { codes } from '../diagnostics/diagnostics.ts';

@@ -21,7 +21,7 @@ const SITE = /getResolvedSignature|calleeFunction\(|signature\.declaration|this\
 const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get |abstract )*([\w$]+)(?:<[^>]*>)?\(/;
 /** A member declared `abstract` in a base class: a signature with no body, so never a site. */
 const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
-/** A function at the top of a module other than analyze.ts (whose rows count one under the member above it). */
+/** A function at the top of a module. */
 const FUNCTION = /^(?:export )?(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(/;
 /** The primitives every site goes through: not rows. */
 const PRIMITIVES = new Set(['signatureOf', 'prefetchSignatures', 'calleeFunction']);
@@ -38,7 +38,7 @@ function sitesIn(file: string, source: string): Site[] {
   const out: Site[] = [];
   let method = '(module)';
   source.split('\n').forEach((text, index) => {
-    const member = MEMBER.exec(text) ?? (file === 'analysis/analyze.ts' ? null : FUNCTION.exec(text));
+    const member = MEMBER.exec(text) ?? FUNCTION.exec(text);
     if (member) method = member[1]!;
     if (SITE.test(text) && !PRIMITIVES.has(method) && !ABSTRACT.test(text)) out.push({ file, method, line: index });
   });
@@ -47,7 +47,7 @@ function sitesIn(file: string, source: string): Site[] {
 
 interface Row { file: string; method: string; sites: number; fixture: string; why: boolean }
 
-/** The table of SOUNDNESS.md: under a heading for each file of src with a site (`### \`analyze.ts\``). */
+/** The table of SOUNDNESS.md: under a heading for each file of src with a site (`### \`analysis/places/aliases.ts\``). */
 function rows(): Row[] {
   const out: Row[] = [];
   // (The section "The table": other tables of the file are not rows.)
@@ -165,7 +165,7 @@ function instrument(source: string, copy: string): void {
   const out: string[] = [];
   lines.forEach((text, index) => {
     const indent = /^\s*/.exec(text)![0];
-    const analyzed = source === 'analysis/analyze.ts' ? 'this.file' : "(typeof this === 'object' && this !== null && 'file' in this ? (this as any).file : undefined)";
+    const analyzed = "(typeof this === 'object' && this !== null && 'file' in this ? (this as any).file : undefined)";
     for (const method of before.get(index) ?? []) out.push(`${indent}(globalThis as any).__tactiqlSite?.(${JSON.stringify(source)}, ${JSON.stringify(method)}, ${analyzed});`);
     out.push(text);
   });

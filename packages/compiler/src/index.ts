@@ -1,7 +1,8 @@
 // The calls for an editor (hover, find reads, lenses, go to the schema, what an edit costs, list hints): `EDITOR_API`
 // in editor-api.ts names each, the positions it takes, and which stage of it can cost a whole check.
 export { EDITOR_API, type EditorCall } from './editor/editor-api.ts';
-export { CheckCancelled, Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
+export { CheckCancelled, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler/compiler-types.ts';
+export { Compiler } from './compiler/compiler.ts';
 export { doingOf, during } from './shared/doing.ts';
 export { liveWatchdogs } from './checker/checker-watchdog.ts';
 export type { Doing } from './shared/doing.ts';
@@ -10,7 +11,7 @@ export type { GraphcacheOptions, SchemaTableData } from './schema/companions.ts'
 export { BuildSession, fileStamp, stripsDocuments } from './build.ts';
 export { writeManifestFile } from './project/manifest-file.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
-export type { CheckOptions, CheckResult, CompilerOptions, LinkedOperation, LinkedRoute, ModuleDependencies, TransformOptions, TransformResult, UnsentOperation, UpdateOptions } from './compiler.ts';
+export type { CheckOptions, CheckResult, CompilerOptions, LinkedOperation, LinkedRoute, ModuleDependencies, TransformOptions, TransformResult, UnsentOperation, UpdateOptions } from './compiler/compiler-types.ts';
 export { configFileOf, defineConfig, findConfigFile, loadConfig, reloadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix, SNAPSHOT_FILE } from './project/config.ts';
 export type { TactiqlConfig, PersistedConfig, ResolvedConfig } from './project/config.ts';
 export { loadNextOptions, nextOptionsOf, nextRoutes } from './project/next.ts';
@@ -55,7 +56,8 @@ export type {
   VariableDef,
 } from './ir.ts';
 export type { BackendName, CheckerProcess } from './checker/backend.ts';
-export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analysis/analyze.ts';
+export type { ArgumentSite, FixtureSite, ReadProvenance, StructuralSelection } from './analysis/analysis-results.ts';
+export type { ModuleAnalysis } from './analysis/module/module-analysis.ts';
 export { callsOnLine, droppedIn, formatConditions, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './reports/why.ts';
 export { boundLine, LIMIT_ARGUMENTS, listBounds, listLabel, listLimit, type ListBound, type ListField, type ListStep } from './reports/list-bounds.ts';
 export { lensesIn, resolveLens, type Lens, type LensAfter, type LensList, type LensOperation, type LensOptions } from './editor/lenses.ts';

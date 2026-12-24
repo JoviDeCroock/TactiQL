@@ -1,3 +1,6 @@
+/**
+ * Source text as files hold it: a byte order mark read and written back.
+ */
 import { readFileSync } from 'node:fs';
 
 /**

@@ -1,3 +1,7 @@
+/**
+ * Generates the module a project imports its API from: types of the schema, `api`, enums and
+ * scalars.
+ */
 import {
   getNamedType,
   getNullableType,

@@ -8,7 +8,7 @@
  * typed any, TACTIQL1352; `JSON.stringify` of it whole, TACTIQL1351; a read it lost) may read any field of their types.
  */
 import { isInterfaceType, isObjectType, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
-import type { Compiler } from '../compiler.ts';
+import type { Compiler } from '../compiler/compiler.ts';
 import { isTestModule } from '../project/config.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { nearestTypeNames } from '../shared/nearest-names.ts';

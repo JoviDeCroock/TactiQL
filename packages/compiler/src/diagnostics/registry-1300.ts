@@ -1,3 +1,6 @@
+/**
+ * The codes from TACTIQL1300: what each means and the recipes that fix it.
+ */
 import type { CodeInfo } from './diagnostics.ts';
 import { page, RECIPE } from './registry-setups.ts';
 

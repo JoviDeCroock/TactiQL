@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { moduleNamesFor } from '../src/analysis/analyze.ts';
+import { moduleNamesFor } from '../src/project/module-names.ts';
 import { Compiler, resolveConfig } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { runtimeStub } from './projectRuntime.ts';

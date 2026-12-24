@@ -9,7 +9,8 @@
  * config adds more either way.
  */
 import { matchesGlob, relative } from 'node:path';
-import type { Entry, Edit, FnNode } from '../analysis/analyze.ts';
+import type { Entry, Edit } from '../analysis/analysis-results.ts';
+import type { FnNode } from '../analysis/analysis-types.ts';
 import { isTestModule } from './config.ts';
 import { loadedBy, loaderArgument } from './loader.ts';
 import type { Ast, Backend, Sync } from '../checker/backend.ts';

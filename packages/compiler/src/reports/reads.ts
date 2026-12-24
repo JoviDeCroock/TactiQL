@@ -15,8 +15,8 @@
 import { relative, sep } from 'node:path';
 import { getNullableType, isInterfaceType, isListType, isObjectType, isUnionType } from 'graphql';
 import type { ReadProvenance, StructuralSelection } from '../analysis/analysis-results.ts';
-import type { ModuleAnalysis } from '../analysis/analyze.ts';
-import type { Compiler } from '../compiler.ts';
+import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
+import type { Compiler } from '../compiler/compiler.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
 import type { RootIR, SelectionSet } from '../ir.ts';
 import { within } from '../checker/text-reads.ts';

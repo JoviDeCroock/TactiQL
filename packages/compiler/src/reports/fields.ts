@@ -27,7 +27,8 @@ import { relative } from 'node:path';
 import { getNamedType, getNullableType, isListType, Kind, parse, visit, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import { printInline } from '../shared/print.ts';
 import { runSteps, type Steps } from '../shared/steps.ts';
-import type { Compiler, LinkedOperation } from '../compiler.ts';
+import type { Compiler } from '../compiler/compiler.ts';
+import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import { conditionsOf, implied } from '../link/later.ts';
 import { conditionsAt, formatConditions, guardedAt, structuralSites, whyFile, type WhyDroppedGuard, type WhyGuarded, type WhyOptions } from './why.ts';
 

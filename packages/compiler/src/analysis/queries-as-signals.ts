@@ -1,9 +1,8 @@
 /**
- * Layer 6 of the chain listed at the top of analyze.ts, the section "Queries as signals" of a
- * module's analysis: `const todo = api.live(definition, arg)`, a live query held in a
- * module-level `const`, the signals it and other modules' computed signals give, and the
- * fragments of the functions that read them. What it calls in the rest of the analysis is
- * declared as abstract members in `AnalysisSurface`, or here when no other section calls it.
+ * `const todo = api.live(definition, arg)`, a live query held in a module-level `const`, the
+ * signals it and other modules' computed signals give, and the fragments of the functions that
+ * read them. What it calls in the rest of the analysis is declared as abstract members in
+ * `AnalysisSurface`, or here when no other section calls it.
  */
 import type { LiveQuery, Returned } from './analysis-results.ts';
 import type { CallLike, ComputedMember, DefinitionUse, FnNode, SignalSite, Value } from './analysis-types.ts';
@@ -45,27 +44,27 @@ export abstract class QueriesAsSignals extends FragmentArguments {
   readonly feeds = new Set<string>();
 
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
-  /** The help of a diagnostic about `what`, which keeps its value across renders: keep the id instead and look the object up in the current data (in `ReturnSummaries`). */
+  /** The help of a diagnostic about `what`, which keeps its value across renders: keep the id instead and look the object up in the current data (in `SettledBindings`). */
   protected abstract acrossRenders(what: string): string;
-  /** The name a callee is known by: `f` for `f`, `o.f`, `o['f']` or `o[key]` (`const key = 'f'`) (in `ReturnSummaries`). */
+  /** The name a callee is known by: `f` for `f`, `o.f`, `o['f']` or `o[key]` (`const key = 'f'`) (in `Consumers`). */
   protected abstract branchName(node: Ast.Node): string | undefined;
-  /** How a call runs a definition: `startQuery(def, ...)`, or `preload`, `fetch` or `watch` of what `connect(client)` returned; undefined for any other call (in `Operations`). */
+  /** How a call runs a definition: `startQuery(def, ...)`, or `preload`, `fetch` or `watch` of what `connect(client)` returned; undefined for any other call (in `DefinitionOperations`). */
   abstract definitionUse(call: Ast.CallExpression): DefinitionUse | undefined;
-  /** The schema types a value of a library type may hold: in its type arguments, or else in its properties and index signatures (in `Resolution`). */
+  /** The schema types a value of a library type may hold: in its type arguments, or else in its properties and index signatures (in `LooseValues`). */
   protected abstract heldTypenames(type: Sync.Type): readonly string[];
-  /** A call of `mock()` from `@tactiql/runtime/testing`, recognised by the module that declares it (in `Resolution`). */
+  /** A call of `mock()` from `@tactiql/runtime/testing`, recognised by the module that declares it (in `WrittenObjects`). */
   protected abstract isMock(call: Ast.CallExpression, name?: string): boolean;
-  /** `mergeValues` for values that may be untraceable: then so is the whole (in `Resolution`). */
+  /** `mergeValues` for values that may be untraceable: then so is the whole (in `TracedValues`). */
   protected abstract mergeLost(values: readonly Value[]): Value;
-  /** The pages of a feed, from what its page function returns: indexing and array callbacks keep its members (in `Resolution`). */
+  /** The pages of a feed, from what its page function returns: indexing and array callbacks keep its members (in `PagesData`). */
   protected abstract pagesOfResult(value: Value): Value;
-  /** The expression naming the context a JSX element provides, by syntax (in `ContextData`). */
+  /** The expression naming the context a JSX element provides, by syntax (in `ContextShapes`). */
   protected abstract providerNamed(node: Ast.Node): Ast.Node | undefined;
   /** The text of a string literal key (`'fetch'`, `` `fetch` ``), else undefined (in `Provenance`). */
   protected abstract stringKey(key: Ast.Node): string | undefined;
-  /** What a function of this module returns, as far as schema data goes (computed where its parameters resolve to its fragments, replayed by callers) (in `ReturnSummaries`). */
+  /** What a function of this module returns, as far as schema data goes (computed where its parameters resolve to its fragments, replayed by callers) (in `Summaries`). */
   abstract summaryOf(fn: FnNode): readonly Returned[];
-  /** Every member path of a summary that holds the function's own query data (in `ReturnSummaries`). */
+  /** Every member path of a summary that holds the function's own query data (in `Consumers`). */
   protected abstract visitQueryReturns(items: readonly Returned[], path: readonly string[], found: (path: readonly string[], on: string, split?: true) => void): void;
 
   // ---------------------------------------------------------------------------

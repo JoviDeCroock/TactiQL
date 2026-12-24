@@ -4,7 +4,7 @@
  * that receives schema data).
  */
 
-import type { FnNode } from './analysis/analyze.ts';
+import type { FnNode } from './analysis/analysis-types.ts';
 import type { Ast } from './checker/backend.ts';
 import type { RefetchOption } from './analysis/optimistic.ts';
 import type { Lazy } from './checker/text-reads.ts';

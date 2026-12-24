@@ -1,3 +1,7 @@
+/**
+ * What the analysis asks of types, kept by type: property names and their types, signatures,
+ * constraints, the generated module's branded types.
+ */
 import type { Ast, Backend, Sync } from './backend.ts';
 import { isExternalPath } from '../analysis/builtins.ts';
 import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, PREVIOUS_PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from '../schema/codegen.ts';

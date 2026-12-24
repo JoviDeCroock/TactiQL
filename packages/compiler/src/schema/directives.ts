@@ -1,3 +1,6 @@
+/**
+ * Directives sent with every operation, and their variables.
+ */
 import { DirectiveLocation, type GraphQLDirective } from 'graphql';
 import type { OperationType } from '../ir.ts';
 import type { SchemaModel } from './schema.ts';

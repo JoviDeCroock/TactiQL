@@ -1,3 +1,6 @@
+/**
+ * The codes from TACTIQL1000: what each means and the recipes that fix it.
+ */
 import type { CodeInfo } from './diagnostics.ts';
 import { AVATAR, hops, onTodo, onUser, page, ROW, withTodo, withViewer } from './registry-setups.ts';
 

@@ -11,9 +11,10 @@ import { join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
-import { ModuleAnalysis } from '../src/analysis/analyze.ts';
+import { ModuleAnalysis } from '../src/analysis/module/module-analysis.ts';
 import { BuildSession, Compiler, loadConfig, readIndex, resolveConfig, type BackendName, type BuildMode } from '../src/index.ts';
 import { currentFrame, ReadingCache, readText, within, type ReadFrame } from '../src/checker/text-reads.ts';
+import { chainOf } from './chain.ts';
 import { withinMeasure } from './measures.ts';
 
 const src = join(import.meta.dirname, '../src');
@@ -57,30 +58,8 @@ const PLAIN: Readonly<Record<string, string>> = {
 
 /** Modules whose class fields belong to one frame: filled and read only under it. */
 const OWN_FRAME: Readonly<Record<string, string>> = {
-  'analysis/analyze.ts': "a ModuleAnalysis's own, under its frame: its ways in from outside are framed (analysis-frames.ts)",
-  'analysis/ambient-values.ts': 'a section of ModuleAnalysis',
-  'analysis/argument-sites.ts': 'a section of ModuleAnalysis',
-  'analysis/binding-writes.ts': 'a section of ModuleAnalysis',
-  'analysis/callbacks.ts': 'a section of ModuleAnalysis',
-  'analysis/checker-access.ts': 'a section of ModuleAnalysis',
-  'analysis/context-data.ts': 'a section of ModuleAnalysis',
-  'analysis/fragment-arguments.ts': 'a section of ModuleAnalysis',
-  'analysis/fragment-owners.ts': 'a section of ModuleAnalysis',
-  'analysis/fragment-spreads.ts': 'a section of ModuleAnalysis',
-  'analysis/hoisting.ts': 'a section of ModuleAnalysis',
-  'analysis/module-syntax.ts': 'a section of ModuleAnalysis',
-  'analysis/operations.ts': 'a section of ModuleAnalysis',
-  'analysis/package-forms.ts': 'a section of ModuleAnalysis',
-  'analysis/places.ts': 'a section of ModuleAnalysis',
-  'analysis/provenance.ts': 'a section of ModuleAnalysis',
-  'analysis/queries-as-signals.ts': 'a section of ModuleAnalysis',
-  'analysis/resolution.ts': 'a section of ModuleAnalysis',
-  'analysis/return-summaries.ts': 'a section of ModuleAnalysis',
-  'analysis/selections.ts': 'a section of ModuleAnalysis',
-  'analysis/syntax-helpers.ts': 'a section of ModuleAnalysis',
-  'analysis/typed-positions.ts': 'a section of ModuleAnalysis',
-  'analysis/write-rule.ts': 'a section of ModuleAnalysis',
-  'link/operation-link.ts': "an OperationLink's own: one link, under the link's frame",
+  ...Object.fromEntries(chainOf('analysis/module/module-analysis.ts').map((file) => [file, "a ModuleAnalysis's own, under its frame: its ways in from outside are framed (analysis-frames.ts)"])),
+  ...Object.fromEntries(chainOf('link/operation/operation-link.ts').map((file) => [file, "an OperationLink's own: one link, under the link's frame"])),
 };
 
 /**
@@ -93,7 +72,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     imported: 'digests of the config modules Node imported, checked against disk before opening a compiler. No analysis frame reads them.',
   },
   'shared/own-packages.ts': Object.fromEntries(['byDir', 'byFile'].map((name) => [name, "package.json files read from the file system, emptied with each snapshot (the compiler's `manifests`); a change of one is a change of the options"])),
-  'compiler.ts': {
+  'compiler/compiler-state.ts': {
     baseNamesOfChanged: 'file names',
     linkBindings: 'keyed by a linked operation, which its taker had from `link`, which enters the link',
     emptied: 'IR made from the key, which its taker had from an analysis it entered',
@@ -159,13 +138,18 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'reports/fields.ts': { branchOf: 'a flag of a guard its asker holds' },
 };
 
+/** The fields `bind()` empties for a new snapshot of the program. */
+function emptiedByBind(): Set<string> {
+  const text = read('compiler/snapshots.ts');
+  const start = text.indexOf('  protected bind(): void {');
+  if (start < 0) throw new Error('compiler/snapshots.ts has no bind()');
+  return new Set([...text.slice(start, text.indexOf('\n  }\n', start)).matchAll(/this\.(\w+)(?:\.clear\(\)| = undefined;)/g)].map((match) => match[1]!));
+}
+
 describe('text reads', () => {
   it('every cache bind() empties replays what its entries read, or says why it reads none', () => {
-    const text = read('compiler.ts');
-    const start = text.indexOf('  private bind(): void {');
-    const body = text.slice(start, text.indexOf('\n  }\n', start));
-    const emptied = new Set([...body.matchAll(/this\.(\w+)(?:\.clear\(\)| = undefined;)/g)].map((match) => match[1]!));
-    const caches = new Set([...text.matchAll(/^ {2}(?:private |readonly )*(\w+) = new ReadingCache</gm)].map((match) => match[1]!));
+    const emptied = emptiedByBind();
+    const caches = new Set([...read('compiler/compiler-state.ts').matchAll(/^ {2}(?:private |protected |readonly )*(\w+) = new ReadingCache</gm)].map((match) => match[1]!));
     const unexplained = [...emptied].filter((name) => !caches.has(name) && !Object.hasOwn(PLAIN, name));
     expect(unexplained, 'a new per-snapshot cache: a ReadingCache, or a row of PLAIN with why a hit reads no text').toEqual([]);
     expect(Object.keys(PLAIN).filter((name) => !emptied.has(name) || caches.has(name)), 'rows of PLAIN bind() no longer empties as a plain cache').toEqual([]);
@@ -174,15 +158,13 @@ describe('text reads', () => {
 
   it('every other long-lived cache is a ReadingCache, belongs to one frame, or says why it reads no text', () => {
     const files = (readdirSync(src, { recursive: true }) as string[]).filter((file) => file.endsWith('.ts'));
-    const text = read('compiler.ts');
-    const start = text.indexOf('  private bind(): void {');
-    const emptied = new Set([...text.slice(start, text.indexOf('\n  }\n', start)).matchAll(/this\.(\w+)(?:\.clear\(\)| = undefined;)/g)].map((match) => match[1]!));
+    const emptied = emptiedByBind();
     const found: Record<string, string[]> = {};
     for (const file of files) {
       const source = read(file);
       const fields = OWN_FRAME[file] ? [] : [...source.matchAll(/^ {2}(?:(?:private|protected|public|readonly|static) )*(\w+)(?:: [^=\n]+)? = new (?:Map|WeakMap|Set|WeakSet)</gm)].map((match) => match[1]!);
       const modules = [...source.matchAll(/^(?:const|let) (\w+) = new (?:Map|WeakMap|Set|WeakSet)</gm)].map((match) => match[1]!);
-      const names = [...fields, ...modules].filter((name) => file !== 'compiler.ts' || !emptied.has(name));
+      const names = [...fields, ...modules].filter((name) => file !== 'compiler/compiler-state.ts' || !emptied.has(name));
       if (names.length) found[file] = names.sort();
     }
     const unexplained = Object.entries(found).flatMap(([file, names]) => names.filter((name) => !SHARED[file]?.[name]).map((name) => `${file}: ${name}`));

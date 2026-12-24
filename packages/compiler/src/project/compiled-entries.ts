@@ -1,3 +1,7 @@
+/**
+ * Imports of runtime entries whose calls the compiler has to rewrite, found in the text of a file
+ * it does not compile.
+ */
 import type { Backend } from '../checker/backend.ts';
 
 /**

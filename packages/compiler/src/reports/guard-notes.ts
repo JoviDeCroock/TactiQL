@@ -4,7 +4,8 @@
  * that is fetched whatever the guard says. Made where an operation is linked, from what `why`
  * says it drops (`droppedIn`): the same guards, the same reasons.
  */
-import type { Compiler, LinkedOperation } from '../compiler.ts';
+import type { Compiler } from '../compiler/compiler.ts';
+import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { askedAgain } from '../link/again.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from '../ir.ts';

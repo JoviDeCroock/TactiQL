@@ -1,9 +1,7 @@
 /**
- * Layer 12 of the chain listed at the top of analyze.ts, the section "Syntax helpers" of a
- * module's analysis: more of the module's syntax alone: the property a name spells, the names
- * of accesses, functions, elements and classes, a parameter's default. What it calls further up
- * the chain is declared as abstract members in the layers below, or here when no other layer
- * calls it.
+ * More of the module's syntax alone: the property a name spells, the names of accesses, functions,
+ * elements and classes, a parameter's default. What it calls further up the chain is declared as
+ * abstract members in the layers below, or here when no other layer calls it.
  */
 import type { Passed } from './analysis-results.ts';
 import type { FnNode } from './analysis-types.ts';
@@ -12,19 +10,19 @@ import { same } from '../shared/node-keys.ts';
 import { Selections } from './selections.ts';
 
 export abstract class ModuleSyntax extends Selections {
-  /** The name of the hook or function a callee names; undefined for one that only has a render hook's name (in `ReturnSummaries`). */
+  /** The name of the hook or function a callee names; undefined for one that only has a render hook's name (in `SettledBindings`). */
   protected abstract hookName(callee: Ast.Node): string | undefined;
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** The attributes of a JSX element written as `name={expression}`, by name (in `FragmentSpreads`). */
+  /** The attributes of a JSX element written as `name={expression}`, by name (in `HeldValues`). */
   protected abstract jsxAttributes(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): Map<string, Ast.Node>;
-  /** The field names a computed key can stand for: a literal, or an expression typed as a string literal or a union of them (each is selected). Any other key on schema data is an error, since the compiler cannot tell which field is read (in `Resolution`). */
+  /** The field names a computed key can stand for: a literal, or an expression typed as a string literal or a union of them (each is selected). Any other key on schema data is an error, since the compiler cannot tell which field is read (in `ReadKeys`). */
   protected abstract keysOf(expression: Ast.Node, at: Ast.Node, report?: boolean): string[] | undefined;
   /** The names a binding pattern binds, in order: `{ a, b: { c = 1 }, ...rest }` binds a, c and rest. */
   protected abstract namesBound(name: Ast.Node): Ast.Identifier[];
-  /** The values returned expressions may be: both branches of a conditional, both sides of `??` and `||`, the right of `&&` (in `Callbacks`). */
+  /** The values returned expressions may be: both branches of a conditional, both sides of `??` and `||`, the right of `&&` (in `ReturnedFunctions`). */
   protected abstract returnedLeaves(returned: readonly Ast.Node[]): Ast.Node[];
-  /** A call of a state hook whose code is out of sight (`useState`, `useReducer`), or of a store (`useStore(selector)`): what it keeps. A hook of the project is followed instead. / /** The name of a store's hook called (`useStore` of `const useStore = create(...)`), else undefined (in `Resolution`). */
+  /** A call of a state hook whose code is out of sight (`useState`, `useReducer`), or of a store (`useStore(selector)`): what it keeps. A hook of the project is followed instead. / /** The name of a store's hook called (`useStore` of `const useStore = create(...)`), else undefined (in `KeptData`). */
   protected abstract storeHookName(callee: Ast.Node): string | undefined;
 
   // ---------------------------------------------------------------------------

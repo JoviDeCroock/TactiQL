@@ -1,11 +1,10 @@
 /**
- * The second layer of a module's analysis: what it asks the type checker (types, signatures,
- * symbols, references, a callee's declaration), fetched in batches and kept, and the reads
- * that only need those answers (declared members and calls, how far a use narrows a type).
- * Layer 2 of the chain listed at the top of analyze.ts; nothing here calls up into it.
+ * What the analysis asks the type checker (types, signatures, symbols, references, a callee's
+ * declaration), fetched in batches and kept, and the reads that only need those answers (declared
+ * members and calls, how far a use narrows a type). It calls nothing further up the chain.
  */
 import type { Ast, Sync } from '../checker/backend.ts';
-import type { AnalysisHost, CallLike, Narrowing } from './analyze.ts';
+import type { AnalysisHost, CallLike, Narrowing } from './analysis-types.ts';
 import type { TypeFacts } from '../checker/facts.ts';
 import { keyOf } from '../shared/node-keys.ts';
 import type { SchemaModel } from '../schema/schema.ts';

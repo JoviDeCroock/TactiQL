@@ -1,3 +1,6 @@
+/**
+ * The files generated beside the API: Graphcache's configuration and the test client.
+ */
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

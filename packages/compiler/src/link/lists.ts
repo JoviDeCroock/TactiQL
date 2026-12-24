@@ -1,3 +1,6 @@
+/**
+ * The lists of a paged operation: the pages it selects, for merging one into the next.
+ */
 import {
   getNamedType,
   getNullableType,

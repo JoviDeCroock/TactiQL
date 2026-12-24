@@ -1,0 +1,405 @@
+/**
+ * Files that changed (`update`): what an edit can alter, told from its text and its declarations before anything is
+ * analysed again.
+ */
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import '../analysis/analysis-frames.ts';
+import { readSourceText, sourceText } from '../shared/source-text.ts';
+import { programNamesOf, sameFile } from '../shared/file-identity.ts';
+import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
+import { type Sync } from '../checker/backend.ts';
+import { CheckerEnded } from '../checker/checker-failure.ts';
+import { type Diagnostic } from '../diagnostics/diagnostics.ts';
+import { fieldsReadBy, type Fields } from '../link/shared-fields.ts';
+import { entered, ownFrame, WHOLE_PROJECT, within } from '../checker/text-reads.ts';
+import { type EditEffect, type PendingEdit, onlyTrivia, declaresItsText, FIELDS_ON, fieldsOn, CARRIED, type UpdateOptions, type Carried, sameCarried } from './compiler-types.ts';
+import { Snapshots } from './snapshots.ts';
+
+export abstract class Edits extends Snapshots {
+  /**
+   * Brings the compiler up to date with file changes. Invalidates all analyses. A text given (an
+   * overlay, a file read again) is taken without its byte order mark, as the checker reads a file
+   * (see source-text.ts): offsets are in the text without it, whichever way it came.
+   *
+   * A file named otherwise than the program knows it by (another case, a symlinked directory: see file-identity.ts) is
+   * taken under the program's name, so the overlay holds one key per file. An update that throws leaves the compiler
+   * on the snapshot and overlay it had before: the next update does not meet what made it throw.
+   */
+  update(options: UpdateOptions = {}): void {
+    const overlayBefore = new Map(this.overlay);
+    const shadowedBefore = new Set(this.shadowed);
+    // Without writes, the generated files in memory stay what codegen writes, whatever happens on disk.
+    const generated = (file: string) => !this.generatedInMemory.has(file);
+    // Each file under the name the program knows it by (`knownName`); a file created is not in the program yet.
+    const named = (files: readonly string[] | undefined) => (files ?? []).map((file) => this.knownName(file)).filter(generated);
+    const created = (options.created ?? []).filter(generated);
+    const deleted = named(options.deleted);
+    let changed = named(options.changed);
+    const overlaid = Object.entries(options.overlay ?? {}).map(([file, text]) => {
+      const name = this.setOverlay(file, sourceText(text));
+      this.shadowed.delete(name);
+      return name;
+    });
+    // Snapshots keep earlier overlays, so a file that changed on disk has to be
+    // overlaid again with what is there now: in this update only, when it is no longer overlaid.
+    const once = new Map<string, string>();
+    for (const file of named(options.restored)) {
+      if (this.overlayKeyOf(file) === undefined) continue;
+      this.setOverlay(file, undefined);
+      this.shadowed.add(file);
+      if (existsSync(file)) once.set(file, readSourceText(file));
+      else if (!deleted.includes(file)) deleted.push(file);
+    }
+    for (const file of deleted) {
+      if (this.overlayKeyOf(file) === undefined) continue;
+      this.setOverlay(file, undefined);
+      this.shadowed.add(file);
+    }
+    for (const file of created) if (this.shadowed.has(file) && existsSync(file)) once.set(file, readSourceText(file));
+    const gone: string[] = [];
+    for (const file of changed) {
+      const overlayed = this.overlayKeyOf(file) !== undefined;
+      if (!overlayed && !this.shadowed.has(file)) continue;
+      if (existsSync(file)) {
+        if (overlayed) this.setOverlay(file, readSourceText(file));
+        else once.set(file, readSourceText(file));
+      } else {
+        // The snapshot would keep the last text it was given: the file is deleted.
+        if (overlayed) {
+          this.setOverlay(file, undefined);
+          this.shadowed.add(file);
+        }
+        gone.push(file);
+      }
+    }
+    if (gone.length) {
+      changed = changed.filter((file) => !gone.includes(file));
+      deleted.push(...gone);
+    }
+    const edited = [...changed, ...overlaid, ...once.keys()];
+    // The files changed only after their last token (`afterLastToken`): every node of theirs is what it was.
+    const inert = !created.length && !deleted.length ? within(ownFrame(), () => this.afterLastToken(edited, once)) : new Map<string, string>();
+    // What the edit record reads (the declarations of the changed files, before and after) is its own, owed by no frame.
+    const pending = within(ownFrame(), () => this.editBefore(edited, { ...options, created, deleted }, new Set(inert.keys())));
+    const semantic = edited.filter((file) => !inert.has(file));
+    // Nothing any module reads changed: the project's queries stay as they are.
+    let quiet = edited.length > 0 && !semantic.length && !created.length && !deleted.length;
+    const local = semantic.length > 0 && !created.length && !deleted.length && semantic.every((file) => this.isProjectSource(file));
+    const changes = local ? semantic : [];
+    // Both sides of an import edit count: a caller may stop reading one module and start reading another.
+    if (!quiet) this.invalidateFieldContributions(changes);
+    const previousFiles = this.queryFields.initialized ? this.programFiles() : undefined;
+    const previous = this.snapshot;
+    const layer = [...this.overlay, ...once];
+    try {
+      this.snapshot = previous.update({
+        fileNotifications:
+          changed.length || created.length || deleted.length
+            ? { changed: [...changed], created: [...created], deleted: [...deleted] }
+            : undefined,
+        fileSystem: layer.length ? this.backend.fs.createFileSystemLayer(layer) : undefined,
+        ensurePrograms: true,
+      });
+      if (!local && !quiet) this.callers.resetResolutions();
+      this.bind();
+      // The checker read the file after it was judged: when it holds another text now, it is an edit like any other,
+      // whose region of the project's queries was not taken before the change: they are all taken again.
+      const moved = [...inert].filter(([file, text]) => within(ownFrame(), () => this.program.getSourceFile(file))?.text !== text).map(([file]) => file);
+      if (moved.length) {
+        for (const file of moved) inert.delete(file);
+        quiet = false;
+        this.callers.resetResolutions();
+        this.queryFields.invalidate();
+        this.invalidateQueries();
+      }
+    } catch (error) {
+      // The checker refused the update (two spellings of one file, a path it cannot take) or took it and has no
+      // project after it: back to the snapshot, overlay and shadowed files before, which the next update builds on.
+      this.overlay = overlayBefore;
+      this.shadowed.clear();
+      for (const file of shadowedBefore) this.shadowed.add(file);
+      this.edit = undefined;
+      this.editRest = undefined;
+      this.inertInUpdate = new Set();
+      if (this.snapshot !== previous) {
+        const failed = this.snapshot;
+        this.snapshot = previous;
+        if (!(error instanceof CheckerEnded)) {
+          failed.dispose();
+          this.bind();
+        }
+      }
+      throw error;
+    }
+    previous.dispose();
+    if (previousFiles) {
+      const next = this.programFiles();
+      if (previousFiles.length !== next.length || previousFiles.some((file, i) => file !== next[i])) {
+        this.queryFields.invalidate();
+        this.invalidateQueries();
+      }
+      else if (!quiet) this.invalidateFieldContributions(changes);
+    }
+    this.inertInUpdate = new Set(inert.keys());
+    this.editRest = undefined;
+    this.edit = pending && within(ownFrame(), () => this.editAfter({ ...pending, inert: this.inertInUpdate }));
+    if (!this.queryFields.initialized) {
+      this.projectWideLookup = false;
+      this.searchedMembers.clear();
+      this.callerNames.clear();
+      this.watchesImporters.clear();
+    }
+  }
+
+  /**
+   * The name to take a file by that `path` names, as an update gives it: the name the program knows the file by when
+   * `path` spells one of its files otherwise (see file-identity.ts), else `path`. Candidates share the name's letters;
+   * the file system decides whether one is the file.
+   */
+  protected knownName(path: string): string {
+    const known = this.programNames ??= programNamesOf(this.programFiles());
+    if (known.files.has(path)) return path;
+    const candidates = known.byLetters.get(basename(path).toLowerCase());
+    return candidates?.find((file) => sameFile(file, path)) ?? path;
+  }
+
+  /** The overlay's key for the file `name` names, under whichever spelling it was overlaid. */
+  protected overlayKeyOf(name: string): string | undefined {
+    if (this.overlay.has(name)) return name;
+    const letters = basename(name).toLowerCase();
+    for (const key of this.overlay.keys()) if (basename(key).toLowerCase() === letters && sameFile(key, name)) return key;
+    return undefined;
+  }
+
+  /**
+   * Overlays a file (or drops its overlay, for undefined) under `knownName`, dropping an overlay of the file under
+   * another spelling (one set while the program knew the file by another name): two spellings of one file in one
+   * request are a request the checker refuses. Returns the name taken.
+   */
+  private setOverlay(path: string, text: string | undefined): string {
+    const name = this.knownName(path);
+    const key = this.overlayKeyOf(name);
+    if (key !== undefined) this.overlay.delete(key);
+    if (text !== undefined) this.overlay.set(name, text);
+    return name;
+  }
+
+  /**
+   * Whether the last update changed this file only after its last token (comments or blank lines added, changed or
+   * removed at its end): every token of it, and so every node, is where and what it was, and nothing another module
+   * reads of it changed. Its own module's output may (it holds its text).
+   */
+  changedOnlyAtEnd(file: string): boolean {
+    return this.inertInUpdate.has(this.knownName(file));
+  }
+
+  /**
+   * Of the files an update changes, those whose new text (an overlay's, a shadowed file's in `once`, else the one on disk)
+   * keeps the old text up to the end of its last token and has only comments and white space after it, as the old one
+   * did: by the new text they were judged by (the update checks the checker took that one). A file with no token is not
+   * one (a comment there can be a triple-slash directive or a pragma), nor one whose end starts right after its last
+   * token with something other than white space.
+   */
+  private afterLastToken(edited: readonly string[], once: ReadonlyMap<string, string>): Map<string, string> {
+    const inert = new Map<string, string>();
+    for (const file of new Set(edited)) {
+      // A path the checker refuses (an empty one) is no file of the program: the update's own refusal, after this, puts
+      // the compiler back as it was.
+      const before = (() => {
+        try {
+          return this.program.getSourceFile(file);
+        } catch {
+          return undefined;
+        }
+      })();
+      if (!before) continue;
+      const end = before.endOfFileToken.pos;
+      if (end <= 0) continue;
+      const overlaid = this.overlayKeyOf(file);
+      const now = overlaid !== undefined ? this.overlay.get(overlaid) : once.get(file) ?? (existsSync(file) ? readSourceText(file) : undefined);
+      if (now === undefined) continue;
+      if (now === before.text) {
+        inert.set(file, now);
+        continue;
+      }
+      if (now.length < end || !now.startsWith(before.text.slice(0, end))) continue;
+      if (onlyTrivia(before.text, end) && onlyTrivia(now, end)) inert.set(file, now);
+    }
+    return inert;
+  }
+
+  /** What the last `update` makes fall of what the check before it computed; undefined when nothing had been computed. */
+  lastEdit(): EditEffect | undefined {
+    // What modules read by type is compared when asked, not in `update`: it analyses the modules that fell.
+    const rest = this.editRest;
+    this.editRest = undefined;
+    if (rest) within(ownFrame(), rest);
+    return this.edit;
+  }
+
+  private editBefore(edited: readonly string[], options: UpdateOptions, inert: ReadonlySet<string>): PendingEdit | undefined {
+    if (!this.analysisUses.size && !this.linkUses.size && !this.outputUses.size) return undefined;
+    const start = performance.now();
+    const changed = [...new Set(edited)].sort();
+    const frames = new Map<string, { file: string; texts: ReadonlySet<string>; entered: ReadonlySet<string> }>();
+    for (const [file, uses] of this.analysisUses) frames.set(file, { file, texts: uses.texts, entered: uses.entered });
+    for (const [file, uses] of this.linkUses) frames.set(`link:${file}`, { file, texts: uses.texts, entered: uses.entered });
+    for (const [file, uses] of this.outputUses) frames.set(`output:${file}`, { file, texts: uses.texts, entered: uses.entered });
+    const none = { importers: new Map(), digests: new Map(), program: new Set<string>() };
+    if (options.created?.length || options.deleted?.length) return { changed, frames, everything: "a file created or deleted: the program's files change", ...none, ms: performance.now() - start };
+    // A package's file changes with an install, which can change what any module sees; the import index holds no package files.
+    const installed = changed.find((file) => file.includes('/node_modules/'));
+    if (installed) return { changed, frames, everything: `${installed} is a package's file`, ...none, ms: performance.now() - start };
+    const inProgram = new Set(this.programFiles());
+    // A config file, a schema, a package.json: what it changes reaches every module.
+    const outside = changed.find((file) => !inProgram.has(file));
+    if (outside) return { changed, frames, everything: `${outside} is no file of the program`, ...none, ms: performance.now() - start };
+    try {
+      const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
+      const analyses = [...frames.values()].some((frame) => [...frame.entered].some((id) => id.startsWith(FIELDS_ON))) ? new Map(this.analyses) : undefined;
+      const carried = [...frames.values()].some((frame) => frame.entered.has(CARRIED)) ? new Map(this.carriedInSnapshot) : undefined;
+      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed.filter((file) => !inert.has(file))).digests, analyses, carried, ms: performance.now() - start };
+    } catch (error) {
+      // The record never stops an update: what it could not take makes every frame fall.
+      return { changed, frames, everything: this.recordFailed('before', error), ...none, ms: performance.now() - start };
+    }
+  }
+
+  /**
+   * The types on which the modules whose analyses fell read other fields than before (`PendingEdit.analyses`), or true
+   * for all of them: a module not analyzed before, or whose analysis after fails.
+   */
+  private typesReadOtherwise(before: ReadonlyMap<string, ModuleAnalysis | null>, fell: readonly string[]): ReadonlySet<string> | true {
+    const types = new Set<string>();
+    for (const file of fell) {
+      if (!before.has(file)) return true;
+      const was = fieldsReadBy(before.get(file) ?? undefined).fields;
+      let now: Fields;
+      try {
+        now = fieldsReadBy(this.analyze(file)).fields;
+      } catch (error) {
+        if (error instanceof CheckerEnded) throw error;
+        return true;
+      }
+      for (const type of new Set([...was.keys(), ...now.keys()])) {
+        const a = was.get(type);
+        const b = now.get(type);
+        if (a?.size !== b?.size || [...(a ?? [])].some((entry) => !b!.has(entry))) types.add(type);
+      }
+    }
+    return types;
+  }
+
+  /** Whether one of these mutations carries other fields for the project's queries now (`carriedBy`); true for none known. */
+  private carriesOtherwise(records: readonly Carried[] | undefined): boolean {
+    if (!records?.length) return true;
+    try {
+      return records.some(({ first, entities, fields }) => !sameCarried(this.carriedBy(first, entities), fields));
+    } catch (error) {
+      if (error instanceof CheckerEnded) throw error;
+      return true;
+    }
+  }
+
+  private editAfter(pending: PendingEdit): EditEffect {
+    const start = performance.now();
+    const { changed, frames } = pending;
+    let everything = pending.everything;
+    // A file that joins or leaves the program (an import added or dropped, a test module emptied): what any import
+    // resolves to may change, and a file that left has no declarations to take.
+    if (!everything) {
+      const now = new Set(this.programFiles());
+      const left = [...pending.program].find((file) => !now.has(file));
+      const joined = left ? undefined : [...now].find((file) => !pending.program.has(file));
+      if (left) everything = `${left} left the program`;
+      else if (joined) everything = `${joined} joined the program`;
+    }
+    let declarations: string[] = [];
+    // A file changed only after its last token: no node of it changed, so what other modules read of it is what it was.
+    const inert = pending.inert ?? new Set<string>();
+    const read = changed.filter((file) => !inert.has(file));
+    if (!everything && read.length) {
+      try {
+        const after = this.declarationDigests(read);
+        declarations = read.filter((file) => declaresItsText(file) || after.broken.has(file) || after.digests.get(file) !== pending.digests.get(file));
+      } catch (error) {
+        everything = this.recordFailed('after', error);
+      }
+    }
+    const edited = new Set(changed);
+    const readers = new Set(read);
+    const reached = new Set(declarations.flatMap((file) => pending.importers.get(file) ?? [file]));
+    const falls = new Set<string>();
+    for (const [id, frame] of frames) {
+      if (everything || edited.has(frame.file) || reached.has(frame.file) || (readers.size && frame.entered.has(WHOLE_PROJECT)) || [...frame.texts].some((file) => readers.has(file))) falls.add(id);
+    }
+    // A frame that entered one that fell owes what it owes.
+    const spread = () => {
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const [id, frame] of frames) {
+          if (falls.has(id) || ![...frame.entered].some((entered) => falls.has(entered))) continue;
+          falls.add(id);
+          grew = true;
+        }
+      }
+    };
+    spread();
+    // A frame that entered what the project reads on a type (`fieldsOn`) falls when a module whose analysis fell reads
+    // other fields on it than before. An analysis's frame is keyed by its file.
+    const effect = { changed, declarations, ...(everything ? { everything } : {}), inert: changed.filter((file) => inert.has(file)), falls, ms: pending.ms + performance.now() - start };
+    const { analyses: before, carried } = pending;
+    this.editRest = everything || (!before && !carried) ? undefined : () => {
+      const rest = performance.now();
+      const readsChanged = before ? this.typesReadOtherwise(before, [...falls].filter((id) => frames.get(id)?.file === id)) : new Set<string>();
+      const readsOtherwise = (id: string) => id.startsWith(FIELDS_ON) && (readsChanged === true || readsChanged.has(id.slice(FIELDS_ON.length)));
+      let more = false;
+      for (const [id, frame] of frames) {
+        if (falls.has(id) || ![...frame.entered].some(readsOtherwise)) continue;
+        falls.add(id);
+        more = true;
+      }
+      if (more) spread();
+      // A frame still standing that took what a mutation carries: it falls when that answer is another now.
+      for (const [id, frame] of frames) {
+        if (falls.has(id) || !frame.entered.has(CARRIED) || !this.carriesOtherwise(carried?.get(id))) continue;
+        falls.add(id);
+        more = true;
+      }
+      if (more) spread();
+      effect.ms += performance.now() - rest;
+    };
+    return effect;
+  }
+
+  private recordFailed(when: 'before' | 'after', error: unknown): string {
+    // A checker that ended is no failure of the record: the update that goes on says it.
+    if (error instanceof CheckerEnded) throw error;
+    this.editRecordFailures++;
+    return `the edit record failed ${when} the change: ${(error as Error).message}`;
+  }
+
+  /**
+   * The digest of each file's declaration output (one batch: the emit of each script and, after an edit, the syntax
+   * errors, which an emit does not report), and the scripts with a syntax error. A declaration file or JSON: its text.
+   */
+  private declarationDigests(files: readonly string[]): { digests: Map<string, string>; broken: Set<string> } {
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    const scripts = files.filter((file) => !declaresItsText(file));
+    const digests = new Map<string, string>();
+    const broken = new Set<string>();
+    for (const file of files) if (declaresItsText(file)) digests.set(file, digest(this.program.getSourceFile(file)?.text ?? ''));
+    if (!scripts.length) return { digests, broken };
+    const answers = this.api.batch(...scripts.map((file) => this.program.getDeclarationEmit.gen([file])), this.program.getSyntacticDiagnostics.gen(scripts)) as unknown[];
+    scripts.forEach((file, index) => {
+      // A Map by file name on one backend, a list on the other.
+      const outputs = (answers[index] as { outputFiles?: unknown }).outputFiles;
+      const list = (outputs instanceof Map ? [...outputs.values()] : Array.isArray(outputs) ? outputs : Object.values(outputs ?? {})) as { text: string }[];
+      digests.set(file, digest(list.map((each) => each.text).join('\0')));
+    });
+    for (const each of answers[scripts.length] as readonly Sync.Diagnostic[]) if (each.category === 1 && each.fileName) broken.add(each.fileName);
+    return { digests, broken };
+  }
+}

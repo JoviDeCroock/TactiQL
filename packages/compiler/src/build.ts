@@ -1,10 +1,15 @@
+/**
+ * A build session, what every plugin compiles through: modules compiled on demand, files that
+ * change while it is open, the generated module and the operations snapshot kept up to date.
+ */
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './analysis/builtins.ts';
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, type Dirent, type Stats } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { sourceText } from './shared/source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
+import { Compiler } from './compiler/compiler.ts';
+import { manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler/compiler-types.ts';
 import { writeManifestFile } from './project/manifest-file.ts';
 import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './project/config.ts';
 import type { NextOptions } from './project/next.ts';

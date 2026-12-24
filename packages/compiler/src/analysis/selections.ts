@@ -1,8 +1,7 @@
 /**
- * Layer 11 of the chain listed at the top of analyze.ts, the section "Selections" of a
- * module's analysis: selecting a field in the targets a read reaches (`selectField`), and the
- * rewrite of a field call into a read of its response key. What it calls further up the chain
- * is declared as abstract members in the layers below, or here when no other layer calls it.
+ * Selecting a field in the targets a read reaches (`selectField`), and the rewrite of a field call
+ * into a read of its response key. What it calls further up the chain is declared as abstract
+ * members in the layers below, or here when no other layer calls it.
  */
 import type { GraphQLField } from 'graphql';
 import type { Edit, ReadProvenance } from './analysis-results.ts';
@@ -13,11 +12,11 @@ import { START_QUERY } from '../schema/codegen.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { createSelectionSet, mergeCondition, type Argument, type RootIR, type SelectionSet } from '../ir.ts';
 import { keyOf } from '../shared/node-keys.ts';
-import { Operations } from './operations.ts';
+import { MutationCalls } from './operations/mutation-calls.ts';
 import { printArguments } from '../shared/print.ts';
 import { isRequiredInput } from '../schema/schema-defaults.ts';
 
-export abstract class Selections extends Operations {
+export abstract class Selections extends MutationCalls {
   protected aliasEdits = new Map<string, Edit>();
   protected checkedReads = new Map<string, CheckedRead>();
   /**
@@ -30,7 +29,7 @@ export abstract class Selections extends Operations {
   /** Records where a read lands for `tactiql why`, and a structural read with its declarations (in `Provenance`). */
   protected abstract recordRead(read: Ast.Node, land: ReadProvenance['lands'][number], structural?: Sync.Symbol): void;
 
-  /** The data copies write a field as (see `Target.written`); what cannot be traced is reported (in `Resolution`). */
+  /** The data copies write a field as (see `Target.written`); what cannot be traced is reported (in `ObjectMembers`). */
   protected abstract writtenTargets(targets: readonly Target[], name: string, access: Ast.Node): readonly Target[];
 
   // ---------------------------------------------------------------------------

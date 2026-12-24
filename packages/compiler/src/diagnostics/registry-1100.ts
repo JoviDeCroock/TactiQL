@@ -1,3 +1,7 @@
+/**
+ * The codes from TACTIQL1100, and a few later ones of the same kind: what each means and the
+ * recipes that fix it.
+ */
 import type { CodeInfo } from './diagnostics.ts';
 import { FEED, NEXT, page } from './registry-setups.ts';
 

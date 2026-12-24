@@ -4,7 +4,7 @@
  */
 import type { Ast } from '../checker/backend.ts';
 import type { Argument, OperationIR, RootIR, SelectionSet } from '../ir.ts';
-import type { FnNode } from './analyze.ts';
+import type { FnNode } from './analysis-types.ts';
 import type { Lazy } from '../checker/text-reads.ts';
 
 /** A place in a function's parameters that receives schema data, i.e. a fragment. */

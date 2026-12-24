@@ -7,7 +7,7 @@
  */
 import { isOwnPackagePath } from '../shared/own-packages.ts';
 import type { Ast, Sync } from '../checker/backend.ts';
-import type { AnalysisHost, CalleeTarget, FnNode } from './analyze.ts';
+import type { AnalysisHost, CalleeTarget, FnNode } from './analysis-types.ts';
 import type { TypeFacts } from '../checker/facts.ts';
 
 /** What `copyOf` asks of the analysis. */

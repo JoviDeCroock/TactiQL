@@ -11,8 +11,10 @@
 import { firstPartHas } from '../link/later.ts';
 import { listBounds, type ListBound } from './list-bounds.ts';
 import { printInline } from '../shared/print.ts';
-import type { ArgumentSite, GuardContext, KeyedQuery, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from '../analysis/analyze.ts';
-import type { Compiler, LinkedOperation } from '../compiler.ts';
+import type { ArgumentSite, GuardContext, KeyedQuery, LineCall, ReadProvenance, StructuralSelection } from '../analysis/analysis-results.ts';
+import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
+import type { Compiler } from '../compiler/compiler.ts';
+import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
 import { ambientKey, passedValueKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from '../ir.ts';
 import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';

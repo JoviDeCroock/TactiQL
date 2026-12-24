@@ -1,9 +1,8 @@
 /**
- * Layer 13 of the chain listed at the top of analyze.ts, the section "Arguments" of a
- * module's analysis: the arguments of a field call: constants and folded values, ambient values
- * (a module-level binding, a context's value), and where those are written and provided. What
- * it calls further up the chain is declared as abstract members in the layers below, or here
- * when no other layer calls it.
+ * The arguments of a field call: constants and folded values, ambient values (a module-level
+ * binding, a context's value), and where those are written and provided. What it calls further up
+ * the chain is declared as abstract members in the layers below, or here when no other layer calls
+ * it.
  */
 import { getNullableType, isEnumType, isInputObjectType, isListType, isNonNullType, isScalarType, type GraphQLInputType } from 'graphql';
 import type { ArgumentSite } from './analysis-results.ts';
@@ -31,23 +30,23 @@ export abstract class ArgumentSites extends ModuleSyntax {
   protected contextReaders = new Map<FragmentIR, string>();
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** TACTIQL1004 for an argument that calls a function: compute it first, then pass the result (in `BindingWrites`). */
+  /** TACTIQL1004 for an argument that calls a function: compute it first, then pass the result (in `Assignments`). */
   protected abstract callNotHoisted(expression: Ast.Node, call: Ast.Node, hint: string, kind: 'pages' | 'adhoc' | undefined): void;
-  /** The first call in an expression that is not computed where the query starts (in `BindingWrites`). */
+  /** The first call in an expression that is not computed where the query starts (in `Assignments`). */
   protected abstract firstImpureCall(expression: Ast.Node): Ast.Node | undefined;
   /** Whether `this` in an arrow function given to api.query() in `owner` is copied at the call (see `copiedThis`). */
   protected abstract copiesThis(owner: Ast.Node): boolean;
-  /** A const of this module an argument reads that is declared after the query starts, in the same function (in `BindingWrites`). */
+  /** A const of this module an argument reads that is declared after the query starts, in the same function (in `Assignments`). */
   protected abstract declaredAfter(expression: Ast.Node, meta: OperationMeta): Ast.VariableDeclaration | undefined;
-  /** References under `node` to schema data declared outside a nested feed's page function (in `Resolution`). */
+  /** References under `node` to schema data declared outside a nested feed's page function (in `PagesData`). */
   protected abstract foreignDataIn(node: Ast.Node, meta: PagesMeta): Ast.Identifier[];
-  /** An imported binding declared with `let` or `var`, which its own module may change (in `BindingWrites`). */
+  /** An imported binding declared with `let` or `var`, which its own module may change (in `Assignments`). */
   protected abstract importedLet(expression: Ast.Node): string | undefined;
-  /** An argument of a field read from a mutation/subscription result that is not known when it is sent (in `ContextData`). */
+  /** An argument of a field read from a mutation/subscription result that is not known when it is sent (in `ArgumentValues`). */
   protected abstract notKnownWhenSent(expression: Ast.Node, operation: OperationIR, change?: string, at?: Ast.Node, extra?: Pick<Diagnostic, 'related'>): void;
-  /** The first call in an expression, outside the functions written in it. */ /** The first part of a fragment's argument that is neither a constant nor a value every query can compute (see `ambientOf`): a call, or a name, `prop` when it is a parameter of the fragment's function. For TACTIQL1005. / /** Schema data an argument is computed from (`query.viewer` in `const n = query.viewer?.name.length`): the reads in the expression, and in the initializers of this module's consts it reads (in `BindingWrites`). */
+  /** The first call in an expression, outside the functions written in it. */ /** The first part of a fragment's argument that is neither a constant nor a value every query can compute (see `ambientOf`): a call, or a name, `prop` when it is a parameter of the fragment's function. For TACTIQL1005. / /** Schema data an argument is computed from (`query.viewer` in `const n = query.viewer?.name.length`): the reads in the expression, and in the initializers of this module's consts it reads (in `Assignments`). */
   protected abstract queryDataIn(expression: Ast.Node, depth?: number): Ast.Node | undefined;
-  /** The first reference in an expression that is not a constant, an ambient value or a `const` of a literal, and whether it is a prop of `fn` (in `BindingWrites`). */
+  /** The first reference in an expression that is not a constant, an ambient value or a `const` of a literal, and whether it is a prop of `fn` (in `Assignments`). */
   protected abstract unknownLeaf(expression: Ast.Node, fn: FnNode | undefined): { node: Ast.Node; prop: boolean } | undefined;
   /** A read of a name an `api.query()` callback uses whole, anywhere in `expression`. */
   protected abstract wholeCaptureIn(expression: Ast.Node, meta: OperationMeta): { name: Ast.Node; use: Ast.Node } | undefined;

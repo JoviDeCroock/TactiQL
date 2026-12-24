@@ -1,3 +1,6 @@
+/**
+ * The codes from TACTIQL2000: what each means and the recipes that fix it.
+ */
 import type { CodeInfo } from './diagnostics.ts';
 import { onTodo, page } from './registry-setups.ts';
 

@@ -1,3 +1,6 @@
+/**
+ * Which files are TactiQL's own packages, by the package.json nearest to them.
+ */
 import { readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { TACTIQL_PACKAGES } from '../project/config.ts';

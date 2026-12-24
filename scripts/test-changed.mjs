@@ -129,14 +129,17 @@ function readersOf(file) {
 /**
  * The tests that read a package's source module as text, by its path: a test (or a helper it
  * imports) that joins its own package's `src` directory (`join(here, '..', 'src')`) and names the
- * module (`'analyze.ts'`), as foreignReads.test.ts and soundnessSites.test.ts read the analysis
- * for SOUNDNESS.md's tables. `vitest related` follows imports only, and these import nothing of it.
+ * module (`'compiler/analyses.ts'`), the top of its class chain (`chainOf('analysis/module/...')`: every
+ * module of that folder), or lists every module (`readdirSync(src, { recursive: true })`), as
+ * foreignReads.test.ts and soundnessSites.test.ts read the analysis for SOUNDNESS.md's tables.
+ * `vitest related` follows imports only, and these import nothing of it.
  */
 function pathReadersOf(file) {
   const source = /^packages\/([^/]+)\/src\/(.+)$/.exec(file);
   if (!source || !isModule(file)) return [];
   const [, pkg, rest] = source;
-  return all.filter((test) => test.startsWith(`packages/${pkg}/test/`) && /join\([^)]*'\.\.', 'src'\)/.test(textOf(test)) && textOf(test).includes(`'${rest}'`));
+  return all.filter((test) => test.startsWith(`packages/${pkg}/test/`) && /join\([^)]*'\.\.', 'src'\)/.test(textOf(test)) &&
+    (textOf(test).includes(`'${rest}'`) || (rest.includes('/') && textOf(test).includes(`chainOf('${rest.split('/')[0]}/`)) || textOf(test).includes('readdirSync(src, { recursive: true }')));
 }
 
 /**
@@ -312,7 +315,7 @@ function buildRunnersOf(file) {
 
 /**
  * Why a change runs the whole edit matrix, if it does: the build session (`build.ts`), the
- * compiler's dependency code (a change to `compiler.ts` whose lines or functions name it), a
+ * compiler's dependency code (a change to a file of `compiler/` whose lines or functions name it), a
  * plugin's code, or the matrix itself.
  */
 const DEPENDENCY_CODE = /\b(dependsOf|dependencyOf|changes|affected|hostFor|analysisUses|linkUses|newUses|writesMember|filesSpelling|reachedFrom|serverChanges|importClosure|unresolvedImports)\b/;
@@ -320,7 +323,7 @@ function matrixReason(file) {
   if (file === 'packages/compiler/src/build.ts' || file === 'vitest.matrix.config.ts') return file;
   if (/^packages\/(unplugin|vite-plugin|next)\/src\//.test(file)) return `${file} (a plugin)`;
   if (/^packages\/compiler\/test\/(editMatrix(?:Test)?\.ts|[^/]+\.matrix\.ts)$/.test(file)) return `${file} (the matrix)`;
-  if (file === 'packages/compiler/src/compiler.ts' && DEPENDENCY_CODE.test(git('diff', '-U0', base, '--', file).join('\n'))) return `${file} (its dependency code)`;
+  if (/^packages\/compiler\/src\/compiler\//.test(file) && DEPENDENCY_CODE.test(git('diff', '-U0', base, '--', file).join('\n'))) return `${file} (its dependency code)`;
   return undefined;
 }
 const matrixReasons = changed.map(matrixReason).filter(Boolean);

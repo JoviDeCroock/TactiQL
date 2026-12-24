@@ -1,6 +1,6 @@
 /**
  * Holds the second part of SOUNDNESS.md ("What one module's analysis reads of other files") to
- * the code: every place in `analysis/analyze.ts` that reads a declaration, which may be another file's, or
+ * the code: every place in `ModuleAnalysis` that reads a declaration, which may be another file's, or
  * resolves a declaration's handle to its node, has a row with its number of sites, and every
  * member of the host `hostFor` gives an analysis has a row saying what it records. What a row
  * says it reads is the audit's, not this test's.
@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { chainOf } from './chain.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', 'src');
@@ -31,8 +32,8 @@ const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get
 const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
 /** A function at the top of a module (`copyOf` in builtins.ts, `declarationKeys` in provenance.ts): its sites count as a member's. */
 const FUNCTION = /^(?:export )?(?:(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(|const ([\w$]+) = (?:async )?\()/;
-/** The files of the analysis: analyze.ts and the modules moved out of it. */
-const FILES = ['analysis/analyze.ts', 'analysis/builtins.ts', 'analysis/checker-access.ts', 'analysis/analysis-surface.ts', 'analysis/ambient-values.ts', 'analysis/fragment-arguments.ts', 'analysis/queries-as-signals.ts', 'analysis/places.ts', 'analysis/write-rule.ts', 'analysis/hoisting.ts', 'analysis/operations.ts', 'analysis/selections.ts', 'analysis/module-syntax.ts', 'analysis/argument-sites.ts', 'analysis/provenance.ts', 'analysis/fragment-owners.ts', 'analysis/typed-positions.ts', 'analysis/context-data.ts', 'analysis/resolution.ts', 'analysis/binding-writes.ts', 'analysis/return-summaries.ts', 'analysis/package-forms.ts', 'analysis/callbacks.ts', 'analysis/fragment-spreads.ts'];
+/** The files of the analysis: each class of `ModuleAnalysis`'s chain, and the built-ins it knows. */
+const FILES = [...chainOf('analysis/module/module-analysis.ts'), 'analysis/builtins.ts'];
 const READS = new Set(['own', 'path', 'identity', 'type', 'host', 'nodes', 'mixed']);
 
 /**
@@ -88,10 +89,10 @@ function rows(heading: string): { name: string; cells: string[] }[] {
 
 /** The members of the object `hostFor` returns. */
 function hostMembers(): string[] {
-  const text = readFileSync(join(src, 'compiler.ts'), 'utf8');
+  const text = readFileSync(join(src, 'compiler/analyses.ts'), 'utf8');
   const start = text.indexOf('    const host: AnalysisHost = {');
   const end = text.indexOf('\n    };', start);
-  if (start < 0 || end < 0) throw new Error('compiler.ts: hostFor builds no `const host: AnalysisHost`');
+  if (start < 0 || end < 0) throw new Error('compiler/analyses.ts: hostFor builds no `const host: AnalysisHost`');
   const out: string[] = [];
   for (const line of text.slice(start, end).split('\n')) {
     const member = /^ {6}(?:get )?([\w$]+)(?:\(\)|:)/.exec(line);

@@ -1,8 +1,7 @@
 /**
- * Layer 4 of the chain listed at the top of analyze.ts, the section "Ambient values" of a
- * module's analysis: what every operation can compute for itself (a module-level const or
- * signal, a context's value, an import). What it calls in the rest of the analysis is
- * declared as abstract members in `AnalysisSurface`, or here when no other section calls it.
+ * What every operation can compute for itself (a module-level const or signal, a context's value,
+ * an import). What it calls in the rest of the analysis is declared as abstract members in
+ * `AnalysisSurface`, or here when no other section calls it.
  */
 import type { LiveQuery } from './analysis-results.ts';
 import { AnalysisSurface } from './analysis-surface.ts';

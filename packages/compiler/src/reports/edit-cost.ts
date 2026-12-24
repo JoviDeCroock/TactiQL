@@ -9,7 +9,8 @@
  * the edit changes what they ask again after.
  */
 import { relative, sep } from 'node:path';
-import type { Compiler, LinkedOperation } from '../compiler.ts';
+import type { Compiler } from '../compiler/compiler.ts';
+import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import { diffSnapshots, operationLines, type Change, type OperationDiff, type SnapshotDiff } from './snapshot-diff.ts';
 import { namesakesIn, parseSnapshot, sectionsOf, snapshotOf, type Snapshot, type SnapshotOperation } from './snapshot.ts';
 import { within } from '../checker/text-reads.ts';

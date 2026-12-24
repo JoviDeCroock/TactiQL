@@ -1,9 +1,8 @@
 /**
- * Layer 14 of the chain listed at the top of analyze.ts, the section "Provenance, for
- * `tactiql why`" of a module's analysis: what `tactiql why` and the editor ask of a read: where
- * it lands, what it was given, the reads of a module or a range, and the checks of the
- * generated module's API methods. What it calls further up the chain is declared as abstract
- * members in the layers below, or here when no other layer calls it.
+ * What `tactiql why` and the editor ask of a read: where it lands, what it was given, the reads of
+ * a module or a range, and the checks of the generated module's API methods. What it calls further
+ * up the chain is declared as abstract members in the layers below, or here when no other layer
+ * calls it.
  */
 import { getNamedType, getNullableType, isListType, type GraphQLInputType } from 'graphql';
 import type { Entry, LineCall, Lost, ReadProvenance, StructuralSelection } from './analysis-results.ts';
@@ -30,25 +29,25 @@ export abstract class Provenance extends ArgumentSites {
   readonly structural: StructuralSelection[] = [];
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** For a function literal handed to a call, where its parameters get their schema data. A callee declared outside the project cannot make up schema data, so it can only pass what it was given: the receiver (`todos` in `todos.map(cb)`) and, for parameters it must be inferring, the other inputs. A project function can get data from anywhere, unless its declared signature makes the callback's parameter a type parameter (`<T>(items: T[], render: (item: T) => ...)`): then the data must come from what is passed alongside the callback. Undefined when the function is not such a callback or gets no schema data (in `FragmentOwners`). */
+  /** For a function literal handed to a call, where its parameters get their schema data. A callee declared outside the project cannot make up schema data, so it can only pass what it was given: the receiver (`todos` in `todos.map(cb)`) and, for parameters it must be inferring, the other inputs. A project function can get data from anywhere, unless its declared signature makes the callback's parameter a type parameter (`<T>(items: T[], render: (item: T) => ...)`): then the data must come from what is passed alongside the callback. Undefined when the function is not such a callback or gets no schema data (in `CallbacksGiven`). */
   protected abstract callbackOf(fn: FnNode): Callback | undefined;
-  /** The text of what a call or a tagged template calls (in `FragmentOwners`). */
+  /** The text of what a call or a tagged template calls (in `RecordSlots`). */
   protected abstract calleeText(node: CallLike): string;
-  /** The fragments a function owns, one per parameter slot that receives schema data (in `FragmentOwners`). */
+  /** The fragments a function owns, one per parameter slot that receives schema data (in `Entries`). */
   abstract entryOf(fn: FnNode): Entry | undefined;
-  /** The state of a `useState` set and read in one component (`const [selected, setSelected] = useState<Todo | null>(null)`, then `setSelected(todo)`): one more name for the data it is given, like `cond ? a : b`. Every value it gets is seen (`boundValues`): the initial one, what a lazy initializer returns, each call of the setter and what each updater returns (`previous`, the state as it was, adds nothing). Each is null or undefined, an empty list, or data the compiler traces; the setter is only called, never handed on. A read through it is selected whatever its conditions (late): the state may hold an object of an earlier render's result, fetched under that render's conditions. Undefined for anything else, which stays the diagnostic of state that keeps data across renders (in `BindingWrites`). */
+  /** The state of a `useState` set and read in one component (`const [selected, setSelected] = useState<Todo | null>(null)`, then `setSelected(todo)`): one more name for the data it is given, like `cond ? a : b`. Every value it gets is seen (`boundValues`): the initial one, what a lazy initializer returns, each call of the setter and what each updater returns (`previous`, the state as it was, adds nothing). Each is null or undefined, an empty list, or data the compiler traces; the setter is only called, never handed on. A read through it is selected whatever its conditions (late): the state may hold an object of an earlier render's result, fetched under that render's conditions. Undefined for anything else, which stays the diagnostic of state that keeps data across renders (in `HeldState`). */
   protected abstract heldState(element: Ast.BindingElement): Value | undefined;
-  /** A call of a function declared outside the project's own code (a library, a `.d.ts`) (in `FragmentSpreads`). */
+  /** A call of a function declared outside the project's own code (a library, a `.d.ts`) (in `Actions`). */
   protected abstract isExternalCall(call: Ast.CallExpression): boolean;
-  /** Whether values of a type are records keyed by strings or numbers (`Record<string, Todo[]>`), not lists, collections or schema objects (in `BindingWrites`). */
+  /** Whether values of a type are records keyed by strings or numbers (`Record<string, Todo[]>`), not lists, collections or schema objects (in `ContainerPuts`). */
   protected abstract isRecordType(type: Sync.Type): boolean;
   /** An identifier that names a value where it stands: not a property name, a key or a label. */
   protected abstract isValueReference(node: Ast.Node): boolean;
-  /** `node` as the place data is lost, with what kind of expression loses it (in `Resolution`). */
+  /** `node` as the place data is lost, with what kind of expression loses it (in `LostReads`). */
   protected abstract lostAt(node: Ast.Node): Lost;
   /** Analyses the module once: what it reads, the operations and fragments it makes, and the checks on them. */
   abstract run(): this;
-  /** The state whose setter a function is handed to as an update (`setSelected((previous) => ...)`): the element that declares it, for its first parameter. Undefined otherwise (in `BindingWrites`). */
+  /** The state whose setter a function is handed to as an update (`setSelected((previous) => ...)`): the element that declares it, for its first parameter. Undefined otherwise (in `Reducers`). */
   protected abstract updatedState(fn: FnNode): Ast.BindingElement | undefined;
 
   // ---------------------------------------------------------------------------

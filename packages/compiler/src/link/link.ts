@@ -40,7 +40,7 @@ import {
 import { literalToValue, truthy } from '../shared/literal.ts';
 import { printArguments, type KeyFragment } from '../shared/print.ts';
 import { argumentKey, asComputed, bySite, collectVariables, composed, constant, evaluate, hash, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, substitute, substituteArguments, variable, type Env } from './link-functions.ts';
-import { OperationLink } from './operation-link.ts';
+import { OperationLink } from './operation/operation-link.ts';
 import { ReadingCache } from '../checker/text-reads.ts';
 
 export type FragmentArgumentsMode = 'inline' | 'native';

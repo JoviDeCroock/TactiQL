@@ -41,7 +41,7 @@ import {
 } from 'graphql';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import type { Compiler } from '../compiler.ts';
+import type { Compiler } from '../compiler/compiler.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from '../ir.ts';
 import { modulesNamingFunction } from './scope.ts';
 

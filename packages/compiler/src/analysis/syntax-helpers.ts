@@ -1,11 +1,10 @@
 /**
- * The bottom layer of a module's analysis: what it asks of the syntax of the module alone
- * (wrappers, calls, function nodes, literal keys, names), and how it reports a diagnostic.
- * Layer 1 of the chain listed at the top of analyze.ts; nothing here calls up into it.
+ * What the analysis asks of the syntax of the module alone (wrappers, calls, function nodes,
+ * literal keys, names), and how it reports a diagnostic. It calls nothing further up the chain.
  */
 import type { Ast } from '../checker/backend.ts';
 import { enrich, type Code, type Diagnostic, type ExtraArgs, type Severity } from '../diagnostics/diagnostics.ts';
-import type { AnalysisHost, FnNode } from './analyze.ts';
+import type { AnalysisHost, FnNode } from './analysis-types.ts';
 import { graphqlName, moduleNameOf } from '../project/module-names.ts';
 import { same } from '../shared/node-keys.ts';
 

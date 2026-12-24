@@ -1,3 +1,7 @@
+/**
+ * Whether the generated module is up to date: a record of what it was generated from, the
+ * generator's own modules included.
+ */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';

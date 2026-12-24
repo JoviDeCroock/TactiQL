@@ -41,10 +41,12 @@
  * reaches one, or a project whose imports could not be resolved, analyses the whole project
  * instead, and says so (`questionScope`).
  */
-import { ANY_MEMBER, PROTOTYPE, type ModuleAnalysis } from '../analysis/analyze.ts';
+import { ANY_MEMBER, PROTOTYPE } from '../analysis/analyze-tables.ts';
+import { type ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { Ast } from '../checker/backend.ts';
 import { isIdentifierName, tokenize } from '../project/callers.ts';
-import type { Compiler, LinkedOperation } from '../compiler.ts';
+import type { Compiler } from '../compiler/compiler.ts';
+import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from '../ir.ts';
 
 /** How a question was answered: by the modules that can reach what it is about, or by the whole project. */

@@ -1,3 +1,6 @@
+/**
+ * A shorter spelling of a query's document that asks for the same response.
+ */
 import {
   Kind, parse, print, TypeInfo, validate, visit, visitWithTypeInfo,
   type ASTNode, type EnumValueNode, type FieldNode, type GraphQLSchema, type ListValueNode, type ObjectValueNode,

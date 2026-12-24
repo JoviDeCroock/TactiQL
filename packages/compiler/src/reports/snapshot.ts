@@ -44,7 +44,8 @@ import {
   type OperationDefinitionNode,
   type SelectionSetNode,
 } from 'graphql';
-import type { Compiler, LinkedOperation, ModuleDependencies } from '../compiler.ts';
+import type { Compiler } from '../compiler/compiler.ts';
+import type { LinkedOperation, ModuleDependencies } from '../compiler/compiler-types.ts';
 import type { ResolvedConfig } from '../project/config.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
 import { feedNote, insertReasons, patchAsks, patchReaches, placeOfRemoved, removeReasons } from '../link/refetch-rule.ts';

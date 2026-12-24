@@ -1,3 +1,6 @@
+/**
+ * Prints operations and fragments as GraphQL.
+ */
 import type { ArgValue, Argument, FieldNode, FragmentIR, OperationIR, SelectionSet } from '../ir.ts';
 import { printDirectives, type DirectiveVariable, type OperationDirective } from '../schema/directives.ts';
 import { Kind, print, type ArgumentNode, type DirectiveNode, type ValueNode, type VariableDefinitionNode } from 'graphql';

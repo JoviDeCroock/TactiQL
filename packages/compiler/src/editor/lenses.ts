@@ -11,7 +11,7 @@
  * mutation it adds what each query does after it (`after`), which needs every query: a whole check, once per snapshot.
  */
 import { getNamedType, getNullableType, isListType, Kind, parse, type FragmentDefinitionNode, type OperationDefinitionNode, type SelectionSetNode } from 'graphql';
-import type { Compiler } from '../compiler.ts';
+import type { Compiler } from '../compiler/compiler.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from '../ir.ts';
 import { boundLine, listBounds, type ListBound } from '../reports/list-bounds.ts';
 import { printInline } from '../shared/print.ts';

@@ -14,8 +14,9 @@
  * rendered). So does a test's code, and a function where another error is already said.
  */
 import type { Ast } from '../checker/backend.ts';
-import type { Compiler, LinkedOperation } from '../compiler.ts';
-import type { ModuleAnalysis } from '../analysis/analyze.ts';
+import type { Compiler } from '../compiler/compiler.ts';
+import type { LinkedOperation } from '../compiler/compiler-types.ts';
+import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { ReadProvenance } from '../analysis/analysis-results.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import type { FragmentIR, RootIR } from '../ir.ts';

@@ -1,3 +1,7 @@
+/**
+ * The configuration: what a user writes, the defaults, and how `tactiql.config.ts` is found and
+ * loaded.
+ */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';

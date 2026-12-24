@@ -42,7 +42,7 @@ import {
   type GraphQLType,
   type SelectionSetNode,
 } from 'graphql';
-import type { Compiler } from '../compiler.ts';
+import type { Compiler } from '../compiler/compiler.ts';
 import { fieldReads, allFieldReads, type FieldRead } from './reads.ts';
 import { notKnownSites, type NotKnownSite } from './usage.ts';
 

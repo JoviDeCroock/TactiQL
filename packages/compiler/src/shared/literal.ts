@@ -1,3 +1,6 @@
+/**
+ * JavaScript literals as GraphQL argument values, by the argument's type.
+ */
 import {
   astFromValue,
   getNullableType,
