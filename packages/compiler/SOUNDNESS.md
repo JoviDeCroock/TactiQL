@@ -997,6 +997,7 @@ analysis.
 | `spreadCallees` | 5 | nodes | a run's declaration (`isActionRun`), and the function a call runs |
 | `changedHolder` | 1 | host |  |
 | `spreadTagged` | 5 | mixed | a wrapper const's initializer and the functions it runs (nodes); whether a member a tag names is declared only in a package or a declaration file (path): the one component its type names (`<table.FlexRender>`) |
+| `plainOwnMember` | 1 | path | where the checker finds a property written or typed, and what kind of declaration that is: the project's own, not the schema's |
 | `plainPropLiteral` | 1 | path | only for a declaration in this module, checks the initializer and uses of a local constant passed in component options |
 | `memberImplementations` | 1 | nodes | the class or interface around a member's declarations |
 | `classReceiver` | 1 | nodes | whether the name declares a class, and its modifiers |

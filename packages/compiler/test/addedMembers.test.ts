@@ -67,6 +67,25 @@ const CLEAN: Record<string, readonly [body: string, before?: string]> = {
   'plain values for a computed type': [`return <Trans i18nKey="hello" values={{ text: first.text }} />;`],
   'the data beside the function': [`return R.find((t: Todo) => t.done, list)?.id;`],
 };
+/**
+ * A plain value the project adds to a copy, under a name the data's type does not have and another schema type does (`name`
+ * of a user, on a copy of a todo): the project's own, with what is read of the copy itself (`done`) still fetched.
+ */
+const VM = "type VM = Todo & { name: string };\n";
+const OWN: Record<string, readonly [body: string, before?: string]> = {
+  'by a helper': ['const c = vm(first); return [c.name, c.done];', 'const vm = (t: Todo) => ({ ...t, name: t.text });\n'],
+  'by a function declaration, a constant': ['const c = vm(first); return [c.name, c.done];', "function vm(t: Todo) { return { ...t, name: 'x' }; }\n"],
+  'by a helper given to map': ['return list.map(vm).map((m) => [m.name, m.done]);', 'const vm = (t: Todo) => ({ ...t, name: t.text });\n'],
+  'by a helper called in map, after a check': ['if (!first) return null; return list.map((t, i) => vm(t, i)).map((m) => [m.name, m.done]);', 'const vm = (t: Todo, i: number) => ({ ...t, name: i + t.text });\n'],
+  'by a helper that says what it returns': ['const c = vm(first); return [c.name, c.done];', `${VM}const vm = (t: Todo): VM => ({ ...t, name: t.text });\n`],
+  'read by a component typed with it': ['return <Show m={vm(first)} />;', `${VM}const vm = (t: Todo) => ({ ...t, name: t.text });\nfunction Show({ m }: { m: VM }) { return <p>{m.name}{String(m.done)}</p>; }\n`],
+};
+/** The same name on data that has no such value: still said. */
+const CLAIMED: Record<string, readonly [body: string, before?: string]> = {
+  'a cast': ['const c = vm(first); return c.name;', `${VM}const vm = (t: Todo) => t as VM;\n`],
+  'a type predicate': ['return has(first) ? first.name : null;', `${VM}function has(t: Todo): t is VM { return 'name' in t; }\n`],
+  'a field of the other type': ['const c = vm(first); return c.name;', "const vm = (t: Todo): Todo & Pick<User, 'name'> => ({ ...t, name: t.text });\n"],
+};
 /** Two components, each with a function `show` of its own, and the module's, handed on by name. */
 const SHOWS = `import { startQuery, type Todo } from './graphql';
 export function show(t: Todo) { return t.id; }
@@ -79,7 +98,7 @@ export function Sixth() { const list = startQuery().todos({ limit: 6 }); const R
 export function Seventh() { const list = startQuery().todos({ limit: 7 }); const Row = (props: { todo: Todo }) => <b>{String(props.todo.done)}</b>; return <p>{list.map((t) => <Row todo={t} />)}</p>; }
 export function Fifth() { return <p>{startQuery().todos({ limit: 5 }).map(show)}</p>; }
 `;
-const cases = Object.entries({ ...ADDED, HANDED, ...OPEN, ...CURRIED, ...CLEAN, ...Object.fromEntries(Object.entries(PUT).map(([name, body]) => [name, [body] as const])) });
+const cases = Object.entries({ ...ADDED, HANDED, ...OPEN, ...CURRIED, ...CLEAN, ...OWN, ...CLAIMED, ...Object.fromEntries(Object.entries(PUT).map(([name, body]) => [name, [body] as const])) });
 const fileOf = (name: string) => `case${cases.findIndex(([each]) => each === name)}.tsx`;
 const PACKAGES = {
   curried: 'export function find<T>(f: (a: T) => boolean, list: readonly T[]): T | undefined;\nexport function find<T>(f: (a: T) => boolean): (list: readonly T[]) => T | undefined;\n' +
@@ -163,6 +182,16 @@ export function Page({ id: key }: { id: string }) {
 
   it.each(Object.keys(CLEAN))('says nothing of %s', (name) => {
     expect(errors(name)).toEqual([]);
+  });
+
+  it.each(Object.keys(OWN))('takes a plain value added to a copy for the project\'s own, whatever other type has a field of that name: %s', (name) => {
+    expect(errors(name)).toEqual([]);
+    const document = checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ');
+    expect(document).toMatch(/\bdone\b/);
+  });
+
+  it.each(Object.keys(CLAIMED))('says that the data has no field of a name only its type claims: %s', (name) => {
+    expect(errors(name)).toEqual([expect.stringMatching(/^TACTIQL(1001|1085)$/)]);
   });
 
   it('follows functions of one name in several components, each as its own', () => {

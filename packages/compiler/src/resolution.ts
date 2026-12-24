@@ -1498,7 +1498,10 @@ export abstract class Resolution extends ContextData {
     if (actual.some((typename) => this.schema.field(typename, name))) return this.memberOf(base, name, access, receiver);
     const said = claimed?.filter((typename) => !actual.includes(typename));
     const typed = !said ? ', and its type was narrowed to never' : said.length ? `, but its type says it is ${said.join(' | ')}` : ', but its type gives it one';
-    const cause = said ? this.impossibleCause(receiver, 0) : 'a type predicate or a check';
+    const own = said && !said.length ? this.plainOwnMember(access, receiver, name) : undefined;
+    if (own === 'written') return EMPTY;
+    const cause = said ? this.impossibleCause(receiver, 0, name) : 'a type predicate or a check';
+    if (!cause && own) return EMPTY;
     if (!cause) {
       // Nothing in the code says it is of that type: the compiler followed it to the wrong data, which no one can fix by checking __typename.
       this.report('error', codes.untraceable, access,
@@ -1519,11 +1522,27 @@ export abstract class Resolution extends ContextData {
   }
 
   /**
+   * Whether a name is a plain value the project gives an object beside the data it copies: `label` of what
+   * `const vm = (todo: Todo) => ({ ...todo, label: todo.text })` returns, where another schema type has a field `label`.
+   * `written`: the checker finds it in an object literal; `declared`: in a type of the project's own (`type VM = Todo & { label:
+   * string }`), which a cast or a check could give data that has no such value. Undefined for what may hold data, and for a
+   * property of the schema's own types.
+   */
+  private plainOwnMember(access: Ast.Node, receiver: Ast.Node, name: string): 'written' | 'declared' | undefined {
+    const k = this.kind;
+    if (this.mayCarry(access)) return undefined;
+    const declarations = this.facts.propertySymbol(this.checker.getNonNullableType(this.typeAt(receiver)), name)?.declarations ?? [];
+    if (!declarations.length || declarations.some((each) => isExternalPath(each.path) || each.path === this.host.generatedPath)) return undefined;
+    if (declarations.every((each) => each.kind === k.PropertyAssignment || each.kind === k.ShorthandPropertyAssignment)) return 'written';
+    return declarations.every((each) => each.kind === k.PropertyAssignment || each.kind === k.ShorthandPropertyAssignment || each.kind === k.PropertySignature) ? 'declared' : undefined;
+  }
+
+  /**
    * What gives a value a schema type its data cannot be, for TACTIQL1085: a cast or an
    * assertion on the way to it, a check that narrows it, or the declared return type
    * of the function it comes from. Undefined when nothing in the code does.
    */
-  private impossibleCause(node: Ast.Node, depth: number): string | undefined {
+  private impossibleCause(node: Ast.Node, depth: number, name: string): string | undefined {
     const k = this.kind;
     if (depth > 6) return undefined;
     if ((node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression)) {
@@ -1533,7 +1552,7 @@ export abstract class Resolution extends ContextData {
     }
     if (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression || node.kind === k.SatisfiesExpression ||
         node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) {
-      return this.impossibleCause((node as Ast.ParenthesizedExpression).expression, depth + 1);
+      return this.impossibleCause((node as Ast.ParenthesizedExpression).expression, depth + 1, name);
     }
     if (node.kind === k.Identifier) {
       const declaration = this.declarationOf(node);
@@ -1543,20 +1562,20 @@ export abstract class Resolution extends ContextData {
       if (declared && declared.kind === k.Identifier && this.typeAt(node).id !== this.typeAt(declared).id) return `a check that narrows "${this.text(node)}"`;
       if (declaration.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer) {
         const annotated = (declaration as Ast.VariableDeclaration).type;
-        return this.impossibleCause((declaration as Ast.VariableDeclaration).initializer!, depth + 1) ??
+        return this.impossibleCause((declaration as Ast.VariableDeclaration).initializer!, depth + 1, name) ??
           (annotated ? `the type annotation of "${this.text(declared)}" (${this.text(annotated)})` : undefined);
       }
       if (declaration.kind === k.Parameter) {
         // A callback's item: what the list it is called on holds, filtered by a type predicate (`(x): x is User => ...`).
         const fn = declaration.parent as FnNode;
         const call = fn && this.isArrayCallback(fn) ? this.calleeMember((fn.parent as Ast.CallExpression).expression) : undefined;
-        return call?.receiver ? this.impossibleCause(this.skipOuter(call.receiver), depth + 1) : undefined;
+        return call?.receiver ? this.impossibleCause(this.skipOuter(call.receiver), depth + 1, name) : undefined;
       }
       return undefined;
     }
     // `props.todo` of `props: { todo: Todo & { name: string } }`: the type the parameter is declared with.
     if (node.kind === k.PropertyAccessExpression) {
-      const inner = this.impossibleCause(this.skipOuter((node as Ast.PropertyAccessExpression).expression), depth + 1);
+      const inner = this.impossibleCause(this.skipOuter((node as Ast.PropertyAccessExpression).expression), depth + 1, name);
       if (inner) return inner;
       let base = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
       while (base.kind === k.PropertyAccessExpression) base = this.skipOuter((base as Ast.PropertyAccessExpression).expression);
@@ -1572,7 +1591,7 @@ export abstract class Resolution extends ContextData {
         const predicate = call.arguments.find((argument) => this.isFunctionLiteral(this.skipOuter(argument)) &&
           (this.skipOuter(argument) as FnNode).type?.kind === k.TypePredicate);
         if (predicate) return `the type predicate "${this.shortText((this.skipOuter(predicate) as FnNode).type!)}"`;
-        return this.impossibleCause(this.skipOuter(member.receiver), depth + 1);
+        return this.impossibleCause(this.skipOuter(member.receiver), depth + 1, name);
       }
       const signature = this.signatureOf(call);
       const handle = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
@@ -1580,11 +1599,15 @@ export abstract class Resolution extends ContextData {
       if (!fn || !this.isFnNode(fn)) return undefined;
       // The function says what it returns (an overload, an annotation), or a cast in what it returns.
       const body = fn.body ? fn : this.implementationOf(fn);
-      for (const returned of (body && this.returnsOf(body)) ?? []) {
-        const inner = this.impossibleCause(returned, depth + 1);
+      const returns = (body && this.returnsOf(body)) ?? [];
+      for (const returned of returns) {
+        const inner = this.impossibleCause(returned, depth + 1, name);
         if (inner) return `${inner} in "${this.text(call.expression)}"`;
       }
-      if (fn.type) return `the declared return type of "${this.text(call.expression)}" (${this.text(fn.type)})`;
+      // (Objects that each write the name say no more than what they are.)
+      const writes = (each: Ast.Node) => each.kind === k.ObjectLiteralExpression && (each as Ast.ObjectLiteralExpression).properties.some((property) =>
+        property.kind !== k.SpreadAssignment && this.nameOfProperty((property as Ast.PropertyAssignment).name) === name);
+      if (fn.type && !(returns.length && returns.every((each) => writes(this.skipOuter(each))))) return `the declared return type of "${this.text(call.expression)}" (${this.text(fn.type)})`;
       return undefined;
     }
     return undefined;
