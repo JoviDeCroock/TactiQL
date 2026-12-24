@@ -1824,21 +1824,24 @@ export abstract class Resolution extends ContextData {
       const call = initializer as Ast.CallExpression;
       const fn = this.calleeFunction(call);
       if (!fn?.body || fn.getSourceFile().fileName !== this.file) return undefined;
-      let makes = false;
+      let makes: Ast.CallExpression | undefined;
       const look = (inner: Ast.Node): void => {
         if (makes) return;
-        if (inner.kind === k.CallExpression && /(^|\.)createContext$/.test(this.text(this.skipOuter((inner as Ast.CallExpression).expression)))) makes = true;
+        if (inner.kind === k.CallExpression && /(^|\.)createContext$/.test(this.text(this.skipOuter((inner as Ast.CallExpression).expression)))) makes = inner as Ast.CallExpression;
         else inner.forEachChild(look);
       };
       look(fn.body);
       if (!makes) return undefined;
       const maker = this.text(this.skipOuter(call.expression));
-      const typed = call.typeArguments?.length === 1 ? this.text(call.typeArguments[0]!) : '<type>';
-      const named = this.text(expression).replace(/^use/, '').replace(/[^\w].*$/, '').replace(/(Provider|Context)$/, '') || 'Data';
+      // The type the factory is given (`<Todo>`), else the one the context is made with inside (`createContext<Todo | null>`)
+      // when it names no type parameter of the factory (`V`).
+      const inside = (makes as Ast.CallExpression).typeArguments?.[0];
+      const typed = call.typeArguments?.length === 1 ? `${this.text(call.typeArguments[0]!)} | null` : inside && !(fn as Ast.SignatureDeclaration).typeParameters?.some((parameter) => new RegExp(`\\b${parameter.name.text}\\b`).test(this.text(inside))) ? this.text(inside) : '<type> | null';
+      const named = this.text(expression).replace(/^use/, '').replace(/[^\w].*$/, '').replace(/(Provider|Context|Ctx)$/, '') || 'Data';
       const context = `${named.charAt(0).toUpperCase()}${named.slice(1)}Context`;
       return `"${this.text(expression)}" is made by "${maker}" (\`${this.shortText(call)}\`), which makes a context inside a function, and the compiler ` +
         'follows the data a context is given only where createContext() is called at the top level of a module and read with useContext() of it. ' +
-        `Make the context there, \`const ${context} = createContext<${typed} | null>(null)\`, provide it with <${context}.Provider value={...}>, ` +
+        `Make the context there, \`const ${context} = createContext<${typed}>(null)\`, provide it with <${context}.Provider value={...}>, ` +
         `and read it with useContext(${context})`;
     }
     return undefined;

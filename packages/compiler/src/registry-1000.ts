@@ -796,6 +796,14 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'context-at-module-level',
+        when: 'A provider of a context made with createContext() inside a function is given the data',
+        title: 'Make the context with createContext() at the top level of the module, and read it with useContext()',
+        before: 'function makeRow() {\n  const Ctx = createContext<Todo | null>(null);\n  return { Ctx, Provide: ({ row }: { row: Todo }) => <Ctx.Provider value={row}>{null}</Ctx.Provider> };\n}',
+        after: 'const RowContext = createContext<Todo | null>(null);',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'copy-into-new',
         when: 'Object.assign() puts data, handed whole, onto an object made before the call',
         title: 'Copy the data into an object made in the call',

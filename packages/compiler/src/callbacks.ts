@@ -4326,6 +4326,8 @@ export abstract class Callbacks extends PackageForms {
     const k = this.kind;
     const blocked = prop ? this.projectionBlocked(context, prop.index, prop.name) : undefined;
     if (blocked) return blocked;
+    const local = this.isCallLike(node) ? undefined : this.localContextWhy(node.tagName);
+    if (local) return local;
     const callee = this.text(this.isCallLike(node) ? node.expression : node.tagName);
     if (!this.isCallLike(node)) this.unknownTags.set(node.getStart(this.sourceFile), callee);
     const hoc = this.wrapperOf(this.isCallLike(node) ? node.expression : node.tagName);
@@ -4509,7 +4511,33 @@ export abstract class Callbacks extends PackageForms {
   }
 
   /** The recipe of TACTIQL1007 for a reason `unseen` gives. */
+  /**
+   * `<Ctx.Provider value={row}>` of a context made with createContext() inside a function (Preact types its Provider as a
+   * component): no component to rewrite or type, the context to make at the top level of a module.
+   */
+  private localContextWhy(tag: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (tag.kind !== k.PropertyAccessExpression || (tag as Ast.PropertyAccessExpression).name.text !== 'Provider') return undefined;
+    const object = this.skipOuter((tag as Ast.PropertyAccessExpression).expression);
+    const declaration = object.kind === k.Identifier ? this.declarationOf(object) : undefined;
+    const made = declaration?.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer
+      ? this.skipOuter((declaration as Ast.VariableDeclaration).initializer!) : undefined;
+    if (made?.kind !== k.CallExpression || !/(^|\.)createContext$/.test(this.text(this.skipOuter((made as Ast.CallExpression).expression)))) return undefined;
+    let fn: Ast.Node | undefined = declaration!.parent;
+    while (fn && fn.kind !== k.SourceFile && !this.isFnNode(fn)) fn = fn.parent;
+    if (!fn || fn.kind === k.SourceFile) return undefined;
+    const maker = this.functionName(fn as FnNode);
+    const typed = (made as Ast.CallExpression).typeArguments?.[0];
+    const named = (maker ?? '').replace(/^(make|create|use)/, '').replace(/(Provider|Context|Ctx)$/, '') || 'Data';
+    const context = `${named.charAt(0).toUpperCase()}${named.slice(1)}Context`;
+    return `"${this.text(tag)}" provides a context made with createContext() inside ${maker ? `"${maker}"` : 'a function'} ` +
+      `(\`${this.shortText(made)}\`), and the compiler follows the data a context is given only where createContext() is called at the top ` +
+      `level of a module and read with useContext() of it. Make the context there, \`const ${context} = createContext${typed ? `<${this.text(typed)}>` : ''}(null)\`, ` +
+      `provide it with <${context}.Provider value={...}>, and read it with useContext(${context}).`;
+  }
+
   protected unseenRecipe(reason: string): RecipeId<'TACTIQL1007'> {
+    if (/provides a context made with createContext\(\) inside/.test(reason)) return 'context-at-module-level';
     if (/as it was in an earlier render/.test(reason)) return 'call-where-passed';
     if (/higher-order component/.test(reason)) return 'render-wrapped';
     if (/made from "[^"]*", and the compiler does not follow the data from a call of it/.test(reason)) return 'data-in-one-call';

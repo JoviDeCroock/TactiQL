@@ -15,7 +15,7 @@ import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, generatedFiles, resolveConfig, type BackendName, type CheckResult, type Diagnostic } from '../src/index.ts';
-import { runtimeStub } from './projectRuntime.ts';
+import { linkRuntime, runtimeStub } from './projectRuntime.ts';
 
 const SDL = `
 type Query { todos(limit: Int, offset: Int, status: Status): [Todo!]! todo(id: ID!): Todo viewer: User! openCount: Int! tasks: [Task!]! }
@@ -2549,6 +2549,50 @@ export function $Page() {
 }
 `,
   },
+  // A context made in a function and read as a member of what it returns: the context made at the top level is the fix.
+  // (Preact's own types make its Provider a component given the data: "on Preact's types" below.)
+  K1007pc: {
+    reported: ["TACTIQL1001[context-at-module-level]"],
+    says: '`const RowContext = createContext<Todo | null>(null)`, provide it with <RowContext.Provider value={...}>, and read it with useContext(RowContext)',
+    omits: 'is not the name of a context',
+    reads: ["Todo.author", "User.name"],
+    before: `import { createContext } from 'preact';
+import { useContext } from 'preact/hooks';
+import { startQuery, type Todo } from './graphql';
+
+function makeRowContext() {
+  const Ctx = createContext<Todo | null>(null);
+  return { Ctx, Provider: ({ row, children }: { row: Todo; children?: unknown }) => <Ctx.Provider value={row}>{children}</Ctx.Provider> };
+}
+const RowCtx = makeRowContext();
+
+function $Byline() {
+  const row = useContext(RowCtx.Ctx);
+  return <i>{row?.author.name}</i>;
+}
+
+export function $Page() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <RowCtx.Provider row={todo}><$Byline /></RowCtx.Provider>;
+}
+`,
+    after: `import { createContext } from 'preact';
+import { useContext } from 'preact/hooks';
+import { startQuery, type Todo } from './graphql';
+
+const RowContext = createContext<Todo | null>(null);
+
+function $Byline() {
+  const row = useContext(RowContext);
+  return <i>{row?.author.name}</i>;
+}
+
+export function $Page() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <RowContext.Provider value={todo}><$Byline /></RowContext.Provider>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {
@@ -2627,6 +2671,42 @@ describe.each<BackendName>(['typescript', 'tsrs'])('advice applied as written, o
     expect(shown(after.diagnostics), after.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toEqual(kept ?? []);
     expect(selected(after.operations.map((operation) => operation.document))).toEqual(expect.arrayContaining(reads));
   });
+});
+
+describe("on Preact's types", () => {
+  // Preact's Provider is a component: given the data, inside the function that makes its context, it is reported with the
+  // same fix as the reader (K1007pc), not as code out of sight to type.
+  it('says to make a context made in a function at the top level of a module, at its provider too', async () => {
+    const own = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-advice-preact-')));
+    try {
+      mkdirSync(join(own, 'src'));
+      mkdirSync(join(own, 'node_modules'));
+      symlinkSync(realpathSync(join(import.meta.dirname, '..', '..', 'runtime', 'node_modules', 'preact')), join(own, 'node_modules', 'preact'));
+      linkRuntime(own);
+      writeFileSync(join(own, 'schema.graphql'), SDL);
+      writeFileSync(join(own, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { strict: true, target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', jsxImportSource: 'preact', skipLibCheck: true, noEmit: true, lib: ['es2023', 'dom'], types: [] },
+        include: ['src'],
+      }));
+      writeFileSync(join(own, 'src', 'Row.tsx'), CASES.K1007pc!.before as string);
+      const config = resolveConfig({ root: own, schema: 'schema.graphql', output: 'src/graphql.ts', runtime: '@tactiql/runtime/preact' });
+      for (const { path, code } of generatedFiles(config)) writeFileSync(path, code);
+      const compiler = await Compiler.create(config);
+      try {
+        const { diagnostics } = compiler.check();
+        expect(shown(diagnostics)).toEqual(['TACTIQL1001[context-at-module-level]', 'TACTIQL1007[context-at-module-level]']);
+        expect(diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1007')!.message).toBe(
+          'Cannot see what reads the Todo data passed as "row": "Ctx.Provider" provides a context made with createContext() inside "makeRowContext" ' +
+          '(`createContext<Todo | null>(null)`), and the compiler follows the data a context is given only where createContext() is called at the top ' +
+          'level of a module and read with useContext() of it. Make the context there, `const RowContext = createContext<Todo | null>(null)`, provide ' +
+          'it with <RowContext.Provider value={...}>, and read it with useContext(RowContext).');
+      } finally {
+        compiler.close();
+      }
+    } finally {
+      rmSync(own, { recursive: true, force: true });
+    }
+  }, compileLimit(3));
 });
 
 describe('the programs', () => {

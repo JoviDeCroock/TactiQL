@@ -40,6 +40,7 @@ export abstract class ContextData extends TypedPositions {
   protected abstract saysNothing(type: Sync.Type): boolean;
   protected abstract looseContainer(type: Sync.Type): boolean;
   protected abstract withoutNull(type: Sync.Type): Sync.Type;
+  protected abstract contextFactoryWhy(expression: Ast.Node): string | undefined;
   /** `[]` or `{}`, cast or not (`[] as Todo[]`, the seed of a `reduce`): typed to hold schema data, it holds none (in `Resolution`). */
   protected abstract isEmptyLiteral(node: Ast.Node): boolean;
   /** An object type, or a union or intersection with one: what may hold schema data under a structural type (in `PackageForms`). */
@@ -387,7 +388,9 @@ export abstract class ContextData extends TypedPositions {
       if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) return undefined;
       return {
         targets: EMPTY.targets,
-        why: `"${this.text(call.arguments[0]!)}" is not the name of a context, so the compiler cannot find where it is provided. ` +
+        // (A member of what a function made, `useContext(RowCtx.Ctx)`: that the context is made in a function is the cause.)
+        why: this.contextFactoryWhy(call.arguments[0]!) ??
+          `"${this.text(call.arguments[0]!)}" is not the name of a context, so the compiler cannot find where it is provided. ` +
           'Context is followed when it is read by its name: import it, useContext(Ctx)',
       };
     }
