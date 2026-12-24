@@ -1,6 +1,6 @@
 {
   "name": "@tactiql/vite-plugin",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Vite plugin that compiles tactiql selections into GraphQL operations",
   "keywords": [
     "graphql",

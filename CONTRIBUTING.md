@@ -98,9 +98,8 @@ Releases are made with [Changesets](https://github.com/changesets/changesets) an
    for each package: run them in that order, with your second factor. `npm stage list` shows what
    is waiting.
 
-A prerelease goes to the `next` tag on npm, any other version to `latest`. From `0.1.0-rc.0`, the
-next release is `0.1.0`. For another candidate instead, run `pnpm changeset pre enter rc` and commit
-the file it writes; `pnpm changeset pre exit` ends that.
+A prerelease goes to the `next` tag on npm, any other version to `latest`. For release candidates,
+run `pnpm changeset pre enter rc` and commit the file it writes; `pnpm changeset pre exit` ends that.
 
 If a run stops halfway, run the workflow again: it skips what is published or already staged. To stage a
 version again after `npm stage reject <id>`, delete its tag (`@tactiql/<name>@<version>`) and its

@@ -1,6 +1,6 @@
 {
   "name": "@tactiql/compiler",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Type-checker driven GraphQL selection compiler",
   "keywords": [
     "graphql",

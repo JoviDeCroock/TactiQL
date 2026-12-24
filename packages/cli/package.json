@@ -1,6 +1,6 @@
 {
   "name": "@tactiql/cli",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "tactiql command line: schema codegen, checking and persisted operation manifests",
   "keywords": [
     "graphql",
