@@ -14,12 +14,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/JoviDeCroock/NoGQL.git",
+    "url": "git+https://github.com/JoviDeCroock/TactiQL.git",
     "directory": "packages/compiler"
   },
-  "homepage": "https://github.com/JoviDeCroock/NoGQL#readme",
+  "homepage": "https://github.com/JoviDeCroock/TactiQL#readme",
   "bugs": {
-    "url": "https://github.com/JoviDeCroock/NoGQL/issues"
+    "url": "https://github.com/JoviDeCroock/TactiQL/issues"
   },
   "type": "module",
   "exports": {

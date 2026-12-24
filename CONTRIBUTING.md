@@ -116,7 +116,7 @@ is published by hand, by a member of the `tactiql` organization who is logged in
 3. Run `pnpm publish:release --publish`. If it stops halfway, run it again: it skips the packages
    that are already there.
 4. Let the workflow stage later versions of each new package: `npm trust github <package> --file
-   release.yml --repository JoviDeCroock/NoGQL --environment npm --allow-stage-publish`.
+   release.yml --repository JoviDeCroock/TactiQL --environment npm --allow-stage-publish`.
 
 Until then the workflow only warns that packages are missing, and holds back the releases of the
 others. It also needs the repository setting that lets GitHub Actions create pull requests.
