@@ -27,6 +27,7 @@ const EXPORTS: Readonly<Record<string, string>> = {
   installLists: 'none: nothing (fills the lists slot of the runtime)',
   installPatches: 'none: nothing (fills the patches slot of the runtime)',
   installLater: 'none: nothing (fills the parts slot of the runtime)',
+  installLazyCode: 'none: an artifact and imports the compiler wrote',
   installApiCalls: 'none: nothing (fills the api calls slot of the runtime)',
   normalizedCache: "none: Graphcache's options or exchange (what it caches is keyed by the config's graphcache, whose key fields every operation fetches)",
   persistedHash: 'none: a document',

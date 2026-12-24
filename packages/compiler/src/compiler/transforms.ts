@@ -134,6 +134,18 @@ export abstract class Transforms extends ModuleDiagnostics {
       if (written?.compact) compacted = true;
       declarations += `const ${analysis.artifactBinding(operation)} = ${written?.code ?? JSON.stringify(artifact)};`;
     }
+    // Code of lazy components a query renders for certain: their imports start with it (see link/lazy-code.ts). With server components
+    // only in a `'use client'` module: a server's module that imports a component compiles it for the server.
+    const client = !this.config.serverComponents || this.server().isClientBoundary(this.serverSourceFile(analysis.file)!);
+    if (features && client && operations.some((linked) => linked.loads)) {
+      const install = analysis.binding('$tactiqlLazyCode');
+      declarations = `import { installLazyCode as ${install} } from ${JSON.stringify(`${features}/lazy-code`)};` + declarations;
+      for (const [operation, { loads }] of linkedOf) {
+        if (!loads) continue;
+        const codes = loads.map(({ specifier, when }) => `[() => import(${JSON.stringify(specifier)})${when.length ? `, ${JSON.stringify(when)}` : ''}]`);
+        declarations += `${install}(${analysis.artifactBinding(operation)}, [${codes.join(', ')}]);`;
+      }
+    }
     if (compacted) {
       declarations = `import { compactArtifact as ${analysis.binding('$tactiqlArtifact')} } from ${JSON.stringify(core)};const ${analysis.binding('$tactiqlTypes')} = ${JSON.stringify(lists.lists)};` + declarations;
     }

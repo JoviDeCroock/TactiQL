@@ -102,9 +102,50 @@ the hook.
 | `<Widget todo={todo} />` with `Widget` picked by a condition, from an object, or passed as a prop | Yes: what every component it may be reads |
 | `memo`, `forwardRef`, a library wrapper typed with the component's props | Yes |
 | Your own wrapper that only renders `<Inner {...props} />` | Yes. Any other wrapper is an error: render the component where the data is passed |
-| `lazy(() => import('./Details'))`, `next/dynamic` | Yes, when the path is written out. The parent's query fetches the fields before the code loads, also with `ssr: false` |
+| `lazy(() => import('./Details'))`, `next/dynamic` | Yes, when the path is written out. The parent's query fetches the fields, also with `ssr: false`, and [the code loads with it](#code-that-loads-with-its-query) |
 | [Context](components.md#data-through-context) made at the top of a module | Yes |
 | [Live queries](signals.md) made with `api.live()` | Yes |
+
+### Code that loads with its query
+
+The browser asks for a lazy component's code together with the query that fetches its fields. It does
+not wait for the answer:
+
+```tsx
+// src/TodoPage.tsx
+import { lazy, Suspense } from 'react';
+import { startQuery } from './graphql';
+
+const Details = lazy(() => import('./Details'));
+
+export function TodoPage({ id, open }: { id: string; open: boolean }) {
+  const todo = startQuery().todo({ id });
+  if (!todo) return <p>Not found</p>;
+  return <Suspense fallback={<p>Loading…</p>}>{open && <Details todo={todo} />}</Suspense>;
+}
+```
+
+```tsx
+// src/Details.tsx
+import type { Todo } from './graphql';
+
+export default function Details({ todo }: { todo: Todo }) {
+  return <p>{todo.text}</p>;
+}
+```
+
+Here `Details` loads with the first query that has `open` set. `api.preload()` loads the code too.
+
+This happens where the component is certain to render once the data is there. Otherwise its code loads
+when it renders, so nobody downloads code they do not need:
+
+- in a list, which may be empty
+- behind a condition on data or state, such as `todo.done && <Details todo={todo} />` or a check of
+  `__typename`. An exit for a missing object, as above, does not count.
+- as a child of a component that may leave its children out, such as a dialog. Host elements,
+  `Suspense`, `<Later>`, `QueryBoundary`, context providers and error boundaries always render theirs.
+- when several components read the same definition or hook, since any of them may be the one on screen
+- in a server component, or during server rendering
 
 ## Lists and maps you fill
 

@@ -74,9 +74,9 @@ export abstract class LoadedComponents extends MemberWrites {
 
   /**
    * The `lazy()` / `dynamic()` call a JSX tag renders the function of `entry` through (`const Details = lazy(() => import('./Details'))`,
-   * `memo(lazy(...))`), as written, for `tactiql why`; undefined when it renders it some other way.
+   * `memo(lazy(...))`), as written, for `tactiql why`, and what it imports; undefined when it renders it some other way.
    */
-  protected lazyThrough(tag: Ast.Node, entry: Entry): string | undefined {
+  protected lazyThrough(tag: Ast.Node, entry: Entry): { through: string; loads: { specifier: string; file: string } } | undefined {
     const k = this.kind;
     const visit = (expression: Ast.Node, depth: number): Ast.CallExpression | undefined => {
       if (depth > 6) return undefined;
@@ -99,7 +99,13 @@ export abstract class LoadedComponents extends MemberWrites {
       return undefined;
     };
     const call = visit(tag, 0);
-    return call && (call.getSourceFile().fileName === this.file ? this.text(call) : this.foreignText(call)).replace(/\s+/g, ' ');
+    const lazy = call && this.lazyComponent(call);
+    if (!call || !lazy || lazy === 'unread') return undefined;
+    const { specifier } = lazy.loaded;
+    return {
+      through: (call.getSourceFile().fileName === this.file ? this.text(call) : this.foreignText(call)).replace(/\s+/g, ' '),
+      loads: { specifier: specifier.text, file: specifier.getSourceFile().fileName },
+    };
   }
 
   /** Why the loader of a `lazy()` / `dynamic()` call is not read (see `lazyComponent`), for its error. */

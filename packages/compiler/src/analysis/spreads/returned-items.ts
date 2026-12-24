@@ -363,8 +363,8 @@ export abstract class ReturnedItems extends Actions {
   protected addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false, component?: string): void {
     if (this.writtenElsewhere(targets, site, entry, call)) return;
     const possible = this.schema.possibleTypes(slot.on);
-    // (A component loaded lazily: the call it is loaded through, for `tactiql why`.)
-    const through = call && !this.isCallLike(call) ? this.lazyThrough(call.tagName, entry) : undefined;
+    // (A component loaded lazily: the call it is loaded through, for `tactiql why`, and what that imports.)
+    const lazy = call && !this.isCallLike(call) ? this.lazyThrough(call.tagName, entry) : undefined;
     for (const target of this.compatible(targets, possible)) {
       // A callback runs whenever it is called, not where it is passed: fetched regardless.
       const cond = target.late || merge ? null : this.conditionOf(site, target.root);
@@ -393,7 +393,7 @@ export abstract class ReturnedItems extends Actions {
         // Another place (`{a && <Details todo={todo} />}{b && <Details todo={todo} />}`): kept for what is said of its guards.
         const at = site.getStart(this.sourceFile);
         if (at !== existing.start && !existing.sites?.some((other) => other.start === at)) existing.sites = [...(existing.sites ?? []), { start: at, end: site.end }];
-        existing.through ??= through;
+        if (lazy && !existing.through) Object.assign(existing, lazy);
         existing.cond = mergeCondition(existing.cond, cond);
         const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
         if (more.length) existing.providers = [...(existing.providers ?? []), ...more];
@@ -405,7 +405,7 @@ export abstract class ReturnedItems extends Actions {
           name: slot.fragment, file: entry.file, cond, passed, start, end: site.end,
           ...(element !== undefined ? { elements: [element] } : {}),
           ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}), ...(writes.length ? { writes } : {}),
-          ...(through ? { through } : {}), ...(defer ? { defer } : {}),
+          ...lazy, ...(defer ? { defer } : {}),
         });
       }
     }

@@ -8,9 +8,9 @@ import { isExternalPath, isPackagePath } from '../builtins.ts';
 import { USE_ACTION } from '../../schema/codegen.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { tactiqlPackageOf } from '../../shared/own-packages.ts';
-import { LaterParts } from './later-parts.ts';
+import { RenderedSites } from './rendered-sites.ts';
 
-export abstract class Actions extends LaterParts {
+export abstract class Actions extends RenderedSites {
   /** A memo call in another module can wrap a third module's fragment. Only its own comparison applies here. */
   readonly importedMemos = new Map<string, Set<number>>();
   private actionNames: Map<string, string> | undefined;

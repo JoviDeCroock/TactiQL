@@ -20,6 +20,7 @@ import type { RefetchOption } from '../analysis/mutation-options.ts';
 import { keysProblems } from '../analysis/optimistic.ts';
 import { type QueryPlaces } from '../link/query-places.ts';
 import type { InsertTarget } from '../link/list-asks.ts';
+import type { LazyLoad } from '../link/lazy-code.ts';
 import { type SkipInfo } from '../link/skip.ts';
 import { type FieldNode, type OperationIR, type OperationType, type RootIR, type SelectionSet, type VariableDef } from '../ir.ts';
 import { type LinkResult } from '../link/link.ts';
@@ -138,6 +139,8 @@ export interface LinkedOperation {
   skip?: SkipInfo | undefined;
   /** The variables of the document's `@include` conditions. */
   guards: readonly string[];
+  /** A query: the code of lazy components it renders for certain, imported as it is sent (see link/lazy-code.ts). */
+  loads?: readonly LazyLoad[] | undefined;
   /** The parts of its response (`@defer` of a fragment spread inside `<Later>`), in document order (see later.ts). */
   parts?: readonly OperationPart[] | undefined;
   /** A query with parts: how a `<Later>`'s retry asks each, by label (see later.ts `partRetry`). */

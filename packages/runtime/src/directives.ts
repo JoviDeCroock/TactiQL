@@ -5,6 +5,7 @@
  * other values is another result.
  */
 import { createRequest, type Client, type DocumentInput, type Operation } from '@urql/core';
+import { features } from './features.ts';
 import type { DirectiveVariables } from './index.ts';
 
 /** Per directive, the values of its arguments: `{ inContext: { country: 'CA', language: 'FR' } }`. */
@@ -247,7 +248,7 @@ export function sameDirectives(client: Client, values: DirectiveValues | false):
 /** By client, the directives its operations were written with (what `<Hydrate>` without `directives` is told by). */
 const namedBy = new WeakMap<Client, Set<string>>();
 
-/** `withDirectives` with the values of the client. */
+/** `withDirectives` with the values of the client. Every query is about to be asked, or read, here: the code its lazy components need loads with it. */
 export function sentWith(
   client: Client,
   operation: { readonly name?: string; readonly directives?: DirectiveVariables | undefined },
@@ -255,6 +256,7 @@ export function sentWith(
   override?: DirectiveValues,
 ): Record<string, unknown> {
   const sent = withDirectives(variables, operation, valuesSentBy(client, operation, override));
+  features.code?.(operation, sent);
   return sent === variables ? sent : askedOwn(sent, override);
 }
 

@@ -104,6 +104,8 @@ export interface SpreadNode {
   bindings?: readonly Argument[] | undefined;
   /** The `lazy()` / `dynamic()` call the component is loaded through (`lazy(() => import('./Details'))`), for `tactiql why`. */
   through?: string | undefined;
+  /** What that call imports: the specifier as written, and the module it is written in (see link/lazy-code.ts). */
+  loads?: { readonly specifier: string; readonly file: string } | undefined;
   /**
    * Spread where a callback is called with the data: the compiler's own bookkeeping of
    * what the callback reads, merged into the set when it can be (see `isMerged` in operation-link.ts).

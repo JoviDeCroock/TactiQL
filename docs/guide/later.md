@@ -92,8 +92,8 @@ If that covers everything inside a `<Later>`, there is nothing to defer and you 
 - In a list row or a feed's row, `<Later>` in the row's component is one part per row.
 - A component given two objects of the query is two parts, and its `<Later>` waits for both. Pass
   one object to get one part.
-- A `lazy()` component inside `<Later>` works. `pending` shows until both its data and its code are
-  in.
+- A `lazy()` component inside `<Later>` works. Its code [loads with the
+  query](data-flow.md#code-that-loads-with-its-query), and `pending` shows until both are in.
 - A part in the result of a mutation or a subscription is an error (TACTIQL1346).
 - A part with a field that may be left out, such as `{open && todo.status}` with `open` a prop or
   state of the component, shows its children once the whole response is complete.

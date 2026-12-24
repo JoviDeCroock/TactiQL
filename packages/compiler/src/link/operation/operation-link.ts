@@ -10,6 +10,7 @@ import { codes } from '../../diagnostics/diagnostics.ts';
 import { createSelectionSet, type FieldNode, type FragmentIR, type OperationIR, type SelectionSet, type VariableDef } from '../../ir.ts';
 import { printArguments, printFragment, printOperation } from '../../shared/print.ts';
 import { byKey, cloneSet, hasNote, renameIn, replayable, usedVariables } from '../link-functions.ts';
+import { lazySpreads } from '../lazy-code.ts';
 import type { DerivedRoute, LinkResult } from '../link.ts';
 import { NativeFragments } from './native-fragments.ts';
 
@@ -104,6 +105,15 @@ export class OperationLink extends NativeFragments {
       ...(this.unbrought.size ? { unbrought: [...this.unbrought].sort() } : {}),
       annotated: noted ? print(inlineSet, inlineUsed, this.inlineFragments, true) : undefined,
       routes,
+      lazy: operation.operation === 'query' && !this.problems.size ? lazySpreads(inlineSet, {
+        fragments: this.inlineFragments, originals: this.originals, roots: this.spreadRoots,
+        oneReader: new Set([...this.fragments.values()].flatMap((fragment) => (fragment.consumer === undefined ? [] : [`${fragment.file}:${fragment.start}`]))).size === 1,
+        isList: (on, name) => {
+          const type = this.host.schema.getType(on);
+          const field = isObjectType(type) || isInterfaceType(type) ? type.getFields()[name] : undefined;
+          return !!field && isListType(getNullableType(field.type));
+        },
+      }) : [],
       problems: [...this.problems.values()],
     };
   }

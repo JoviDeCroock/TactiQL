@@ -8,6 +8,7 @@ import '../analysis/analysis-frames.ts';
 import { laterRefusal } from '../analysis/analyze-messages.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partRetry, type EmptyPart, type PartRetryWay } from '../link/later.ts';
 import { codes, type Code, type Diagnostic, type ExtraArgs } from '../diagnostics/diagnostics.ts';
+import { lazyLoads } from '../link/lazy-code.ts';
 import { pageLists } from '../link/lists.ts';
 import { nullableShapes } from '../analysis/nullable-shapes.ts';
 import { abstractResultTypes, carriedTypes, compactPlaces, selectionsOn, insertedAt, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces } from '../link/query-places.ts';
@@ -120,6 +121,8 @@ export abstract class Linking extends SiteKeys {
       const names = new Set(sources.map((source) => source.root.kind === 'operation' && source.root.operation === 'query' && !source.root.derived ? source.root.name : ''));
       return names.size === 1 && !names.has('') ? [...names][0] : undefined;
     };
+    const loads = result.lazy.length && !result.problems.length
+      ? lazyLoads(operation.file, result.lazy, (root, start, end) => this.analysisOf(root.file)?.rendersAt(root, start, end)) : [];
     const linked: LinkedOperation = {
       name: operation.name,
       kind: operation.operation,
@@ -143,6 +146,7 @@ export abstract class Linking extends SiteKeys {
         : undefined,
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
+      ...(loads.length ? { loads } : {}),
       ...(parts.length ? { parts } : {}),
       ...(retries.length ? { retries } : {}),
       entities,

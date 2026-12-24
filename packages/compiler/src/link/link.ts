@@ -41,6 +41,7 @@ import type { ClonedNames } from '../project/package-clones.ts';
 import { literalToValue, truthy } from '../shared/literal.ts';
 import { printArguments, type KeyFragment } from '../shared/print.ts';
 import { argumentKey, asComputed, bySite, collectVariables, composed, constant, evaluate, hash, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, substitute, substituteArguments, variable, type Env } from './link-functions.ts';
+import type { LazySpread } from './lazy-code.ts';
 import { OperationLink } from './operation/operation-link.ts';
 import { ReadingCache } from '../checker/text-reads.ts';
 
@@ -210,6 +211,8 @@ export interface LinkResult {
   failedModules: string[];
   /** Fragments whose reads were left out (see `LinkHost.leftOut`), by name and module. */
   leftOut: FragmentIR[];
+  /** A query's spreads of components loaded with `lazy()` or `dynamic()` (see lazy-code.ts). */
+  lazy: readonly LazySpread[];
   /** Names of the fragments whose selections are merged where they are spread, never printed. */
   merged: string[];
   /**

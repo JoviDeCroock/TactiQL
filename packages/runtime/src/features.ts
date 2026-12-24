@@ -50,6 +50,8 @@ export interface Features {
   api?: ApiCalls;
   /** `<Later>`'s parts: what follows a response in parts (parts.ts). Filled by `installLater()` of `@tactiql/runtime/later`. */
   parts?: Parts;
+  /** Loads the code of a query's lazy components as it is asked (lazy-code.ts). Filled by `installLazyCode()` of `@tactiql/runtime/lazy-code`. */
+  code?: (artifact: object, variables: Readonly<Record<string, unknown>>) => void;
   /**
    * What a client made by `connect(options)` (createClient in hydration.ts) holds of a server's
    * answers: filled as createClient makes its first client. Any other client holds none, so a
