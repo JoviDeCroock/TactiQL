@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession, Compiler, resolveConfig, type BackendName } from '../src/index.ts';
-import { isOwnPackagePath, MANIFESTS, tactiqlPackageOf } from '../src/own-packages.ts';
+import { isOwnPackagePath, MANIFESTS, tactiqlPackageOf } from '../src/shared/own-packages.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const repo = join(import.meta.dirname, '..', '..', '..');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Compiler, loadConfig, sentOperations } from '../src/index.ts';
-import { asSent } from '../src/link-functions.ts';
+import { asSent } from '../src/link/link-functions.ts';
 
 let before = 0, after = 0, queries = 0, shorter = 0;
 for (const app of readdirSync('examples').filter(name => existsSync(resolve('examples', name, 'tactiql.config.ts')))) {

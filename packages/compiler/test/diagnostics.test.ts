@@ -37,7 +37,7 @@ describe('diagnostics registry', () => {
   it('has no code in two of the files that hold its entries', async () => {
     // `entries` spreads the registry-*.ts files into one object: a code in two of them would
     // not be a type error, and the later file's entry would replace the other without a word.
-    const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+    const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'diagnostics');
     const files = readdirSync(src).filter((name) => /^registry-\d+\.ts$/.test(name)).sort();
     const holder = new Map<string, string>();
     const twice: string[] = [];

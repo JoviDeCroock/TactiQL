@@ -24,7 +24,7 @@ import {
 } from '../src/index.ts';
 import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
-import { computesNames } from '../src/scope.ts';
+import { computesNames } from '../src/reports/scope.ts';
 import { withinMeasure } from './measures.ts';
 import { checkReasons } from './reasons.ts';
 

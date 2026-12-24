@@ -4,8 +4,8 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
-import type { Ast, Sync } from '../src/backend.ts';
-import { TypeFacts } from '../src/facts.ts';
+import type { Ast, Sync } from '../src/checker/backend.ts';
+import { TypeFacts } from '../src/checker/facts.ts';
 import { Compiler, loadConfig, resolveConfig, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 

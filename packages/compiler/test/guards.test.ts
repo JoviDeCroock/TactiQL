@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, fieldModules, guardedFields, operationFields, readIndex, resolveConfig, why, type FieldRow } from '../src/index.ts';
-import type { BackendName } from '../src/backend.ts';
+import type { BackendName } from '../src/checker/backend.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'guards');
 const rows = join(root, 'src', 'guards', 'rows.tsx');

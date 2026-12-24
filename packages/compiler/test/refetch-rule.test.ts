@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { afterMutationGraphcache, carriedTypes, wholeLists, insertedAt, laterMountLine, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/refetch-rule.ts';
+import { afterMutationGraphcache, carriedTypes, wholeLists, insertedAt, laterMountLine, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/link/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,

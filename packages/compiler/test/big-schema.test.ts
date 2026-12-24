@@ -6,10 +6,10 @@
  */
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, staleGeneratedFiles, type ResolvedConfig } from '../src/index.ts';
-import { codegenWork } from '../src/generated-record.ts';
+import { codegenModules, codegenWork } from '../src/schema/generated-record.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { bigSchema } from './big-schema.ts';
 
@@ -95,6 +95,14 @@ async function counted<T>(run: () => T | Promise<T>): Promise<{ result: T; schem
 describe('a schema of GitHub’s size', () => {
   it('has GitHub’s number of types', () => {
     expect(schema.types).toBeGreaterThan(1500);
+  });
+
+  it('generates the module again after a change to any module that writes it, whatever folder that is in', () => {
+    // A start compares the text of these modules with its last one's: one that is missing here would leave an old file on disk.
+    const src = join(import.meta.dirname, '..', 'src');
+    const modules = [...codegenModules().keys()].map((file) => relative(src, file).replaceAll('\\', '/'));
+    expect(modules[0]).toBe('schema/codegen.ts');
+    expect(modules).toEqual(expect.arrayContaining(['schema/companions.ts', 'schema/directives.ts', 'analysis/optimistic.ts', 'diagnostics/registry-1000.ts', 'shared/nearest-names.ts', 'shared/source-text.ts']));
   });
 
   it('a start builds the schema once and generates the module only when what it is made from, or the file, changed; a check does neither', async () => {

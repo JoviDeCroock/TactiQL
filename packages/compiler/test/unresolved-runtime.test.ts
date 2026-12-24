@@ -9,7 +9,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { BackendName } from '../src/backend.ts';
+import type { BackendName } from '../src/checker/backend.ts';
 import { BuildSession, Compiler, resolveConfig, type Diagnostic, type LinkedOperation } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 

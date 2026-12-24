@@ -8,8 +8,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, expect, it } from 'vitest';
-import { generateSchemaModule } from '../src/codegen.ts';
-import { SchemaModel } from '../src/schema.ts';
+import { generateSchemaModule } from '../src/schema/codegen.ts';
+import { SchemaModel } from '../src/schema/schema.ts';
 import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));

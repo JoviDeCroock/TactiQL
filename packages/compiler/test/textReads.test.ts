@@ -11,9 +11,9 @@ import { join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
-import { ModuleAnalysis } from '../src/analyze.ts';
+import { ModuleAnalysis } from '../src/analysis/analyze.ts';
 import { BuildSession, Compiler, loadConfig, readIndex, resolveConfig, type BackendName, type BuildMode } from '../src/index.ts';
-import { currentFrame, ReadingCache, readText, within, type ReadFrame } from '../src/text-reads.ts';
+import { currentFrame, ReadingCache, readText, within, type ReadFrame } from '../src/checker/text-reads.ts';
 import { withinMeasure } from './measures.ts';
 
 const src = join(import.meta.dirname, '../src');
@@ -57,30 +57,30 @@ const PLAIN: Readonly<Record<string, string>> = {
 
 /** Modules whose class fields belong to one frame: filled and read only under it. */
 const OWN_FRAME: Readonly<Record<string, string>> = {
-  'analyze.ts': "a ModuleAnalysis's own, under its frame: its ways in from outside are framed (analysis-frames.ts)",
-  'ambient-values.ts': 'a section of ModuleAnalysis',
-  'argument-sites.ts': 'a section of ModuleAnalysis',
-  'binding-writes.ts': 'a section of ModuleAnalysis',
-  'callbacks.ts': 'a section of ModuleAnalysis',
-  'checker-access.ts': 'a section of ModuleAnalysis',
-  'context-data.ts': 'a section of ModuleAnalysis',
-  'fragment-arguments.ts': 'a section of ModuleAnalysis',
-  'fragment-owners.ts': 'a section of ModuleAnalysis',
-  'fragment-spreads.ts': 'a section of ModuleAnalysis',
-  'hoisting.ts': 'a section of ModuleAnalysis',
-  'module-syntax.ts': 'a section of ModuleAnalysis',
-  'operations.ts': 'a section of ModuleAnalysis',
-  'package-forms.ts': 'a section of ModuleAnalysis',
-  'places.ts': 'a section of ModuleAnalysis',
-  'provenance.ts': 'a section of ModuleAnalysis',
-  'queries-as-signals.ts': 'a section of ModuleAnalysis',
-  'resolution.ts': 'a section of ModuleAnalysis',
-  'return-summaries.ts': 'a section of ModuleAnalysis',
-  'selections.ts': 'a section of ModuleAnalysis',
-  'syntax-helpers.ts': 'a section of ModuleAnalysis',
-  'typed-positions.ts': 'a section of ModuleAnalysis',
-  'write-rule.ts': 'a section of ModuleAnalysis',
-  'operation-link.ts': "an OperationLink's own: one link, under the link's frame",
+  'analysis/analyze.ts': "a ModuleAnalysis's own, under its frame: its ways in from outside are framed (analysis-frames.ts)",
+  'analysis/ambient-values.ts': 'a section of ModuleAnalysis',
+  'analysis/argument-sites.ts': 'a section of ModuleAnalysis',
+  'analysis/binding-writes.ts': 'a section of ModuleAnalysis',
+  'analysis/callbacks.ts': 'a section of ModuleAnalysis',
+  'analysis/checker-access.ts': 'a section of ModuleAnalysis',
+  'analysis/context-data.ts': 'a section of ModuleAnalysis',
+  'analysis/fragment-arguments.ts': 'a section of ModuleAnalysis',
+  'analysis/fragment-owners.ts': 'a section of ModuleAnalysis',
+  'analysis/fragment-spreads.ts': 'a section of ModuleAnalysis',
+  'analysis/hoisting.ts': 'a section of ModuleAnalysis',
+  'analysis/module-syntax.ts': 'a section of ModuleAnalysis',
+  'analysis/operations.ts': 'a section of ModuleAnalysis',
+  'analysis/package-forms.ts': 'a section of ModuleAnalysis',
+  'analysis/places.ts': 'a section of ModuleAnalysis',
+  'analysis/provenance.ts': 'a section of ModuleAnalysis',
+  'analysis/queries-as-signals.ts': 'a section of ModuleAnalysis',
+  'analysis/resolution.ts': 'a section of ModuleAnalysis',
+  'analysis/return-summaries.ts': 'a section of ModuleAnalysis',
+  'analysis/selections.ts': 'a section of ModuleAnalysis',
+  'analysis/syntax-helpers.ts': 'a section of ModuleAnalysis',
+  'analysis/typed-positions.ts': 'a section of ModuleAnalysis',
+  'analysis/write-rule.ts': 'a section of ModuleAnalysis',
+  'link/operation-link.ts': "an OperationLink's own: one link, under the link's frame",
 };
 
 /**
@@ -89,10 +89,10 @@ const OWN_FRAME: Readonly<Record<string, string>> = {
  * the compiler outside `bind()`), and module-level maps.
  */
 const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  'config.ts': {
+  'project/config.ts': {
     imported: 'digests of the config modules Node imported, checked against disk before opening a compiler. No analysis frame reads them.',
   },
-  'own-packages.ts': Object.fromEntries(['byDir', 'byFile'].map((name) => [name, "package.json files read from the file system, emptied with each snapshot (the compiler's `manifests`); a change of one is a change of the options"])),
+  'shared/own-packages.ts': Object.fromEntries(['byDir', 'byFile'].map((name) => [name, "package.json files read from the file system, emptied with each snapshot (the compiler's `manifests`); a change of one is a change of the options"])),
   'compiler.ts': {
     baseNamesOfChanged: 'file names',
     linkBindings: 'keyed by a linked operation, which its taker had from `link`, which enters the link',
@@ -112,17 +112,17 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     noted: 'keyed by a linked operation, which its taker had from `link`',
     notesOf: 'keyed by a linked operation, which its taker had from `link`',
   },
-  'facts.ts': Object.fromEntries(['declaredSignatures', 'propertyTypes', 'propertySymbols', 'callSignatures', 'constraints', 'argumentsByType', 'childrenByType', 'objectNames',
+  'checker/facts.ts': Object.fromEntries(['declaredSignatures', 'propertyTypes', 'propertySymbols', 'callSignatures', 'constraints', 'argumentsByType', 'childrenByType', 'objectNames',
     'carriedNames', 'held', 'executorKinds', 'arrays', 'symbolTypes', 'parameterTypes', 'aliases', 'ownNames', 'deepNamesOf', 'definitions', 'apis', 'nonNullables']
     .map((name) => [name, 'types, symbols and names of the checker: no node (a declaration is a handle, recorded where it resolves)']).concat(
     [['referencesByFile', 'handles: `referencesInFile` records the file for every frame that asks, the first and each later one'],
       ['directNames', "types, symbols and names of the checker; a copy's object literal is resolved for its spread (`copyOf`), a node of the file the type comes from, which is in the import closure of every module the type reaches (`depends.files`)"]])),
-  'link.ts': {
+  'link/link.ts': {
     computing: 'a cycle guard',
     planning: 'a cycle guard',
     overflowing: "set while computing `complete`, whose entries replay what that read; read with the fragment's arguments",
   },
-  'callers.ts': {
+  'project/callers.ts': {
     files: 'source files: `textOf` and `filesContaining` record the file for the frame that asks',
     bridges: 'source files: `textOf` and `filesContaining` record the file for the frame that asks',
     byToken: 'file names by token: a file that starts naming one is the `names` dependency',
@@ -132,31 +132,31 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     pathsOutside: 'paths the files of installed packages name: a change of what is installed changes the program and empties it',
     nonlocalReferences: 'a flag of a source file its asker read, recorded where it took the file',
   },
-  'shared-fields.ts': Object.fromEntries(['contributors', 'argumentsBy', 'counts', 'sorted', 'entries'].map((name) =>
+  'link/shared-fields.ts': Object.fromEntries(['contributors', 'argumentsBy', 'counts', 'sorted', 'entries'].map((name) =>
     [name, 'what the queries of the project read, kept across edits: whoever asks owes every file (WHOLE_PROJECT in `sharedFields`, `readsOn`, `argumentsRead`, `projectQueries`)'])),
-  'field-writes.ts': {
+  'analysis/field-writes.ts': {
     active: 'a recursion of summaries: taking one replays the frame that began it (`makers`)',
     provisional: 'a recursion of summaries: taking one replays the frame that began it (`makers`)',
     makers: 'the frames themselves',
   },
-  'server.ts': { loads: "the server graph's, read under its own frame (WHOLE_PROJECT for whoever takes the graph)" },
-  'schema.ts': { possible: 'the schema' },
-  'snapshot.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
+  'project/server.ts': { loads: "the server graph's, read under its own frame (WHOLE_PROJECT for whoever takes the graph)" },
+  'schema/schema.ts': { possible: 'the schema' },
+  'reports/snapshot.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
   'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'retryConfig', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'notesOf', 'behind', 'taken', 'ahead'].map((name) =>
     [name, "a build session's file times, results it handed out and digests of files (`account`, under its own frame)"])),
-  'why.ts': {
+  'reports/why.ts': {
     ...Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts', 'schemaFieldNames', 'documents', 'files', 'structural'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
     bounds: "an operation's list bounds by its id, parsed from its document and the schema: no source text",
   },
-  'scope.ts': Object.fromEntries(['states', 'computedNames', 'executorFields'].map((name) => [name, 'CLI questions after a check (`tactiql scope`): nothing kept'])),
-  'text-reads.ts': { strays: 'the records', traced: 'the records', watched: 'the API modules watched', entries: "a ReadingCache's own entries, with what computing each read" },
-  'node-keys.ts': { fileIds: 'ids of file names', fileIdOf: 'ids of file names' },
-  'file-identity.ts': {
+  'reports/scope.ts': Object.fromEntries(['states', 'computedNames', 'executorFields'].map((name) => [name, 'CLI questions after a check (`tactiql scope`): nothing kept'])),
+  'checker/text-reads.ts': { strays: 'the records', traced: 'the records', watched: 'the API modules watched', entries: "a ReadingCache's own entries, with what computing each read" },
+  'shared/node-keys.ts': { fileIds: 'ids of file names', fileIdOf: 'ids of file names' },
+  'shared/file-identity.ts': {
     comparesWithoutCase: 'whether a directory finds a name in any case, asked of the file system, not of any text',
     real: "a directory's real path (ProgramLinks), asked of the file system, not of any text; made again with each program",
   },
-  'link-functions.ts': { lackingBySchema: 'the schema' },
-  'fields.ts': { branchOf: 'a flag of a guard its asker holds' },
+  'link/link-functions.ts': { lackingBySchema: 'the schema' },
+  'reports/fields.ts': { branchOf: 'a flag of a guard its asker holds' },
 };
 
 describe('text reads', () => {
@@ -173,7 +173,7 @@ describe('text reads', () => {
   });
 
   it('every other long-lived cache is a ReadingCache, belongs to one frame, or says why it reads no text', () => {
-    const files = readdirSync(src).filter((file) => file.endsWith('.ts'));
+    const files = (readdirSync(src, { recursive: true }) as string[]).filter((file) => file.endsWith('.ts'));
     const text = read('compiler.ts');
     const start = text.indexOf('  private bind(): void {');
     const emptied = new Set([...text.slice(start, text.indexOf('\n  }\n', start)).matchAll(/this\.(\w+)(?:\.clear\(\)| = undefined;)/g)].map((match) => match[1]!));
@@ -221,7 +221,7 @@ describe('text reads', () => {
 
   it("every function in an analysis's results is Lazy: made by framed, run under its maker's frame", () => {
     // A field typed as a function of no arguments in the types other modules take from an analysis.
-    const files = ['ir.ts', 'analysis-types.ts', 'analysis-results.ts', 'optimistic.ts'];
+    const files = ['ir.ts', 'analysis/analysis-types.ts', 'analysis/analysis-results.ts', 'analysis/optimistic.ts'];
     const bare = files.flatMap((file) =>
       [...read(file).matchAll(/^\s+(?:readonly )?(\w+)\??: (?:\(\) => [^;]+|ReadonlyMap<string, \(\) => [^;]+>|readonly \(\(\) => [^;]+\)\[\]);/gm)].map((match) => `${file}: ${match[1]}`));
     expect(bare, 'type it Lazy<T> and make it with framed (or lazyValue)').toEqual([]);

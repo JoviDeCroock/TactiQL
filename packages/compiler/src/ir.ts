@@ -4,10 +4,10 @@
  * that receives schema data).
  */
 
-import type { FnNode } from './analyze.ts';
-import type { Ast } from './backend.ts';
-import type { RefetchOption } from './optimistic.ts';
-import type { Lazy } from './text-reads.ts';
+import type { FnNode } from './analysis/analyze.ts';
+import type { Ast } from './checker/backend.ts';
+import type { RefetchOption } from './analysis/optimistic.ts';
+import type { Lazy } from './checker/text-reads.ts';
 
 /**
  * When a selection is needed. `null` means always. Otherwise it is a set of guards,

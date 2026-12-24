@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANY_NAMES, FieldWriteCycles, type FieldWrite } from '../src/field-writes.ts';
+import { ANY_NAMES, FieldWriteCycles, type FieldWrite } from '../src/analysis/field-writes.ts';
 
 const source = {
   scan: () => ({ writes: [], runs: [], pending: new Set<string>() }),

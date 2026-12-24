@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession, Compiler, resolveConfig, type BackendName } from '../src/index.ts';
-import { UNCOMPILED_ENTRIES } from '../src/compiled-entries.ts';
+import { UNCOMPILED_ENTRIES } from '../src/project/compiled-entries.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(import.meta.dirname, 'fixtures', 'app');

@@ -35,6 +35,6 @@ it('passes tactiql check, on tsrs (the app has TypeScript 5.9)', async () => {
   const result = spawnSync(process.execPath, [cli, 'check'], { cwd: root, encoding: 'utf8' });
   expect(result.stdout).toContain('2 operation(s) OK');
   expect(result.status).toBe(0);
-  const { loadBackend } = await import('../../../packages/compiler/src/backend.ts');
+  const { loadBackend } = await import('../../../packages/compiler/src/checker/backend.ts');
   expect((await loadBackend(undefined, root)).name).toBe('tsrs');
 });

@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests as countEditRequests, EDITS, generate, measureEdit, type EditCost } from '../bench/app.ts';
-import { ModuleAnalysis } from '../src/analyze.ts';
+import { ModuleAnalysis } from '../src/analysis/analyze.ts';
 import { BuildSession, Compiler, hoverAt, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
-import { operationsIncluding } from '../src/scope.ts';
+import { operationsIncluding } from '../src/reports/scope.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');

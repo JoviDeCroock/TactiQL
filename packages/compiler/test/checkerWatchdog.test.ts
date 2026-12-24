@@ -9,12 +9,12 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession, Compiler, resolveConfig, type BackendName } from '../src/index.ts';
-import { CheckerEnded } from '../src/checker-failure.ts';
+import { CheckerEnded } from '../src/checker/checker-failure.ts';
 import { runtimeStub } from './projectRuntime.ts';
 import {
   DEFAULT_LIMITS, IDLE, Watchdog, isLate, limitsOf, liveWatchdogs, parseCpuTime, parseReading, startWatchdog, watchTick, type WatchAction, type WatchLimits,
   type WatchState,
-} from '../src/checker-watchdog.ts';
+} from '../src/checker/checker-watchdog.ts';
 
 /** A scratch directory of the test running, removed after it. */
 let dir: string | undefined;
@@ -308,7 +308,7 @@ describe('the watchdog over a stand-in checker', () => {
 
   it('takes a tick when the host evaluates code as an ES module', { timeout: compileLimit(1) }, () => {
     // The worker inherits --input-type from an editor or script using Node's stdin or -e.
-    const url = new URL('../src/checker-watchdog.ts', import.meta.url).href;
+    const url = new URL('../src/checker/checker-watchdog.ts', import.meta.url).href;
     const script = [
       `import { Watchdog, DEFAULT_LIMITS } from ${JSON.stringify(url)};`,
       `const watchdog = new Watchdog(process.pid, { limits: DEFAULT_LIMITS, manual: true, onError(error) { throw error; } });`,

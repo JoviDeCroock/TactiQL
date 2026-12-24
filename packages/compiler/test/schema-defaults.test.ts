@@ -12,9 +12,9 @@ import { buildSchema, GraphQLInt, GraphQLNonNull, GraphQLObjectType, GraphQLSche
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, SchemaModel } from '../src/index.ts';
-import { operationDirectivesOf } from '../src/directives.ts';
-import { placeholderFor } from '../src/literal.ts';
-import { hasDefault, isRequiredInput } from '../src/schema-defaults.ts';
+import { operationDirectivesOf } from '../src/schema/directives.ts';
+import { placeholderFor } from '../src/shared/literal.ts';
+import { hasDefault, isRequiredInput } from '../src/schema/schema-defaults.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');

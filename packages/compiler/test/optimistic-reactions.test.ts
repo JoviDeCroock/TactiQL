@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import type { BackendName } from '../src/backend.ts';
+import type { BackendName } from '../src/checker/backend.ts';
 import { Compiler, resolveConfig, type Diagnostic } from '../src/index.ts';
 
 /**

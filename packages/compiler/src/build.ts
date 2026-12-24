@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto';
-import { isPackagePath } from './builtins.ts';
+import { isPackagePath } from './analysis/builtins.ts';
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, type Dirent, type Stats } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { sourceText } from './source-text.ts';
+import { sourceText } from './shared/source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
-import { writeManifestFile } from './manifest-file.ts';
-import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
-import type { NextOptions } from './next.ts';
-import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
-import { companionPath } from './companions.ts';
+import { writeManifestFile } from './project/manifest-file.ts';
+import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './project/config.ts';
+import type { NextOptions } from './project/next.ts';
+import { formatDiagnostic, type Diagnostic } from './diagnostics/diagnostics.ts';
+import { companionPath } from './schema/companions.ts';
 import {
   movedName,
   namesakesIn,
@@ -21,10 +21,10 @@ import {
   snapshotOf,
   SnapshotTracker,
   writeSnapshot as writeSnapshotFile,
-} from './snapshot.ts';
-import { renamedNote } from './snapshot-diff.ts';
-import { runSteps, type Steps } from './steps.ts';
-import { ownFrame, within } from './text-reads.ts';
+} from './reports/snapshot.ts';
+import { renamedNote } from './reports/snapshot-diff.ts';
+import { runSteps, type Steps } from './shared/steps.ts';
+import { ownFrame, within } from './checker/text-reads.ts';
 
 /**
  * What bundler plugins share: `@tactiql/vite-plugin` and `@tactiql/unplugin` (esbuild,

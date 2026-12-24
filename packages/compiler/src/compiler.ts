@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto';
-import { isExternalPath, isPackagePath } from './builtins.ts';
-import { MANIFESTS, tactiqlPackageOf } from './own-packages.ts';
+import { isExternalPath, isPackagePath } from './analysis/builtins.ts';
+import { MANIFESTS, tactiqlPackageOf } from './shared/own-packages.ts';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, TypeInfo, visit, visitWithTypeInfo, type DirectiveNode, type GraphQLOutputType, type GraphQLSchema, type SelectionNode, type SelectionSetNode } from 'graphql';
-import { printArguments, printValue, type KeyFragment } from './print.ts';
+import { printArguments, printValue, type KeyFragment } from './shared/print.ts';
 import MagicString, { SourceMap as SourceMapOf, type SourceMap } from 'magic-string';
-import { hasByteOrderMark, readSourceText, sourceText } from './source-text.ts';
-import { ProgramLinks, programNamesOf, sameFile, type ProgramNames } from './file-identity.ts';
+import { hasByteOrderMark, readSourceText, sourceText } from './shared/source-text.ts';
+import { ProgramLinks, programNamesOf, sameFile, type ProgramNames } from './shared/file-identity.ts';
 import {
   MAX_CALLBACK_HOPS,
   ModuleAnalysis,
@@ -32,36 +32,36 @@ import {
   moduleNameOf,
   moduleNamesFor,
   moduleParts,
-} from './analyze.ts';
-import type { ClonedProps } from './analysis-results.ts';
-import { CLONE } from './analyze-tables.ts';
-import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
-import { checkerProcessOf, loadBackend, transportOf, type Ast, type Backend, type CheckerProcess, type Sync } from './backend.ts';
-import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
-import { companionPath, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, idFieldsOf, keylessNote, keylessSelected } from './companions.ts';
-import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
-import { TypeLists, writeArtifact } from './compact.ts';
-import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport, type RequestWatch } from './checker-failure.ts';
-import { limitsOf, startWatchdog, type Watchdog } from './checker-watchdog.ts';
-import { during } from './doing.ts';
-import type { Steps } from './steps.ts';
-import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
-import { guardNotes, keyedNotes } from './guard-notes.ts';
-import { mayImport, type ExportNames } from './import-names.ts';
-import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
-import { compiledEntryImports } from './compiled-entries.ts';
-import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
-import { TypeFacts } from './facts.ts';
-import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
-import type { Called, Effects } from './generic-effects.ts';
-import { forgetWalks } from './scope.ts';
-import { orphanReads } from './orphan-reads.ts';
-import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
-import { fieldsReadBy, SharedFields, type Fields } from './shared-fields.ts';
-import { pageLists } from './lists.ts';
-import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { rootList, abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, declaredStable, keptAfter, selectedOn, selectionsOn, type AfterMutation, type KeptAfter, type MutationAsk, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
-import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
+} from './analysis/analyze.ts';
+import type { ClonedProps } from './analysis/analysis-results.ts';
+import { CLONE } from './analysis/analyze-tables.ts';
+import { CallerIndex, DEFAULT_READ, isIdentifierName } from './project/callers.ts';
+import { checkerProcessOf, loadBackend, transportOf, type Ast, type Backend, type CheckerProcess, type Sync } from './checker/backend.ts';
+import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './schema/codegen.ts';
+import { companionPath, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, idFieldsOf, keylessNote, keylessSelected } from './schema/companions.ts';
+import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './schema/generated-record.ts';
+import { TypeLists, writeArtifact } from './link/compact.ts';
+import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport, type RequestWatch } from './checker/checker-failure.ts';
+import { limitsOf, startWatchdog, type Watchdog } from './checker/checker-watchdog.ts';
+import { during } from './shared/doing.ts';
+import type { Steps } from './shared/steps.ts';
+import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './project/config.ts';
+import { guardNotes, keyedNotes } from './reports/guard-notes.ts';
+import { mayImport, type ExportNames } from './project/import-names.ts';
+import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './link/later.ts';
+import { compiledEntryImports } from './project/compiled-entries.ts';
+import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics/diagnostics.ts';
+import { TypeFacts } from './checker/facts.ts';
+import { FieldWriteCycles, type FieldWrites } from './analysis/field-writes.ts';
+import type { Called, Effects } from './analysis/generic-effects.ts';
+import { forgetWalks } from './reports/scope.ts';
+import { orphanReads } from './link/orphan-reads.ts';
+import { operationDirectivesOf, type DirectiveVariable } from './schema/directives.ts';
+import { fieldsReadBy, SharedFields, type Fields } from './link/shared-fields.ts';
+import { pageLists } from './link/lists.ts';
+import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './analysis/optimistic.ts';
+import { rootList, abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, declaredStable, keptAfter, selectedOn, selectionsOn, type AfterMutation, type KeptAfter, type MutationAsk, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './link/refetch-rule.ts';
+import { guardVariables, skipInfo, type SkipInfo } from './link/skip.ts';
 import {
   createSelectionSet,
   walkSelectionSets,
@@ -81,17 +81,17 @@ import {
   type VariableDef,
   type WrittenObject,
 } from './ir.ts';
-import { shorterQuery } from './optimize-query.ts';
-import { Linker, type LinkHost, type LinkResult } from './link.ts';
-import { asSent } from './link-functions.ts';
-import { testReadProblems, type TestReadsHost } from './test-reads.ts';
-import { MIN_PREFETCHABLE_STALE } from './next.ts';
-import { keyFragmentsOf, refetchProblem, SchemaModel } from './schema.ts';
-import { ServerGraph, type ServerOrigin } from './server.ts';
-import { topicsIn, type Topic } from './topics.ts';
-import { verifyInfo } from './verify.ts';
-import './analysis-frames.ts';
-import { assertWatched, currentFrame, entered, ownFrame, ReadingCache, readText, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
+import { shorterQuery } from './link/optimize-query.ts';
+import { Linker, type LinkHost, type LinkResult } from './link/link.ts';
+import { asSent } from './link/link-functions.ts';
+import { testReadProblems, type TestReadsHost } from './project/test-reads.ts';
+import { MIN_PREFETCHABLE_STALE } from './project/next.ts';
+import { keyFragmentsOf, refetchProblem, SchemaModel } from './schema/schema.ts';
+import { ServerGraph, type ServerOrigin } from './project/server.ts';
+import { topicsIn, type Topic } from './diagnostics/topics.ts';
+import { verifyInfo } from './link/verify.ts';
+import './analysis/analysis-frames.ts';
+import { assertWatched, currentFrame, entered, ownFrame, ReadingCache, readText, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './checker/text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 /** The packages a module may import a react-hook-form form from (see `Compiler.formPackages`). */

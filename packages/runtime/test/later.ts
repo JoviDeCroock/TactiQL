@@ -51,7 +51,7 @@ export const twoParts: OperationArtifact = {
 
 /**
  * A part's retry as the compiler writes it with `refetch: { Todo: 'todo' }` in the config: the part's
- * fragment on its object, asked by `todo(id:)` with the object's key (see compiler/src/later.ts).
+ * fragment on its object, asked by `todo(id:)` with the object's key (see compiler/src/link/later.ts).
  */
 const retryOf = (label: string, fragment: string, selection: string): NonNullable<OperationArtifact['parts']>[number]['retry'] => ({
   name: `${label}_retry`,

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compactArtifact as expanding } from '../../runtime/src/compact.ts';
-import { compactArtifact, TypeLists, writeArtifact } from '../src/compact.ts';
+import { compactArtifact, TypeLists, writeArtifact } from '../src/link/compact.ts';
 import { Compiler, loadConfig, resolveConfig, type ResolvedConfig } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { bigSchema } from './big-schema.ts';

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, generatedFiles, resolveConfig, SchemaModel } from '../src/index.ts';
-import { refetchProblem } from '../src/schema.ts';
+import { refetchProblem } from '../src/schema/schema.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');

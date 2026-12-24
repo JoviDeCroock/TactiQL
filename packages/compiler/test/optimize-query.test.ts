@@ -1,7 +1,7 @@
 import { buildSchema, executeSync, parse, print, validate } from 'graphql';
 import { expect, it } from 'vitest';
 import { resolveConfig } from '../src/index.ts';
-import { shorterQuery } from '../src/optimize-query.ts';
+import { shorterQuery } from '../src/link/optimize-query.ts';
 
 const schema = buildSchema(`
   directive @custom on QUERY

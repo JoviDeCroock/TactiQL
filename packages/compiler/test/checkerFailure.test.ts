@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
-import { doingOf } from '../src/doing.ts';
+import { doingOf } from '../src/shared/doing.ts';
 
 // Modules of the fixture app whose fragments spread into each other's queries (tsconfig.failure.json): its own
 // modules, not the whole app, whose every compile is some 27,000 requests to the checker. The first test compiles them

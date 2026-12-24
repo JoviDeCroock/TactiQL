@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { CallerIndex } from '../src/callers.ts';
+import { CallerIndex } from '../src/project/callers.ts';
 import { Compiler, resolveConfig, snapshotOf, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 

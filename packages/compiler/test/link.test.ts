@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSchema } from 'graphql';
 import { describe, expect, it } from 'vitest';
 import { createSelectionSet, type OperationIR } from '../src/ir.ts';
-import { Linker } from '../src/link.ts';
+import { Linker } from '../src/link/link.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));

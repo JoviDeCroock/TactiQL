@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { compactArtifact as expanding } from '../../runtime/src/compact.ts';
-import { compactArtifact, TypeLists } from '../src/compact.ts';
+import { compactArtifact, TypeLists } from '../src/link/compact.ts';
 import { Compiler, resolveConfig } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));

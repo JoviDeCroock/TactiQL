@@ -6,8 +6,8 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
-import { generateSchemaModule } from '../../compiler/src/codegen.ts';
-import { SchemaModel } from '../../compiler/src/schema.ts';
+import { generateSchemaModule } from '../../compiler/src/schema/codegen.ts';
+import { SchemaModel } from '../../compiler/src/schema/schema.ts';
 import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 
 const sources = join(import.meta.dirname, '..', 'src');

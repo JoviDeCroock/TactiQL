@@ -9,7 +9,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSyn
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { isTestModule, TEST_GLOBS } from '../src/config.ts';
+import { isTestModule, TEST_GLOBS } from '../src/project/config.ts';
 import { Compiler, hoverAt, lensesIn, readsAt, registry, resolveConfig, why, whyFile, writeSchemaModule, type BackendName, type TactiqlConfig } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 

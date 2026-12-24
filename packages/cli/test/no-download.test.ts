@@ -51,7 +51,7 @@ const DOCS = [
 ].filter((file) => { try { return statSync(join(repo, file)).isFile(); } catch { return false; } });
 
 // The installer and CLI also print commands, including the diagnostics' help and recipes.
-const OUTPUT = ['scripts/install.mjs', ...files('packages/cli/src', /\.ts$/), 'packages/compiler/src/diagnostics.ts'];
+const OUTPUT = ['scripts/install.mjs', ...files('packages/cli/src', /\.ts$/), 'packages/compiler/src/diagnostics/diagnostics.ts'];
 
 describe('commands that run tactiql or tsc', () => {
   it('in the docs, skills, agents guide and READMEs never download a package', () => {

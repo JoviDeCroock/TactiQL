@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
-import { within, type ReadFrame } from '../src/text-reads.ts';
+import { within, type ReadFrame } from '../src/checker/text-reads.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 // Every real path the compiler asks of the file system, `realpathSync` and `realpathSync.native` alike.

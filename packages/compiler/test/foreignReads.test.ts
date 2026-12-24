@@ -1,6 +1,6 @@
 /**
  * Holds the second part of SOUNDNESS.md ("What one module's analysis reads of other files") to
- * the code: every place in `analyze.ts` that reads a declaration, which may be another file's, or
+ * the code: every place in `analysis/analyze.ts` that reads a declaration, which may be another file's, or
  * resolves a declaration's handle to its node, has a row with its number of sites, and every
  * member of the host `hostFor` gives an analysis has a row saying what it records. What a row
  * says it reads is the audit's, not this test's.
@@ -32,7 +32,7 @@ const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
 /** A function at the top of a module (`copyOf` in builtins.ts, `declarationKeys` in provenance.ts): its sites count as a member's. */
 const FUNCTION = /^(?:export )?(?:(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(|const ([\w$]+) = (?:async )?\()/;
 /** The files of the analysis: analyze.ts and the modules moved out of it. */
-const FILES = ['analyze.ts', 'builtins.ts', 'checker-access.ts', 'analysis-surface.ts', 'ambient-values.ts', 'fragment-arguments.ts', 'queries-as-signals.ts', 'places.ts', 'write-rule.ts', 'hoisting.ts', 'operations.ts', 'selections.ts', 'module-syntax.ts', 'argument-sites.ts', 'provenance.ts', 'fragment-owners.ts', 'typed-positions.ts', 'context-data.ts', 'resolution.ts', 'binding-writes.ts', 'return-summaries.ts', 'package-forms.ts', 'callbacks.ts', 'fragment-spreads.ts'];
+const FILES = ['analysis/analyze.ts', 'analysis/builtins.ts', 'analysis/checker-access.ts', 'analysis/analysis-surface.ts', 'analysis/ambient-values.ts', 'analysis/fragment-arguments.ts', 'analysis/queries-as-signals.ts', 'analysis/places.ts', 'analysis/write-rule.ts', 'analysis/hoisting.ts', 'analysis/operations.ts', 'analysis/selections.ts', 'analysis/module-syntax.ts', 'analysis/argument-sites.ts', 'analysis/provenance.ts', 'analysis/fragment-owners.ts', 'analysis/typed-positions.ts', 'analysis/context-data.ts', 'analysis/resolution.ts', 'analysis/binding-writes.ts', 'analysis/return-summaries.ts', 'analysis/package-forms.ts', 'analysis/callbacks.ts', 'analysis/fragment-spreads.ts'];
 const READS = new Set(['own', 'path', 'identity', 'type', 'host', 'nodes', 'mixed']);
 
 /**

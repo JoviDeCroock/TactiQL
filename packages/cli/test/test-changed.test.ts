@@ -25,15 +25,15 @@ const named = (...files: string[]) =>
 
 describe('test-changed', () => {
   it('names the tests that read a source module by its path: SOUNDNESS.md\'s tables of analyze.ts, and fields.test.ts of operation-link.ts', () => {
-    expect(named('packages/compiler/src/analyze.ts')).toEqual(expect.arrayContaining([
-      ['packages/compiler/test/foreignReads.test.ts', 'reads packages/compiler/src/analyze.ts by its path'],
-      ['packages/compiler/test/soundnessSites.test.ts', 'reads packages/compiler/src/analyze.ts by its path'],
+    expect(named('packages/compiler/src/analysis/analyze.ts')).toEqual(expect.arrayContaining([
+      ['packages/compiler/test/foreignReads.test.ts', 'reads packages/compiler/src/analysis/analyze.ts by its path'],
+      ['packages/compiler/test/soundnessSites.test.ts', 'reads packages/compiler/src/analysis/analyze.ts by its path'],
     ]));
-    expect(named('packages/compiler/src/operation-link.ts')).toEqual(expect.arrayContaining([
-      ['packages/compiler/test/fields.test.ts', 'reads packages/compiler/src/operation-link.ts by its path'],
+    expect(named('packages/compiler/src/link/operation-link.ts')).toEqual(expect.arrayContaining([
+      ['packages/compiler/test/fields.test.ts', 'reads packages/compiler/src/link/operation-link.ts by its path'],
     ]));
     // Not every test of the package: one that names no module of its src directory is left to `vitest related`.
-    expect(named('packages/compiler/src/analyze.ts').map(([test]) => test)).not.toContain('packages/compiler/test/fixtures.test.ts');
+    expect(named('packages/compiler/src/analysis/analyze.ts').map(([test]) => test)).not.toContain('packages/compiler/test/fixtures.test.ts');
   });
 
   it('names the tests that run the CLI as built for a change to any module the CLI is built from, the compiler\'s included', () => {
@@ -41,14 +41,14 @@ describe('test-changed', () => {
     for (const test of ['packages/cli/test/examples.test.ts', 'packages/cli/test/snippets.test.ts', 'packages/vite-plugin/test/manifest.test.ts', 'examples/adopt-urql/test/unit.test.ts']) {
       expect(cli).toContainEqual([test, 'runs bin/tactiql.js: built from packages/cli/src/index.ts']);
     }
-    expect(named('packages/compiler/src/link.ts')).toContainEqual(['packages/cli/test/examples.test.ts', 'runs bin/tactiql.js: built from packages/compiler/src/link.ts']);
+    expect(named('packages/compiler/src/link/link.ts')).toContainEqual(['packages/cli/test/examples.test.ts', 'runs bin/tactiql.js: built from packages/compiler/src/link/link.ts']);
     expect(named('packages/cli/bin/tactiql.js')).toContainEqual(['packages/cli/test/examples.test.ts', 'runs bin/tactiql.js: built from packages/cli/bin/tactiql.js']);
     // The CLI imports nothing of the runtime: the `import` of '@tactiql/runtime' in the client init writes is text in a template literal.
     expect(named('packages/runtime/src/react.ts').filter(([, why]) => why?.startsWith('runs bin/tactiql.js'))).toEqual([]);
   });
 
   it('names the tests that load a package as built: by an import of @tactiql/<name>, ../dist, a copy of its dist, or a project they run', () => {
-    expect(named('packages/compiler/src/link.ts')).toContainEqual(['packages/next/test/routes.test.ts', 'imports @tactiql/compiler: built from packages/compiler/src/link.ts']);
+    expect(named('packages/compiler/src/link/link.ts')).toContainEqual(['packages/next/test/routes.test.ts', 'imports @tactiql/compiler: built from packages/compiler/src/link/link.ts']);
     const runtime = named('packages/runtime/src/react.ts');
     expect(runtime).toContainEqual(['packages/runtime/test/hydrate.test.ts', 'imports ../dist: built from packages/runtime/src/react.ts']);
     expect(runtime).toContainEqual(['packages/compiler/test/framework.test.ts', "copies packages/runtime/dist, compiles against packages/runtime's built declarations: built from packages/runtime/src/react.ts"]);

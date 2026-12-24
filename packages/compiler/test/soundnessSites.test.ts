@@ -38,7 +38,7 @@ function sitesIn(file: string, source: string): Site[] {
   const out: Site[] = [];
   let method = '(module)';
   source.split('\n').forEach((text, index) => {
-    const member = MEMBER.exec(text) ?? (file === 'analyze.ts' ? null : FUNCTION.exec(text));
+    const member = MEMBER.exec(text) ?? (file === 'analysis/analyze.ts' ? null : FUNCTION.exec(text));
     if (member) method = member[1]!;
     if (SITE.test(text) && !PRIMITIVES.has(method) && !ABSTRACT.test(text)) out.push({ file, method, line: index });
   });
@@ -55,7 +55,7 @@ function rows(): Row[] {
   const section = text.slice(text.indexOf('\n## The table\n'), text.indexOf('\n## ', text.indexOf('\n## The table\n') + 1));
   let file: string | undefined;
   for (const line of section.split('\n')) {
-    const heading = /^### `([\w.-]+\.ts)`$/.exec(line);
+    const heading = /^### `([\w./-]+\.ts)`$/.exec(line);
     if (heading) file = heading[1]!;
     const cells = line.split(' | ');
     const method = /^\| `(\w+)`$/.exec(cells[0] ?? '')?.[1];
@@ -68,7 +68,7 @@ function rows(): Row[] {
   return out;
 }
 
-const sources = readdirSync(src).filter((file) => file.endsWith('.ts'));
+const sources = (readdirSync(src, { recursive: true }) as string[]).filter((file) => file.endsWith('.ts'));
 const table = rows();
 
 describe('SOUNDNESS.md', () => {
@@ -165,7 +165,7 @@ function instrument(source: string, copy: string): void {
   const out: string[] = [];
   lines.forEach((text, index) => {
     const indent = /^\s*/.exec(text)![0];
-    const analyzed = source === 'analyze.ts' ? 'this.file' : "(typeof this === 'object' && this !== null && 'file' in this ? (this as any).file : undefined)";
+    const analyzed = source === 'analysis/analyze.ts' ? 'this.file' : "(typeof this === 'object' && this !== null && 'file' in this ? (this as any).file : undefined)";
     for (const method of before.get(index) ?? []) out.push(`${indent}(globalThis as any).__tactiqlSite?.(${JSON.stringify(source)}, ${JSON.stringify(method)}, ${analyzed});`);
     out.push(text);
   });

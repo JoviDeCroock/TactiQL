@@ -18,7 +18,7 @@ import {
   type FieldRow,
   type LinkedOperation,
 } from '../src/index.ts';
-import type { BackendName } from '../src/backend.ts';
+import type { BackendName } from '../src/checker/backend.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { checkReasons } from './reasons.ts';
 
@@ -29,7 +29,7 @@ describe('every kind of because is one the sources add', () => {
   // Every note linking and analysis put on a field they add (`note: ...` of a field node, and
   // `add(..., note)` of `forTheCache`), as written in the compiler's sources, has a kind.
   const src = join(here, '..', 'src');
-  const written = readdirSync(src)
+  const written = (readdirSync(src, { recursive: true }) as string[])
     .filter((file) => file.endsWith('.ts'))
     .flatMap((file) => {
       const text = readFileSync(join(src, file), 'utf8');
@@ -37,7 +37,7 @@ describe('every kind of because is one the sources add', () => {
         ...[...text.matchAll(/cond: null, note: (['`])(.*?)\1/g)].map((match) => match[2]!),
         ...[...text.matchAll(/\bnote = `(first page[^`]*)`/g)].map((match) => match[1]!),
         ...[...text.matchAll(/\bnote: `(own key of the site at [^`]*)`/g)].map((match) => match[1]!),
-        ...(file === 'operation-link.ts' ? [...text.matchAll(/\badd\([^;]*?, '([^']+)'\);/g)].map((match) => match[1]!) : []),
+        ...(file === 'link/operation-link.ts' ? [...text.matchAll(/\badd\([^;]*?, '([^']+)'\);/g)].map((match) => match[1]!) : []),
       ];
       return found.map((note) => note.replace(/\$\{[^}]+\}/g, 'Name'));
     });
