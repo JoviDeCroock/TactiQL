@@ -353,6 +353,7 @@ for (const file of changed) {
     add('packages/cli/test/no-download.test.ts', 'reads the commands the installer prints');
   }
   if (file === 'scripts/test-changed.mjs') add('packages/cli/test/test-changed.test.ts', 'runs this script');
+  if (file.startsWith('scripts/ci/')) add('packages/cli/test/ci-plan.test.ts', 'tests the plan');
   if (setup.includes(file) || file.startsWith('scripts/')) continue;
   if (isOwnConfig(file)) {
     const { patterns, tests } = ownConfigTests(file);
@@ -377,7 +378,7 @@ for (const file of changed) {
 }
 
 console.log(`Changed ${given ? '(--changed)' : `since ${base}`}: ${changed.length} file(s), ${sources.length} source module(s).`);
-if (setup.length) console.log(`  ${setup.join(', ')} changed: that concerns every test, run pnpm test.`);
+if (setup.length) console.log(`  ${setup.join(', ')} changed: that concerns every test, run pnpm test:ci (or pnpm test).`);
 if (apart.length) console.log(`  ${apart.join(', ')} changed: its tests are not in pnpm test, run them with that config.`);
 for (const [test, why] of reasons) console.log(`  ${test}  (${why})`);
 if (sources.length) console.log(`  and the tests importing: ${sources.join(', ')}`);
@@ -395,4 +396,6 @@ if (build !== 0) process.exit(build);
 
 // Vitest includes test files passed to related. A contract test may also import a changed module.
 const tests = [...reasons.keys()];
-process.exit(run('pnpm', ['exec', 'vitest', ...(sources.length ? ['related', '--run', ...sources] : ['run']), ...tests]));
+process.env.TACTIQL_EDITED = changed.filter(isTest).join(',');
+const config = args.includes('--all') ? [] : ['--config', 'vitest.changed.config.ts'];
+process.exit(run('pnpm', ['exec', 'vitest', ...(sources.length ? ['related', '--run', ...sources] : ['run']), ...tests, ...config]));

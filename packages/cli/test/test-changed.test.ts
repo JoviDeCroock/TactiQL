@@ -94,7 +94,7 @@ describe('test-changed', () => {
   });
 
   it("names, for a package's or an example's own vitest config, the tests it includes; only the root configs concern every test", () => {
-    const everyTest = 'changed: that concerns every test, run pnpm test.';
+    const everyTest = 'changed: that concerns every test, run pnpm test:ci (or pnpm test).';
     // The example's own tests run Vitest with it.
     expect(named('examples/next/vitest.unit.config.ts')).toContainEqual(['examples/next/test/unit.test.ts', 'runs with examples/next/vitest.unit.config.ts']);
     expect(run('--list', '--changed=examples/next/vitest.unit.config.ts')).not.toContain(everyTest);

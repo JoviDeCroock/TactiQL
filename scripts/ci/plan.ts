@@ -6,8 +6,11 @@
  */
 import { readFileSync } from 'node:fs';
 
-/** The seconds of a file, and of its pieces (see `piecesOf` in runner.ts) when it was measured in more than one. */
-export interface Timing { seconds: number; pieces?: Record<string, number> }
+/**
+ * The seconds of a file and, when it is slow, of its pieces (see `piecesOf` in runner.ts): the slow ones by
+ * name, and how many `others` there are with the seconds of each, on average.
+ */
+export interface Timing { seconds: number; pieces?: Record<string, number>; others?: { count: number; seconds: number } }
 export type Timings = Record<string, Timing>;
 /** Part `part` of `of` of a file, counted from 0. */
 export interface Part { part: number; of: number }
@@ -32,7 +35,7 @@ function pack<T>(items: T[], bins: number, cost: (item: T) => number, name: (ite
 
 /** The names of the pieces in each part of a file. */
 export function partsOf(pieces: string[], parts: number, timing: Timing | undefined): { cost: number; items: string[] }[] {
-  return pack(pieces, parts, (piece) => timing?.pieces?.[piece] ?? UNMEASURED, (piece) => piece);
+  return pack(pieces, parts, (piece) => timing?.pieces?.[piece] ?? timing?.others?.seconds ?? UNMEASURED, (piece) => piece);
 }
 
 /** The files, and parts of files, of each shard. `workers`: how many files a shard runs at once. */
@@ -43,8 +46,9 @@ export function planOf(files: string[], shards: number, workers: number, times: 
   const longest = Math.max(20, total / (shards * workers) / 2);
   const units: { file: string; part?: Part; cost: number }[] = [];
   for (const file of files) {
-    const measured = times[file]?.pieces;
-    const pieces = Object.keys(measured ?? {});
+    const { pieces: measured, others } = times[file] ?? {};
+    // The others stand here without their names: `partsOf` spreads equal ones the same way whatever they are called.
+    const pieces = [...Object.keys(measured ?? {}), ...Array.from({ length: others?.count ?? 0 }, (_, index) => `other ${index}`)];
     const of = Math.min(measured ? pieces.length : Infinity, shards, Math.ceil(seconds(file) / longest));
     if (of < 2) {
       units.push({ file, cost: seconds(file) });
@@ -56,8 +60,9 @@ export function planOf(files: string[], shards: number, workers: number, times: 
       continue;
     }
     // What the file does besides its pieces (imports, hooks) every part does again.
-    const rest = Math.max(0, seconds(file) - Object.values(measured).reduce((sum, each) => sum + each, 0));
-    partsOf(pieces, of, times[file]).forEach(({ cost }, part) => units.push({ file, part: { part, of }, cost: cost + rest }));
+    const parts = partsOf(pieces, of, times[file]);
+    const rest = Math.max(0, seconds(file) - parts.reduce((sum, { cost }) => sum + cost, 0));
+    parts.forEach(({ cost }, part) => units.push({ file, part: { part, of }, cost: cost + rest }));
   }
   const plan: { cost: number; files: Shard }[] = Array.from({ length: shards }, () => ({ cost: 0, files: new Map() }));
   for (const unit of units.sort((a, b) => b.cost - a.cost || (a.file < b.file ? -1 : a.file > b.file ? 1 : a.part!.part - b.part!.part))) {
@@ -67,4 +72,18 @@ export function planOf(files: string[], shards: number, workers: number, times: 
     least.cost += unit.cost;
   }
   return plan.map(({ files: planned }) => planned);
+}
+
+/** The quickest of `files` that take `budget` seconds together, and besides them those of `always`; quickest first. `left`: the others, slowest first. */
+export function quickOf(files: string[], budget: number, always: ReadonlySet<string>, times: Timings = timings): { run: string[]; left: string[] } {
+  const seconds = (file: string) => times[file]?.seconds ?? UNMEASURED;
+  const order = [...files].sort((a, b) => seconds(a) - seconds(b) || (a < b ? -1 : 1));
+  let taken = 0;
+  const run = order.filter((file) => {
+    if (always.has(file)) return true;
+    taken += seconds(file);
+    return taken <= budget;
+  });
+  const kept = new Set(run);
+  return { run, left: order.filter((file) => !kept.has(file)).reverse() };
 }

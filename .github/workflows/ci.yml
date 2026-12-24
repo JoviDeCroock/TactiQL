@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # `pnpm test:ci` pushes a commit to a branch of ci/.
+    branches: [main, 'ci/**']
   pull_request:
 
 permissions:
@@ -27,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     env:
       TACTIQL_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       TACTIQL_CI_TIMINGS: ${{ github.workspace }}/.ci/suite-${{ matrix.shard }}.json
@@ -66,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     env:
       TACTIQL_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       TACTIQL_CI_TIMINGS: ${{ github.workspace }}/.ci/next-${{ matrix.shard }}.json

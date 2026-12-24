@@ -31,13 +31,19 @@ try {
 } finally {
   rmSync(downloads, { recursive: true, force: true });
 }
-const round = (seconds: number) => Math.round(seconds * 10) / 10;
+const round = (seconds: number) => Math.round(seconds * 100) / 100;
 const all: Timings = Object.fromEntries(Object.entries(timings).filter(([file]) => existsSync(file)));
 for (const [file, { pieces = {}, rest }] of Object.entries(measured)) {
-  const seconds = rest + Object.values(pieces).reduce((sum, each) => sum + each, 0);
-  // Only a file slow enough to be cut needs its pieces.
-  const cut = seconds >= 15;
-  all[file] = { seconds: round(seconds), ...(cut ? { pieces: Object.fromEntries(Object.entries(pieces).sort().map(([name, each]) => [name, round(each)])) } : {}) };
+  const sum = (some: number[]) => some.reduce((total, each) => total + each, 0);
+  const seconds = rest + sum(Object.values(pieces));
+  all[file] = { seconds: round(seconds) };
+  // Only a file slow enough to be cut needs its pieces, and only the slow ones by name.
+  if (seconds < 15) continue;
+  const named = Object.entries(pieces).filter(([, each]) => each >= 2).sort(([a], [b]) => (a < b ? -1 : 1));
+  const others = Object.values(pieces).filter((each) => each < 2);
+  all[file].pieces = Object.fromEntries(named.map(([name, each]) => [name, round(each)]));
+  if (others.length) all[file].others = { count: others.length, seconds: round(sum(others) / others.length) };
 }
-writeFileSync(new URL('timings.json', import.meta.url), JSON.stringify(Object.fromEntries(Object.entries(all).sort(([a], [b]) => (a < b ? -1 : 1))), null, 1) + '\n');
+const lines = Object.entries(all).sort(([a], [b]) => (a < b ? -1 : 1)).map(([file, timing]) => `${JSON.stringify(file)}: ${JSON.stringify(timing)}`);
+writeFileSync(new URL('timings.json', import.meta.url), `{\n${lines.join(',\n')}\n}\n`);
 console.log(`Recorded ${Object.keys(measured).length} files of run ${run}`);
