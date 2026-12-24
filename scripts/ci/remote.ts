@@ -6,7 +6,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { setTimeout as wait } from 'node:timers/promises';
 
-const run = (command: string, ...args: string[]) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+const run = (command: string, ...args: string[]) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 2 ** 30 }).trim();
 interface Run { databaseId: number; url: string }
 interface Job { databaseId: number; name: string; status: string; conclusion: string; startedAt: string; completedAt: string }
 
@@ -14,6 +14,14 @@ if (run('git', 'status', '--porcelain', '--untracked-files=no')) throw new Error
 const commit = run('git', 'rev-parse', 'HEAD');
 const branch = `ci/${commit.slice(0, 12)}`;
 const runs = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'ci.yml', '--branch', branch, '--json', 'databaseId,url')) as Run[];
+
+/** The part of a job's log that says why it failed: Vitest's report of its failures, else how the log ends. */
+function reasonOf(log: string): string {
+  // Each line starts with the job, the step and the time.
+  const lines = log.split('\n').map((line) => line.replace(/^[^\t]*\t[^\t]*\t\S+ /, ''));
+  const report = lines.findIndex((line) => /Failed (Tests|Suites) \d|Unhandled Errors/.test(line));
+  return lines.slice(report < 0 ? -80 : report).join('\n');
+}
 
 const before = new Set(runs().map(({ databaseId }) => databaseId));
 run('git', 'push', '--quiet', '--force', 'origin', `HEAD:refs/heads/${branch}`);
@@ -46,8 +54,7 @@ try {
     }
     if (status === 'completed') {
       for (const job of failed) {
-        console.log(`\n${job.name}:`);
-        spawnSync('gh', ['run', 'view', '--job', String(job.databaseId), '--log-failed'], { stdio: 'inherit' });
+        console.log(`\n${job.name}:\n${reasonOf(run('gh', 'run', 'view', '--job', String(job.databaseId), '--log-failed'))}`);
       }
       process.exitCode = conclusion === 'success' ? 0 : 1;
       break;
