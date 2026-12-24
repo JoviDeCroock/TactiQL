@@ -9,6 +9,7 @@ import { codes } from '../../diagnostics/diagnostics.ts';
 import { checkBody, type Builtin } from '../generic-effects.ts';
 import type { FragmentIR } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
+import { companionPath } from '../../schema/companions.ts';
 import { FilledContainers } from './filled-containers.ts';
 
 export abstract class Sinks extends FilledContainers {
@@ -203,6 +204,21 @@ export abstract class Sinks extends FilledContainers {
     return true;
   }
 
+  /** Whether an expression is written in the fixture given to the testing module's `mockClient()` or `defineFixture()`. */
+  private inFixture(expression: Ast.Node): boolean {
+    if (!/\b(mockClient|defineFixture)\b/.test(this.sourceFile.text)) return false;
+    const k = this.kind;
+    const within = new Set<Ast.SyntaxKind>([k.PropertyAssignment, k.ShorthandPropertyAssignment, k.SpreadAssignment, k.ObjectLiteralExpression, k.ArrayLiteralExpression, k.SpreadElement,
+      k.ConditionalExpression, k.ArrowFunction, k.ParenthesizedExpression, k.AsExpression, k.SatisfiesExpression]);
+    let at = expression;
+    while (at.parent && within.has(at.parent.kind)) at = at.parent;
+    const call = at.parent?.kind === k.CallExpression ? at.parent as Ast.CallExpression : undefined;
+    if (!call || !same(call.arguments[0], at)) return false;
+    const symbol = this.calleeTarget(call.expression)?.symbol;
+    const path = companionPath(this.host.generatedPath, 'testing');
+    return !!symbol && (symbol.name === 'mockClient' || symbol.name === 'defineFixture') && symbol.declarations.some((declaration) => declaration.path === path);
+  }
+
   /**
    * `expression` is handed to a place typed `expected` that the compiler cannot see
    * into. What that place can read must be selected: nothing when it is typed loosely
@@ -214,6 +230,8 @@ export abstract class Sinks extends FilledContainers {
   protected sink(expression: Ast.Node, expected: Sync.Type, unseen: string | undefined): void {
     // The list `insert.into` names is rewritten to where the runtime finds it: not handed on.
     if (this.notReads.has(keyOf(this.skipOuter(expression)))) return;
+    // What a test puts in a fixture (`mockClient({ query: { todos } })`, `defineFixture(...)`) is answered, not read.
+    if (this.inFixture(expression)) return;
     // `mockLive(feed, pages)` of @tactiql/runtime/testing reads nothing of the live query or live feed it sets.
     const call = expression.parent;
     if (call?.kind === this.kind.CallExpression && same((call as Ast.CallExpression).arguments[0], expression) && this.isMock(call as Ast.CallExpression, 'mockLive')) return;

@@ -140,7 +140,7 @@ export abstract class RecordSlots extends Provenance {
     const base = type.flags === TypeFlags.Object ? type : this.checker.getNonNullableType(type);
     if (base.flags & TypeFlags.Union) return this.unionRecordSlots(base as Sync.UnionType, prefetchIndexes);
     if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection))) return [];
-    if (this.facts.isList(base) || this.facts.isDefinition(base) || this.facts.isApi(base)) return [];
+    if (this.facts.isList(base) || this.facts.isDefinition(base) || this.facts.isApi(base) || this.facts.isFixture(base)) return [];
     // Props types come from the project; skip the long tail of library types. A mapped type
     // of a library over the project's (`Readonly<Props>`, the props of a class component) is
     // declared in the library and has the project's properties: those are looked at.

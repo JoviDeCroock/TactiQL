@@ -6,6 +6,7 @@ import type { Ast, Backend, Sync } from './backend.ts';
 import { isExternalPath } from '../analysis/builtins.ts';
 import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, PREVIOUS_PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from '../schema/codegen.ts';
 import type { SchemaModel } from '../schema/schema.ts';
+import { tactiqlPackageOf } from '../shared/own-packages.ts';
 import { readText } from './text-reads.ts';
 
 export type ExecutorKind = 'mutation' | 'subscription';
@@ -460,6 +461,13 @@ export class TypeFacts {
     return known;
   }
 
+  /** The fixture of a mock client (`ClientFixture`, the runtime's `MockFixture<Query, ...>`): a test's own values, no data of a query. */
+  isFixture(type: Sync.Type): boolean {
+    if (!type.isTypeReference() || this.typeArguments(type).length !== 3) return false;
+    const symbol = type.getSymbol();
+    return symbol?.name === 'MockFixture' && symbol.declarations.length > 0 && symbol.declarations.every((declaration) => tactiqlPackageOf(declaration.path) === '@tactiql/runtime');
+  }
+
   /**
    * Schema object typenames when the type *is* schema data: an object type, or a union
    * of them (abstract types, nullable fields). This reflects control-flow narrowing.
@@ -610,7 +618,9 @@ export class TypeFacts {
           // A definition names the type of what its callback reads, but holds no data.
           !this.isDefinition(type) &&
           // A context names the type of its value, but holds none: its readers read through it (see `dataContext`).
-          !this.isContext(type)
+          !this.isContext(type) &&
+          // A test's fixture names the schema's roots, and holds what the test wrote.
+          !this.isFixture(type)
         ) {
           if (this.isProjectGeneric(type)) {
             // A generic type of the project holds what its structure holds (see `heldTypes`).
@@ -683,6 +693,10 @@ export class TypeFacts {
   containerChildren(type: Sync.Type): readonly Sync.Type[] {
     const known = this.childrenByType.get(type.id);
     if (known) return known;
+    if (this.isFixture(type)) {
+      this.childrenByType.set(type.id, []);
+      return [];
+    }
     const { ObjectFlags } = this.backend.sync;
     const flags = (type as Sync.ObjectType).objectFlags;
     const children: Sync.Type[] = [];

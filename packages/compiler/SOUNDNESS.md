@@ -1267,6 +1267,7 @@ analysis.
 | `anyParameter` | 4 | nodes | the parameters and body of the function a call runs |
 | `whyAnyType` | 1 | nodes | the declaration a type name resolves to: an import, a type alias (a message only) |
 | `functionGiven` | 1 | mixed | the declaration a name handed to a generic call resolves to: whether a package declares it (path), and the function a const of the project holds, in whichever file it is (nodes), for `any` written in its parameters |
+| `inFixture` | 1 | path | whether the function an object is written for is the testing module's `mockClient()` or `defineFixture()` |
 | `ofConnectedApi` | 1 | own | the declaration of the name a mutation is called on, for whether it is `connect(client)`'s |
 | `inferredAny` | 1 | path | whether the callee a generic call resolves to is declared by a package, for the advice (keep an id in what a hook keeps) |
 | `anyStands` | 1 | path | whether the object type the data sits under is declared by a package, the language or the generated module, whose members it does not look under |
