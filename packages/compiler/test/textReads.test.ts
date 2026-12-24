@@ -61,6 +61,7 @@ const PLAIN: Readonly<Record<string, string>> = {
 const OWN_FRAME: Readonly<Record<string, string>> = {
   ...Object.fromEntries(chainOf('analysis/module/module-analysis.ts').map((file) => [file, "a ModuleAnalysis's own, under its frame: its ways in from outside are framed (analysis-frames.ts)"])),
   ...Object.fromEntries(chainOf('link/operation/operation-link.ts').map((file) => [file, "an OperationLink's own: one link, under the link's frame"])),
+  'analysis/callbacks/key-call.ts': "one call's, made and dropped by the ModuleAnalysis that walks it, under its frame",
 };
 
 /**

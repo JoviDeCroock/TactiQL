@@ -13,7 +13,6 @@ const FUNCTION = 250;
 
 const LONG_FILES: Readonly<Record<string, number>> = {
   'cli/src/index.ts': 2400,
-  'compiler/src/analysis/callbacks/library-keys.ts': 1550,
   'compiler/src/analysis/generic-effects.ts': 1150,
   'compiler/src/analysis/optimistic.ts': 1750,
   'compiler/src/build.ts': 1300,
@@ -39,8 +38,6 @@ const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
   'cli/src/index.ts run': 300,
   'cli/src/index.ts print': 300,
   'compiler/src/analysis/bindings/list-fills.ts fillsOf': 400,
-  'compiler/src/analysis/callbacks/library-keys.ts libraryKeys': 1500,
-  'compiler/src/analysis/callbacks/library-keys.ts walk': 350,
   'compiler/src/analysis/generic-effects.ts checkBody': 950,
   'compiler/src/analysis/hoisting/quiet-code.ts codeMayThrow': 350,
   'compiler/src/analysis/resolution/resolved-calls.ts resolveCall': 300,
