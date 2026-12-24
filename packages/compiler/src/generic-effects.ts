@@ -119,9 +119,10 @@ export interface Relations {
   plainCallee(call: Ast.CallExpression, index: number): boolean;
   /**
    * Where a call takes `use`, the data or an object literal holding it, at a place typed `unknown` or `any`: the callee,
-   * the place, and its type. Undefined anywhere else.
+   * the place, and its type. `quiet` for an entry of the generated module that reads no field of what it takes
+   * (`refetch(target)`). Undefined anywhere else.
    */
-  looseAt(call: Ast.CallExpression, use: Ast.Node): { callee: string; place: string; typed: string } | undefined;
+  looseAt(call: Ast.CallExpression, use: Ast.Node): { callee: string; place: string; typed: string } | 'quiet' | undefined;
   /** As `keyParameter`, for a list of keys: also a rest parameter (`...keys: K[]`). */
   keyList(fn: GenericFn, list: Ast.Node): number | undefined;
   /**
@@ -1047,6 +1048,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     // (Not a function the caller passes: that is said as one, `handedTo`.)
     const passed = relations.keyParameter(fn, call.expression);
     const loose = passed === undefined || passed === flow.index ? relations.looseAt(call, use) : undefined;
+    // (`quiet`: a call that reads no field of what it takes, `refetch(target)`.)
+    if (loose === 'quiet') return;
     if (loose) return fail(use, 'it hands it to a place typed to take any value', 'loose', { reader: loose.callee, place: loose.place, typed: loose.typed });
     handedTo(call.expression, use, 'it is handed to a function the compiler does not follow',
       relations.plainCallee(call, call.arguments.indexOf(use as Ast.Expression)) ? 'unfollowed' : 'shape');

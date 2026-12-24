@@ -2757,6 +2757,35 @@ export function $Rename() {
 }
 `,
   },
+  // refetch() reads no field of what it is given: TACTIQL1066 alone, not TACTIQL1352 for the prop typed unknown.
+  K1066p: {
+    reported: ["TACTIQL1066[refetch-query]"],
+    says: 'takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />',
+    reads: ["Todo.text"],
+    before: `import { refetch, startQuery } from './graphql';
+
+function Refresh({ target }: { target: unknown }) {
+  return <button onClick={() => refetch(target)}>Refresh</button>;
+}
+
+export function $List() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <div>{todos.map((todo) => <p key={todo.id}>{todo.text}</p>)}<Refresh target={todos} /></div>;
+}
+`,
+    after: `import { refetch, startQuery } from './graphql';
+
+function Refresh({ onRefresh }: { onRefresh: () => void }) {
+  return <button onClick={onRefresh}>Refresh</button>;
+}
+
+export function $List() {
+  const query = startQuery();
+  const todos = query.todos({ limit: 2 });
+  return <div>{todos.map((todo) => <p key={todo.id}>{todo.text}</p>)}<Refresh onRefresh={() => refetch(query)} /></div>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

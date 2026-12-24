@@ -14,6 +14,7 @@ import { ELEMENT, EMPTY, HOOKS_THAT_DO_NOT_THROW, MAP_KEYED, QUIET_ANY_CALLEES, 
 import type { Ast, Sync } from './backend.ts';
 import { FILLER_CALLS, FILLERS, isExternalPath, isLanguageLibPath, ITEM_CALLBACKS, ROW_MEMBERS, SAME_ITEMS, takesAsValue } from './builtins.ts';
 import type { ChildInstance, ChildProp } from './children-columns.ts';
+import { ERRORS_OF, IS_REFRESHING, IS_STALE, REFETCH } from './codegen.ts';
 import { codes, type Diagnostic, type RecipeId } from './diagnostics.ts';
 import { dataProps, elementPropReads, type ElementPropRead } from './element-props.ts';
 import { CALL_DEPTH, checkBody, type Builtin, type Called, type EffectKey, type Effects, type GenericFn, type LooseRelations, type Relations, type Unresolved } from './generic-effects.ts';
@@ -3762,6 +3763,9 @@ export abstract class PackageForms extends ReturnSummaries {
           const type = this.checker.getContextualType(node as Ast.Expression);
           return type && type.flags & (TypeFlags.Any | TypeFlags.Unknown) ? this.checker.typeToString(type) : undefined;
         };
+        // (`refetch(target)`, `errorsOf(target)`: the generated module's entries that take any value read no field of it.)
+        const entry = this.generatedEntry(call);
+        if (entry === REFETCH || entry === ERRORS_OF || entry === IS_STALE || entry === IS_REFRESHING) return 'quiet';
         const callee = this.shortText(call.expression);
         const found = this.functionsCalled(call.expression);
         // (A function of the app with a body, `readRow(value: { row: unknown })`, is looked into: see `plainCallee`.)
