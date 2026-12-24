@@ -90,9 +90,15 @@ export abstract class ListFills extends ContainerPuts {
     // Typed to hold schema data and holding none where it is made: what is put in elsewhere is why it cannot be read.
     const fills = this.fillsOf(name as Ast.Identifier, label) ??
       (this.isEmptyContainer(inner) && !value.targets.length && !value.why && this.carriedAt(name).length ? this.fillsOf(name as Ast.Identifier, label, undefined, true) : undefined);
-    if (!fills?.length) return value;
+    if (!fills?.length) {
+      // `const all = [...connection.edges]; all.push(cached)` in a generic function: also what nothing follows to its caller.
+      const other = value.param && fills ? this.syntacticPuts(name as Ast.Identifier, undefined).find((node) => !this.primitiveOnly(node)) : undefined;
+      return other ? { targets: EMPTY.targets, why: `"${label}" also holds "${this.shortText(other)}" (line ${this.lineOf(other)}), a value the compiler cannot follow` } : value;
+    }
     if (typeof fills === 'string') return { targets: EMPTY.targets, why: fills };
     const put = this.union(fills);
+    // `for (const edge of connection.edges) nodes.push(edge.node)` in a generic function: a list of what its caller passes.
+    if (put.param && this.isEmptyLiteral(inner)) return put;
     // (`{}` has no members of its own: what it holds is what is put in.)
     const merged = this.mergeLost([this.isEmptyLiteral(inner) ? EMPTY : value, put]);
     // What is put in is read out of the container itself (`m.set(key, [...(m.get(key) ?? []), todo])`): the other fills say what it holds.

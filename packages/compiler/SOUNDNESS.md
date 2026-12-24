@@ -680,6 +680,11 @@ the function's declared result names no `T` and the data there is not `any` (TAC
 (`fieldlessParameterIn`, `genericUnboundSent.tsx`). This is also said where the body reads nothing of the data there. A
 record of `T` built before the call, not written out in it, is TACTIQL1007 too. A function that returns its `T`
 (`swap(pair)`, `identity<Shelf>(shelf)`) hands the data back to the caller, where what is read of it is followed.
+Where the body of such a function also puts what it holds into another parameter, something made outside it, or JSON,
+that is TACTIQL1007 (`putAway`). A parameter that holds its `T` in a member (`connection: { edges: readonly { node: T }[] }`)
+stands for what the caller passes (`holdsGenericData`): a member returned of it is that member of the caller's data, and a
+returned value of a type naming `T` that nothing traces to a parameter makes the result untraceable (`summarize`;
+`connectionHelpers.ts`, `connectionHelpersErrors.ts`).
 
 Data whose schema objects a function gets as fragments of its members (`row: Pick<Todo, 'text' | 'author'>`, `props: {
 todo: Todo }`, a prop so typed) has no fragment for itself, so what code out of sight reads of it below a member is in
@@ -929,6 +934,8 @@ analysis.
 | `genericPlace` | 1 | nodes | the parameters of the function a call runs (through `calleeFunction`), for the type it declares where a function is handed |
 | `dataAlongside` | 1 | nodes | the parameters of the function a call runs (through `calleeFunction`), for those typed by the type parameter a function handed to it is called with |
 | `isGenericData` | 1 | path |  |
+| `holdsGenericData` | 1 | path |  |
+| `putAway` | 1 | nodes | the body of a generic function handed schema data inside an object, in whichever file it is, for where it puts what the object holds |
 | `isRenderHook` | 1 | path | whether every declaration of a function named as a render hook (useMemo, useCallback, useDeferredValue) is in a `.d.ts` file of React's or Preact's packages (by the package.json's name) or of the project; one written with a body is never the hook. A project `.d.ts` that declares a function by a render hook's name is trusted to be the hook, its code not seen. |
 | `recordSlots` | 1 | path |  |
 | `unionRecordSlots` | 1 | path | whether the type of each member of a union of props objects is declared in a package, as `recordSlots` asks of one |

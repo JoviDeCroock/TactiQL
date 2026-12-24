@@ -4,6 +4,7 @@
 import type { CallLike, FnNode, SinkContext } from '../analysis-types.ts';
 import { ELEMENT } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
+import { isExternalPath } from '../builtins.ts';
 import { writtenGeneric } from '../written-generic.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { Comparators } from './comparators.ts';
@@ -25,6 +26,18 @@ export abstract class ParameterTypes extends Comparators {
   protected abstract isExternalCallLike(node: CallLike): boolean;
   /** The names of types this module declares or imports from a module of the project (a relative path), by the syntax (in `Entries`). */
   protected abstract ownTypeNames(): ReadonlySet<string>;
+
+  /**
+   * A plain object with a member that holds a type parameter (`{ readonly nodes: readonly T[] }`, `Connection<T>`): each
+   * member read of it is a member of what the caller passes. Not a function, a class or a library's container.
+   */
+  protected holdsGenericData(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const object = this.withoutNullish(type);
+    if (!(object.flags & TypeFlags.Object) || this.facts.isList(object) || this.facts.callSignaturesOf(object).length) return false;
+    if (object.getSymbol()?.declarations.some((declaration) => isExternalPath(declaration.path) || declaration.kind === this.kind.ClassDeclaration)) return false;
+    return this.mentionsTypeParameter(object, 0);
+  }
 
   /** A use of the props object a prop typed with some fields is read from (see `projectionHeld`): its member read as the prop, others read, spread on to an element, or taken apart. */
   protected propsUseHeld(node: Ast.Node, member: string, bound: Set<string>): boolean {

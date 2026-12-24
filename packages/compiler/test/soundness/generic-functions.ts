@@ -236,4 +236,17 @@ export function genericFunctions(suite: Suite): void {
     expect((await run('genericHooks.ts', 'HookParts')).value).toEqual([['todo 2'], 'user 1', 1]);
     expect(errors('genericHooksErrors.ts')).toEqual(['9:88 TACTIQL1001']);
   });
+
+  it('follows a member of what a generic helper is given (`nodesOf(connection)`), and says what may be, or goes, somewhere else', async () => {
+    expect((await run('connectionHelpers.ts', 'HelpedNodes')).value).toEqual(['todo 1', 'todo 2']);
+    expect((await run('connectionHelpers.ts', 'HelpedFlatNodes')).value).toEqual(['user 1', 'user 2']);
+    expect((await run('connectionHelpers.ts', 'HelpedPushedNodes')).value).toEqual([false, true]);
+    expect((await run('connectionHelpers.ts', 'HelpedEdges')).value).toEqual(['todo 1', 'todo 2']);
+    expect((await run('connectionHelpers.ts', 'HelpedSecond')).value).toEqual('todo 2');
+    expect((await run('connectionHelpers.ts', 'HelpedPage')).value).toEqual([['todo 1', 'todo 2'], 2]);
+    expect(errors('connectionHelpers.ts')).toEqual([]);
+    expect(errors('connectionHelpersErrors.ts')).toEqual([
+      '39:74 TACTIQL1001', '42:120 TACTIQL1001', '45:74 TACTIQL1001', '48:77 TACTIQL1001', '51:76 TACTIQL1001', '54:20 TACTIQL1007', '30:3 TACTIQL1007', '60:23 TACTIQL1007',
+    ]);
+  });
 }

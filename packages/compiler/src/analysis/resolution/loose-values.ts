@@ -22,6 +22,7 @@ export interface KeyedWrite {
 
 export abstract class LooseValues extends ArgumentValues {
   protected abstract within(node: Ast.Node, outer: Ast.Node): boolean;
+  protected abstract mergeValues(values: readonly Value[]): Value;
 
   /** `heldTypenames` by type id: lists and collections of the same types recur in a module. */
   private held = new Map<number, readonly string[]>();
@@ -267,6 +268,9 @@ export abstract class LooseValues extends ArgumentValues {
       const inner = this.skipOuter(node.kind === this.kind.SpreadElement ? (node as Ast.SpreadElement).expression : node);
       return !this.isFunctionLiteral(inner) && !this.primitiveOnly(inner) && !this.checker.getSignaturesOfType(this.typeAt(inner), SignatureKind.Call).length;
     });
+    // `connection.edges.map((edge) => edge.node)`: what the callback returns of each item, not the items.
+    const made = this.madeOfParameters(call);
+    if (made) return this.listCallback(call) && made !== EMPTY ? made : undefined;
     const params: ParamPath[] = [];
     for (const input of inputs) {
       const value = this.resolve(input.kind === this.kind.SpreadElement ? (input as Ast.SpreadElement).expression : input);
@@ -292,6 +296,35 @@ export abstract class LooseValues extends ArgumentValues {
     const read = this.parametersRead(value, 0);
     return read?.length && read.every((param) => this.within(call, param.fn) &&
       (!keyed || keyed.some((other) => same(other.fn, param.fn) && other.index === param.index && other.path.every((name, at) => param.path[at] === name)))) ? value : undefined;
+  }
+
+  /** `items.map(...)`, `flatMap`, `reduce` and `Array.from(items, ...)`: what the language's method gives back is what its callback returns. */
+  private listCallback(call: Ast.CallExpression | Ast.NewExpression): boolean {
+    const member = call.kind === this.kind.CallExpression ? this.calleeMember(this.skipOuter((call as Ast.CallExpression).expression)) : undefined;
+    if (!member?.name) return false;
+    if (member.name === 'from') return this.isGlobalObject(member.receiver, 'Array');
+    return ['map', 'flatMap', 'reduce', 'reduceRight'].includes(member.name) && this.isListValue(member.receiver);
+  }
+
+  /**
+   * What the functions written in the call return where that is a member of the caller's data (`items.map((item) => item.node)`):
+   * EMPTY where one may return something else that nothing follows (`(edge) => edge.node ?? cached`). Undefined where they
+   * return only what the call is given, or values with no data (`filter`, `toSorted`).
+   */
+  private madeOfParameters(call: Ast.CallExpression | Ast.NewExpression): Value | undefined {
+    const values: Value[] = [];
+    let within = false;
+    for (const argument of call.arguments ?? []) {
+      const inner = this.skipOuter(argument);
+      if (!this.isFunctionLiteral(inner)) continue;
+      const returns = this.returnsOf(inner as FnNode).filter((node) => !this.primitiveOnly(node));
+      if (!returns.length) continue;
+      values.push(this.union(returns));
+      within ||= (inner as FnNode).parameters.some((parameter) => parameter.name.kind === this.kind.Identifier && !!this.resolve(parameter.name).param?.path.length);
+    }
+    const read = values.map((value) => this.parametersRead(value, 0));
+    if (read.length && read.every((params) => params?.length && params.every((param) => this.within(call, param.fn) && param.path.length))) return this.mergeValues(values);
+    return within && read.length ? EMPTY : undefined;
   }
 
   /** The parameters a value is or holds (`{ sorted, first }`); undefined when it holds anything else that is followed. */

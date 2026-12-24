@@ -5,7 +5,7 @@
 import type { Returned } from '../analysis-results.ts';
 import { type FnNode, type Target, type Value } from '../analysis-types.ts';
 import { consumerNameOn, within } from '../analyze-functions.ts';
-import { CALLED } from '../analyze-tables.ts';
+import { CALLED, CYCLE, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isPackagePath } from '../builtins.ts';
 import { type FragmentIR } from '../../ir.ts';
@@ -207,7 +207,16 @@ export abstract class Summaries extends SettledBindings {
         inner.kind !== this.kind.ObjectLiteralExpression &&
         !this.typeHolds(type) && !this.heldTypenames(type).length && !this.holdsUnknown(type) &&
         !(this.inGeneric(node) && this.mentionsTypeParameter(type, 0)) && !this.madeList(node)) continue;
-      this.returned(fn, name, this.resolve(node), carried, node, path, depth, out);
+      const value = this.resolve(node);
+      // (`cache.get(key) as T[]` beside a member of what a generic function is given: nothing follows it to the caller's data.)
+      const nothing = value !== CYCLE && value.why !== REPORTED && !value.targets.length && !value.param && !value.members && !value.lazy && !value.computed && !value.feed && !value.result;
+      if (!carried && nothing && !this.isEmptyLiteral(node) && !this.isNullish(node) && this.inGeneric(node) && this.mentionsTypeParameter(type, 0) &&
+          fn.parameters.some((parameter) => this.holdsGenericData(this.typeAt(parameter)))) {
+        out.push({ kind: 'opaque', why: value.why ??
+          `"${name}" may return "${this.shortText(node)}" (${this.host.position(node)}), a value the compiler cannot follow to what it is given` });
+        continue;
+      }
+      this.returned(fn, name, value, carried, node, path, depth, out);
     }
     return out;
   }

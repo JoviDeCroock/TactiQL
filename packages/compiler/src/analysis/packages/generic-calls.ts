@@ -4,9 +4,10 @@
  */
 import type { CallLike, FnNode, Input, SinkContext, Target, Write } from '../analysis-types.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
-import { isExternalPath, ITEM_CALLBACKS } from '../builtins.ts';
+import { FILLERS, isExternalPath, ITEM_CALLBACKS } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { checkBody, type Builtin, type Called, type EffectKey, type Effects, type GenericFn, type Unresolved } from '../generic-effects.ts';
+import { within } from '../analyze-functions.ts';
 import { holderStarts } from '../loose-flows.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { FormValues } from './form-values.ts';
@@ -135,9 +136,10 @@ export abstract class GenericCalls extends FormValues {
    * reads of the data there goes by T, which names nothing, so the caller cannot tell what to fetch. Undefined where a
    * walk takes the position (`row: T`, `items: readonly T[]`, `make: () => T`, `x: Promise<T>`, `byId: Record<string,
    * T>`, `{ row: T }`), which decides there, where the constraint names fields (`<T extends { text: string }>`), where the
-   * function returns that type parameter (the call's result is followed where it is read), and at `T` itself.
+   * function returns that type parameter (the call's result is followed where it is read), and at `T` itself. Where such a
+   * function also puts what it holds somewhere else, that place (see `putAway`).
    */
-  protected fieldlessParameterIn(fn: FnNode, at: Sync.Type, index: number, name: string | undefined): string | undefined {
+  protected fieldlessParameterIn(fn: FnNode, at: Sync.Type, index: number, name: string | undefined): string | Unresolved | undefined {
     if (!fn.body || !fn.typeParameters?.length || isExternalPath(fn.getSourceFile().fileName)) return undefined;
     if (name !== undefined ? this.heldFlow(fn, name, index) :
       this.genericFlow(fn, index, true) || this.calledFlow(fn, index) || this.awaitedFlow(fn, index) || this.valuesFlow(fn, index)) return undefined;
@@ -148,7 +150,9 @@ export abstract class GenericCalls extends FormValues {
     if (type.isTypeParameter() || this.facts.callSignaturesOf(type).length) return undefined;
     const returned = this.checker.getReturnTypeOfSignature(this.facts.declaredSignature(fn));
     const mentions = (each: Sync.Type, parameter: number, depth: number): boolean =>
-      this.typeMentions(each, parameter, 0) || (depth < 3 && !!(each.flags & this.host.backend.sync.TypeFlags.Object) && !each.isTypeReference() &&
+      this.typeMentions(each, parameter, 0) ||
+      // (A list or type given objects that hold it: `readonly { node: T }[]`, `Connection<{ node: T }>`.)
+      (depth < 3 && each.isTypeReference() && this.facts.typeArguments(each).some((item) => mentions(this.withoutNullish(item), parameter, depth + 1))) || (depth < 3 && !!(each.flags & this.host.backend.sync.TypeFlags.Object) && !each.isTypeReference() &&
         !this.facts.callSignaturesOf(each).length &&
         this.checker.getPropertiesOfType(each).some((property) => {
           const member = this.facts.propertyType(each, property.name);
@@ -156,9 +160,14 @@ export abstract class GenericCalls extends FormValues {
         }));
     for (const declared of fn.typeParameters) {
       const parameter = this.typeAt(declared.name);
-      if (!mentions(type, parameter.id, 0) || mentions(this.withoutNullish(returned), parameter.id, 0)) continue;
+      if (!mentions(type, parameter.id, 0)) continue;
       const base = this.checker.getBaseConstraintOfType(parameter);
       if (base && this.checker.getPropertiesOfType(base).length) continue;
+      if (mentions(this.withoutNullish(returned), parameter.id, 0)) {
+        const put = this.putAway(fn, parameter.id);
+        if (put) return put === 'read' ? declared.name.text : put;
+        continue;
+      }
       return declared.name.text;
     }
     return undefined;
@@ -275,6 +284,44 @@ export abstract class GenericCalls extends FormValues {
   /** How a message names what a call or an element runs: `pick`, `<List>`. */
   private genericCalleeName(call: CallLike): string {
     return this.isCallLike(call) ? this.text(call.expression) : `<${this.shortText((call as Ast.JsxOpeningLikeElement).tagName)}>`;
+  }
+
+  /**
+   * The first place in a function's body that puts a value built of a type parameter where the call's result does not show
+   * it: into another parameter (`out.push(edge.node)`, `out.last = edge.node`), into something made outside the function
+   * (`seen.set(id, edge.node)`, `last = edge.node`), or into text (`JSON.stringify(connection)`).
+   */
+  private putAway(fn: FnNode, parameter: number): Unresolved | 'read' | undefined {
+    const k = this.kind;
+    const holds = (node: Ast.Node) => this.typeMentions(this.withoutNullish(this.typeAt(node)), parameter, 0) || this.mentionsTypeParameter(this.typeAt(node), 0);
+    const into = (target: Ast.Node, at: Ast.Node): Unresolved | undefined => {
+      let root = this.skipOuter(target);
+      while (root.kind === k.PropertyAccessExpression || root.kind === k.ElementAccessExpression) root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+      if (root.kind === k.ThisKeyword) return { at, why: 'it stores the data', kind: 'escape', store: 'this' };
+      if (root.kind !== k.Identifier) return undefined;
+      const declaration = this.declarationOf(root);
+      const index = declaration ? fn.parameters.findIndex((each) => same(each, declaration) || within(declaration, each)) : -1;
+      if (index >= 0) return { at, why: 'it puts the data into a container it is given', kind: 'escape', parameter: index };
+      return declaration && within(declaration, fn) ? undefined : { at, why: 'it stores the data', kind: 'escape', store: (root as Ast.Identifier).text };
+    };
+    let found: Unresolved | 'read' | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (node.kind === k.CallExpression) {
+        const call = node as Ast.CallExpression;
+        const member = this.calleeMember(this.skipOuter(call.expression));
+        const args = () => call.arguments.some((argument) => holds(argument.kind === k.SpreadElement ? (argument as Ast.SpreadElement).expression : argument));
+        if (member?.name && FILLERS.has(member.name) && args()) found = into(member.receiver, call);
+        else if (member?.name === 'stringify' && this.builtinCalled(call)?.name === 'JSON.stringify' && args()) {
+          found = 'read';
+        }
+      } else if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken && holds((node as Ast.BinaryExpression).right)) {
+        found = into((node as Ast.BinaryExpression).left, node);
+      }
+      if (!found) node.forEachChild(visit);
+    };
+    fn.body!.forEachChild(visit);
+    return found;
   }
 
   /**

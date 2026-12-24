@@ -14,7 +14,8 @@ export abstract class Variables extends Parameters {
   protected withWrites(value: Value, name: Ast.Identifier, writes: readonly Write[]): Value {
     const label = name.text;
     if (value.param) {
-      return { targets: EMPTY.targets, why: `"${label}" is a parameter that is assigned to, so it does not hold what callers pass` };
+      return { targets: EMPTY.targets, why: name.parent?.kind === this.kind.Parameter ? `"${label}" is a parameter that is assigned to, so it does not hold what callers pass`
+        : `"${label}" is set again (line ${this.lineOf(writes[0]!.kind === 'element' ? writes[0]!.source : writes[0]!.kind === 'member' ? writes[0]!.at : writes[0]!.node)}), so it may not hold what callers pass. Give each value a const of its own` };
     }
     const targets = [...value.targets];
     // Assigned what it held before and more (`list = list.concat(todos)`): resolved again from inside that.
@@ -70,6 +71,8 @@ export abstract class Variables extends Parameters {
       if (list !== CYCLE && list.why === REPORTED && !list.targets.length) return list;
       // Data a container gives back typed loosely (`for (const key of m.keys())` of a `Map<object, number>`): why.
       if (list !== CYCLE && !list.targets.length && this.isLooseWhy(list.why)) return { targets: EMPTY.targets, why: list.why };
+      // An item of a list a generic function is given: what its caller passes.
+      if (list.param && !list.targets.length && !list.members && !list.lazy) return { targets: EMPTY.targets, param: list.param };
       return { targets: list.targets };
     }
     return EMPTY;
@@ -146,6 +149,10 @@ export abstract class Variables extends Parameters {
       }
       // A feed in a tuple (`const [feed, remove] = useFeed(user)`), or a list of pages: each element may be it.
       if (source.page || source.feed || source.lazy?.has('pages')) return source;
+      // The first items of a list a generic function is given: what its caller passes. (Not `const [held] = useState(items)`: a state.)
+      const from = owner.kind === k.VariableDeclaration && (owner as Ast.VariableDeclaration).initializer;
+      if (source.param && !source.targets.length && !source.members && !source.lazy && !element.initializer &&
+          from && this.skipOuter(from).kind !== k.CallExpression) return { targets: EMPTY.targets, param: source.param };
       return source.targets.length || !source.why ? { targets: source.targets } : { targets: EMPTY.targets, why: source.why };
     }
     if (element.dotDotDotToken) return source;
@@ -160,6 +167,12 @@ export abstract class Variables extends Parameters {
     if (name === undefined) return EMPTY;
     if (typenames.length) return this.bindingMember(element, source, typenames, name);
     // The pattern stands for the object it takes apart: a box a library made of schema data is read through it.
-    return this.memberOf(source, name, element.name ?? element, source.targets.length && !source.members && !source.lazy ? pattern : undefined);
+    const member = this.memberOf(source, name, element.name ?? element, source.targets.length && !source.members && !source.lazy ? pattern : undefined);
+    // `{ edges = cached }: { edges?: readonly T[] }` in a generic function: what its caller passes, or a default nothing follows.
+    const other = member.param && !member.targets.length && this.inGeneric(element) ? element.initializer : undefined;
+    if (other && !this.isEmptyLiteral(other) && !this.isNullish(other) && !this.primitiveOnly(other)) {
+      return { targets: EMPTY.targets, why: `"${name}" may be its default, "${this.shortText(other)}", and the compiler follows only what the caller passes. Take the default out, and pass that value where it is needed` };
+    }
+    return member;
   }
 }

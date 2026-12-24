@@ -205,7 +205,7 @@ export abstract class Parameters extends Reducers {
     // A value of a type parameter (`<T>(t: T) => ({ item: t })`, `items: readonly T[]`):
     // whatever the caller passes, which a summary of what the function returns hands back to it.
     if (!entry && index >= 0 && (this.typeParameterOf(fn, parameter) ||
-        (!!fn.typeParameters?.length && !parameter.dotDotDotToken && this.isGenericData(this.typeAt(parameter))))) {
+        (!!fn.typeParameters?.length && !parameter.dotDotDotToken && (this.isGenericData(this.typeAt(parameter)) || this.holdsGenericData(this.typeAt(parameter)))))) {
       return { targets: EMPTY.targets, param: { fn, index, path: [] } };
     }
     if (!entry || index < 0) return EMPTY;

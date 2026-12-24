@@ -242,6 +242,12 @@ export abstract class CallInputs extends WholeReads {
       const path = [...(input.name !== undefined ? [input.name] : []), ...(input.nested ?? [])];
       const at = path.length ? this.expectedAtPath(context, input.index, path, input.expression) : expected;
       const parameter = at && this.fieldlessParameterIn(context.fn, at, input.index, input.name);
+      // (A function that returns the data, `nodesOf(connection, into)`, and also puts it somewhere else.)
+      if (parameter && typeof parameter !== 'string') {
+        this.reportEscape(parameter, input, context.node, context.fn);
+        this.indexedInputs.add(keyOf(input.expression));
+        return;
+      }
       if (parameter) {
         const callee = this.isCallLike(context.node) ? this.text(context.node.expression) : `<${this.shortText(context.node.tagName)}>`;
         this.report('error', codes.slotNotTraceable, input.expression,

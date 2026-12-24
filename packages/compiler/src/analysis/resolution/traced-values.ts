@@ -199,6 +199,10 @@ export abstract class TracedValues extends WrittenObjects {
         return { targets: EMPTY.targets, why: value.why ?? this.untracedStep(present[index]!) };
       }
     }
+    // What a generic function is given, or nothing (`connection?.edges ?? []`): what it is given.
+    const given = values.find((value) => value.param);
+    if (given && present.every((node, index) => values[index] === given || this.isEmptyLiteral(node) || this.isNullish(node) || this.primitiveOnly(node) ||
+        this.sameParameter(values[index]!, given))) return given;
     // A list of objects the code makes, or nothing (`todos?.map((todo) => ({ todo })) ?? []`), is still that list.
     const merged = this.mergeValues(values);
     // What the value is being resolved from, or nothing (`m.get(key) ?? []` in what is put into `m`): no more than that.
@@ -206,6 +210,13 @@ export abstract class TracedValues extends WrittenObjects {
         !merged.result && !merged.computed?.length) return CYCLE;
     const made = values.filter((value, index) => value !== CYCLE && !this.isEmptyLiteral(present[index]!));
     return made.length && made.every((value) => value.page) && !merged.page ? { ...merged, page: true } : merged;
+  }
+
+  /** Whether two values are the same member of what the caller passes, and nothing else. */
+  private sameParameter(value: Value, other: Value): boolean {
+    const [a, b] = [value.param, other.param];
+    return !!a && !!b && same(a.fn, b.fn) && a.index === b.index && a.path.join('.') === b.path.join('.') &&
+      ![value, other].some((each) => each.targets.length || each.members || each.lazy || each.computed || each.why || each.open);
   }
 
   /**
