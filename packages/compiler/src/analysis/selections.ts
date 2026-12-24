@@ -174,14 +174,16 @@ export abstract class Selections extends MutationCalls {
   /**
    * What the values a fragment's arguments take from its module are (`SMALL.size`), for the response key: a fragment calls
    * its variable by the argument, so two components given one object would read `avatar({ size: SMALL.size })` and
-   * `avatar({ size: LARGE.size })` under one key. By the declarations read, their files as the generated module sees them.
+   * `avatar({ size: LARGE.size })` under one key. By the declarations read, their files as the generated module sees them:
+   * one key wherever the project is checked out, and in lower case, as a checker names files on a disk that ignores case.
    */
   private ambientIn(args: readonly Argument[], root: RootIR): string {
     if (root.kind !== 'fragment' || !root.ambient) return '';
     const names = new Set(args.flatMap((arg) => variablesIn(arg.value)));
-    const from = dirname(this.host.generatedPath);
+    const from = dirname(this.host.generatedFile).toLowerCase();
+    const fileOf = (file: string) => relative(from, file.toLowerCase()).split(sep).join('/');
     return root.ambient.filter((value) => names.has(value.name)).map((value) => `|${JSON.stringify([value.name, value.template,
-      value.bindings.map((binding) => (binding.file === undefined ? ambientBindingKey(binding) : `${relative(from, binding.file).split(sep).join('/')}#${binding.local}`))])}`).join('');
+      value.bindings.map((binding) => (binding.file === undefined ? ambientBindingKey(binding) : `${fileOf(binding.file)}#${binding.local}`))])}`).join('');
   }
 
   /**

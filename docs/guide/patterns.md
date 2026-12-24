@@ -323,7 +323,7 @@ export function Me() { // a reader: any module below the provider
 
 ```graphql
 query SessionProviderQuery($size: Int!) { viewer { id ...Avatar_user } }
-fragment Avatar_user on User { avatar_659d836a: avatar(size: $size) id name }
+fragment Avatar_user on User { avatar_4bf36616: avatar(size: $size) id name }
 ```
 
 What any reader of `Session` reads goes into the query of every provider. See [Data through

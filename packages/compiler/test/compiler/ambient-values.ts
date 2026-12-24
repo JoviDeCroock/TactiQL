@@ -106,7 +106,7 @@ export function ambientValues(suite: Suite): void {
       "query AppQuery($size: Int!) {
         viewer {
           __typename
-          avatar_e4a4c0f6: avatar(size: $size)
+          avatar_6d967d89: avatar(size: $size)
           id
           name
           todos {
@@ -128,7 +128,7 @@ export function ambientValues(suite: Suite): void {
     // Readers compile on their own, and rewrite their reads like any other.
     const header = compiler.transform(file('context/Header.tsx'))!;
     expect(header.diagnostics).toEqual([]);
-    expect(header.code).toContain('session?.viewer?.avatar_e4a4c0f6');
+    expect(header.code).toContain('session?.viewer?.avatar_6d967d89');
     expect(compiler.transform(file('context/Menu.tsx'))!.diagnostics).toEqual([]);
     // Editing a reader recompiles the modules of the providers' queries.
     expect(compiler.dependentsOf(file('context/Header.tsx'))).toEqual([file('context/App.tsx')]);
