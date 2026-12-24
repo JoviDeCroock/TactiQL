@@ -1,8 +1,7 @@
 # Signed-in apps
 
 Fetch as the visitor on the server, and make sure no visitor sees another's data. The samples use
-[server components](server.md) in Next.js, with pages in `src/app/`. If yours are in `app/`, import
-`../../src/graphql` where a sample imports `../../graphql`.
+[server components](server.md) in Next.js.
 
 On this page:
 
@@ -162,6 +161,9 @@ export async function visitorCountry(): Promise<CountryCode> {
   return value !== undefined && COUNTRIES.includes(value) ? (value as CountryCode) : 'CA';
 }
 ```
+
+This app has its pages in `src/app/`. If yours are in `app/`, put these two files in `app/shop/[id]/` and
+add `src/` to their imports: `'../../../src/api'`, `'../../../src/graphql'` and so on.
 
 ```tsx example next/e2e/countries
 // src/app/shop/[id]/page.tsx

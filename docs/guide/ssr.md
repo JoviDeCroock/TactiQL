@@ -316,8 +316,9 @@ export default function Home() {
 }
 ```
 
-As with TanStack Start, the browser asks `/graphql` on your site's own address. Forward it to your API if
-that runs elsewhere.
+As with TanStack Start, the browser asks `/graphql` on your site's own address. Forward it to your API
+if that runs elsewhere. In development, add
+`server: { proxy: { '/graphql': 'http://localhost:4000' } }` to `vite.config.ts`.
 
 ## Preact
 

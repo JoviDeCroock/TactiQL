@@ -17,7 +17,8 @@ Set `serverComponents: true` in `tactiql.config.ts`. In Next.js, also wrap your 
 [`withTactiql()`](bundlers.md#nextjs). [`examples/next`](../../examples/next) is a complete app.
 
 The paths are those of a new `create-next-app`: pages in `app/`, and TactiQL's files in `src/`. If your
-pages are in `src/app/`, leave `src/` out of the imports: `'../../../api'`.
+pages are in `src/app/`, leave `src/` out of every import: `'../../../api'`, `'../../../graphql'` and
+so on.
 
 ```tsx
 // src/api.ts

@@ -14,7 +14,7 @@ On this page:
 
 Set `signals: true` in the config, and `api.live(definition, arg)` holds a result in read-only
 signals that any module can read. `tactiql init` sets this when a `@preact/signals` package is
-installed.
+installed. The samples need `npm install @preact/signals-core`.
 
 ```tsx
 // src/client.ts

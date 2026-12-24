@@ -167,8 +167,9 @@ schema data, such as an error boundary, is fine.
 
 ## Preact signals
 
-Signals from `@preact/signals` work in arguments and conditions like other state. Set `.value` in an
-event handler or an effect, and the query starts again with the new value.
+Signals from `@preact/signals`, or `@preact/signals-react` in a React app, work in arguments and
+conditions like other state. Set `.value` in an event handler or an effect, and the query starts again
+with the new value.
 
 ```tsx
 // src/TodoSearch.tsx

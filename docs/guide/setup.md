@@ -141,7 +141,8 @@ components are written as on this page. Where a later sample imports from `urql`
 
 - hooks such as `useState` from `preact/hooks`
 - `createContext` from `preact`
-- `Suspense` and `useSyncExternalStore` from `preact/compat`
+- `Suspense`, `useSyncExternalStore` and, in Preact 11, `use` from `preact/compat`
+- the type `ComponentChildren` from `preact`, in place of `ReactNode`
 
 The entry point differs:
 

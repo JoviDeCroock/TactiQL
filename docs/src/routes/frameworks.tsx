@@ -8,7 +8,7 @@ export function head() {
 
 export function Component() {
   return <Guide path="frameworks" intro="Choose the integration that owns rendering in your app. Preact uses an urql Provider and hooks. In the Next.js App Router, a server page can fetch data before it sends HTML.">
-    <p>Both setups start like the <a href={base + 'get-started'}>React installation</a>, with other packages. The full guide covers <a href={repository + '/blob/main/docs/guide/setup.md#preact'}>Preact setup</a> and <a href={repository + '/blob/main/docs/guide/ssr.md#preact'}>Preact server rendering</a>.</p>
+    <p>Both setups start like the <a href={base + 'get-started'}>React installation</a>, with other packages. The full guide covers <a href={repository + '/blob/main/docs/guide/setup.md#preact'}>Preact setup</a> and <a href={repository + '/blob/main/docs/guide/ssr.md#preact'}>Preact server rendering</a>. With TanStack Start, React Router or your own server, follow <a href={repository + '/blob/main/docs/guide/ssr.md'}>Rendering without server components</a>.</p>
     <h2>Preact with Vite</h2>
     <Code file="Terminal">{`npm install @tactiql/runtime @urql/core @urql/preact
 npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin`}</Code>
@@ -20,6 +20,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({ plugins: [tactiql(), preact()] });`}</Code>
     <p>Write <code>CountryCard</code> as in the <a href={base + 'get-started'}>installation guide</a>. It imports <code>startQuery</code> from <code>./graphql</code> in Preact too. The entry point differs:</p>
     <Code file="src/main.tsx">{preactMain}</Code>
+    <p>If your API needs a token, add <code>fetchOptions</code> as in the <a href={base + 'get-started'}>installation guide</a>.</p>
     <h2>Next.js App Router</h2>
     <Code file="Terminal">{`npm install @tactiql/next @tactiql/runtime @urql/core urql
 npm install -D @tactiql/cli @tactiql/compiler`}</Code>

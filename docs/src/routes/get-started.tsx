@@ -10,8 +10,9 @@ export function Component() {
   return <Guide path="get-started" intro="Render the name of a country from a live GraphQL API in your React app. You’ll need Node.js 22.18 or newer, npm, and a Vite project with TypeScript.">
     <p>Using Preact or Next.js? Start with its <a href={base + 'frameworks'}>framework setup</a>.</p>
     <details class="recipe"><summary>Create a React project if you need one</summary>
-      <Code file="Terminal">{`npm create vite@latest country-app -- --template react-ts
-cd country-app`}</Code>
+      <Code file="Terminal">{`npm create vite@latest country-app -- --template react-ts --no-interactive
+cd country-app
+npm install`}</Code>
     </details>
     <h2 id="pack">Install the packages</h2>
     <p>Run these commands in the directory containing your app’s <code>package.json</code>. TactiQL sends its requests with urql, so you install both. You can keep your TypeScript version.</p>

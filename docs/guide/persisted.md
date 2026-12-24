@@ -71,14 +71,19 @@ ends without errors. Operations in modules the build does not bundle are include
 
 ### Answer ids on your server
 
-Load the manifest once, look each request's `documentId` up, and refuse what is not in it:
+In production, run only the operations in the manifest. In development the client sends the query
+text, so run that:
 
 ```ts fragment
 // Your server's handler for POST /graphql
-const manifest: Record<string, string> = JSON.parse(readFileSync('persisted-operations.json', 'utf8'));
+const production = process.env.NODE_ENV === 'production';
+// Read once, when the server starts. Before the first build there is no manifest.
+const manifest: Record<string, string> = production
+  ? JSON.parse(readFileSync('persisted-operations.json', 'utf8'))
+  : {};
 
-const { documentId, variables } = await request.json();
-const document = manifest[documentId];
+const { documentId, query, variables } = await request.json();
+const document = production ? manifest[documentId] : query;
 if (!document) return Response.json({ errors: [{ message: 'PersistedQueryNotFound' }] });
 return Response.json(await execute({ schema, document: parse(document), variableValues: variables }));
 ```

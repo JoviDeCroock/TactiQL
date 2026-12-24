@@ -156,6 +156,7 @@ A dotted `field`, such as `'author.name'`, is a path.
 Other libraries take columns or series as child elements, such as PrimeReact's `<DataTable>` or a
 recharts chart. The children's keys select the fields. Write the children in the same place as the
 element that gets the data. A new array on each render only redraws these, so they need no `useMemo`.
+Install `primereact` or `recharts` for these samples.
 
 ```tsx
 // src/TodoColumns.tsx
@@ -219,7 +220,8 @@ instead (TACTIQL1352).
 
 ## Libraries that read fields by name
 
-Hand schema data straight to a library when its types say what it reads. This works for lodash:
+Hand schema data straight to a library when its types say what it reads. This works for lodash
+(`npm install lodash`, and `npm install -D @types/lodash`):
 
 ```tsx
 // src/SortedTodos.tsx

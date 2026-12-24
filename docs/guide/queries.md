@@ -102,7 +102,7 @@ query, the build fails with the location and a suggested fix.
 ## The rules
 
 `tactiql codegen` turns your schema into a TypeScript module. `init`, the Vite plugin and the CLI
-run it for you. Object types become interfaces, unions and interfaces become unions of their
+run it for you. Object types become type aliases, unions and interfaces become unions of their
 concrete types, and fields with arguments become methods. The compiler then follows every read:
 
 1. **Start from a query.** Data comes from `startQuery()`, from a mutation or subscription result,
@@ -290,9 +290,10 @@ The condition must be known when the query starts. With a call such as
 
 ## Costs to know
 
-- Giving one item of a list to a component fetches that component's fields for every item. TactiQL
-  can't know which todo `todos.find(...)` returns: the object comes out of the list, so each item may be the one. When the schema
-  fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
+- Giving one item of a list to a component fetches that component's fields for every item, also when
+  you pick it with `todos.find(...)`: the object comes out of the list, so each item may be the one.
+  When the schema fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a
+  query there.
   `tactiql diff` points it out when [a change adds such a cost](costs.md#what-a-change-costs).
 - `todo.comments().length` fetches the id of every comment to count them. Use a count field when the
   schema has one, or set a limit: `todo.comments({ first: 10 })`.

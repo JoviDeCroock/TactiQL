@@ -98,7 +98,8 @@ Add `{country.capital}` after `{country.name}` in
 
 ## Documentation
 
-New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
+New to TactiQL? [Build a small app](docs/guide/tutorial.md), or add it to yours with
+[Setup and build](docs/guide/setup.md). Then read
 [Reading data](docs/guide/queries.md). The rest is there for when you need it.
 
 ### Start here
