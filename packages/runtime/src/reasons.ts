@@ -13,12 +13,18 @@
  * result) is `cache`, or `mutation` when exactly one mutation that settled just before
  * returned a type the query can contain.
  */
-import { cacheExchange, fetchExchange, makeErrorResult, makeOperation, makeResult, type Client, type Exchange, type ExchangeIO, type Operation, type OperationContext, type OperationResult } from '@urql/core';
-import { answerSince, answersNetwork, keepLedger, onItsWaySince, optimisticForwarded, superseded, type LedgerOf } from './ledger.ts';
+import { type Client, makeOperation, type Operation, type OperationContext, type OperationResult } from '@urql/core';
+import { answersNetwork, keepLedger, type LedgerOf } from './ledger.ts';
 import { inParts, type Payload } from './payloads.ts';
-import { filter, lazy, map, merge, onEnd, onPush, onStart, pipe, share, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
+import { filter, lazy, onEnd, onPush, onStart, pipe, type Source, subscribe, take, toPromise as wonkaPromise } from 'wonka';
 import { noteRoutes } from './routes.ts';
-import { away as awayFrom } from './directives.ts';
+import { leaves, reads } from './reasons/readers.ts';
+import { inPartsMaybe, markPartErrors, restComing, told } from './reasons/server-parts.ts';
+import { dropped, handedOut, observing, unfollowed } from './reasons/after-cache.ts';
+
+export { afterCacheExchange, afterCacheOf, withAfterCache, seesForwards, holdsAfterCache, isAfterCache, ownGraphcache } from './reasons/after-cache.ts';
+export { isPartError, markPartError, markRestoredPart, markRestComing, restComing, markSentByServer, isSentByServer, isRestoredPart, tellPayload, mayComeInParts } from './reasons/server-parts.ts';
+export { readingNow, sentAfterMutation, requestOnItsWay, refreshing, restoredBySsr, watchRefreshing, answerOnItsWay, answerOrAsk, whenRead } from './reasons/readers.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -93,7 +99,7 @@ export interface RequestTag {
 }
 
 type Why = Omit<RequestTag, 'id'>;
-interface Tag extends Omit<RequestTag, 'id'> {
+export interface Tag extends Omit<RequestTag, 'id'> {
   id: number;
   reason: RequestReason;
   cause?: RequestCause | undefined;
@@ -152,7 +158,7 @@ export const peeking = (context: Partial<OperationContext>): Partial<OperationCo
 /** An operation `peeking` marked. */
 export const isPeek = (operation: Operation | undefined): boolean => operation?.context?.tactiqlPeek === true;
 
-interface Tagging {
+export interface Tagging {
   next: number;
   /** Mutations whose result passed in this task: the refetches the cache asks for now are theirs. */
   settled: { id: number; name: string; types: Set<string> }[];
@@ -308,7 +314,7 @@ export interface Listener {
   skipped?(mutation: number | undefined, operation: string, variables: Readonly<Record<string, unknown>>, rule: string): void;
 }
 
-const tagging = new WeakMap<Client, Tagging>();
+export const tagging = new WeakMap<Client, Tagging>();
 
 /**
  * Tags every operation started on the client from now on (see the module comment). Called
@@ -475,354 +481,6 @@ function owe(state: Tagging, key: number, ask: Tag): void {
   state.owedAt.set(key, state.ledger.askedAt(ask));
 }
 
-/** Clients made with `afterCacheExchange()` (the exchange is made as the client is). */
-const observing = new WeakSet<Client>();
-/** The exchange's mark, so that `connect(options)` does not add a second one. */
-const AFTER_CACHE = Symbol.for('tactiql.afterCache');
-
-/**
- * An exchange of tactiql's own, right after the cache: it sees exactly what the cache forwards
- * (`exchanges: [cacheExchange(...), afterCacheExchange(), fetchExchange]`). tactiql needs it
- * with Graphcache, to see the cache drop its own ask of a query (see `dropped`).
- * `connect(options)` puts it there by itself; a client the app makes takes this line. It
- * changes nothing of what passes. Listed above the cache (a query it passed unmarked comes
- * back with the cache's `cacheOutcome`), it stops at the first such answer and development
- * says the line to write (see `misplaced`).
- */
-export function afterCacheExchange(): Exchange {
-  return afterCacheOf(false);
-}
-
-/** Clients with a `normalizedCache()`: an `afterCacheExchange()` of theirs, above it or after it, does nothing. */
-const normalizedOn = new WeakSet<Client>();
-
-/**
- * `afterCacheExchange()`, or the part of `normalizedCache()` right after Graphcache
- * (`normalized`): elsewhere, a cache that forwards as Graphcache does is one the runtime was
- * not set up for (see `ownGraphcache`). An `afterCacheExchange()` on a client with a
- * `normalizedCache()` (a line kept from before it) does nothing: the one in it acts.
- */
-export function afterCacheOf(normalized: boolean): Exchange {
-  const exchange: Exchange = ({ client, forward }) => {
-    watch(client);
-    if (normalized) normalizedOn.add(client);
-    // Known once every exchange is made, before the first operation.
-    const redundant = () => !normalized && normalizedOn.has(client);
-    let above = false;
-    const unmarked = new Set<number>();
-    const below = afterCache(client, forward, () => !above && !redundant(), normalized);
-    return (operations$) =>
-      pipe(
-        operations$,
-        onPush((operation: Operation) => {
-          if (!cacheable(operation)) return;
-          if (outcomeOf(operation)) unmarked.delete(operation.key);
-          else unmarked.add(operation.key);
-        }),
-        below,
-        onPush((result: OperationResult) => {
-          if (above || redundant() || !unmarked.has(result.operation.key) || !outcomeOf(result.operation)) return;
-          above = true;
-          misplaced(client, result.operation);
-        }),
-      );
-  };
-  return Object.assign(exchange, { [AFTER_CACHE]: true });
-}
-
-/**
- * `connect(options)`: the exchanges, with what `afterCacheExchange()` does right after the one
- * that is the cache, found by what it does, not by where it is: urql's `cacheExchange`, else the
- * exchange that takes a query in without the cache's mark (`context.meta.cacheOutcome`) and
- * forwards it with it, as both urql's cache and Graphcache (9.0.3) do with a miss. Each
- * exchange is watched; until the cache is seen, the place right before urql's `fetchExchange`
- * acts (else before the last exchange: no cache, or a client that has asked nothing yet).
- */
-export function withAfterCache(exchanges: readonly Exchange[]): Exchange[] {
-  if (exchanges.some(isAfterCache)) return [...exchanges];
-  // A first exchange that passes everything: the place above the first of the list.
-  const all: Exchange[] = [({ forward }) => forward, ...exchanges];
-  const known = all.indexOf(cacheExchange);
-  const network = all.indexOf(fetchExchange);
-  const fallback = known > -1 ? known : network > 0 ? network - 1 : all.length - 2;
-  const caches = new WeakMap<Client, number>();
-  return all.map((exchange, index): Exchange => (input) => {
-    const { client } = input;
-    watch(client);
-    const unmarked = new Set<number>();
-    const acts = () => (caches.get(client) ?? fallback) === index;
-    // A cache tactiql does not know, found here: what goes into it in other directive values is refused (see `unkept`).
-    const refuses = (operation: Operation) => operation.kind !== 'teardown' && exchange !== cacheExchange && caches.get(client) === index && awayFrom(client, operation);
-    // It took the query in unmarked and forwards it marked: this exchange is the cache.
-    const seen = (operation: Operation) => {
-      if (!caches.has(client) && cacheable(operation) && unmarked.has(operation.key) && outcomeOf(operation)) caches.set(client, index);
-    };
-    // Each refused operation is answered with the error, the others pass.
-    const refusing = (io: ExchangeIO): ExchangeIO => (operations$) => {
-      const shared$ = share(operations$);
-      return merge([io(pipe(shared$, filter((operation) => !refuses(operation)))), pipe(shared$, filter(refuses), map(unkept))]);
-    };
-    // What it forwards is seen first, so that the operation it is found by is refused too.
-    const forward = refusing(afterCache(client, input.forward, acts));
-    const io = refusing(exchange({ ...input, forward: (operations$) => forward(pipe(operations$, onPush(seen))) }));
-    return (operations$) => io(pipe(operations$, onPush((operation: Operation) => void (cacheable(operation) && (outcomeOf(operation) ? unmarked.delete(operation.key) : unmarked.add(operation.key))))));
-  });
-}
-
-/** Whether tactiql sees what the client's cache forwards (`afterCacheExchange()` acts on it). */
-export function seesForwards(client: Client): boolean {
-  return !!tagging.get(client)?.observes;
-}
-
-/** Marks an exchange that holds `afterCacheExchange()` (`normalizedCache()`): `connect(options)` adds none after it. */
-export function holdsAfterCache(exchange: Exchange): Exchange {
-  return Object.assign(exchange, { [AFTER_CACHE]: true });
-}
-
-/** Whether an exchange is `afterCacheExchange()`'s. */
-export function isAfterCache(exchange: Exchange): boolean {
-  return !!(exchange as unknown as Record<symbol, unknown>)[AFTER_CACHE];
-}
-
-/**
- * Graphcache (9.0.3) forwards every operation with `context.optimistic` set (`false` on a
- * query): urql's document cache leaves the context as it came.
- */
-function forwardedByGraphcache(operation: Operation): boolean {
-  return operation.kind === 'query' && typeof operation.context.optimistic === 'boolean';
-}
-
-/**
- * The client's cache is Graphcache's own `cacheExchange()`, not `normalizedCache()`: what a
- * normalized cache needs (its directive values kept apart, the store of mutations, what follows
- * its quirks) is not loaded, and readers could be shown another request's data. Thrown as the
- * cache forwards its first query, in production too: the same at every start, so a build
- * that ran once in development never ships it.
- */
-export function ownGraphcache(): never {
-  throw new Error(
-    "tactiql: this client's cache is Graphcache's own cacheExchange(), which tactiql does not follow: what a normalized cache needs " +
-      "is in @tactiql/runtime/graphcache. Put normalizedCache in its place, with the same options: import { normalizedCache } from " +
-      "'@tactiql/runtime/graphcache'; exchanges: [normalizedCache({ ...graphcache }), fetchExchange] (it includes " +
-      'afterCacheExchange(): take that line out). For offlineExchange, normalizedCache(offlineExchange({ ...graphcache })).',
-  );
-}
-
-/**
- * `connect(options)` with a cache tactiql does not know (neither urql's `cacheExchange` nor
- * `normalizedCache()`), and an operation in other directive values than the client's goes into
- * it: what a cache of its own holds of other values tactiql cannot keep apart, so a reader could
- * show data of other values. The operation is answered with this error instead, in production
- * too, and nothing of it is sent: as it goes into the cache, or as the cache forwards it when that
- * is how the cache is found. An app whose operations all use the client's values never gets here.
- */
-function unkept(operation: Operation): OperationResult {
-  return makeErrorResult(operation, new Error(
-    `tactiql: ${nameOf(operation)} is in other directive values than the client's, and this client's cache is not one tactiql knows: ` +
-      "it cannot keep their results apart there. Use exchanges: [cacheExchange, fetchExchange], or on Graphcache import { normalizedCache } " +
-      "from '@tactiql/runtime/graphcache'; exchanges: [normalizedCache({ ...graphcache }), fetchExchange].",
-  ));
-}
-
-/** A query a cache answers or forwards marked (urql's cache and Graphcache mark what they forward). */
-function cacheable(operation: Operation): boolean {
-  return operation.kind === 'query' && operation.context.requestPolicy !== 'network-only';
-}
-
-/** What a cache marked the operation with (`miss` on what it forwards, `hit` on what it answered). */
-function outcomeOf(operation: Operation): unknown {
-  return operation.context.meta?.cacheOutcome;
-}
-
-/** The client sees what its cache forwards. */
-function watch(client: Client): void {
-  observing.add(client);
-  const known = tagging.get(client);
-  if (known) known.observes = true;
-}
-
-/**
- * What `afterCacheExchange()` does right after the cache, while `acts()`: it records what the
- * cache forwards (by tag, and the keys of queries on their way), and drops an answer older than
- * one it passed already before the cache stores it (see `superseded` in ledger.ts).
- */
-function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, normalized = false): ExchangeIO {
-  const forwarding = (operation: Operation) => {
-    if (!normalized && acts() && forwardedByGraphcache(operation)) ownGraphcache();
-    const state = tagging.get(client);
-    if (!state || !acts()) return;
-    if (operation.kind === 'teardown') {
-      state.askedForMutation.delete(operation.key);
-      state.sentSinceMutation.delete(operation.key);
-      return void state.sending.delete(operation.key);
-    }
-    const own = tagOf(operation);
-    if (own) state.forwarded.add(own);
-    // Graphcache wrote the mutation's optimistic values (its optimistic config) as it forwarded it.
-    if (operation.kind === 'mutation' && operation.context.optimistic === true) optimisticForwarded(client, operation);
-    if (operation.kind !== 'query') return;
-    state.sending.add(operation.key);
-    state.sentSinceMutation.add(operation.key);
-    if (own?.reason === 'mutation') state.askedForMutation.add(operation.key);
-    for (const listener of state.listeners) listener.forwarded?.(operation);
-  };
-  // What comes back answered what was forwarded (the network, or an exchange after this one that restores it).
-  const answered = (result: OperationResult) => {
-    const state = tagging.get(client);
-    if (!state || !acts()) return;
-    // What is asked from now on is asked after this result.
-    if (result.operation.kind === 'mutation') {
-      state.sentSinceMutation.clear();
-      return void state.askedForMutation.clear();
-    }
-    if (result.operation.kind !== 'query' || refilled.has(result)) return;
-    if (!result.hasNext) {
-      state.sending.delete(result.operation.key);
-      state.askedForMutation.delete(result.operation.key);
-    }
-    for (const listener of state.listeners) listener.answered?.(result);
-  };
-  // A read the document cache missed because it let go of the key for a mutation's result the
-  // rule (or `refetch: false`) left alone, while the screen shows it: answered with what the
-  // screen shows (see `Screen.refill`), which the cache stores again. The screen's call site
-  // committed before urql's hook subscribed, and the result landed in between: the hook's read
-  // asks nothing, as it would have had it subscribed first.
-  const refills = new WeakMap<Operation, { data: unknown; kept?: number }>();
-  const refilled = new WeakSet<OperationResult>();
-  const refill = (operation: Operation) => {
-    if (operation.kind !== 'query' || operation.context.requestPolicy !== 'cache-first' || !acts()) return;
-    const answer = tagging.get(client)?.screen?.refill(operation);
-    if (answer) refills.set(operation, answer);
-  };
-  const answer = (operation: Operation) => {
-    const { data, kept } = refills.get(operation)!;
-    const read = makeOperation(operation.kind, operation, { ...(kept === undefined ? {} : { tactiqlKept: kept }), meta: { ...operation.context.meta, cacheOutcome: 'hit' } } as never);
-    const result = makeResult(read, { data: data as Record<string, unknown> });
-    refilled.add(result);
-    return result;
-  };
-  // A reader's own read (`mount`) the cache missed while the key's ask for the latest mutation
-  // is on its way: that answer is the reader's too (urql hands a query's results out by key).
-  // The reader's call site committed before urql's hook subscribed and the mutation's result
-  // landed in between: urql let the read through as the ask went out (it handed the key's last
-  // result out again as stale), and Graphcache, which counts the key a miss until the answer, would
-  // send it as a second request (`mount`). Subscribed first, the read is a hit and asks nothing.
-  const waits = (operation: Operation) => {
-    if (operation.kind !== 'query' || operation.context.requestPolicy !== 'cache-first' || !acts()) return false;
-    const state = tagging.get(client);
-    return !!state?.askedForMutation.has(operation.key) && tagOf(operation)?.reason === 'mount';
-  };
-  return (operations$) => {
-    const shared = pipe(operations$, onPush(refill), share);
-    const forwarded = forward(pipe(shared, filter((operation) => !refills.has(operation) && !waits(operation)), onPush(forwarding)));
-    return pipe(
-      merge([forwarded, pipe(shared, filter((operation) => refills.has(operation)), map(answer))]),
-      filter((result) => !acts() || refilled.has(result) || !superseded(client, result)),
-      onPush(answered),
-    );
-  };
-}
-
-/**
- * Development: `afterCacheExchange()` is listed above the cache, where what it drops the cache
- * has stored already. It stops (the client is as one without it) and says the line, once.
- */
-function misplaced(client: Client, operation: Operation): void {
-  observing.delete(client);
-  const state = tagging.get(client);
-  if (state) {
-    state.observes = false;
-    state.sending.clear();
-    state.sentSinceMutation.clear();
-  }
-  if (process.env.NODE_ENV === 'production') return;
-  console.warn(
-    `tactiql: afterCacheExchange() is listed above the cache: an answer of ${nameOf(operation)} came back to it from the cache. ` +
-      'Above the cache it cannot drop an answer from before a mutation before the cache stores it, so the user can see data ' +
-      'from before the mutation. Put it right after the cache: exchanges: [cacheExchange, afterCacheExchange(), fetchExchange]. ' +
-      'Until then tactiql leaves it out on this client.',
-  );
-}
-
-/**
- * Graphcache (9.0.3) asks a query again by itself when an answer changes what it reads. When
- * that read misses inside its loop guard (the keys it asks while a query's answer passes) it
- * sends nothing and answers nothing, and urql has handed the query's last result out again
- * as stale to its readers when the ask passed: they wait for good (`loading`). Seen as the
- * ask leaves the exchanges: no result came for it, `afterCacheExchange()` did not see the
- * cache forward it, and nothing of its key is on its way. The query is then asked once,
- * `network-only`: the request the cache meant to send (`stale`, cause `dropped`). Not while
- * a mutation is on its way (the cache sends what its optimistic data holds back once it
- * settles). Not for two queries whose answers undo each other's data: a drop in the dispatch
- * the answer to such an ask causes, of a key whose latest answer came from one too.
- *
- * Without `afterCacheExchange()` what the cache forwarded is not seen: nothing is asked (the
- * readers wait, as on urql alone); development said which line to change at the cache's
- * first such ask (see `unfollowed`).
- */
-function dropped(state: Tagging, operation: Operation): void {
-  const own = tagOf(operation) as Tag | undefined;
-  const { key } = operation;
-  const policy = operation.context.requestPolicy;
-  if (!own?.reasked || policy === 'network-only' || policy === 'cache-only') return;
-  if (state.resulted.has(own) || state.forwarded.has(own) || state.sending.has(key) || state.ledger.onItsWay(key) || state.droppedAsked.has(key)) return;
-  if (state.mutating.size || !state.reading.get(key)) return;
-  if (!state.observes) return;
-  if (state.inWake && state.droppedAnswered.has(key)) {
-    for (const listener of state.listeners) listener.loop?.(own as RequestTag);
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn(
-        `tactiql: the cache dropped its own ask of ${nameOf(operation)} again, in the wake of the answer tactiql asked for the ` +
-          'other query whose answer made it ask: two queries whose answers change what the other reads (an object the server ' +
-          'returns differently to each) would ask each other again for good. Its readers keep what they show, as loading: ' +
-          'give the two queries the same object.',
-      );
-    }
-    return;
-  }
-  state.droppedAsked.add(key);
-  const ask = makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' });
-  state.reexecute(tag(state, ask, { reason: 'stale', cause: { name: 'dropped' }, after: own.id, detail: `the cache dropped #${own.id}`, page: own.page }));
-}
-
-/** Clients told once that their cache asks again from its own data where tactiql sees nothing it forwards. */
-const toldUnfollowed = new WeakSet<Tagging>();
-
-/** Development, by client: the results of its operations handed out so far, and the key of the last (see `unfollowed`). */
-const handedOut = new WeakMap<Tagging, { count: number; key: number }>();
-
-/**
- * Development: the cache asked a query again from its own data (not `network-only`: urql's
- * document cache asks the network), as a normalized cache does after a write, and tactiql sees
- * nothing of what it forwards: Graphcache's own `cacheExchange()` in an app's own client, with
- * no `afterCacheExchange()`. A cache asks while it writes another operation's answer, which comes
- * out of the exchanges right after; an app that calls `client.reexecuteOperation()` itself, on any
- * cache or none, has no answer passing, and is told nothing. Said once per client, at the first
- * such ask.
- */
-function unfollowed(state: Tagging, operation: Operation): void {
-  const policy = operation.context.requestPolicy;
-  if (operation.kind !== 'query' || policy === 'network-only' || policy === 'cache-only') return;
-  if (state.observes || toldUnfollowed.has(state)) return;
-  const before = handedOut.get(state)?.count ?? 0;
-  queueMicrotask(() => {
-    const last = handedOut.get(state);
-    if (last && last.count !== before && last.key !== operation.key) tellUnfollowed(state, operation);
-  });
-}
-
-function tellUnfollowed(state: Tagging, operation: Operation): void {
-  if (toldUnfollowed.has(state)) return;
-  toldUnfollowed.add(state);
-  console.warn(
-    `tactiql: this client's cache asked ${nameOf(operation)} again from its own data, as a normalized cache does, and tactiql sees ` +
-      'nothing of what it forwards. Then an answer from before a mutation can show, a query the cache drops is never asked, and a ' +
-      'query it answers with no data during a mutation sent past tactiql is not asked again. On Graphcache, put normalizedCache from ' +
-      "'@tactiql/runtime/graphcache' in place of its cacheExchange, with the same options: exchanges: [normalizedCache({ ...graphcache }), " +
-      "fetchExchange]. On a normalized cache of your own, put afterCacheExchange() from '@tactiql/runtime' right after it.",
-  );
-}
-
 /** A refetch whose cause is known a microtask later (see `attribute`). */
 function queueAttribution(state: Tagging, tagged: Operation, prior: Tag | undefined): void {
   state.unattributed.push({ own: tagOf(tagged) as Tag, operation: tagged, prior });
@@ -846,118 +504,8 @@ function again(state: Tagging, prior: Tag): Why {
   return { reason: 'cache', detail, page: prior.page };
 }
 
-/**
- * GraphQL errors a response's parts brought: those after the errors of its first payload
- * (urql adds each part's errors to the result after the ones before). A `<Later>` shows them;
- * the page does not (see parts.ts `pageError`). Kept by the error objects: a cache that
- * hands the result out again hands them out with it.
- */
-const partErrors = new WeakSet<object>();
-/** How many errors the first payload of a response in parts brought, by tag. */
-const firstErrors = new WeakMap<object, number>();
-
-/** Whether a GraphQL error came with a part of a response, after its first payload. */
-export function isPartError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && partErrors.has(error);
-}
-
-/** A part's error as a server sent it (see hydration.ts): the browser's copy is one too. */
-export function markPartError(error: object): void {
-  partErrors.add(error);
-}
-
-/**
- * The operations of first parts a server sent, as the browser restores them (see hydration.ts):
- * from the network, as the server read them, though no cache of this client had them before.
- */
-const restoredParts = new WeakSet<object>();
-
-export function markRestoredPart(operation: Operation): void {
-  restoredParts.add(operation);
-}
-
-/**
- * The first parts a server sent whose rest is on its way to the client (a later script of the
- * page, a `<Hydrate>`'s rest, see hydration.ts `awaitRest`), by client and key: what a cache holds
- * of them lacks the parts, and nobody need ask the network for them (see parts.ts `partsMissing`).
- */
-const restsComing = new WeakMap<object, Set<number>>();
-
-export function markRestComing(client: object, key: number, coming: boolean): void {
-  let keys = restsComing.get(client);
-  if (!keys) restsComing.set(client, (keys = new Set()));
-  if (coming) keys.add(key);
-  else keys.delete(key);
-}
-
-export const restComing = (client: object, key: number): boolean => !!restsComing.get(client)?.has(key);
-
-/**
- * The operations of every result a server's render sent, as the browser hands it out (see
- * hydration.ts `resultOf`): whole, a first part or its rest. Nothing of this tab went out for it.
- */
-const sentByServer = new WeakSet<object>();
-
-export function markSentByServer(operation: Operation): void {
-  sentByServer.add(operation);
-}
-
-/** Whether a result is one a server's render sent (see `markSentByServer`). */
-export const isSentByServer = (result: { operation?: Operation | undefined }): boolean => !!result.operation && sentByServer.has(result.operation);
-
-/** Whether a result is a first part a server sent (see `markRestoredPart`). */
-export const isRestoredPart = (result: { operation?: Operation | undefined; hasNext?: boolean }): boolean =>
-  !!result.hasNext && !!result.operation && restoredParts.has(result.operation);
-
-function markPartErrors(state: Tagging, own: object, result: OperationResult): void {
-  const errors = result.error?.graphQLErrors ?? [];
-  let first = firstErrors.get(own);
-  if (first === undefined && result.hasNext && !state.resulted.has(own)) firstErrors.set(own, (first = errors.length));
-  if (first !== undefined) for (const error of errors.slice(first)) partErrors.add(error);
-}
-
-/** Whether a node of a document has `@defer` anywhere below it. */
-function defers(node: unknown): boolean {
-  if (Array.isArray(node)) return node.some(defers);
-  if (typeof node !== 'object' || node === null) return false;
-  const record = node as { kind?: string; name?: { value?: string }; directives?: unknown; selectionSet?: { selections?: unknown } };
-  if (record.kind === 'Directive') return record.name?.value === 'defer';
-  return defers(record.directives) || defers(record.selectionSet?.selections);
-}
-
-/** Whether a document may be answered in parts: it defers a fragment, or it was stripped (persisted: nothing tells). */
-const mayDefer = new WeakMap<object, boolean>();
-function inPartsMaybe(document: Operation['query']): boolean {
-  let known = mayDefer.get(document);
-  if (known === undefined) {
-    known = !document.definitions.length || defers(document.definitions);
-    mayDefer.set(document, known);
-  }
-  return known;
-}
-
-/** A payload of a response in parts came for an operation: from its fetch, or from a server's render (see `tellPayload`). */
-function told(state: Tagging, operation: Operation, payload: Payload): void {
-  if ('data' in payload) state.partsEnded.delete(operation.key);
-  if (payload.hasNext === false || payload.ended) state.partsEnded.add(operation.key);
-  for (const listener of state.listeners) listener.payload?.(operation, payload);
-}
-
-/**
- * A payload of a response a server sent for the operation (`payload.sent`, see hydration.ts):
- * told as its fetch tells one from the network, right before the client hands out its result,
- * so what follows a response in parts (parts.ts, the ledger) reads one record for both.
- */
-export function tellPayload(client: Client, operation: Operation, payload: Payload): void {
-  tagRequests(client);
-  told(tagging.get(client)!, operation, payload);
-}
-
-/** Whether a query may be answered in parts (it defers a fragment, or nothing tells: a persisted document). */
-export const mayComeInParts = (operation: Operation): boolean => operation.kind === 'query' && inPartsMaybe(operation.query);
-
 /** The operation with a new tag. */
-function tag(state: Tagging, operation: Operation, why: Why): Operation {
+export function tag(state: Tagging, operation: Operation, why: Why): Operation {
   const tagged: Tag = { id: ++state.next, ...why };
   if (operation.context.requestPolicy === 'cache-and-network') state.cacheAndNetwork.add(tagged);
   if (tagged.page === undefined) delete (tagged as { page?: boolean }).page;
@@ -1025,94 +573,6 @@ export function operationOf(source: unknown): Operation | undefined {
 }
 
 /** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
-
-/**
- * Whether a `network-only` request of the key is on its way that was sent after this
- * client's last write (a mutation sent or settled): what a refresh may share (see ledger.ts).
- */
-/**
- * Whether someone reads the key now: urql holds its request open (a response in parts keeps
- * coming) until the last reader leaves, and tears it down then.
- */
-export function readingNow(client: Client, key: number): boolean {
-  return (tagging.get(client)?.reading.get(key) ?? 0) > 0;
-}
-
-/**
- * Whether the cache sent a query of the key to the network after the latest mutation result
- * passed it: Graphcache asks a query by itself (`it can hold Order`) while it writes a result
- * whose object is new to it, and urql dispatches the ask a microtask later, before the refetch
- * rule runs. `undefined` without `afterCacheExchange()`: what the cache sends is not seen.
- */
-export function sentAfterMutation(client: Client, key: number): boolean | undefined {
-  const state = tagging.get(client);
-  return state?.observes ? state.sentSinceMutation.has(key) : undefined;
-}
-
-export function requestOnItsWay(client: Client, key: number): boolean {
-  return onItsWaySince(client, key);
-}
-
-/** A poll's request (`refetch`, cause `poll`): as the request log tags it. */
-const polls = (operation: Operation) => {
-  const tag = tagOf(operation);
-  return tag?.reason === 'refetch' && tag.cause?.name === 'poll';
-};
-
-/**
- * Whether the network is being asked again for the key (`isRefreshing`): a `network-only`
- * request of it is on its way, or an ask again that such a request answers, other than a
- * poll's. A mutation's ask, `refetch()`, `cache-and-network` asking after the cache answered,
- * the refresh of restored data: what the request log lists, by the same tags. The caller asks
- * only of a key whose data is on screen: a first load is not a refresh.
- */
-export function refreshing(client: Client, key: number): boolean {
-  const state = tagging.get(client);
-  return !!state && state.ledger.requests(key).some((operation) => !polls(operation));
-}
-
-/**
- * Whether a result is data restored from the server's HTML (urql's `ssrExchange` with
- * `staleWhileRevalidate`, see `Tagging.restored`): `stale` only because its refresh is on its
- * way. A feed's first page takes it, as urql's hook hands it to a query's call site.
- */
-export function restoredBySsr(client: Client, result: OperationResult): boolean {
-  return !!result.stale && result.data != null && !result.error && !result.hasNext &&
-    result.operation.context.requestPolicy !== 'network-only' && !!tagging.get(client)?.restored.has(result.operation.key);
-}
-
-/** Tells `told` a microtask after what `refreshing(client, key)` looks at changed; returns what stops it. */
-export function watchRefreshing(client: Client, key: number, told: () => void): () => void {
-  tagRequests(client);
-  return tagging.get(client)!.ledger.watch(key, told);
-}
-
-/**
- * The answer of the key's `network-only` request on its way, when one is that was sent
- * after this client's last write (or after `since`, a patch's tick): what `refetch` takes
- * instead of sending another (urql shares a request of a key on its way, but not after it
- * handed the key's last result out again as stale, as it does to a reader that already
- * shows one). `undefined` (now, or as the promise's value) when none is, or when urql let go
- * of it before its answer: then the caller asks itself. A request from before the write is
- * not shared: what it answers may not show the write (see ledger.ts).
- */
-export function answerOnItsWay(client: Client, key: number, since?: number): Promise<OperationResult | undefined> | undefined {
-  return answerSince(client, key, since);
-}
-
-/**
- * A view's ask again of the network (the staleness rule, `stale: patch`): the answer of the key's
- * request on its way sent after this client's last write, when it brings data (it shows the
- * write; see ledger.ts `leans`, the same question for an ask through `reexecuteOperation`); else
- * `ask()`, with the reason around now, once that request answered without data or was let go of.
- */
-export function answerOrAsk(client: Client, key: number, ask: () => Promise<OperationResult>): Promise<OperationResult> {
-  const onItsWay = answerSince(client, key);
-  if (!onItsWay) return ask();
-  const why = currentReason();
-  return onItsWay.then((shared) => (shared?.data != null ? shared : why ? because(why, ask) : ask()));
-}
-
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {
   const seen = new WeakSet<object>();
   const report = (result: OperationResult) => {
@@ -1187,55 +647,6 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
   out.subscribe = (onResult: (result: OperationResult) => void) => subscribe(onResult)(out as unknown as Source<OperationResult>);
   sourceOperations.set(out, operation);
   return out as unknown as ReturnType<Client['executeRequestOperation']>;
-}
-
-/**
- * A reader of a query subscribed. One that is not tactiql's own `cache-only` read takes the
- * refresh of restored data that was let go of (see `Tagging.owed`): a microtask later, while
- * it still reads (urql drops what nothing reads), it asks the network once, `stale`, `restored`.
- */
-function reads(state: Tagging, operation: Operation): void {
-  const { key } = operation;
-  state.reading.set(key, (state.reading.get(key) ?? 0) + 1);
-  const waiters = operation.context.requestPolicy === 'cache-only' ? undefined : state.readWaiters.get(key);
-  if (waiters) {
-    state.readWaiters.delete(key);
-    // A microtask later: urql counts the reader as it starts reading, which is after this.
-    queueMicrotask(() => waiters.forEach((waiter) => waiter()));
-  }
-  if (!state.owed.has(key) || operation.context.requestPolicy === 'cache-only') return;
-  queueMicrotask(() => {
-    if (!state.owed.has(key) || !state.reading.get(key)) return;
-    state.owed.delete(key);
-    const reader = tagOf(operation);
-    const refresh = makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' });
-    state.refreshing.add(key);
-    // A feed's page is listed as one (`page`), as its reader is.
-    state.reexecute(tag(state, refresh, { reason: 'stale', cause: { name: 'restored' }, detail: 'restored', ...(reader ? { after: reader.id, page: reader.page } : {}) }));
-  });
-}
-
-/**
- * Runs `callback` once a reader of the key other than the caller's own is reading it (now, or
- * when one starts that is not a `cache-only` read): a reader that lets go then leaves the
- * request on its way (urql shares one per key, and tears it down when no one reads it).
- */
-export function whenRead(client: Client, key: number, callback: () => void): void {
-  const state = tagging.get(client);
-  if (!state || (state.reading.get(key) ?? 0) > 1) return callback();
-  let waiters = state.readWaiters.get(key);
-  if (!waiters) state.readWaiters.set(key, (waiters = new Set()));
-  const waiter = () => ((state.reading.get(key) ?? 0) > 1 ? callback() : whenRead(client, key, callback));
-  waiters.add(waiter);
-}
-
-/** A reader left: with none left, a refresh of restored data on its way is let go of by urql, and owed to the next reader. */
-function leaves(state: Tagging, key: number): void {
-  const left = (state.reading.get(key) ?? 1) - 1;
-  if (left > 0) return void state.reading.set(key, left);
-  state.reading.delete(key);
-  state.holds.delete(key);
-  if (state.refreshing.delete(key)) state.owed.add(key);
 }
 
 /** A query the cache asked again after a mutation was not sent: the result patched it (`rule`). Told to `requestLog`. */
