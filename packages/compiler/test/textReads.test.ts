@@ -131,6 +131,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     bounds: "an operation's list bounds by its id, parsed from its document and the schema: no source text",
   },
   'reports/scope.ts': Object.fromEntries(['states', 'computedNames', 'executorFields'].map((name) => [name, 'CLI questions after a check (`tactiql scope`): nothing kept'])),
+  'analysis/generic-values.ts': Object.fromEntries(['callbacks', 'seen', 'transferRoles'].map((name) => [name, "one walk of a generic function's body (`checkBody`), made and dropped in that call"])),
   'checker/text-reads.ts': { strays: 'the records', traced: 'the records', watched: 'the API modules watched', entries: "a ReadingCache's own entries, with what computing each read" },
   'shared/node-keys.ts': { fileIds: 'ids of file names', fileIdOf: 'ids of file names' },
   'shared/file-identity.ts': {
