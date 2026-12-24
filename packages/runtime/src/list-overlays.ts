@@ -34,36 +34,215 @@ export interface Pass {
 }
 
 /**
+ * A list inserts add to in one pass over an object (see `insertInto`): the items put at its start
+ * (the last first) and at its end kept beside it, and the list made once after the pass, not once
+ * per insert (a copy of a list as long as the events made it, per event, grew with their cube).
+ */
+interface Growing {
+  readonly base: readonly unknown[];
+  readonly front: unknown[];
+  readonly back: unknown[];
+  readonly added: Set<string | undefined>;
+  has(key: string | undefined): boolean;
+}
+
+/** The first item of the list as the inserts so far made it that passes `test`. */
+const findIn = (list: Growing, test: (item: unknown) => boolean): unknown => {
+  for (let index = list.front.length - 1; index >= 0; index--) if (test(list.front[index])) return list.front[index];
+  return list.base.find(test) ?? list.back.find(test);
+};
+const lastOf = (list: Growing): unknown => (list.back.length ? list.back.at(-1) : list.base.length ? list.base.at(-1) : list.front[0]);
+const firstOf = (list: Growing): unknown => (list.front.length ? list.front.at(-1) : list.base.length ? list.base[0] : list.back[0]);
+
+/**
+ * The inserted object put at the list's start or end: unless the list has it, or the value lacks
+ * a field its items select. `path` is where the list is; `shaped` the same with its members, under
+ * which the query's shapes are (`node|Project.todos.nodes.tags`, a feed's page asked by key).
+ */
+function add(pass: Pass, list: Growing, path: string, inserted: Inserted, edges: boolean, connection?: Record<string, unknown>, shaped = path): void {
+  const { data, merged, typenames, shapes, used, visit, at } = pass;
+  const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
+  const itemOf = (item: unknown) => (edges && isObject(item) ? item.node : item);
+  // Removed by a call made after the one that inserts it.
+  if ((merged.removed.get(inserted.entity) ?? -1) > inserted.seq) return;
+  if (list.has(inserted.entity)) return;
+  const sample = findIn(list, (item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename);
+  // The query's shape of this type's items (a list of an interface or union has one per type), or of every item, or another item.
+  const typed = `${shaped}|${typename}`;
+  const form = isObject(sample) ? sample : shapes?.[typed] ?? shapes?.[shaped] ?? findIn(list, (item) => isObject(item));
+  if (!isObject(form)) {
+    inserted.unshaped ??= shaped;
+    return;
+  }
+  let missing: string | undefined;
+  /**
+   * The item built to `template` (another item of the list, or the query's shape of its items): `shape`
+   * is the query's shape at this level where there is one, which gives a field of an interface or union
+   * per member (`{ '|User': { ... } }`), for a value whose member is not the one the template has.
+   */
+  const build = (
+    value: Record<string, unknown>,
+    template: Readonly<Record<string, unknown>>,
+    where: string,
+    type: string,
+    shape: Readonly<Record<string, unknown>> | undefined,
+  ): Record<string, unknown> | undefined => {
+    const out: Record<string, unknown> = {};
+    for (const name of Object.keys(template)) {
+      if (name === '__typename') {
+        out[name] = typeof value.__typename === 'string' ? value.__typename : type;
+        continue;
+      }
+      const given = valueAt(value, name);
+      if (given === undefined) {
+        missing ??= name;
+        return undefined;
+      }
+      const nested = template[name];
+      const shaped = shape?.[name];
+      const child = at(where, name);
+      if (given === null) {
+        out[name] = null;
+        continue;
+      }
+      const member = isObject(given) && typeof given.__typename === 'string' ? given.__typename : '';
+      // The template's own object where it is of the value's member; otherwise the query's shape, for that member.
+      const same = isObject(nested) && !byMember(nested) && (typeof nested.__typename !== 'string' || !member || nested.__typename === member);
+      const general: Readonly<Record<string, unknown>> | undefined = same
+        ? undefined
+        : isObject(shaped) ? shaped : isObject(nested) ? nested : nested === null ? shapes?.[child] : undefined;
+      const form = same ? (nested as Readonly<Record<string, unknown>>) : general && memberOf(general, member);
+      if (general && !form) {
+        // A member the query's shape has nothing for.
+        missing ??= name;
+        return undefined;
+      }
+      if (form) {
+        if (!isObject(given)) return undefined;
+        const typed = general && byMember(general);
+        const below = isObject(shaped) ? memberOf(shaped, member) : undefined;
+        // Query data with another selection (the viewer, read elsewhere) is the same object where this data has it.
+        const before = missing;
+        let built = build(given, form, typed ? `${child}|${member}` : child, member, below);
+        if (!built && (built = found(given, form))) missing = before;
+        if (!built) return undefined;
+        out[name] = built;
+      } else if (Array.isArray(given) && given.some((item) => isObject(item))) {
+        // A list of objects: each item built to what the list's items select, like the value itself.
+        const items: Record<string, unknown>[] = [];
+        for (const item of given) {
+          const itemType = isObject(item) && typeof item.__typename === 'string' ? item.__typename : '';
+          const sample = Array.isArray(nested) ? nested.find((each) => isObject(each) && each.__typename === itemType) : undefined;
+          const itemShape = shapes?.[`${child}|${itemType}`] ?? shapes?.[child];
+          const itemForm = itemShape ?? (isObject(sample) ? sample : undefined);
+          const built = isObject(item) && isObject(itemForm) ? build(item, itemForm, shapes?.[`${child}|${itemType}`] ? `${child}|${itemType}` : child, itemType, itemShape) : undefined;
+          if (!built) {
+            missing ??= name;
+            return undefined;
+          }
+          items.push(built);
+        }
+        out[name] = items;
+      } else out[name] = given;
+    }
+    return out;
+  };
+  /** An object of the value that is query data with another selection: the same object where this data has it. */
+  const found = (given: Record<string, unknown>, form: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined => {
+    const target = entityOf(given, typenames) ?? keyOfTypename(given);
+    if (target === undefined) return undefined;
+    let match: Record<string, unknown> | undefined;
+    const search = (value: unknown): void => {
+      if (match) return;
+      if (Array.isArray(value)) value.forEach(search);
+      else if (isObject(value)) {
+        if ((entityOf(value, typenames) ?? keyOfTypename(value)) === target && Object.keys(form).every((name) => name in value)) match = value;
+        else Object.values(value).forEach(search);
+      }
+    };
+    search(data);
+    return match;
+  };
+  // An edge's node: the sample's, what the query selects on a node of this type (a connection of an
+  // interface or union has one per type), or the node of another edge only when it is of this type.
+  const node = at(shaped, 'node');
+  const nodeTyped = `${node}|${typename}`;
+  const edgeNode = isObject(sample) ? sample.node : undefined;
+  const itemForm = edges
+    ? isObject(edgeNode) ? edgeNode : shapes?.[nodeTyped] ?? (isObject(form.node) && (typeof form.node.__typename !== 'string' || form.node.__typename === typename) ? form.node : shapes?.[node])
+    : form;
+  const itemPath = edges ? (!isObject(edgeNode) && shapes?.[nodeTyped] ? nodeTyped : node) : !isObject(sample) && shapes?.[typed] ? typed : shaped;
+  const itemShape = edges ? shapes?.[nodeTyped] ?? shapes?.[node] : shapes?.[typed] ?? shapes?.[shaped];
+  let item: Record<string, unknown> | undefined;
+  if (isObject(itemForm)) item = build(inserted.value, itemForm, itemPath, typename, itemShape);
+  if (item && edges) {
+    const edge: Record<string, unknown> = {};
+    for (const name of Object.keys(form)) {
+      if (name === '__typename') edge[name] = inserted.edge;
+      else if (name === 'cursor') edge[name] = cursorBeside(inserted.at === 'end' ? lastOf(list) : firstOf(list), inserted.at, connection);
+      else if (name === 'node') edge[name] = item;
+      // A field of the edge's own (`starredAt`): what insert.edge gives for it, built to the query's shape where it is an object.
+      else if (inserted.edgeFields && valueAt(inserted.edgeFields, name) !== undefined) {
+        const given = valueAt(inserted.edgeFields, name);
+        const template = form[name];
+        edge[name] = isObject(given) && isObject(template)
+          ? build(given, template, at(shaped, name), typeof given.__typename === 'string' ? given.__typename : String(template.__typename ?? ''), shapes?.[at(shaped, name)])
+          : given;
+        if (edge[name] === undefined) {
+          missing ??= name;
+          item = undefined;
+          break;
+        }
+      } else {
+        missing ??= name;
+        item = undefined;
+        break;
+      }
+    }
+    if (item) item = edge;
+  }
+  if (!item) {
+    inserted.missing ??= missing ?? '(an object field)';
+    return;
+  }
+  inserted.shown = true;
+  used.push('inserted', inserted.entity, inserted.value, path);
+  // What other mutations write of the object (a patch of the row the insert shows) applies to it too.
+  item = visit(item, path, undefined, itemPath) as Record<string, unknown>;
+  (inserted.at === 'end' ? list.back : list.front).push(item);
+  list.added.add(inserted.entity);
+}
+
+/**
+ * The cursor of an edge inserted at `at`: its neighbour's (the edge that was last, or first),
+ * so a page asked from it asks what it would have asked without the row; with no neighbour,
+ * the connection's `pageInfo.endCursor` (`startCursor`) where the query selects it and it is
+ * set; else the empty string. The server's answer gives the row its own.
+ */
+const cursorBeside = (neighbour: unknown, at: 'start' | 'end', connection: Record<string, unknown> | undefined): string => {
+  if (isObject(neighbour) && typeof neighbour.cursor === 'string') return neighbour.cursor;
+  const info = connection?.pageInfo;
+  const cursor = isObject(info) ? info[at === 'end' ? 'endCursor' : 'startCursor'] : undefined;
+  return typeof cursor === 'string' ? cursor : '';
+};
+
+/** Without the overlays' typenames: by `id`, for nested query data the overlays do not name. */
+const keyOfTypename = (object: Record<string, unknown>): string | undefined =>
+  typeof object.__typename === 'string' && object.id != null ? entityKey(object.__typename, [object.id]) : undefined;
+
+/**
  * The lists of one pass over a key's data: those of an object that inserts add to, and those a
  * `remove: { from }` hides its object from.
  */
-function pass({ data, merged, typenames, shapes, used, key, variables, visit, at }: Pass) {
+function pass(given: Pass) {
+  const { merged, typenames, used, key, variables, at } = given;
   /** The keys of the lists this application's inserts made, by list: those of the list each came from, and its objects'. */
   const madeKeys = new Map<readonly unknown[], { has(key: string | undefined): boolean }>();
-  /**
-   * A list inserts add to in one pass over an object (see `insertInto`): the items put at its start
-   * (the last first) and at its end kept beside it, and the list made once after the pass, not once
-   * per insert (a copy of a list as long as the events made it, per event, grew with their cube).
-   */
-  interface Growing {
-    readonly base: readonly unknown[];
-    readonly front: unknown[];
-    readonly back: unknown[];
-    readonly added: Set<string | undefined>;
-    has(key: string | undefined): boolean;
-  }
   const growing = (base: readonly unknown[], edges: boolean): Growing => {
     const keys = madeKeys.get(base) ?? keysOf(base, edges, typenames);
     const added = new Set<string | undefined>();
     return { base, front: [], back: [], added, has: (key) => added.has(key) || keys.has(key) };
   };
-  /** The first item of the list as the inserts so far made it that passes `test`. */
-  const findIn = (list: Growing, test: (item: unknown) => boolean): unknown => {
-    for (let index = list.front.length - 1; index >= 0; index--) if (test(list.front[index])) return list.front[index];
-    return list.base.find(test) ?? list.back.find(test);
-  };
-  const lastOf = (list: Growing): unknown => (list.back.length ? list.back.at(-1) : list.base.length ? list.base.at(-1) : list.front[0]);
-  const firstOf = (list: Growing): unknown => (list.front.length ? list.front.at(-1) : list.base.length ? list.base[0] : list.back[0]);
   /**
    * The inserts by the object whose list they go into (`null`: the root's), and those found
    * another way (a feed's page, a place in the data), indexed once an application: an object
@@ -209,11 +388,11 @@ function pass({ data, merged, typenames, shapes, used, key, variables, visit, at
         const shaped = at(typed, name);
         let growth = lists.get(name);
         if (!growth) lists.set(name, (growth = {}));
-        if (Array.isArray(list)) add((growth.plain ??= growing(list, false)), where, inserted, false, undefined, shaped);
+        if (Array.isArray(list)) add(given, (growth.plain ??= growing(list, false)), where, inserted, false, undefined, shaped);
         else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
           // A connection: its edges and its nodes, whichever the query reads, each gain the object.
-          if (Array.isArray(list.edges)) add((growth.edges ??= growing(list.edges, true)), at(where, 'edges'), inserted, true, list, at(shaped, 'edges'));
-          if (Array.isArray(list.nodes)) add((growth.nodes ??= growing(list.nodes, false)), at(where, 'nodes'), inserted, false, undefined, at(shaped, 'nodes'));
+          if (Array.isArray(list.edges)) add(given, (growth.edges ??= growing(list.edges, true)), at(where, 'edges'), inserted, true, list, at(shaped, 'edges'));
+          if (Array.isArray(list.nodes)) add(given, (growth.nodes ??= growing(list.nodes, false)), at(where, 'nodes'), inserted, false, undefined, at(shaped, 'nodes'));
         }
       }
     }
@@ -234,181 +413,6 @@ function pass({ data, merged, typenames, shapes, used, key, variables, visit, at
     }
     return out;
   };
-
-  /**
-   * The inserted object put at the list's start or end: unless the list has it, or the value lacks
-   * a field its items select. `path` is where the list is; `shaped` the same with its members, under
-   * which the query's shapes are (`node|Project.todos.nodes.tags`, a feed's page asked by key).
-   */
-  const add = (list: Growing, path: string, inserted: Inserted, edges: boolean, connection?: Record<string, unknown>, shaped = path): void => {
-    const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
-    const itemOf = (item: unknown) => (edges && isObject(item) ? item.node : item);
-    // Removed by a call made after the one that inserts it.
-    if ((merged.removed.get(inserted.entity) ?? -1) > inserted.seq) return;
-    if (list.has(inserted.entity)) return;
-    const sample = findIn(list, (item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename);
-    // The query's shape of this type's items (a list of an interface or union has one per type), or of every item, or another item.
-    const typed = `${shaped}|${typename}`;
-    const form = isObject(sample) ? sample : shapes?.[typed] ?? shapes?.[shaped] ?? findIn(list, (item) => isObject(item));
-    if (!isObject(form)) {
-      inserted.unshaped ??= shaped;
-      return;
-    }
-    let missing: string | undefined;
-    /**
-     * The item built to `template` (another item of the list, or the query's shape of its items): `shape`
-     * is the query's shape at this level where there is one, which gives a field of an interface or union
-     * per member (`{ '|User': { ... } }`), for a value whose member is not the one the template has.
-     */
-    const build = (
-      value: Record<string, unknown>,
-      template: Readonly<Record<string, unknown>>,
-      where: string,
-      type: string,
-      shape: Readonly<Record<string, unknown>> | undefined,
-    ): Record<string, unknown> | undefined => {
-      const out: Record<string, unknown> = {};
-      for (const name of Object.keys(template)) {
-        if (name === '__typename') {
-          out[name] = typeof value.__typename === 'string' ? value.__typename : type;
-          continue;
-        }
-        const given = valueAt(value, name);
-        if (given === undefined) {
-          missing ??= name;
-          return undefined;
-        }
-        const nested = template[name];
-        const shaped = shape?.[name];
-        const child = at(where, name);
-        if (given === null) {
-          out[name] = null;
-          continue;
-        }
-        const member = isObject(given) && typeof given.__typename === 'string' ? given.__typename : '';
-        // The template's own object where it is of the value's member; otherwise the query's shape, for that member.
-        const same = isObject(nested) && !byMember(nested) && (typeof nested.__typename !== 'string' || !member || nested.__typename === member);
-        const general: Readonly<Record<string, unknown>> | undefined = same
-          ? undefined
-          : isObject(shaped) ? shaped : isObject(nested) ? nested : nested === null ? shapes?.[child] : undefined;
-        const form = same ? (nested as Readonly<Record<string, unknown>>) : general && memberOf(general, member);
-        if (general && !form) {
-          // A member the query's shape has nothing for.
-          missing ??= name;
-          return undefined;
-        }
-        if (form) {
-          if (!isObject(given)) return undefined;
-          const typed = general && byMember(general);
-          const below = isObject(shaped) ? memberOf(shaped, member) : undefined;
-          // Query data with another selection (the viewer, read elsewhere) is the same object where this data has it.
-          const before = missing;
-          let built = build(given, form, typed ? `${child}|${member}` : child, member, below);
-          if (!built && (built = found(given, form))) missing = before;
-          if (!built) return undefined;
-          out[name] = built;
-        } else if (Array.isArray(given) && given.some((item) => isObject(item))) {
-          // A list of objects: each item built to what the list's items select, like the value itself.
-          const items: Record<string, unknown>[] = [];
-          for (const item of given) {
-            const itemType = isObject(item) && typeof item.__typename === 'string' ? item.__typename : '';
-            const sample = Array.isArray(nested) ? nested.find((each) => isObject(each) && each.__typename === itemType) : undefined;
-            const itemShape = shapes?.[`${child}|${itemType}`] ?? shapes?.[child];
-            const itemForm = itemShape ?? (isObject(sample) ? sample : undefined);
-            const built = isObject(item) && isObject(itemForm) ? build(item, itemForm, shapes?.[`${child}|${itemType}`] ? `${child}|${itemType}` : child, itemType, itemShape) : undefined;
-            if (!built) {
-              missing ??= name;
-              return undefined;
-            }
-            items.push(built);
-          }
-          out[name] = items;
-        } else out[name] = given;
-      }
-      return out;
-    };
-    /** An object of the value that is query data with another selection: the same object where this data has it. */
-    const found = (given: Record<string, unknown>, form: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined => {
-      const target = entityOf(given, typenames) ?? keyOfTypename(given);
-      if (target === undefined) return undefined;
-      let match: Record<string, unknown> | undefined;
-      const search = (value: unknown): void => {
-        if (match) return;
-        if (Array.isArray(value)) value.forEach(search);
-        else if (isObject(value)) {
-          if ((entityOf(value, typenames) ?? keyOfTypename(value)) === target && Object.keys(form).every((name) => name in value)) match = value;
-          else Object.values(value).forEach(search);
-        }
-      };
-      search(data);
-      return match;
-    };
-    // An edge's node: the sample's, what the query selects on a node of this type (a connection of an
-    // interface or union has one per type), or the node of another edge only when it is of this type.
-    const node = at(shaped, 'node');
-    const nodeTyped = `${node}|${typename}`;
-    const edgeNode = isObject(sample) ? sample.node : undefined;
-    const itemForm = edges
-      ? isObject(edgeNode) ? edgeNode : shapes?.[nodeTyped] ?? (isObject(form.node) && (typeof form.node.__typename !== 'string' || form.node.__typename === typename) ? form.node : shapes?.[node])
-      : form;
-    const itemPath = edges ? (!isObject(edgeNode) && shapes?.[nodeTyped] ? nodeTyped : node) : !isObject(sample) && shapes?.[typed] ? typed : shaped;
-    const itemShape = edges ? shapes?.[nodeTyped] ?? shapes?.[node] : shapes?.[typed] ?? shapes?.[shaped];
-    let item: Record<string, unknown> | undefined;
-    if (isObject(itemForm)) item = build(inserted.value, itemForm, itemPath, typename, itemShape);
-    if (item && edges) {
-      const edge: Record<string, unknown> = {};
-      for (const name of Object.keys(form)) {
-        if (name === '__typename') edge[name] = inserted.edge;
-        else if (name === 'cursor') edge[name] = cursorBeside(inserted.at === 'end' ? lastOf(list) : firstOf(list), inserted.at, connection);
-        else if (name === 'node') edge[name] = item;
-        // A field of the edge's own (`starredAt`): what insert.edge gives for it, built to the query's shape where it is an object.
-        else if (inserted.edgeFields && valueAt(inserted.edgeFields, name) !== undefined) {
-          const given = valueAt(inserted.edgeFields, name);
-          const template = form[name];
-          edge[name] = isObject(given) && isObject(template)
-            ? build(given, template, at(shaped, name), typeof given.__typename === 'string' ? given.__typename : String(template.__typename ?? ''), shapes?.[at(shaped, name)])
-            : given;
-          if (edge[name] === undefined) {
-            missing ??= name;
-            item = undefined;
-            break;
-          }
-        } else {
-          missing ??= name;
-          item = undefined;
-          break;
-        }
-      }
-      if (item) item = edge;
-    }
-    if (!item) {
-      inserted.missing ??= missing ?? '(an object field)';
-      return;
-    }
-    inserted.shown = true;
-    used.push('inserted', inserted.entity, inserted.value, path);
-    // What other mutations write of the object (a patch of the row the insert shows) applies to it too.
-    item = visit(item, path, undefined, itemPath) as Record<string, unknown>;
-    (inserted.at === 'end' ? list.back : list.front).push(item);
-    list.added.add(inserted.entity);
-  };
-
-  /**
-   * The cursor of an edge inserted at `at`: its neighbour's (the edge that was last, or first),
-   * so a page asked from it asks what it would have asked without the row; with no neighbour,
-   * the connection's `pageInfo.endCursor` (`startCursor`) where the query selects it and it is
-   * set; else the empty string. The server's answer gives the row its own.
-   */
-  const cursorBeside = (neighbour: unknown, at: 'start' | 'end', connection: Record<string, unknown> | undefined): string => {
-    if (isObject(neighbour) && typeof neighbour.cursor === 'string') return neighbour.cursor;
-    const info = connection?.pageInfo;
-    const cursor = isObject(info) ? info[at === 'end' ? 'endCursor' : 'startCursor'] : undefined;
-    return typeof cursor === 'string' ? cursor : '';
-  };
-
-  /** Without the overlays' typenames: by `id`, for nested query data the overlays do not name. */
-  const keyOfTypename = (object: Record<string, unknown>): string | undefined =>
-    typeof object.__typename === 'string' && object.id != null ? entityKey(object.__typename, [object.id]) : undefined;
   return { insertInto, removeFrom };
 }
 
