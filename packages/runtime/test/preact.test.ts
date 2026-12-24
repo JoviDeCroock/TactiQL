@@ -212,7 +212,7 @@ describe('executors in the browser (Preact)', () => {
 
   const event = (id: string, text = id) => ({ data: { todoAdded: { __typename: 'Todo', id, text } } });
 
-  /** Calls the compiled `Feed` subscriptions: the latest todo, or the texts folded by a reducer. */
+  /** Calls the compiled `Feed` subscriptions, one operation: the latest todo, or the texts folded by a reducer. */
   const subscribeTo = async (reducer: boolean) => {
     const { client, open, streams } = createTestClient();
     const seen: unknown[] = [];
@@ -220,7 +220,7 @@ describe('executors in the browser (Preact)', () => {
       const subscription = startSubscription() as (...args: unknown[]) => unknown;
       seen.push(
         reducer
-          ? subscription(artifacts.get('subscriptions_Feed_todoAddedSubscription2'), 'todoAdded', { authorId },
+          ? subscription(artifacts.get('subscriptions_Feed_todoAddedSubscription'), 'todoAdded', { authorId },
               (all: string[] = [], todo: { text: string }) => [...all, todo.text], { pause })
           : subscription(artifacts.get('subscriptions_Feed_todoAddedSubscription'), 'todoAdded', { authorId }, { pause }),
       );
@@ -237,7 +237,7 @@ describe('executors in the browser (Preact)', () => {
       const { update, open, latest } = await subscribeTo(reducer);
       expect(latest()).toBeUndefined();
       expect(open()).toHaveLength(1);
-      expect(open()[0]!.query).toContain(reducer ? 'subscription subscriptions_Feed_todoAddedSubscription2' : 'subscription subscriptions_Feed_todoAddedSubscription(');
+      expect(open()[0]!.query).toContain('subscription subscriptions_Feed_todoAddedSubscription(');
       expect(open()[0]!.variables).toEqual({ authorId: 'a' });
       await act(() => open()[0]!.next(event('old')));
       expect(latest()).toEqual(expected(['old']));
