@@ -146,6 +146,14 @@ installed version (`tactiql agents <topic>` for one topic). Working on this repo
 | `@tactiql/runtime` | Runs compiled operations on urql: `@tactiql/runtime/react` for React, `@tactiql/runtime/preact` for Preact, `@tactiql/runtime` without hooks (definitions and `connect`) |
 
 
+## Inspiration
+
+TactiQL draws on two projects. [Relay](https://relay.dev) showed that each component should
+declare the data it needs, and that a compiler can combine those fragments into one query.
+[GQty](https://gqty.dev) showed that reading plain objects can be all it takes to write a
+query.
+
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the test commands and how to run them next to
