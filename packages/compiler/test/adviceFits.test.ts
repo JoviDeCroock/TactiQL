@@ -2593,6 +2593,43 @@ export function $Page() {
 }
 `,
   },
+  // A typed list of components mapped in JSX: the type is what makes it any component, so the fix drops it.
+  K1055tm: {
+    reported: ["TACTIQL1055[drop-the-holder-type]"],
+    says: 'Drop the type, const $STEPS = [$Owner, $Summary]',
+    reads: ["Todo.text", "Todo.author", "User.name"],
+    before: `import type { ComponentType } from 'react';
+import { startQuery, type Todo } from './graphql';
+
+function $Owner({ todo }: { todo: Todo }) {
+  return <b>{todo.author.name}</b>;
+}
+function $Summary({ todo }: { todo: Todo }) {
+  return <i>{todo.text}</i>;
+}
+const $STEPS: ComponentType<{ todo: Todo }>[] = [$Owner, $Summary];
+
+export function $Steps() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <div>{$STEPS.map((Step, i) => <Step key={i} todo={todo} />)}</div>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+function $Owner({ todo }: { todo: Todo }) {
+  return <b>{todo.author.name}</b>;
+}
+function $Summary({ todo }: { todo: Todo }) {
+  return <i>{todo.text}</i>;
+}
+const $STEPS = [$Owner, $Summary];
+
+export function $Steps() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return <div>{$STEPS.map((Step, i) => <Step key={i} todo={todo} />)}</div>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {

@@ -1329,13 +1329,20 @@ export abstract class Callbacks extends PackageForms {
   private typedComponentHolder(tag: Ast.Node): { name: string; type: string; value: string } | undefined {
     const k = this.kind;
     let picked = this.skipOuter(tag);
+    // Each of the list in turn: `STEPS.map((Step) => <Step todo={todo} />)`.
+    let each: Ast.Node | undefined;
     if (picked.kind === k.Identifier) {
       const declaration = this.declarationOf(picked);
-      if (declaration?.kind !== k.VariableDeclaration || !(declaration as Ast.VariableDeclaration).initializer) return undefined;
-      picked = this.skipOuter((declaration as Ast.VariableDeclaration).initializer!);
+      const fn = declaration?.kind === k.Parameter ? declaration.parent : undefined;
+      const call = fn && this.isFnNode(fn) && same((fn as Ast.FunctionLikeDeclaration).parameters[0], declaration) && fn.parent?.kind === k.CallExpression &&
+        same((fn.parent as Ast.CallExpression).arguments[0], fn) ? fn.parent as Ast.CallExpression : undefined;
+      const member = call ? this.calleeMember(call.expression) : undefined;
+      if (member && ['map', 'flatMap', 'forEach', 'filter', 'find'].includes(member.name ?? '')) each = this.skipOuter(member.receiver);
+      else if (declaration?.kind !== k.VariableDeclaration || !(declaration as Ast.VariableDeclaration).initializer) return undefined;
+      else picked = this.skipOuter((declaration as Ast.VariableDeclaration).initializer!);
     }
-    if (picked.kind !== k.ElementAccessExpression && picked.kind !== k.PropertyAccessExpression) return undefined;
-    const receiver = this.skipOuter((picked as Ast.PropertyAccessExpression).expression);
+    if (!each && picked.kind !== k.ElementAccessExpression && picked.kind !== k.PropertyAccessExpression) return undefined;
+    const receiver = each ?? this.skipOuter((picked as Ast.PropertyAccessExpression).expression);
     if (receiver.kind !== k.Identifier) return undefined;
     const holder = this.declarationOf(receiver);
     if (holder?.kind !== k.VariableDeclaration || holder.getSourceFile() !== this.sourceFile || !this.isConstName((holder as Ast.VariableDeclaration).name)) return undefined;
