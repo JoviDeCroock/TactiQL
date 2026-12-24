@@ -23,7 +23,7 @@ export default withTactiql(
     agentRules: false,
     experimental: { agentUpgrade: false },
     // The end-to-end tests' Cache Components builds, whose routes are the `*.cc.tsx` files they
-    // write (see e2e/next.test.ts).
+    // write (see e2e/next/fixtures.ts).
     ...(process.env.TACTIQL_E2E_CACHE_COMPONENTS === '1' ? { cacheComponents: true, pageExtensions: ['cc.tsx', 'cc.ts'] } : {}),
     // The end-to-end tests' dev servers poll for the files they write: macOS delivers file
     // events late, or not at all, while many processes watch (webpack and Turbopack alike).
