@@ -11,9 +11,9 @@ import { isExternalPath } from '../builtins.ts';
 import { START_PAGES } from '../../schema/codegen.ts';
 import type { FragmentIR } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
-import { FieldCalls } from './field-calls.ts';
+import { PresenceTests } from './presence-tests.ts';
 
-export abstract class ResolvedCalls extends FieldCalls {
+export abstract class ResolvedCalls extends PresenceTests {
   private sealed = new Map<string, boolean>();
   /** What calling a callback parameter returns (`const picked = props.pick(todos)`): what each function bound to it returns of its parameters, replayed on what this call passes. Data a bound function gets from elsewhere cannot be added to, so it is an error. With no function bound in the project, the result can only be checked by the development guard: it reads from what this call passes, as a library function's would (in `BoundCallbacks`). */
   protected abstract callbackResult(call: Ast.CallExpression, param: ParamPath): Value;

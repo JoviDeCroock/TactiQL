@@ -89,6 +89,7 @@ export class ModuleAnalysis extends CompiledCalls {
     const tags: Ast.TaggedTemplateExpression[] = [];
     const flows: Ast.Node[] = [];
     const casts: Ast.Node[] = [];
+    const tests: Ast.Node[] = [];
     const typed: Ast.Node[] = [];
     const names: Ast.Node[] = [];
     const visit = (node: Ast.Node) => {
@@ -140,6 +141,7 @@ export class ModuleAnalysis extends CompiledCalls {
         case k.BinaryExpression: {
           const binary = node as Ast.BinaryExpression;
           const target = this.skipOuter(binary.left);
+          if (binary.operatorToken.kind === k.InKeyword) tests.push(binary);
           if (this.isAssignment(binary) && (target.kind === k.PropertyAccessExpression || target.kind === k.ElementAccessExpression)) {
             stores.push(binary);
             typed.push(binary.right);
@@ -162,7 +164,7 @@ export class ModuleAnalysis extends CompiledCalls {
     this.prefetchSignatures(calls);
     this.prefetchReceivers(typed, names);
 
-    this.collected = { accesses, bindings, stores, calls, tags, flows, casts };
+    this.collected = { accesses, bindings, stores, calls, tags, flows, casts, tests };
     // Operations exist even when nothing is read from them yet.
     for (const call of calls) {
       if (call.kind === k.CallExpression) this.operationFor(call as Ast.CallExpression);
@@ -271,7 +273,7 @@ export class ModuleAnalysis extends CompiledCalls {
     if (this.ran) return this;
     this.ran = true;
     const collected = this.prepare();
-    const { accesses, bindings, stores, calls, tags, casts } = collected;
+    const { accesses, bindings, stores, calls, tags, casts, tests } = collected;
     const flows = collected.flows.filter((node) => node.kind !== this.kind.ObjectLiteralExpression &&
       node.kind !== this.kind.ArrayLiteralExpression && !this.isFunctionLiteral(node) && !this.primitiveOnly(node));
     this.prefetchLocations(collected, flows);
@@ -316,6 +318,7 @@ export class ModuleAnalysis extends CompiledCalls {
         this.resolveBindingElement(binding);
       }
     }
+    this.checkPresence([...tests, ...calls]);
     this.checkDeprecatedReads(followed, bindings);
     this.collectOwnFields(accesses, bindings);
     // Callbacks are found by what a callee and the values handed to it are declared as

@@ -24,7 +24,7 @@ export abstract class PagesOperations extends StartPlaces {
   /** A `startQuery(todo)` compiles to the runtime's `again` (see `againDeclarations`). */
   protected usesAgain = false;
   protected collected:
-    | { accesses: Ast.Node[]; bindings: Ast.BindingElement[]; stores: Ast.BinaryExpression[]; calls: CallLike[]; tags: Ast.TaggedTemplateExpression[]; flows: Ast.Node[]; casts: Ast.Node[] }
+    | { accesses: Ast.Node[]; bindings: Ast.BindingElement[]; stores: Ast.BinaryExpression[]; calls: CallLike[]; tags: Ast.TaggedTemplateExpression[]; flows: Ast.Node[]; casts: Ast.Node[]; tests: Ast.Node[] }
     | undefined;
   protected preparing = false;
   /** Collects what `run` works through and creates operations in source order, so that their names do not depend on which module asks for something first. */

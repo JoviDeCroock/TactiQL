@@ -1198,6 +1198,15 @@ export const registry1000 = {
         reads: ['Todo.text', 'Todo.done'],
       },
       {
+        id: 'test-the-type',
+        when: 'The code tests whether an object has a field whose name it computes (`key in hit`)',
+        title: 'Test the type of the object',
+        before: "typeof hit === 'object' && field in hit ? hit.id : null",
+        after: "hit.__typename === 'Todo' ? hit.id : null",
+        setup: "export function Page({ field }: { field: string }) {\n  const hits = startQuery().search({ text: 'x' });\n  return <p>{hits.map((hit) => {{recipe}})}</p>;\n}",
+        reads: ['Todo.id'],
+      },
+      {
         id: 'index-with-parameter',
         when: 'A generic function of the project reads each item by a key it makes from its key parameter (a copy kept in a list, a key it computes)',
         title: 'Read each item with the key parameter itself',

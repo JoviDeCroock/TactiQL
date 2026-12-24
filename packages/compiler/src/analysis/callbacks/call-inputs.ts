@@ -78,7 +78,7 @@ export abstract class CallInputs extends WholeReads {
 
   /** Something passed where the callee has no fragment slot: the place it lands decides what to select. */
   protected sinkInput(input: Input, context: SinkContext): void {
-    if (this.givenToState(context.node)) return;
+    if (this.givenToState(context.node) || this.testsPresence(context.node)) return;
     if (!input.spread && this.memberHandedOut(input, context)) return;
     // Landing in a rest parameter of the project's: what the function reads of its items is one
     // TACTIQL1001 there, saying how to pass the list (see `restParameterWhy`).

@@ -30,6 +30,7 @@ import { methods } from './soundness/methods.ts';
 import { mutationResults } from './soundness/mutation-results.ts';
 import { packageObjects } from './soundness/package-objects.ts';
 import { partialTypes } from './soundness/partial-types.ts';
+import { presence } from './soundness/presence.ts';
 import { registries } from './soundness/registries.ts';
 import { state } from './soundness/state.ts';
 import { tablesAndCharts } from './soundness/tables-and-charts.ts';
@@ -55,6 +56,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   mutationResults(suite);
   later(suite);
   state(suite);
+  presence(suite);
   registries(suite);
   hoisting(suite);
   methods(suite);

@@ -136,7 +136,8 @@ then follows every read:
 4. **Conditional reads** behind `if`, `&&`, `||` or `?:` get `@include` when the guard
    can be decided as the query starts, and are fetched regardless when it cannot.
 5. **Narrowing by `__typename`** becomes `... on Type`; the checker says which types
-   are still possible at each read.
+   are still possible at each read. `'text' in result` narrows too: it asks whether the
+   object is of a type that has the field, and fetches no more than `__typename`.
 6. **Data is the plain JSON response.** `startQuery()` receives its operation
    (document and SHA-256 id) and `x.todos({ limit })` becomes a read of the aliased
    response key. Keep local state next to the data (`{ ...todo, editing: true }`).
