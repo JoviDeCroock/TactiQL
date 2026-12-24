@@ -55,6 +55,7 @@ const MEMOIZED: Record<string, string> = {
 const NAMES: Record<string, string> = {
   'a const of the same name': 'const names = todos.map((todo) => String((todo as any)[column])); return <p>{names.join(sep)}</p>;',
   'a member of the same name': 'const list = todos.map((todo) => String((todo as any)[column])); return <p>{list.join(sep)}{page.names.length}</p>;',
+  'a call of the same package': 'const list = todos.map((todo) => String((todo as any)[column])); const as = useStore({} as Store<string>, (state) => state); return <p>{list.join(as)}</p>;',
   'taken out of an object': 'const { names } = useMemo(() => ({ names: todos.map((todo) => String((todo as any)[column])) }), [todos, column]); return <p>{names.join(sep)}</p>;',
 };
 /** The same, in ways the compiler does not follow: said. */
@@ -177,6 +178,7 @@ export function Authors() {
       const tags = join(stores, 'src', 'Tags.tsx');
       for (const [name, body] of Object.entries(NAMES)) {
         writeFileSync(tags, `import { useMemo } from 'react';
+import { useStore, type Store } from 'stores';
 import { startQuery } from './graphql';
 import { sep } from './format';
 export function Tags({ column, page }: { column: string; page: { names: string[] } }) {

@@ -693,6 +693,21 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
       expect(await save(broken)).toBe(before);
       expect(session.compiler!.check().diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);
       expect(await save(back(broken))).toBe(whole());
+      // A callback whose component an edit of another module takes away: what it reads is in no query (TACTIQL1020), which
+      // only a check of the whole project says. Nothing written then either.
+      const pick = "import { startQuery, type Todo } from './graphql';\n\nexport function Pick({ onPick }: { onPick: (todo: Todo) => void }) {\n" +
+        '  return startQuery().todos({ limit: 5 }).map((todo) => <button key={todo.id} onClick={() => onPick(todo)}>{todo.text}</button>);\n}\n';
+      const picks = {
+        'Pick.tsx': pick,
+        'Panel.tsx': "import type { Todo } from './graphql';\nimport { Pick } from './Pick';\n\nexport function Panel(props: { onPick: (todo: Todo) => void }) {\n  return <Pick onPick={props.onPick} />;\n}\n",
+        'Picks.tsx': "import { Panel } from './Panel';\n\nexport function Picks() {\n  return <Panel onPick={(todo) => alert(todo.author?.name)} />;\n}\n",
+      };
+      const picked = await save(picks);
+      expect(picked).toBe(whole());
+      expect(await save({ 'Pick.tsx': pick.replace('function Pick(', 'function PickOne(') })).toBe(picked);
+      expect(session.compiler!.check().diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1020']);
+      expect(await save({ 'Pick.tsx': pick })).toBe(picked);
+      expect(await save({ 'Pick.tsx': null, 'Panel.tsx': null, 'Picks.tsx': null })).toBe(whole());
 
       // While a write is under way: what holds it, what drops it, what ends it. The session's bookkeeping: one checker.
       if (backend === 'typescript') {

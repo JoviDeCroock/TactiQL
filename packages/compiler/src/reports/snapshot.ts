@@ -571,6 +571,13 @@ export class SnapshotTracker {
     for (const [name, part] of parts) if (scope.has(part.operation.file) || changed.has(part.operation.file)) parts.delete(name);
     // A name another module's operation has: how the two are named is the whole project's to say.
     if (fresh.some((operation) => parts.has(operation.name))) return yield* this.resetSteps(yield* this.compiler.checkSteps());
+    // A function no operation includes any longer, or that a changed module hands on: whether its reads are lost is the
+    // whole project's to say too (TACTIQL1020).
+    const now = [...[...parts.values()].filter((part) => !fresh.some((operation) => operation.name === part.operation.name)).map((part) => part.operation), ...fresh];
+    const included = new Set(now.flatMap((operation) => operation.fragments.map((fragment) => `${fragment.file}\0${fragment.name}`)));
+    const left = stale.flatMap((part) => part.operation.fragments).filter((fragment) => !included.has(`${fragment.file}\0${fragment.name}`)).map((fragment) => fragment.file);
+    yield;
+    if (this.compiler.mayLoseReads(changed, left, now)) return yield* this.resetSteps(yield* this.compiler.checkSteps());
     // Those whose modules changed (or that are new): their reads found again, in their modules only.
     const found = fresh.filter((operation) => {
       const part = kept.get(operation.name);

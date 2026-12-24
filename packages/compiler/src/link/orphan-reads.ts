@@ -50,6 +50,8 @@ export function orphanReads(
   analyses: readonly ModuleAnalysis[],
   operations: readonly LinkedOperation[],
   diagnostics: readonly Diagnostic[],
+  /** Look for the uses of a function some query does include in these modules only. */
+  usedIn?: ReadonlySet<string>,
 ): Diagnostic[] {
   const k = compiler.backend.ast.SyntaxKind;
   const byKey = new Map<string, { fragment: FragmentIR; analysis: ModuleAnalysis }>();
@@ -132,7 +134,10 @@ export function orphanReads(
     // member's: a `const names` or a `page.names` beside another error is something else.
     const local = new Set(own.flatMap((statement) => [...boundWithin(compiler, statement)]));
     const meant = new Set(own.flatMap((statement) => namesIn(compiler, statement, local)));
-    const names = [...handed.names, handed.callee && leftmost(compiler, handed.callee), ...own.flatMap((statement) => declaredNames(compiler, statement)), ...keptIn]
+    // (Not the name of a package it is handed to, `R` of `R.filter(...)`: every other call of the package names that.)
+    const callee = handed.callee && leftmost(compiler, handed.callee);
+    const ofPackage = callee !== undefined && importedFromPackage(compiler, handed.callee!.getSourceFile(), callee);
+    const names = [...handed.names.filter((name) => !ofPackage || name !== callee), !ofPackage && callee, ...ownNames(compiler, own), ...keptIn]
       .filter((name): name is string => !!name && !(local.has(name) && !meant.has(name)));
     if (own.some((statement) => at.statements.has(statement)) || names.some((name) => at.names.has(name)) ||
       own.some((statement) => namesIn(compiler, statement).some((name) => at.declared.has(name)))) return true;
@@ -194,7 +199,7 @@ export function orphanReads(
         });
       }
     }
-    for (const use of valueUses(compiler, compiler.sourceFileOf(fragment.file)!, declared)) {
+    for (const use of valueUses(compiler, compiler.sourceFileOf(fragment.file)!, declared, usedIn)) {
       if (use.pos >= fn.pos && use.end <= fn.end) continue;
       const handed = walkUp(compiler, use);
       if (!handed) continue;
@@ -642,11 +647,11 @@ function valueUseOnce(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.
 }
 
 /** The uses of a declared function's name as a value: not a call of it, not a JSX tag, not an export of it. */
-function valueUses(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier): Ast.Identifier[] {
+function valueUses(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Identifier, within?: ReadonlySet<string>): Ast.Identifier[] {
   const k = compiler.backend.ast.SyntaxKind;
-  const files = [sourceFile];
+  const files = !within || within.has(sourceFile.fileName) ? [sourceFile] : [];
   if (exported(compiler, name)) {
-    for (const file of compiler.importersOf([sourceFile.fileName])) {
+    for (const file of within ?? compiler.importersOf([sourceFile.fileName])) {
       const other = compiler.sourceFileOf(file);
       if (other && other !== sourceFile && !compiler.testOnly(file)) files.push(other);
     }
@@ -887,6 +892,21 @@ function declaredNames(compiler: Compiler, statement: Ast.Node): string[] {
   return out;
 }
 
+/** The names statements of a module declare, with the module's other names for them (`const Alias = Inner`). */
+function ownNames(compiler: Compiler, own: readonly Ast.Node[]): string[] {
+  const k = compiler.backend.ast.SyntaxKind;
+  const names = new Set(own.flatMap((statement) => declaredNames(compiler, statement)));
+  const again = own.flatMap((statement) => [...statement.getSourceFile().statements]).flatMap((statement) =>
+    statement.kind === k.VariableStatement ? [...(statement as Ast.VariableStatement).declarationList.declarations] : []);
+  for (let size = -1; size !== names.size;) {
+    size = names.size;
+    for (const { name, initializer } of again) {
+      if (name.kind === k.Identifier && initializer?.kind === k.Identifier && names.has((initializer as Ast.Identifier).text)) names.add((name as Ast.Identifier).text);
+    }
+  }
+  return [...names];
+}
+
 /**
  * The statements declaring what a callee starts with: in its module, or in the project module it imports it from; and
  * the class of an instance held in a const (`const bus = new Bus()`).
@@ -933,6 +953,21 @@ function declaredName(compiler: Compiler, fn: Ast.Node): Ast.Identifier | undefi
   const name = fn.kind === k.FunctionDeclaration ? (fn as Ast.FunctionDeclaration).name
     : fn.parent?.kind === k.VariableDeclaration && (fn.parent as Ast.VariableDeclaration).initializer === fn ? (fn.parent as Ast.VariableDeclaration).name : undefined;
   return name?.kind === k.Identifier ? name as Ast.Identifier : undefined;
+}
+
+/** Whether a module imports a name from outside the project (`import * as R from 'ramda'`). */
+function importedFromPackage(compiler: Compiler, sourceFile: Ast.SourceFile, name: string): boolean {
+  const k = compiler.backend.ast.SyntaxKind;
+  for (const id of identifiersNamed(compiler, sourceFile, name)) {
+    const { parent } = id;
+    if (parent?.kind !== k.NamespaceImport && parent?.kind !== k.ImportClause && parent?.kind !== k.ImportSpecifier) continue;
+    let declaration: Ast.Node | undefined = parent;
+    while (declaration && declaration.kind !== k.ImportDeclaration) declaration = declaration.parent;
+    const specifier = (declaration as Ast.ImportDeclaration | undefined)?.moduleSpecifier.getText(sourceFile).slice(1, -1);
+    const target = compiler.callerIndexOfProgram().resolvedImportsOf(sourceFile.fileName).find((each) => each.specifier === specifier)?.target;
+    return !target || !compiler.sourceFiles().includes(target);
+  }
+  return false;
 }
 
 /** The name of a member of an object literal; null when it is computed. */

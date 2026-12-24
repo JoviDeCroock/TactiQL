@@ -302,6 +302,26 @@ export class Compiler extends Transforms implements AnalysisHost {
     return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
   }
 
+  /**
+   * @internal Whether a change of `changed` may leave reads in no operation (TACTIQL1020, which only a whole check
+   * says): of a function in one of these modules, in a module they import, or in one of `left`, whose fragments an
+   * operation included before the change and none does now. `operations` are the project's, as they are now. It looks
+   * at the modules around these alone, so what it finds is for a whole check to confirm.
+   */
+  mayLoseReads(changed: ReadonlySet<string>, left: Iterable<string>, operations: readonly LinkedOperation[]): boolean {
+    return within(ownFrame(), () => {
+      const sources = new Set(this.sourceFiles());
+      const files = new Set([...changed, ...left].filter((file) => sources.has(file)));
+      const index = this.callerIndex();
+      for (const file of changed) for (const { target } of index.resolvedImportsOf(file)) if (target && sources.has(target)) files.add(target);
+      const included = new Set(operations.flatMap((operation) => operation.fragments.map((fragment) => `${fragment.file}\0${fragment.name}`)));
+      const alone = [...files].filter((file) => [...this.analyze(file)?.fragments.values() ?? []].some((fragment) => !included.has(`${fragment.file}\0${fragment.name}`)));
+      // What may spread those: the modules importing theirs.
+      for (const file of alone.length ? this.importersOf(alone, false) : []) if (sources.has(file)) files.add(file);
+      return orphanReads(this, [...files].flatMap((file) => this.analyze(file) ?? []), operations, [], changed).length > 0;
+    });
+  }
+
   /** @internal The whole check made of this snapshot, if one was: every operation of the project, linked. */
   checkedWhole(): CheckResult | undefined {
     return this.snapshotData.get(WHOLE_CHECK) as CheckResult | undefined;
