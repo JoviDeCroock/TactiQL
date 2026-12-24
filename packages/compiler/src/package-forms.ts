@@ -2965,7 +2965,8 @@ export abstract class PackageForms extends ReturnSummaries {
     this.report('error', codes.slotNotTraceable, expression,
       `"${text}" is handed whole to ${reader}, which the compiler does not follow, and the function reads the schema data of ${named} in it ` +
         `through ${members.length > 1 ? 'fragments of their own' : 'a fragment of its own'}, so a field ${reader} reads there (a path, a key) is not fetched. ` +
-        `Read the fields by member (${text}.${members[0]}...) where the compiler follows each read, or hand ${reader} the member itself (${text}.${members[0]}).`,
+        `Read the fields by member (${text}.${members[0]}...) where the compiler follows each read, hand ${reader} the member itself (${text}.${members[0]}), ` +
+          'or hand it only the plain values it uses, not the data.',
       { recipe: 'read-by-member' });
   }
 
