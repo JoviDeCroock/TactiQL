@@ -9,6 +9,10 @@ import { page, RECIPE } from './registry-setups.ts';
  * registry-1100.ts), in the registry's order (19 codes): what each code means and how to fix it.
  * `entries` in diagnostics.ts joins this file with the other registry-*.ts files.
  */
+/** A delete button in a list, whose mutation returns `Boolean!`. */
+const SCALAR_CALL = "export function Page() {\n  const mutation = startMutation();\n" +
+  '  return <ul>{startQuery().todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text} <button onClick={() => void {{recipe}}}>x</button></li>)}</ul>;\n}';
+
 export const registry1300 = {
   TACTIQL1320: {
     topic: 'testing',
@@ -759,6 +763,47 @@ export const registry1300 = {
         before: "const query = startQuery({ stableUnder: ['done'] });\nreturn <ul>{query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;",
         after: "const query = startQuery({ stableUnder: ['text'] });\nreturn <ul>{query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;",
         setup: RECIPE,
+        reads: ['Todo.text'],
+      },
+    ],
+  },
+  TACTIQL1374: {
+    title: 'A mutation that returns no object is called without saying what it changes (warning)',
+    topic: 'mutations',
+    rule: 'Say what a mutation that returns a scalar changes: remove, optimistic, patch or refetch',
+    explanation:
+      'A mutation that returns an object updates that object wherever it is shown, and the lists that may hold it are asked again. ' +
+      'One that returns a scalar (`deleteTodo: Boolean!`) says nothing of what it changed, so when it succeeds nothing on screen ' +
+      'changes and nothing is asked again: a deleted row stays. Say it in the options of the call: `remove` takes the object out of ' +
+      'every list, `optimistic` or `patch` write the fields it changes, `refetch` names the types to ask again. `refetch: false` says ' +
+      'that it changes nothing the app shows (a mail sent, a visit counted). Nothing is said where the function that calls it also ' +
+      'calls a `refetch`, `refresh` or `invalidate` of its own, or on a client used outside components (`connect(client)`).',
+    recipes: [
+      {
+        id: 'removes',
+        when: 'The mutation deletes an object',
+        title: 'Take it out of the lists with remove',
+        before: 'mutation.deleteTodo({ id: todo.id })',
+        after: 'mutation.deleteTodo({ id: todo.id }, { remove: todo })',
+        setup: SCALAR_CALL,
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'refetch-types',
+        when: 'The mutation changes objects the code does not name',
+        title: 'Name the types to ask again',
+        before: 'mutation.clearCompleted()',
+        after: "mutation.clearCompleted({ refetch: ['Todo'] })",
+        setup: SCALAR_CALL,
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'changes-nothing',
+        when: 'The mutation changes nothing the app shows',
+        title: 'Say so with refetch: false',
+        before: 'mutation.deleteTodo({ id: todo.id })',
+        after: 'mutation.deleteTodo({ id: todo.id }, { refetch: false })',
+        setup: SCALAR_CALL,
         reads: ['Todo.text'],
       },
     ],

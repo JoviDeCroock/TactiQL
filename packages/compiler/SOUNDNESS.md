@@ -997,7 +997,8 @@ analysis.
 | `formMadeUncached` | 3 | path | whether the callee's file is a package's (not the language's, the runtime or the generated module), and its declaration, for whether its signature is generic |
 | `formRuntimeKey` | 1 | nodes | whether a method of a package's form types the parameter a string cast to `any` is given for by a type parameter (`watch(name as any)`) |
 | `checkFieldCalls` | 1 | path | the kind of a called name's declaration (a parameter, a destructured name, a variable), from its handle: no file is read |
-| `fieldCalledApart` | 2 | nodes | whether a function in the called value's type is the generated module's (`$Field`), by its path; the declaration of the called name, in M, for the message |
+| `fieldCalledApart` | 1 | own | the declaration of the called name, for the message |
+| `isCallableField` | 1 | path | whether a function in a value's type is the generated module's (`$Field`) |
 | `formPart` | 1 | path | whether the declaration a name points to is in this module, and only then a `const` or a name it destructures, for the form it holds |
 | `formHandlers` | 1 | path | whether the declaration of a function given to a form's method is in this module, and only then whether it is a function or a `const` of a function written out, to follow it as one written there |
 | `formKeys` | 1 | path | whether the declaration a name written where a form takes a path points to is a `const` of this module, and only then its initializer |
@@ -1266,6 +1267,7 @@ analysis.
 | `anyParameter` | 4 | nodes | the parameters and body of the function a call runs |
 | `whyAnyType` | 1 | nodes | the declaration a type name resolves to: an import, a type alias (a message only) |
 | `functionGiven` | 1 | mixed | the declaration a name handed to a generic call resolves to: whether a package declares it (path), and the function a const of the project holds, in whichever file it is (nodes), for `any` written in its parameters |
+| `ofConnectedApi` | 1 | own | the declaration of the name a mutation is called on, for whether it is `connect(client)`'s |
 | `inferredAny` | 1 | path | whether the callee a generic call resolves to is declared by a package, for the advice (keep an id in what a hook keeps) |
 | `anyStands` | 1 | path | whether the object type the data sits under is declared by a package, the language or the generated module, whose members it does not look under |
 | `checkGeneratedImports` | 2 | nodes | whether the module an entry is imported from is the generated module (path), and that module's declaration handed to `unresolvedRuntime`. The generated module is in M's import closure, so rewriting it compiles M again |

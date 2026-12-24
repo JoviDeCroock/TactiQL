@@ -197,9 +197,9 @@ export const registry1100 = {
       {
         id: 'keyless',
         when: 'The removed type has no key fields',
-        title: "Leave remove out: the lists refresh when the mutation returns",
+        title: 'Ask the lists of the type again instead',
         before: "mutation.dismiss({ text }, { remove: { __typename: 'Banner', text } })",
-        after: "mutation.dismiss({ text })",
+        after: "mutation.dismiss({ text }, { refetch: ['Banner'] })",
       },
     ],
   },
@@ -344,9 +344,9 @@ export const registry1100 = {
       {
         id: 'keyless',
         when: 'The inserted object is of a type without key fields',
-        title: "Leave insert out: the list refreshes when the mutation returns",
+        title: 'Ask the list of the type again instead',
         before: "mutation.dismiss({ text }, { insert: { into: query.banners, value: { text } } })",
-        after: "mutation.dismiss({ text })",
+        after: "mutation.dismiss({ text }, { refetch: ['Banner'] })",
       },
       {
         id: 'spread',

@@ -1,9 +1,9 @@
 /**
  * Mutations: the call's shape, its `insert` and `remove` lists, and its optimistic value.
  */
-import { getNullableType, isCompositeType, isInputObjectType, isListType, type GraphQLField, type GraphQLInputType } from 'graphql';
+import { getNullableType, isCompositeType, isInputObjectType, isListType, isObjectType, type GraphQLField, type GraphQLInputType } from 'graphql';
 import type { Edit } from '../analysis-results.ts';
-import type { ExecutorCall, ExecutorMeta } from '../analysis-types.ts';
+import type { ExecutorCall, ExecutorMeta, FnNode } from '../analysis-types.ts';
 import { constant, lazyValue, printDefault, responsePath, shortHash } from '../analyze-functions.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { codes, type ExtraArgs } from '../../diagnostics/diagnostics.ts';
@@ -149,6 +149,7 @@ export abstract class MutationCalls extends ReducerCalls {
       }
       const refetch = refetchOption(host, options);
       if (refetch.kind !== 'none') operation.refetch = refetch;
+      if (!childType && refetch.kind === 'none' && !Object.keys(read).length) this.checkScalarMutation(call, executorCall, options);
       if (read.insert) operation.insertCall = true;
       if (read.insert || read.remove) operation.changesLists = true;
       const entities: NonNullable<OperationIR['entities']> = {};
@@ -159,6 +160,44 @@ export abstract class MutationCalls extends ReducerCalls {
       if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;
+  }
+
+  /**
+   * A mutation that returns no object, called without what it changes (`deleteTodo({ id })`): nothing on screen changes and
+   * nothing is asked again when it succeeds (TACTIQL1374). Not where the function around the call asks again itself
+   * (`refetch(query)`, `router.refresh()`), and not on a client used outside components.
+   */
+  private checkScalarMutation(call: Ast.CallExpression, { field, receiver }: ExecutorCall, options: Ast.Node | undefined): void {
+    const k = this.kind;
+    const given = options && this.skipOuter(options);
+    if (given && given.kind !== k.ObjectLiteralExpression && this.text(given) !== 'undefined') return;
+    if ((given as Ast.ObjectLiteralExpression | undefined)?.properties?.some((property) => property.kind === k.SpreadAssignment)) return;
+    if (this.ofConnectedApi(receiver)) return;
+    const asks = (node: Ast.Node): boolean => {
+      if (node.kind === k.CallExpression && /^(re(fetch|fresh|load|validate)|invalidate)/i.test(this.calleeName(node as Ast.CallExpression)?.getText(this.sourceFile) ?? '')) return true;
+      return !!node.forEachChild((child) => asks(child) || undefined);
+    };
+    let around: Ast.Node | undefined = call.parent;
+    while (around && !this.isFnNode(around)) around = around.parent;
+    if (around && (around as FnNode).body && asks((around as FnNode).body!)) return;
+    const named = Object.keys(this.schema.schema.getTypeMap()).filter((name) => isObjectType(this.schema.schema.getType(name)) && field.name.toLowerCase().includes(name.toLowerCase()))
+      .sort((a, b) => b.length - a.length)[0];
+    this.report('warning', codes.scalarMutation, call,
+      `${field.name}() returns ${String(field.type)}, no object, and this call does not say what it changes: when it succeeds nothing on screen changes and nothing is asked again. ` +
+        `Say it in the options: ${field.name}(${field.args.length ? 'args, ' : ''}{ remove: object }) for what it deletes, { refetch: ['${named ?? 'Type'}'] } for the types it changes, or { refetch: false } ` +
+        'when it changes nothing the app shows.',
+      { recipe: /delete|remove|destroy/i.test(field.name) ? 'removes' : 'refetch-types' });
+  }
+
+  /** Whether a mutation executor is the one of `connect(client)`: `api.mutation`, a name for it, `const { mutation } = api`. */
+  private ofConnectedApi(executor: Ast.Node): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(executor);
+    if (node.kind === k.PropertyAccessExpression) return this.facts.isApi(this.withoutNullish(this.typeAt((node as Ast.PropertyAccessExpression).expression)));
+    const declaration = node.kind === k.Identifier ? this.declarationOf(node) : undefined;
+    if (declaration?.kind === k.BindingElement) return this.facts.isApi(this.withoutNullish(this.typeAt(declaration.parent!)));
+    const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+    return !!initializer && this.skipOuter(initializer).kind === k.PropertyAccessExpression && this.ofConnectedApi(initializer);
   }
 
   /**

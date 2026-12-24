@@ -266,6 +266,7 @@ const alsoReported: Record<string, string[]> = {
  */
 const alternativeTo: Record<string, string> = {
   'TACTIQL1161/return-object': 'call-on-const',
+  'TACTIQL1374/changes-nothing': 'removes',
   'TACTIQL1175/remove-call': 'read-fields',
   'TACTIQL1165/refetch-from': 'config-refetch',
   'TACTIQL1096/pass-typed': 'send-fields',

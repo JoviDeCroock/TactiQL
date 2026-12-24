@@ -196,6 +196,7 @@ export const codes = {
   optimisticValueKept: 'TACTIQL1371',
   deprecatedRead: 'TACTIQL1372',
   stableUnderUnread: 'TACTIQL1373',
+  scalarMutation: 'TACTIQL1374',
   duplicateName: 'TACTIQL2001',
   fragmentCycle: 'TACTIQL2002',
   invalidDocument: 'TACTIQL2003',

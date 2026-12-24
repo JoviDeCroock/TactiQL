@@ -359,7 +359,8 @@ mutation is asked once more if its answer is older.
 something on the server, call [`refetch(query)`](loading.md#refetching).
 
 **Scalar results.** A mutation that returns a scalar, with no `optimistic`, `patch`, `remove` or
-`refetch`, changes nothing on screen and refetches nothing. The development console says so.
+`refetch`, changes nothing on screen and refetches nothing. That call is a warning (TACTIQL1374):
+say what it changes, or write `refetch: false` when it changes nothing the app shows.
 
 **Options must be written in the call.** An options object in a variable or a spread is TACTIQL1070 when
 its type allows `optimistic`, `patch`, `remove` or `insert`. Spreading `{ context }` is fine.

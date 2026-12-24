@@ -187,6 +187,7 @@ Jump to [following data](#following-data),
 | TACTIQL1370 | A value that is written whole lacks a field that a query reads | Write every field the queries read. Write a field with arguments as a function: `reactors: (args) => ({ totalCount: n })` |
 | TACTIQL1371 | With `refetch: false`, a query keeps a written value until its next answer (warning) | Leave `refetch: false` out |
 | TACTIQL1373 | `stableUnder` is not a list of field names written in the call, or the query has no list it fits | Write the names in the call, for fields of the list's items. Leave it out where there is no list |
+| TACTIQL1374 | A mutation that returns no object is called without saying what it changes (warning) | Add `{ remove: todo }`, `{ refetch: ['Todo'] }`, or `{ refetch: false }` when nothing on screen changes |
 
 ### Feeds
 
