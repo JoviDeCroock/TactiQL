@@ -226,7 +226,7 @@ export abstract class KeyValues extends LibraryRoutes {
     // A string inside an object whose type lists paths of the rows' fields among other strings (AG Grid's `field:
     // ColDefField<TData>`, `'text' | 'author.name' | `tags.${number}``): one of them, not known here.
     if (where.length && members.some((member) => member.flags & TypeFlags.StringLike) && !members.every((member) => member.isStringLiteralType()) &&
-      members.some((member) => member.isStringLiteralType() && c.typenames.some((typename) => this.schema.field(typename, (member as Sync.StringLiteralType).value.split('.')[0]!)))) {
+      members.some((member) => member.isStringLiteralType() && c.fielded((member as Sync.StringLiteralType).value))) {
       c.unknown.push({ value, where });
       return;
     }
@@ -244,7 +244,7 @@ export abstract class KeyValues extends LibraryRoutes {
           if (each.flags & (TypeFlags.Object | TypeFlags.Intersection)) this.facts.prefetchCallbacks(each, properties);
         }
         for (const property of properties) {
-          if (keys && c.typenames.some((typename) => this.schema.field(typename, property.name))) {
+          if (keys && c.fielded(property.name)) {
             c.addName([...path, property.name].join('.'));
             continue;
           }
@@ -258,7 +258,7 @@ export abstract class KeyValues extends LibraryRoutes {
             const items = this.facts.isList(held) ? this.unionMembers(this.listItemTypes(held)) : [];
             if (items.length && items.every((item) => item.isStringLiteralType())) {
               const texts = items.map((item) => (item as Sync.StringLiteralType).value);
-              const fields = texts.filter((text) => c.typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!)));
+              const fields = texts.filter((text) => c.fielded(text));
               if (fields.length) c.plainNamed.add(property.name);
               for (const text of fields) c.addName([...path, text].join('.'));
               if (fields.length < texts.length) c.listOther.push({ name: property.name, declared: declaredAll[0], value, why: 'no-field', whole: false });
@@ -273,7 +273,7 @@ export abstract class KeyValues extends LibraryRoutes {
             if (held.every((each) => each.isStringLiteralType())) {
               for (const each of held) {
                 const text = (each as Sync.StringLiteralType).value;
-                if (!c.typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) continue;
+                if (!c.fielded(text)) continue;
                 c.plainNamed.add(property.name);
                 c.addName([...path, text].join('.'));
               }

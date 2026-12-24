@@ -3,7 +3,7 @@
  * before the walk, and what the walk of the call's other arguments and props collects (the paths named, where each is
  * written, the values it cannot see), which the end of `libraryKeys` selects or says.
  */
-import type { CallLike, FnNode, Input, Target } from '../analysis-types.ts';
+import { ANY_FIELD, type CallLike, type FnNode, type Input, type Target } from '../analysis-types.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import type { SchemaModel } from '../../schema/schema.ts';
 
@@ -62,6 +62,8 @@ export class KeyCall {
   readonly item: Sync.Type;
   readonly targets: readonly Target[];
   readonly typenames: readonly string[];
+  /** The names the code wrote into copies of the data (`owner` of `{ ...todo, owner: viewer }`): a path may start with one. */
+  private readonly written: ReadonlySet<string>;
   readonly rowsInside: Ast.Node | undefined;
   // The rows as the messages name them: a spread's member by its way (`props.rows`).
   readonly rowsText: string;
@@ -147,6 +149,7 @@ export class KeyCall {
     this.item = given.item;
     this.targets = given.targets;
     this.typenames = given.typenames;
+    this.written = new Set(given.targets.flatMap((target) => [...target.written?.keys() ?? []]).filter((name) => name !== ANY_FIELD));
     this.rowsInside = given.rowsInside;
     this.rowsText = given.rowsText;
     this.rowsOperand = given.rowsOperand;
@@ -165,8 +168,10 @@ export class KeyCall {
     if (!this.names.has(name)) this.names.set(name, this.namingArgument ?? this.input.expression);
   }
 
+  /** Whether a path starts with a field of the data, or with a member the code gave a copy of it. */
   fielded(data: string): boolean {
-    return this.typenames.some((typename) => !!this.schema.field(typename, data.split('.')[0]!));
+    const name = data.split('.')[0]!;
+    return this.written.has(name) || this.typenames.some((typename) => !!this.schema.field(typename, name));
   }
 
   toData(text: string): string | undefined {

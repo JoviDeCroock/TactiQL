@@ -32,6 +32,59 @@ export abstract class KeyWalk extends KeyValues {
     return members.some((member) => member.isTypeParameter() && !!member.getConstraint() && this.keyPropertyName([member.getConstraint()!], depth + 1));
   }
 
+  /**
+   * How an argument's place stands to the keys the arguments before it name, by the declared types: a step further on the
+   * same path, a type parameter whose own constraint names another argument's (`Key1 extends KeysDeep<T, [Key0]>` of
+   * remeda's `prop(todo, 'author', 'name')`, `K1 extends keyof T[K0]`), with that argument's index; the value under such a
+   * key, not a key itself (`defaultValue: PathValue<T, A>` of `pathOr`); or neither.
+   */
+  protected keyPlace(declared: Sync.Signature, index: number, c: KeyCall): { after: number } | 'value' | undefined {
+    if (index >= declared.parameters.length) return undefined;
+    // The type parameters a place takes a key by: `K`, `readonly [A, B]`, `Many<K>`.
+    const keysAt = (type: Sync.Type, depth: number): number[] => {
+      if (depth > 3) return [];
+      if (type.isTypeParameter()) {
+        const constraint = type.getConstraint();
+        return constraint && (constraint.isIndexType() || this.keyPosition(constraint, c.tied, 0)) ? [type.id] : [];
+      }
+      if (this.facts.isList(type)) return this.listItemTypes(type).flatMap((each) => keysAt(each, depth + 1));
+      return this.unionMembers([type]).flatMap((each) => each === type ? [] : keysAt(each, depth + 1));
+    };
+    // (`typeMentions` asks what data a type is made of, which the key of `T[K]` is not: that too, also in `NonNullable<T[K]>`.)
+    const mentions = (type: Sync.Type | undefined, parameter: number, depth: number): boolean => !!type && depth < 8 && (this.typeMentions(type, parameter, 0) ||
+      (type.isIndexType() && mentions(type.getTarget(), parameter, depth + 1)) ||
+      (type.isIndexedAccessType() && [type.getIndexType(), type.getObjectType()].some((each) => mentions(each, parameter, depth + 1))) ||
+      this.unionMembers([type]).some((each) => each !== type && mentions(each, parameter, depth + 1)) ||
+      (!!(type.flags & this.host.backend.sync.TypeFlags.Intersection) && (type as Sync.UnionOrIntersectionType).getTypes().some((each) => mentions(each, parameter, depth + 1))));
+    const type = this.withoutNullish(this.facts.parameterType(declared, index));
+    const own = keysAt(type, 0);
+    const curried = c.currentCall !== c.node;
+    for (let before = index - 1; before >= 0; before--) {
+      if (!curried && before === c.input.index) continue;
+      const keys = keysAt(this.facts.parameterType(declared, before), 0).filter((key) => !own.includes(key));
+      if (type.isTypeParameter() ? keys.some((key) => mentions(type.getConstraint(), key, 0)) : !own.length && keys.some((key) => mentions(type, key, 0))) {
+        return type.isTypeParameter() && own.length ? { after: before } : 'value';
+      }
+    }
+    return undefined;
+  }
+
+  /** Walks an argument handed to the call itself at its place (see `keyPlace`), after the keys the arguments before it name. */
+  protected keysOfArgument(c: KeyCall, args: readonly Ast.Node[], index: number, declared: Sync.Signature): void {
+    const steps: string[] = [];
+    let place = this.keyPlace(declared, index, c);
+    const value = this.skipOuter(args[index]!);
+    if (place === 'value' && (this.literalKey(value) !== undefined || this.primitiveOnly(value))) return;
+    while (place && place !== 'value') {
+      const step = this.literalKey(this.skipOuter(args[place.after]!));
+      // (A key before it known only when the program runs is said there: this one's path starts where that is not seen.)
+      if (step === undefined) return;
+      steps.unshift(step);
+      place = this.keyPlace(declared, place.after, c);
+    }
+    this.keysWalk(c, args[index]!, [this.facts.parameterType(declared, index)], steps.length > 0, false, steps, 0);
+  }
+
   protected keySiblings(c: KeyCall, index: number): boolean {
     const callee = this.isCallLike(c.currentCall) ? this.withoutNullish(this.typeAt((c.currentCall as Ast.CallExpression).expression)) : undefined;
     return (callee ? this.facts.callSignaturesOf(callee) : []).some((sibling) => {
@@ -80,7 +133,7 @@ export abstract class KeyWalk extends KeyValues {
     const values = (record as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
       property.kind === k.PropertyAssignment ? [this.skipOuter((property as Ast.PropertyAssignment).initializer)] : []);
     const texts = values.flatMap((value) => value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral ? [(value as Ast.StringLiteral).text] : []);
-    const fieldOrNear = (text: string) => c.typenames.some((typename) => !!this.schema.field(typename, text.split('.')[0]!)) ||
+    const fieldOrNear = (text: string) => c.fielded(text) ||
       !!this.misspeltNear(c.typenames, [text.split('.')[0]!], 0, c.item);
     if (!texts.length || !texts.every(fieldOrNear)) return false;
     c.recordNamed.push(...texts.map((text) => text.split('.')[0]!));
@@ -88,6 +141,13 @@ export abstract class KeyWalk extends KeyValues {
     c.keyPlace = true;
     for (const value of values) this.keysWalk(c, value, [], true, false, path, depth + 1);
     return true;
+  }
+
+  /** Whether names make a path of fields from the data (see `fieldPath`), or from a member the code wrote into it. */
+  private dataPath(c: KeyCall, parts: readonly string[]): boolean {
+    if (this.fieldPath(c.typenames, parts)) return true;
+    const targets = this.writtenAnew(c.targets, parts[0]!)?.targets ?? [];
+    return targets.length > 0 && this.fieldPath(targets.flatMap((target) => this.schema.possibleTypes(target.set.type)), parts.slice(1));
   }
 
   protected keysWalk(c: KeyCall, expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void {
@@ -157,6 +217,9 @@ export abstract class KeyWalk extends KeyValues {
     }
     const key = keyed || type.some((each) => this.keyPosition(each, c.tied, 0));
     if (key) c.keyPlace = true;
+    // (A string beside a function of the item and an object too, match-sorter's `keys?: (string | ((item: T) => string) | { key: ... })[]`
+    // where no alias names that union: a path as well.)
+    const beside = !key && !named && depth > 0 && c.call && this.keyBesideIteratee(c, type);
     if (value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral) {
       // (lodash's brackets, `list[0].text`, are the path's segments: `list.0.text`.)
       const text = pathText((value as Ast.StringLiteral).text);
@@ -174,7 +237,7 @@ export abstract class KeyWalk extends KeyValues {
       }
       // At a name position (lodash's `map(todos, 'author.name')` resolves to `iteratee?: string`, a dotted path being no
       // `keyof T`): a field path of the data, read by name, where it starts with a field. At worst fetched and not read.
-      else if (named && c.startsField(text)) {
+      else if ((named || beside) && c.startsField(text)) {
         c.addName(text);
         if (sure) {
           c.certainKeys.add(text);
@@ -197,7 +260,7 @@ export abstract class KeyWalk extends KeyValues {
         }
         const inner = this.skipOuter(each);
         const text = inner.kind === k.StringLiteral || inner.kind === k.NoSubstitutionTemplateLiteral ? (inner as Ast.StringLiteral).text : undefined;
-        if (text !== undefined && c.typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) {
+        if (text !== undefined && c.fielded(text)) {
           found = true;
           const named = [...path, text].join('.');
           if (!c.names.has(named)) c.names.set(named, inner);
@@ -221,9 +284,11 @@ export abstract class KeyWalk extends KeyValues {
         this.keysWalk(c, inner, namedList && !element.length ? type : element, key, false, path, depth + 1);
       }
       // A list of strings at a key or name position may be a path (`_.get(todo, ['author', 'name'])`): that too.
+      // (Not one whose every item is a field of the data and which leads nowhere as a path: `sortBy(todos, ['author', 'text'])`.)
       const texts = elements.map((each) => this.literalKey(each));
       if ((key || namedList) && texts.length > 1 && texts.every((text) => text !== undefined) &&
-        (key || c.startsField(texts.join('.')))) c.addName([...path, ...texts].join('.'));
+        (key || c.startsField(texts.join('.'))) &&
+        (!texts.every((text) => c.startsField(text)) || this.dataPath(c, texts as string[]))) c.addName([...path, ...texts].join('.'));
       return;
     }
     if (value.kind === k.ObjectLiteralExpression) {
@@ -255,7 +320,7 @@ export abstract class KeyWalk extends KeyValues {
       })) return;
     // A string at a name position known only when the program runs (`map(todos, column)`, `column: string`): TACTIQL1013,
     // as at a key position; a union of string literals names each that is a field.
-    if (named && !key) {
+    if ((named || beside) && !key) {
       const members = this.unionMembers([this.typeAt(value)]);
       if (members.some((member) => member.flags & this.host.backend.sync.TypeFlags.StringLike)) {
         if (members.every((member) => member.isStringLiteralType())) {
@@ -317,7 +382,7 @@ export abstract class KeyWalk extends KeyValues {
           } else if (texts?.length && texts.every((each) => each !== undefined)) {
             (inner as Ast.ArrayLiteralExpression).elements.forEach((element, index) => {
               const each = texts[index]!;
-              if (!c.typenames.some((typename) => this.schema.field(typename, each.split('.')[0]!))) return;
+              if (!c.fielded(each)) return;
               c.plainNamed.add(name);
               const named = [...path, each].join('.');
               if (!c.names.has(named)) c.names.set(named, element);
@@ -325,7 +390,7 @@ export abstract class KeyWalk extends KeyValues {
             // (A path through what the code made around the data, `['row', 'author', 'name']` of `{ row: todo }`: from
             // the data on, see `toData`.)
             const data = texts.length > 1 ? c.toData(texts.join('.')) : undefined;
-            if (data !== undefined && this.fieldPath(c.typenames, data.split('.'))) {
+            if (data !== undefined && this.dataPath(c, data.split('.'))) {
               const named = [...path, ...texts].join('.');
               if (!c.names.has(named)) c.names.set(named, inner);
             }
@@ -334,7 +399,7 @@ export abstract class KeyWalk extends KeyValues {
             // literals names, nothing for one that cannot carry a field name, and a string known only when the program
             // runs is `unaccounted` (said at the end).
             const prop = this.childProp(c.call ? undefined : c.node as Ast.JsxOpeningLikeElement, '', type, new Set(), name, initializer);
-            const sorted = childColumns([{ component: '', props: [prop] }], (path) => c.typenames.some((typename) => !!this.schema.field(typename, path.split('.')[0]!)));
+            const sorted = childColumns([{ component: '', props: [prop] }], (path) => c.fielded(path));
             for (const { path: field } of sorted.keys) {
               c.plainNamed.add(name);
               const named = [...path, field].join('.');

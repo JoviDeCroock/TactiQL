@@ -3,8 +3,8 @@
  * key included.
  */
 import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullType, type GraphQLField } from 'graphql';
-import type { CallLike, FnNode, Input, SinkContext, Target, Write } from '../analysis-types.ts';
-import { HOOKS_THAT_DO_NOT_THROW, QUIET_ANY_CALLEES, WHOLE_READERS } from '../analyze-tables.ts';
+import type { CallLike, FnNode, Input, SinkContext, Target, Value, Write } from '../analysis-types.ts';
+import { HOOKS_THAT_DO_NOT_THROW, QUIET_ANY_CALLEES, REPORTED, WHOLE_READERS } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
@@ -396,14 +396,16 @@ export abstract class UnnamedFields extends ChildElements {
    * is none of the data's, or no key at all (the value of lodash's `[key, value]` pair, `find(todos, ['text', 'x'])`):
    * left out. A later one (`'author.bogus'`) reads undefined at run time, whatever is fetched: TACTIQL1013 at the string. A
    * field that takes arguments cannot be read by key: TACTIQL1007. Where `rows` is given (the type of the rows, the path
-   * written as one string at a position known to take a key), a name that is no field and is near one is TACTIQL1019.
+   * written as one string at a position known to take a key), a name that is no field and is near one is TACTIQL1019. `from`:
+   * the data is what the path reaches at that name, past a member the code wrote (`owner` of `{ ...todo, owner: viewer }`).
    */
   protected selectPath(targets: readonly Target[], typenames: readonly string[], path: readonly string[], site: Ast.Node, callee: string,
-    read: Ast.Node = site, written: Ast.Node = read, rows?: Sync.Type): void {
+    read: Ast.Node = site, written: Ast.Node = read, rows?: Sync.Type, from = 0): void {
     let current = targets;
     let types = typenames;
     let list = false;
     for (const [at, name] of path.entries()) {
+      if (at < from) continue;
       if (list && /^\d+$/.test(name)) {
         list = false;
         continue;
@@ -413,7 +415,12 @@ export abstract class UnnamedFields extends ChildElements {
         this.selectField(current, types, name, read);
         return;
       }
+      // A member the code wrote into a copy of the data (`owner` of `{ ...todo, owner: viewer }`), also in place of a field
+      // (`author: { ...todo.author, by: viewer }`): the path goes on through what it is written as.
+      const anew = this.writtenAnew(current, name);
+      if (anew && (!fields.length || anew.members || anew.lazy)) this.selectWritten(anew, path, at + 1, site, callee, read, written);
       if (!fields.length) {
+        if (anew) return;
         if (rows) this.unfieldedKey(types, path, at, written, callee, site, rows);
         else if (at) this.noFieldKey(types, path, at, written, callee, site);
         return;
@@ -433,6 +440,31 @@ export abstract class UnnamedFields extends ChildElements {
       if (!named) return;
       types = this.schema.possibleTypes(named);
     }
+  }
+
+  /** (The rest of a path a library reads by key, from `at` on, of a value the code wrote into the data: see `selectPath`.) */
+  private selectWritten(value: Value, path: readonly string[], at: number, site: Ast.Node, callee: string, read: Ast.Node, written: Ast.Node): void {
+    while (at < path.length && /^\d+$/.test(path[at]!)) at++;
+    if (at === path.length) return;
+    if (value.targets.length) {
+      const typenames = [...new Set(value.targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))].sort();
+      this.selectPath(value.targets, typenames, path, site, callee, read, written, undefined, at);
+      return;
+    }
+    const why = value.why;
+    if (!why) {
+      const member = this.memberOf(value, path[at]!, read, undefined);
+      if (member !== value) this.selectWritten(member, path, at + 1, site, callee, read, written);
+      return;
+    }
+    const once = `${keyOf(written)}:${path.join('.')}`;
+    if (why === REPORTED || this.reportedKeys.has(once)) return;
+    this.reportedKeys.add(once);
+    this.report('error', codes.libraryAny, written,
+      `Cannot tell which field "${callee}" reads by "${path.join('.')}" on "${this.shortText(site)}": "${path.slice(0, at).join('.')}" is data the code ` +
+        `put there, and ${why}, so the field would not be fetched and would be missing at run time. Read it before the call and hand the library ` +
+        'a plain object of the fields it needs.',
+      { recipe: 'hand-the-fields' });
   }
 
   /**

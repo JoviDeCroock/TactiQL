@@ -8,6 +8,7 @@ import type { Ast, Sync } from '../../checker/backend.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { CallInputs } from './call-inputs.ts';
+import type { KeyCall } from './key-call.ts';
 
 /** A path as lodash reads it, its brackets as segments: `list[0].text` is `list.0.text`, `row['text']` is `row.text`. */
 export function pathText(text: string): string {
@@ -22,8 +23,9 @@ export abstract class LibraryRoutes extends CallInputs {
    * `assoc('author', viewer, todo)`), what is read of the result is read of two pieces of data, which no type ties to where
    * they came from: TACTIQL1352, with the object to write in place of the call. True when it said so.
    */
-  protected writtenKey(node: Ast.CallExpression, data: Ast.Node, item: Sync.Type, typenames: readonly string[], names: Map<string, Ast.Node>,
-    unfielded: Map<string, Ast.Node>, callee: string): boolean {
+  protected writtenKey(c: KeyCall, node: Ast.CallExpression, callee: string): boolean {
+    const { item, typenames, names, unfielded } = c;
+    const data = c.input.expression;
     const { TypeFlags } = this.host.backend.sync;
     const within = (type: Sync.Type, path: readonly string[]): Sync.Type | undefined => {
       let at: Sync.Type | undefined = type;
@@ -50,8 +52,7 @@ export abstract class LibraryRoutes extends CallInputs {
           { recipe: 'write-the-object' });
         return true;
       }
-      const fielded = typenames.some((typename) => !!this.schema.field(typename, path[0]!));
-      if (!fielded && (within(result, path.slice(0, 1)) ?? others.map((argument) => within(this.typeAt(argument), path.slice(0, 1))).find((type) => !!type))) {
+      if (!c.fielded(name) && (within(result, path.slice(0, 1)) ?? others.map((argument) => within(this.typeAt(argument), path.slice(0, 1))).find((type) => !!type))) {
         unfielded.delete(name);
         names.delete(name);
       }

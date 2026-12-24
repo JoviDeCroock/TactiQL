@@ -141,6 +141,9 @@ export abstract class LibraryKeys extends KeyWalk {
     // what the same position typed by the constraint itself selects, `T` inside its own constraint read as it again.
     if (call && !input.name) this.constraintFields(at, own, targets, input.expression, context);
     const tied = this.tiedParameters(declared, parameters, own);
+    // (Spread into an object written in the call, `get({ ...todo, rank: 1 }, 'rank')`: a name of that object is no misspelt field.)
+    const around = inside ? input.expression.parent?.parent : undefined;
+    if (around?.kind === k.ObjectLiteralExpression) item = this.typeAt(around);
     const c = new KeyCall(this.schema, { node, input, inside, call, declared, declaration, own, curried, given, item, targets, typenames, rowsInside,
       rowsText, rowsOperand, holder, routes, boxed, untracedRows, untracedWhy, saidBefore, tied });
     if (call) this.keysOfCall(c);
@@ -283,7 +286,8 @@ export abstract class LibraryKeys extends KeyWalk {
       if (inside && index === input.index) return;
       c.argumentIndex = index;
       c.namingArgument = argument;
-      this.keysWalk(c, spread ? (argument as Ast.SpreadElement).expression : argument, spread ? [] : [this.facts.parameterType(declared, index)], false, false, [], 0);
+      if (!spread && !shift) this.keysOfArgument(c, args, index, declared);
+      else this.keysWalk(c, spread ? (argument as Ast.SpreadElement).expression : argument, spread ? [] : [this.facts.parameterType(declared, index)], false, false, [], 0);
     });
     c.argumentIndex = undefined;
     // The call that made a curried function: its arguments in terms of its own type parameters, which the alias the
@@ -298,7 +302,8 @@ export abstract class LibraryKeys extends KeyWalk {
           const spread = argument.kind === k.SpreadElement;
           c.argumentIndex = index;
           c.namingArgument = argument;
-          this.keysWalk(c, spread ? (argument as Ast.SpreadElement).expression : argument, spread ? [] : [this.facts.parameterType(madeDeclared, index)], false, false, [], 0);
+          if (spread) this.keysWalk(c, (argument as Ast.SpreadElement).expression, [], false, false, [], 0);
+          else this.keysOfArgument(c, curried.arguments, index, madeDeclared);
         });
         c.argumentIndex = undefined;
         c.currentCall = node;
@@ -464,7 +469,7 @@ export abstract class LibraryKeys extends KeyWalk {
         (name) => name === input.name || this.keyDeclaredAt(declared, 0, name).some((each) => this.mentionsTied(c, each)));
       // (Inside a holder the code made, `row.details.summary` of `{ row: todo }`: the path past its members, see `toData`.)
       const columns = childColumns(instances, (name) => routed || name.split('.').some(isIndex) ? c.startsField(name)
-        : typenames.some((typename) => !!this.schema.field(typename, name.split('.')[0]!)));
+        : c.fielded(name));
       // (A key of the child's type parameter that names no field: TACTIQL1019 or TACTIQL1013 at it, or the rows' own.)
       for (const { path, prop } of columns.unfielded) {
         this.unfieldedKey(typenames, path.split('.'), 0, prop.value, this.shortText((node as Ast.JsxOpeningLikeElement).tagName), input.expression, item);
@@ -687,7 +692,7 @@ export abstract class LibraryKeys extends KeyWalk {
         // `['author', 'name']`.)
         // (Nor a step of a longer path the same argument names, `author` of `['author', 'name']`.)
         this.untracedNames.set(input.expression.getStart(this.sourceFile), [...names].filter(([name, at]) => outside(at) &&
-          typenames.some((typename) => !!this.schema.field(typename, name.split('.')[0]!)) &&
+          c.fielded(name) &&
           ![...names].some(([other, where]) => same(where, at) && other.startsWith(`${name}.`))).map(([name]) => name));
         this.untraceable(input.expression, untracedWhy);
         return true;
@@ -697,7 +702,7 @@ export abstract class LibraryKeys extends KeyWalk {
     // Strings at a place of a type parameter that takes any string (i18next's `t('title', todo)`, whose key type mentions the
     // options') of a call that gives back no data, none of them a field or near one: they name nothing of the data.
     if (call && node.kind === k.CallExpression && (names.size || unfielded.size) &&
-      this.writtenKey(node as Ast.CallExpression, input.expression, item, typenames, names, unfielded, callee)) return true;
+      this.writtenKey(c, node as Ast.CallExpression, callee)) return true;
     const noKeys = call && !names.size && unfielded.size > 0 && !this.typeHolds(this.typeAt(node)) && [...unfielded].every(([name, at]) => {
       const place = ((node as Ast.CallExpression).arguments ?? []).findIndex((argument) => argument.pos <= at.pos && at.end <= argument.end);
       return place >= 0 && this.unionMembers([this.facts.parameterType(declared, place)]).some((member) => member.isTypeParameter()) &&

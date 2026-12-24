@@ -183,3 +183,29 @@ export function PathPickedToData() {
   const todo = startQuery().todo({ id: '1' })!;
   return <>{pick({ row: todo }, 'row').row.text}</>;
 }
+
+// A path into a member the code added to a copy of the data: the fields it names are read where the member comes from.
+// Each was left out of the query, with nothing said.
+export function PathToAdded() {
+  const { viewer } = startQuery();
+  const row = { ...startQuery().todo({ id: '1' })!, owner: viewer! };
+  return <>{String(get(row, 'owner.name'))}</>;
+}
+
+export function PathToAddedList() {
+  const { viewer } = startQuery();
+  const row = { ...startQuery().todo({ id: '1' })!, owner: viewer! };
+  return <>{String(getEs(row, ['owner', 'name']))}</>;
+}
+
+export function PathToAddedSorted() {
+  const { viewer } = startQuery();
+  const rows = startQuery().todos({ limit: 2 }).map((todo) => ({ ...todo, owner: viewer! }));
+  return <>{sortBy(rows, 'owner.name').map((row) => row.id)}</>;
+}
+
+export function PathToAddedFound() {
+  const { viewer } = startQuery();
+  const rows = startQuery().todos({ limit: 2 }).map((todo) => ({ ...todo, owner: viewer! }));
+  return <>{find(rows, ['owner.name', 'user 1'])?.id}</>;
+}

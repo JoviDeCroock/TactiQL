@@ -2703,6 +2703,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       PathBracketsInBox: /author \{ [^}]*\bname\b/, PathTwoDeepRows: /\btext\b/, PathKeyedValues: /author \{ [^}]*\bname\b/,
       PathSearchedNameList: /author \{ [^}]*\bname\b/, PathSearchedKeyList: /\btext\b/,
       PathEndsAtData: /author \{ [^}]*\bname\b/, PathPickedToData: /\btext\b/,
+      PathToAdded: /viewer \{ [^}]*\bname\b/, PathToAddedList: /viewer \{ [^}]*\bname\b/,
+      PathToAddedSorted: /viewer \{ [^}]*\bname\b/, PathToAddedFound: /viewer \{ [^}]*\bname\b/,
     };
     expect(Object.keys(reads).sort()).toEqual([...exported('heldPaths.tsx')].sort());
     for (const [name, read] of Object.entries(reads)) expect(flat(docs[`heldPaths_${name}Query`]!), name).toMatch(read);
