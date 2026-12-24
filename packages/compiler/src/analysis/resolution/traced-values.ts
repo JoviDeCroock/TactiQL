@@ -346,6 +346,13 @@ export abstract class TracedValues extends WrittenObjects {
   /** For data handed whole to `Object.assign(target, data)` onto an object made before it: the copy that is followed. */
   protected copyHint(data: Ast.Node): string {
     const text = this.text(data);
+    const list = this.skipOuter(data);
+    // (`Object.assign(draft, [first])` puts items in a list: an object made of them is no list.)
+    if (list.kind === this.kind.ArrayLiteralExpression) {
+      const { elements } = list as Ast.ArrayLiteralExpression;
+      return `Make the list anew where it is used instead, [${elements.map((element) => `${this.text(element)}, `).join('')}...list.slice(${elements.length})] ` +
+        'of the list it goes into, and read that: the compiler follows it to the fields read of its items';
+    }
     return `Copy it into an object made where it is used instead, Object.assign({}, ${text}) or { ...${text} }, and read the copy: ` +
       'the compiler follows that to the fields read from it';
   }

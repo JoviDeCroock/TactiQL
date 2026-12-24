@@ -1,6 +1,6 @@
 /**
  * Data beside data: a copy with a member the code adds (`{ ...todo, owner: viewer }`), read through that member; the same
- * made by a call of a package (`assoc('author', viewer, todo)`), which is said; data a package takes at a type that is open
+ * made by a call of a package (`assoc('author', viewer, todo)`), or given by a path (`get(copy, 'owner.name')`); data a package takes at a type that is open
  * only in the call; a function handed to a call that returns the one taking the data (`find((t: Todo) => t.done)(todos)`);
  * and functions of one name in two components.
  */
@@ -69,13 +69,19 @@ const RUNTIME = `return matchSorter(list, 'x', { keys: [key] }).length;`;
 const MISSPELT = `const c = { ...list[0]!, owner: first.author! }; return get(c, 'owner.nam');`;
 /** A copy handed to a function whose parameter is typed with the member: said there, never silent. */
 const HANDED = [`const c = { ...list[0]!, owner: first.author! }; return ownerOf(c);`, `function ownerOf(t: Todo & { owner: User }) { return t.owner.name; }\n`] as const;
-/** A call that puts data into a copy of other data under a name it is given. */
-const PUT: Record<string, string> = {
-  'under a field': `const c = assoc('author', first.author!, list[0]!); return [c.text, c.author.name];`,
-  'under a field, not read': `return assoc('author', first.author!, list[0]!).text;`,
-  'under a name of its own': `return add(list[0]!, 'owner', first.author!).text;`,
-  'under a field, typed as a field of the data': `return set(list[0]!, 'author', first.author).author?.name;`,
+/** A call that puts data into a copy of other data under a name it is given: followed as `{ ...data, name: value }`. */
+const PUT: Record<string, readonly [body: string, first: string, list: string]> = {
+  'under a field': [`const c = assoc('author', first.author!, list[0]!); return [c.text, c.author.name];`, 'author name', 'text'],
+  'under a field, not read': [`return assoc('author', first.author!, list[0]!).text;`, 'author', 'text'],
+  'under a name of its own': [`const c = add(list[0]!, 'owner', first.author!); return [c.text, c.owner.name];`, 'author name', 'text'],
+  'under a field, typed as a field of the data': [`const c = set(list[0]!, 'author', first.author); return [c.text, c.author?.name];`, 'author name', 'text'],
+  'on each item': [`return list.map((t) => assoc('owner', first.author!, t)).map((c) => [c.text, c.owner.name]);`, 'author name', 'text'],
+  'read by a path': [`return get(add(list[0]!, 'owner', first.author!), 'owner.name');`, 'author name', ''],
 };
+/** The same where both are of one type, which does not say which is under the name: said. */
+const PUT_SAME = `return assoc('parent', first, list[0]!).parent.text;`;
+/** A text with a field's name in it, beside the data: no misspelt key. */
+const TEMPLATE = `return fill('{text}', first);`;
 /** Data a package takes where its type is open: an object of any keys, or computed from the rest of the call. */
 const OPEN: Record<string, readonly [body: string, before?: string]> = {
   'in an object handed to a function of any object': [`return template('<%= todo.text %>')({ todo: first });`],
@@ -136,7 +142,8 @@ export function Fifth() { return <p>{startQuery().todos({ limit: 5 }).map(show)}
 `;
 const cases = Object.entries({ ...ADDED, HANDED, ...OPEN, ...CURRIED, ...CLEAN, ...OWN, ...CLAIMED, MISSPELT: [MISSPELT] as const, RUNTIME: [RUNTIME] as const,
   ...Object.fromEntries(Object.entries(BY_PATH).map(([name, body]) => [`by path: ${name}`, [body] as const])), ...Object.fromEntries(Object.entries(STEPS).map(([name, [body]]) => [`step: ${name}`, [body] as const])),
-  ...Object.fromEntries(Object.entries(PUT).map(([name, body]) => [name, [body] as const])) });
+  PUT_SAME: [PUT_SAME] as const, TEMPLATE: [TEMPLATE] as const,
+  ...Object.fromEntries(Object.entries(PUT).map(([name, [body]]) => [name, [body] as const])) });
 const fileOf = (name: string) => `case${cases.findIndex(([each]) => each === name)}.tsx`;
 const PACKAGES = {
   curried: 'export function find<T>(f: (a: T) => boolean, list: readonly T[]): T | undefined;\nexport function find<T>(f: (a: T) => boolean): (list: readonly T[]) => T | undefined;\n' +
@@ -177,7 +184,8 @@ export function pathOr<T, A extends keyof T, B extends keyof NonNullable<T[A]>>(
   trans: 'type Named<S> = S extends `${string}{{${infer V}}}${string}` ? Record<V, unknown> : {};\n' +
     'type Text<K, O extends { objects?: boolean }> = O["objects"] extends true ? object : K extends string ? string : never;\n' +
     'export function Trans<const K extends string, O extends { objects?: boolean } = {}, E = { title?: string }>(props: { i18nKey: K; options?: O; values?: Named<Text<K, O>> } & E): JSX.Element;\n' +
-    'export function say<K extends string>(key: K, values: Named<K>): string;\n',
+    'export function say<K extends string>(key: K, values: Named<K>): string;\n' +
+    'export function fill<K extends string>(template: K, values?: K extends `${string}{${string}` ? Record<string, unknown> : {}): string;\n',
 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('data beside data, on %s', (backend) => {
@@ -198,7 +206,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('data beside data, on %s', (b
       writeFileSync(join(root, 'src', fileOf(name)), `import * as R from 'curried';
 import fp, { add, assoc, set, template } from 'curried';
 import { findBy, get, Grid, Index, matchSorter, pathOr, pluck, prop, sortBy } from 'paths';
-import { say, Trans } from 'trans';
+import { fill, say, Trans } from 'trans';
 import { startQuery, type Todo, type User } from './graphql';
 ${before}
 export function Page({ id: key }: { id: string }) {
@@ -246,11 +254,23 @@ export function Page({ id: key }: { id: string }) {
     expect(errors('HANDED')).toContain('TACTIQL1001');
   });
 
-  it.each(Object.keys(PUT))('says that a call puts data into a copy of other data: %s', (name) => {
-    const [only, ...more] = found(fileOf(name)).filter((diagnostic) => diagnostic.code !== 'TACTIQL1001');
-    expect(more).toEqual([]);
-    expect(`${only?.code}[${only?.recipe}]`).toBe('TACTIQL1352[write-the-object]');
-    expect(only!.message).toContain(name === 'under a name of its own' ? '{ ...list[0]!, owner: first.author! }' : '{ ...list[0]!, author: first.author');
+  it.each(Object.keys(PUT))('follows data a call puts into a copy of other data, as the object it makes: %s', (name) => {
+    expect(found(fileOf(name)).map((diagnostic) => diagnostic.message)).toEqual([]);
+    const document = checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ').replace(/\s+/g, ' ');
+    const at = [document.indexOf('todo('), document.indexOf('todos(')] as const;
+    const parts = at[0] < at[1] ? [document.slice(at[0], at[1]), document.slice(at[1])] : [document.slice(at[0]), document.slice(at[1], at[0])];
+    expect(parts.map((part) => (part.match(/\b(author|name|text|owner)\b/g) ?? []).join(' '))).toEqual(PUT[name]!.slice(1));
+  });
+
+  it('says that a call puts data into a copy of data of the same type', () => {
+    const said = found(fileOf('PUT_SAME')).filter((diagnostic) => diagnostic.code === 'TACTIQL1352');
+    expect(said.map((diagnostic) => diagnostic.recipe)).toContain('write-the-object');
+    expect(said[0]!.message).toContain('{ ...list[0]!, parent: first }');
+  });
+
+  it("takes a template with a field's name in it for no misspelt key", () => {
+    expect(errors('TEMPLATE')).toContain('TACTIQL1352');
+    expect(errors('TEMPLATE')).not.toContain('TACTIQL1019');
   });
 
   it.each(Object.keys(OPEN))('says that a package may read any field of data it is handed: %s', (name) => {

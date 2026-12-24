@@ -21,9 +21,12 @@ export abstract class LibraryRoutes extends CallInputs {
    * remeda's `addProp(todo, 'owner', viewer)`), or of another value it is given. Taken out of both: that the data has no
    * field of that name is no mistake. Where the data itself is what the call gives back there (`viewer`, also of ramda's
    * `assoc('author', viewer, todo)`), what is read of the result is read of two pieces of data, which no type ties to where
-   * they came from: TACTIQL1352, with the object to write in place of the call. True when it said so.
+   * they came from: TACTIQL1352, with the object to write in place of the call, unless the call is followed as that object
+   * (`keyedWrite`). True when nothing more is to say of the names.
    */
   protected writtenKey(c: KeyCall, node: Ast.CallExpression, callee: string): boolean {
+    // (Followed as the object it makes, its value and the data beside it alike.)
+    if (this.keyedWrite(node)) return true;
     const { item, typenames, names, unfielded } = c;
     const data = c.input.expression;
     const { TypeFlags } = this.host.backend.sync;

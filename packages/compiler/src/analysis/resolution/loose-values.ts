@@ -13,6 +13,13 @@ import { same } from '../../shared/node-keys.ts';
 /** Methods of a Map, Set, list or iterator that give back what it holds (`Array.from` what it is given). */
 const HANDS_BACK = new Set(['get', 'values', 'keys', 'entries', 'at', 'find', 'findLast', 'pop', 'shift', 'next', 'from', 'slice', 'filter', 'toReversed', 'toSorted']);
 
+/** A call that puts `value` under `name` of a copy of `data` (see `keyedWrite`). */
+export interface KeyedWrite {
+  readonly data: Ast.Node;
+  readonly name: string;
+  readonly value: Ast.Node;
+}
+
 export abstract class LooseValues extends ArgumentValues {
   /** `heldTypenames` by type id: lists and collections of the same types recur in a module. */
   private held = new Map<number, readonly string[]>();
@@ -23,6 +30,7 @@ export abstract class LooseValues extends ArgumentValues {
   /** A library's copy of schema data whose type the library computes from the data's (`merge(todo, { done: true })`, ramda's `mergeRight`, remeda's `set(todo, 'done', true)`, typed `Merge<T, S>`, `O.Assign<L, [R]>`, a mapped type): the declared result is built from a type parameter that an argument of one schema type fills, and the result the call gets is an object whose properties are fields of that type, at least one, or properties of what the call is handed beside it. Its fields are the argument's, read where they are read (`libraryResult`), and listing or serializing it reads every one (`wholePart`). `'unrelated'` where the result is built from the data but the checker reduces it to `any` or to an index signature, so nothing ties what is read of it to the data's fields (TACTIQL1352 at the call, see `checkWholeReads`). Undefined for any other call. The data itself or a list of it (`clone`, `sortBy`), `Pick<T, K>` and `Omit<T, K>` are `heldTypenames`' (in `WholeReads`). */
   protected abstract libraryCopy(call: Ast.CallExpression): readonly string[] | 'unrelated' | undefined;
   protected abstract resolve(node: Ast.Node): Value;
+  protected abstract withWritten(targets: readonly Target[], members: Value['members'], lazy?: Value['lazy'], computed?: Value['computed']): readonly Target[];
   /** Where a value that may be one of several expressions comes from (in `TracedValues`). */
   protected abstract union(nodes: readonly (Ast.Node | undefined)[], chosen?: boolean): Value;
   protected abstract compatible(targets: readonly Target[], typenames: readonly string[]): readonly Target[];
@@ -104,6 +112,8 @@ export abstract class LooseValues extends ArgumentValues {
       const copy = this.libraryCopy(call as Ast.CallExpression);
       if (Array.isArray(copy)) typenames = [...new Set([...typenames, ...copy])];
     }
+    const write = call.kind === this.kind.CallExpression ? this.keyedWrite(call as Ast.CallExpression) : undefined;
+    if (write) return this.writtenOver(write);
     if (!typenames.length) return this.genericResult(call, receiver) ?? this.heldLoosely(call, receiver) ?? EMPTY;
     const passed = this.returnSources(call.arguments ?? []);
     if (typeof passed === 'string') return { targets: EMPTY.targets, why: passed };
@@ -117,6 +127,46 @@ export abstract class LooseValues extends ArgumentValues {
     if (!targets.length && !given.why && [receiver, ...passed].some((node) => node && this.resolve(node) === CYCLE)) return CYCLE;
     // Given data that cannot be traced (`new Set(getRows())`): what it hands back cannot either, for the same reason.
     return targets.length ? { targets } : given.why && !given.targets.length ? { targets, why: given.why } : EMPTY;
+  }
+
+  /**
+   * A call of a package that gives back one piece of data with another under a name written in it (ramda's `assoc('author',
+   * viewer, todo)`, remeda's `set(todo, 'author', viewer)`, `addProp(todo, 'owner', viewer)`), as its types say it: the
+   * result has every property of the one, and the other's type under the name. It is `{ ...todo, author: viewer }`, and
+   * followed as that. Undefined for any other call, and where both are of one type, which does not say which is under the
+   * name.
+   */
+  protected keyedWrite(call: Ast.CallExpression): KeyedWrite | undefined {
+    if (call.arguments.length !== 3 || call.arguments.some((argument) => argument.kind === this.kind.SpreadElement)) return undefined;
+    const names = call.arguments.map((argument) => this.literalKey(argument)).filter((name) => name !== undefined);
+    if (names.length !== 1 || !/^[A-Za-z_$][\w$]*$/.test(names[0]!) || !this.isExternalCall(call)) return undefined;
+    const name = names[0]!;
+    const [first, second] = call.arguments.filter((argument) => this.literalKey(argument) === undefined);
+    const typesOf = (node: Ast.Node) => this.facts.direct(this.withoutNullish(this.typeAt(node)));
+    const result = this.withoutNullish(this.typeAt(call));
+    const { TypeFlags } = this.host.backend.sync;
+    if (!(result.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.isList(result)) return undefined;
+    const under = this.facts.propertyType(result, name);
+    const written = under ? this.facts.direct(this.withoutNullish(under)) : [];
+    if (!written.length) return undefined;
+    for (const [data, value] of [[first!, second!], [second!, first!]] as const) {
+      const [own, other] = [typesOf(data), typesOf(value)];
+      if (!own.length || !other.length || own.some((typename) => other.includes(typename)) || !written.every((typename) => other.includes(typename))) continue;
+      const kept = this.checker.getPropertiesOfType(this.withoutNullish(this.typeAt(data))).every((property) =>
+        property.name === name || !!this.facts.propertySymbol(result, property.name));
+      if (kept) return { data, name, value };
+    }
+    return undefined;
+  }
+
+  /** What `{ ...data, [name]: value }` is (see `keyedWrite`). */
+  private writtenOver({ data, name, value }: KeyedWrite): Value {
+    const spread = this.resolve(data);
+    if (!spread.targets.length) return spread;
+    const members = new Map(spread.members).set(name, [value]);
+    const lazy = new Map(spread.lazy);
+    lazy.delete(name);
+    return { ...spread, targets: this.withWritten(spread.targets, members, lazy, spread.computed), members, lazy: lazy.size ? lazy : undefined };
   }
 
   /**
