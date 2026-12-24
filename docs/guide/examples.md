@@ -14,6 +14,7 @@ first, the query the compiler wrote from them, and a `tactiql why`.
 | [`examples/ssr`](../../examples/ssr/README.md) | Server rendering without server components: `hydrationStream()` with `renderToPipeableStream`, an api per request with the visitor's cookie, a `<Later>` part that streams after the page, a crawler's page in one flush, what an api made once for every request does; tests of the built app in happy-dom's browser that count the server's and the browser's requests (React, Vite and Node.js's `http`) |
 | [`examples/session`](../../examples/session/README.md) | Sign-in and sign-out with `connect(signal)`: a client per token, a live query and components that follow it, a switch while data is on screen and a mutation on its way; one test per rule of the guide, with `requestLog` saying `client` (Preact, `signals: true`, an in-page server with two users) |
 | [`examples/adopt-urql`](../../examples/adopt-urql/README.md) | An urql app with one screen moved to TactiQL: two `useQuery` screens and one TactiQL screen on the app's client, the screen before and after, a mutation from each side, on the document cache and Graphcache; TypeScript 5.9 (React, an in-page server) |
+| [`examples/rest`](../../examples/rest/README.md) | A REST API and no GraphQL server: `executeExchange` runs each operation in the browser, against resolvers that call `fetch`; the fields on screen decide which endpoints are called (React, a REST API in the Vite dev server) |
 | [`examples/worker`](../../examples/worker/README.md) | No components: `api.query`, `fetch`, `preload`, `watch`, a mutation and a subscription with `for await`, in a script (`@tactiql/runtime`) |
 
 The first three run against public APIs that need no key; their tests replay recorded responses.
@@ -66,6 +67,7 @@ Where each feature of the guide is shown, by file:
 | Testing: a page with `<Hydrate>` on the fixture client | [next/test/hydrate.test.tsx](../../examples/next/test/hydrate.test.tsx) |
 | Testing: Vitest with the tactiql plugin | [countries/vitest.config.ts](../../examples/countries/vitest.config.ts) |
 | Adopting TactiQL in an urql app: one screen moved, on the app's client | [adopt-urql/src/BookDetails.tsx](../../examples/adopt-urql/src/BookDetails.tsx#L5-L21), [adopt-urql/src/before/BookDetails.tsx](../../examples/adopt-urql/src/before/BookDetails.tsx), [adopt-urql/test/App.test.tsx](../../examples/adopt-urql/test/App.test.tsx) |
+| A REST API behind the client, no GraphQL server | [rest/src/client.ts](../../examples/rest/src/client.ts), [rest/src/resolvers.ts](../../examples/rest/src/resolvers.ts), [rest/test/App.test.tsx](../../examples/rest/test/App.test.tsx) |
 | Partial data: `partial: true`, a failed field `null`, `errorsOf()` naming it | [todos/src/Team.tsx](../../examples/todos/src/Team.tsx#L9-L11), [todos/test/Team.test.tsx](../../examples/todos/test/Team.test.tsx) |
 | Persisted operations | [todos/tactiql.config.ts](../../examples/todos/tactiql.config.ts), [next/tactiql.config.ts](../../examples/next/tactiql.config.ts) |
 | Without Vite (`Compiler.transform`) | [worker/test/run.test.ts](../../examples/worker/test/run.test.ts) |

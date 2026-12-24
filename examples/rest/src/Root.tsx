@@ -1,0 +1,22 @@
+import { Provider } from '@tactiql/runtime/react';
+import { useState, type ReactNode } from 'react';
+import { createClient } from './client';
+import { QueryBoundary } from './graphql';
+
+/** The urql client, and a QueryBoundary around the app: a REST call that fails shows here, with a Retry. */
+export function Root({ fetch, children }: { fetch?: typeof globalThis.fetch; children: ReactNode }) {
+  const [client] = useState(() => createClient(fetch));
+  return (
+    <Provider value={client}>
+      <QueryBoundary
+        fallback={(error, retry) => (
+          <p role="alert">
+            Could not load: {error.message} <button onClick={retry}>Retry</button>
+          </p>
+        )}
+      >
+        {children}
+      </QueryBoundary>
+    </Provider>
+  );
+}

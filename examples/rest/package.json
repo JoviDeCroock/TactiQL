@@ -1,0 +1,36 @@
+{
+  "name": "tactiql-example-rest",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "codegen": "tactiql codegen",
+    "check": "tactiql check",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tactiql/runtime": "workspace:*",
+    "@urql/core": "^6.0.4",
+    "@urql/exchange-execute": "^3.0.0",
+    "graphql": "^17.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "urql": "^5.0.5"
+  },
+  "devDependencies": {
+    "@tactiql/cli": "workspace:*",
+    "@tactiql/compiler": "workspace:*",
+    "@tactiql/vite-plugin": "workspace:*",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "happy-dom": "^20.14.6",
+    "typescript": "7.1.1-rc",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

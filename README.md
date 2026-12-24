@@ -99,7 +99,7 @@ where to add it, and prints a component for your schema.
 
 | Guide | Read it for |
 | --- | --- |
-| [Setup and build](docs/guide/setup.md) | Install, `tactiql.config.ts`, Vite, other bundlers, Next.js, persisted operations |
+| [Setup and build](docs/guide/setup.md) | Install, `tactiql.config.ts`, Vite, other bundlers, Next.js, persisted operations, a REST API without a GraphQL server |
 | [Reading data](docs/guide/queries.md) | The rules the compiler follows, query arguments, patterns, fragment arguments, query options, refetching, errors |
 | [Supported patterns](docs/guide/patterns.md) | The code you can rely on, what is refused, and what to write instead |
 | [Mutations, subscriptions and the cache](docs/guide/mutations.md) | `startMutation`, `useAction`, optimistic updates, `patch`/`insert`/`remove`, Graphcache, client state |
@@ -112,7 +112,7 @@ where to add it, and prints a component for your schema.
 | [Adopting TactiQL](docs/guide/adopting.md) | Moving an urql, Graphcache, Apollo Client or Relay app over one screen at a time |
 | [The CLI and coding agents](docs/guide/cli.md) | Every `tactiql` command, and the loop an agent runs with them |
 | [Errors and how to fix them](docs/guide/errors.md) | Every `TACTIQL` code with its fix |
-| [Examples](docs/guide/examples.md) | Nine runnable apps in reading order, and where each feature is shown |
+| [Examples](docs/guide/examples.md) | Eleven runnable apps in reading order, and where each feature is shown |
 
 The [guide's index](docs/guide/README.md) lists the same files in reading order. Each example
 has a ten-minute guided README. The docs site (source in [`docs/src`](docs/src/), run it with

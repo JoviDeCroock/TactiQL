@@ -40,7 +40,7 @@ pnpm --filter tactiql-example-next test:e2e  # Next e2e, not in `pnpm test`; see
 - `packages/library-oracle/`: a test of the compiler, not published. Components hand a query's
   data to real libraries (tables, forms, stores, lodash, charts), and the libraries render them
   on recorded data, once with every field and once with what the compiler selects.
-- `examples/`: ten apps, each with tests; `docs/guide/`: the user guide; `docs/src/`: the docs
+- `examples/`: eleven apps, each with tests; `docs/guide/`: the user guide; `docs/src/`: the docs
   site; `skills/`: skills for agents building apps; `scripts/test-changed.mjs`.
 
 ## The rule that matters most

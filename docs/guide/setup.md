@@ -697,6 +697,70 @@ documents and send ids with `@urql/exchange-persisted` (`generateHash: persisted
 `persistedOperations` is read when the server starts: deploy the server with the manifest
 of the client build it serves, and restart it when that manifest changes.
 
+## A REST API without a GraphQL server
+
+TactiQL needs a GraphQL schema, not a GraphQL server. For a REST API, write the schema your
+components should read and a resolver for each field that needs a call. urql's
+`@urql/exchange-execute` then runs every operation in the browser, in place of a request to
+a server. [`examples/rest`](../../examples/rest/README.md) is an app built this way.
+
+```sh
+npm install @urql/exchange-execute graphql
+```
+
+Put `executeExchange` where `fetchExchange` was. It runs subscriptions too, so they need no
+`subscriptionExchange`. The components, the mutations and the cache work as they do with a server.
+
+```ts example rest
+// src/client.ts
+import { Client, cacheExchange } from '@urql/core';
+import { executeExchange } from '@urql/exchange-execute';
+import { buildSchema } from 'graphql';
+import sdl from '../schema.graphql?raw';
+import { Rest, rootValue } from './resolvers';
+
+const schema = buildSchema(sdl);
+
+/**
+ * `executeExchange` in the place of `fetchExchange`: it runs each operation here, against the
+ * resolvers, and they call the REST API. Nothing is sent to `url`. Tests pass a fetch of their own.
+ */
+export function createClient(fetch: typeof globalThis.fetch = globalThis.fetch.bind(globalThis)): Client {
+  return new Client({
+    url: '/graphql',
+    exchanges: [cacheExchange, executeExchange({ schema, rootValue, context: () => new Rest(fetch) })],
+  });
+}
+```
+
+The resolvers are ordinary functions that call `fetch`. Make a relation a function, as `author`
+and `comments` are in the example's
+[`src/resolvers.ts`](../../examples/rest/src/resolvers.ts#L34-L39). It runs only when a query
+selects the field, so a list that shows titles calls `/posts`, and the call to `/users/…`
+starts once a component reads `post.author.name`.
+
+Know these limits before you choose it:
+
+- **The browser makes every call.** A list of 50 posts with their authors is one call for the
+  posts and then one per author. The example's `Rest` class asks for each path once per
+  operation. If your API has an endpoint that takes several ids, batch them there. A refetch
+  after a mutation makes all the calls of its query again.
+- **It saves calls, not bytes in a response.** The REST API still sends whole objects.
+- **It adds to the bundle.** `graphql` and the exchange add about 44 kB gzipped to the example's
+  production build.
+- **The documents must ship.** Leave out [`stripDocuments`](#persisted-operations). Without the
+  text there is nothing to run, and every query fails.
+- **No [`<Later>`](later.md#a-slow-part-of-a-page).** The exchange does not run `@defer`, and it fails
+  every query when the schema declares the directive. Give a slow part
+  [a query of its own](later.md#a-part-that-may-come-later) instead.
+- **Vitest needs one copy of `graphql`.** Add
+  `server: { deps: { inline: ['@urql/exchange-execute'] } }` to `test`, as the example's
+  [`vitest.config.ts`](../../examples/rest/vitest.config.ts) does. Otherwise `graphql` throws
+  `Cannot use GraphQLSchema "…" from another module or realm`.
+
+When the calls or the bundle become a problem, move the schema and the resolvers to a server
+or a worker, and put `fetchExchange` back in the client. The components do not change.
+
 ---
 
 Next: [Reading data](queries.md) · [All guides](README.md)

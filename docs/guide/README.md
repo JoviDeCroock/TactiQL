@@ -12,7 +12,7 @@ follows the data back to `startQuery()` and builds the GraphQL document for you.
 
 | Guide | Read it for |
 | --- | --- |
-| [Setup and build](setup.md) | Install, `tactiql.config.ts`, Vite, other bundlers, Next.js, persisted operations |
+| [Setup and build](setup.md) | Install, `tactiql.config.ts`, Vite, other bundlers, Next.js, persisted operations, a REST API without a GraphQL server |
 | [Reading data](queries.md) | The rules the compiler follows, query arguments, patterns, fragment arguments, query options, refetching, errors |
 | [Supported patterns](patterns.md) | The code you can rely on, what is refused, and what to write instead |
 | [Mutations, subscriptions and the cache](mutations.md) | `startMutation`, `useAction`, optimistic updates, `patch`/`insert`/`remove`, Graphcache, client state |
@@ -25,4 +25,4 @@ follows the data back to `startQuery()` and builds the GraphQL document for you.
 | [Adopting TactiQL](adopting.md) | Moving an urql, Graphcache, Apollo Client or Relay app over one screen at a time |
 | [The CLI and coding agents](cli.md) | Every `tactiql` command, and the loop an agent runs with them |
 | [Errors and how to fix them](errors.md) | Every `TACTIQL` code with its fix |
-| [Examples](examples.md) | Nine runnable apps in reading order, and where each feature is shown |
+| [Examples](examples.md) | Eleven runnable apps in reading order, and where each feature is shown |
