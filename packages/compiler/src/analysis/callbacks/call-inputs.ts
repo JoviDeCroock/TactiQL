@@ -242,21 +242,19 @@ export abstract class CallInputs extends WholeReads {
       const path = [...(input.name !== undefined ? [input.name] : []), ...(input.nested ?? [])];
       const at = path.length ? this.expectedAtPath(context, input.index, path, input.expression) : expected;
       const parameter = at && this.fieldlessParameterIn(context.fn, at, input.index, input.name);
-      // (A function that returns the data, `nodesOf(connection, into)`, and also puts it somewhere else.)
-      if (parameter && typeof parameter !== 'string') {
-        this.reportEscape(parameter, input, context.node, context.fn);
-        this.indexedInputs.add(keyOf(input.expression));
-        return;
-      }
-      if (parameter) {
+      // (A function that returns the data, `nodesOf(connection, into)`, and also puts it somewhere else: what its type names is read all the same.)
+      if (parameter?.put && parameter.put !== 'read') this.reportEscape(parameter.put, input, context.node, context.fn);
+      else if (parameter) {
         const callee = this.isCallLike(context.node) ? this.text(context.node.expression) : `<${this.shortText(context.node.tagName)}>`;
         this.report('error', codes.slotNotTraceable, input.expression,
-          `"${callee}" takes "${this.text(input.expression)}" at a type built of its type parameter "${parameter}", which names no field, and the ` +
+          `"${callee}" takes "${this.text(input.expression)}" at a type built of its type parameter "${parameter.name}", which names no field, and the ` +
             'compiler follows the data into its body only where it takes it as that type itself, a list, record or promise of it, or a member of ' +
             'an object typed so, so what it reads there is not fetched. Pass the data as one of those, or read the fields before the call.',
           { recipe: 'type-with-fields' });
-        this.indexedInputs.add(keyOf(input.expression));
-        return;
+        if (!parameter.put) {
+          this.indexedInputs.add(keyOf(input.expression));
+          return;
+        }
       }
     }
     // Data a member, a tuple's element or a list's item holds where the parameter types it any or unknown (`key(pair)`

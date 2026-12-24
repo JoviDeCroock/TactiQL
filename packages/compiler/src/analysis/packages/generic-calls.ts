@@ -139,7 +139,7 @@ export abstract class GenericCalls extends FormValues {
    * function returns that type parameter (the call's result is followed where it is read), and at `T` itself. Where such a
    * function also puts what it holds somewhere else, that place (see `putAway`).
    */
-  protected fieldlessParameterIn(fn: FnNode, at: Sync.Type, index: number, name: string | undefined): string | Unresolved | undefined {
+  protected fieldlessParameterIn(fn: FnNode, at: Sync.Type, index: number, name: string | undefined): { name: string; put?: Unresolved | 'read' } | undefined {
     if (!fn.body || !fn.typeParameters?.length || isExternalPath(fn.getSourceFile().fileName)) return undefined;
     if (name !== undefined ? this.heldFlow(fn, name, index) :
       this.genericFlow(fn, index, true) || this.calledFlow(fn, index) || this.awaitedFlow(fn, index) || this.valuesFlow(fn, index)) return undefined;
@@ -165,10 +165,10 @@ export abstract class GenericCalls extends FormValues {
       if (base && this.checker.getPropertiesOfType(base).length) continue;
       if (mentions(this.withoutNullish(returned), parameter.id, 0)) {
         const put = this.putAway(fn, parameter.id);
-        if (put) return put === 'read' ? declared.name.text : put;
+        if (put) return { name: declared.name.text, put };
         continue;
       }
-      return declared.name.text;
+      return { name: declared.name.text };
     }
     return undefined;
   }
