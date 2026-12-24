@@ -1715,9 +1715,23 @@ export abstract class Callbacks extends PackageForms {
     if (writer && holder) {
       // (A list another module returns: `return shared` there.)
       const name = holder.getSourceFile().fileName === this.file ? this.text(holder) : this.foreignText(holder);
+      // (Declared under a type of its own, `Record<string, (t: Todo) => string>`, and picked from by any key: written out
+      // under that type, its functions are still not taken from there (see `typedHolder`), so the fix says all of it at once.)
+      const declaration = holder.kind === this.kind.VariableDeclaration ? holder : holder.parent?.kind === this.kind.VariableDeclaration ? holder.parent
+        : holder.kind === this.kind.Identifier ? this.declarationOf(holder) : undefined;
+      const declared = declaration?.kind === this.kind.VariableDeclaration ? declaration as Ast.VariableDeclaration : undefined;
+      const picked = this.skipOuter(calleeNode);
+      const key = picked.kind === this.kind.ElementAccessExpression ? this.skipOuter((picked as Ast.ElementAccessExpression).argumentExpression) : undefined;
+      const anyKey = key && key.kind !== this.kind.StringLiteral && key.kind !== this.kind.NumericLiteral ? this.text(key) : undefined;
+      const typename = call.kind === this.kind.CallExpression ? (call as Ast.CallExpression).arguments.map((argument) => this.carriedAt(argument)[0]).find((each) => !!each) : undefined;
+      const parameter = typename ? `${typename.charAt(0).toLowerCase()}${typename.slice(1)}: ${typename}` : 'value: ...';
+      const typed = declared?.type && declared.getSourceFile().fileName === this.file && this.isConstName(declared.name)
+        ? `, without its type (${this.text(declared.type)}) and with each function's parameter typed instead ` +
+          `(\`const ${name} = { key: (${parameter}) => ... }\`)` + (anyKey ? `, pick ${name}[${anyKey} as keyof typeof ${name}],` : ',')
+        : '';
       this.report('error', codes.callbackUnbound, calleeNode,
         `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
-        `query, but ${this.changedAt(name, writer, false)}. Write every function where "${name}" is declared and have no module change it ` +
+        `query, but ${this.changedAt(name, writer, false)}. Write every function where "${name}" is declared${typed} and have no module change it ` +
         `(\`{ ...${name}, key: other }\` makes another object instead).`, { recipe: 'write-holder-out' });
       return;
     }

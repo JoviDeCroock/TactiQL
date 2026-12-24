@@ -2844,6 +2844,38 @@ export function $One() {
 }
 `,
   },
+  // A registry typed to take any function and filled at run time: the fix drops the type and picks by keyof at once.
+  K1055rb: {
+    reported: ["TACTIQL1055[write-holder-out]"],
+    says: 'Write every function where "handlers" is declared, without its type (Record<string, (t: Todo) => string>) and with each function\'s parameter typed instead (`const handlers = { key: (todo: Todo) => ... }`), pick handlers[name as keyof typeof handlers], and have no module change it',
+    reads: ["User.name"],
+    before: `import { startQuery, type Todo } from './graphql';
+
+const handlers: Record<string, (t: Todo) => string> = {};
+const bus = {
+  on(name: string, f: (t: Todo) => string) { handlers[name] = f; },
+  emit(name: string, t: Todo) { return handlers[name]?.(t) ?? ''; },
+};
+bus.on('row', (t) => t.author.name);
+
+export function $List() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <ul>{todos.map((todo) => <li key={todo.id}>{bus.emit('row', todo)}</li>)}</ul>;
+}
+`,
+    after: `import { startQuery, type Todo } from './graphql';
+
+const handlers = { row: (todo: Todo) => todo.author.name };
+const bus = {
+  emit(name: string, t: Todo) { return handlers[name as keyof typeof handlers]?.(t) ?? ''; },
+};
+
+export function $List() {
+  const todos = startQuery().todos({ limit: 2 });
+  return <ul>{todos.map((todo) => <li key={todo.id}>{bus.emit('row', todo)}</li>)}</ul>;
+}
+`,
+  },
 };
 
 const filesOf = (key: string, side: 'B' | 'A') => {
