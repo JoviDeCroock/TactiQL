@@ -24,14 +24,12 @@ pnpm --filter tactiql-example-next test:e2e  # Next e2e, not in `pnpm test`; see
 
 ## Layout
 
-- `packages/compiler/src/`: schema codegen (`codegen.ts`), the analysis that follows reads,
-  linking into documents (`link.ts`), diagnostics (`diagnostics.ts`) with the `registry` of
-  codes and their fix recipes (`registry-*.ts`, one file per range of codes), the operations
-  snapshot (`snapshot.ts`). The analysis is one class, `ModuleAnalysis`, built in layers: 24
-  files, about 38k lines in all, each holding one section and extending the one before it. The
-  header of `analyze.ts` lists them in order with what each holds; `analyze.ts` itself keeps the
-  top layer and the driver (`run`). To find a method, grep for it:
-  `git grep -n '  <name>(' packages/compiler/src`.
+- `packages/compiler/src/`: one folder per step: `schema/` (codegen), `checker/` (TypeScript),
+  `analysis/` (follows reads), `link/` (documents), `compiler/` (a project over time),
+  `diagnostics/` (codes and their fix recipes), `reports/`, `editor/`.
+  [`packages/compiler/ARCHITECTURE.md`](packages/compiler/ARCHITECTURE.md) says what each holds.
+  The analysis is one class, `ModuleAnalysis`, built as a chain with one subject per file. To find
+  a method, grep for it: `git grep -n '  <name>(' packages/compiler/src`.
 - `packages/runtime/src/`: runs compiled operations on urql (`react.ts`, `preact.ts`,
   `signals.ts`; server rendering in `react-server.ts`, `hydrate*.ts`, `hydration.ts`; the fixture
   client in `testing.ts`).
@@ -52,7 +50,7 @@ follow is a diagnostic (`TACTIQL1xxx`) with a fix, never a field that is silentl
 time. Treat any change that makes a read untracked as a correctness bug, not an optimization.
 [`packages/compiler/SOUNDNESS.md`](packages/compiler/SOUNDNESS.md) lists every place the
 analysis takes a call's function from the checker, as a row per method under a heading for its
-file (`analyze.ts` and each layer file with a site), and
+file, and
 `packages/compiler/test/soundnessSites.test.ts` holds that table to the code: a new site, also one
 in a method that already has a row, changes the table's counts and needs a fixture that reaches it.
 A method that moves to another file takes its row to that file's heading, with the same count.

@@ -149,8 +149,10 @@ Every test runs on every merge, so each one has to catch something no other test
 
 ## Compiler boundaries
 
-When adding a data-flow rule, keep the syntax walk in [ModuleAnalysis](packages/compiler/src/analysis/analyze.ts).
-Ask its `AnalysisHost` for facts about other files. [Compiler.hostFor](packages/compiler/src/compiler.ts)
+[ARCHITECTURE.md](packages/compiler/ARCHITECTURE.md) says what each folder of the compiler holds.
+
+When adding a data-flow rule, keep the syntax walk in [ModuleAnalysis](packages/compiler/src/analysis/module/module-analysis.ts),
+in the file of its subject. Ask its `AnalysisHost` for facts about other files. [Compiler.hostFor](packages/compiler/src/compiler/analyses.ts)
 records those dependencies so an edit invalidates the right modules. Keep the recursive
 write calculation in [FieldWriteCycles](packages/compiler/src/analysis/field-writes.ts). It takes
 summaries from each module and works without a checker. Only completed summaries belong
