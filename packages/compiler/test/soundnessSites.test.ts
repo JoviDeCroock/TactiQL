@@ -93,8 +93,10 @@ describe('SOUNDNESS.md', () => {
   });
 
   it('names for each row a fixture that a test compiles', () => {
-    const tests = readdirSync(here).filter((file) => file.endsWith('.test.ts') && file !== basename(fileURLToPath(import.meta.url)))
-      .map((file) => readFileSync(join(here, file), 'utf8'));
+    // (The tests of `compiler.test.ts` and `soundness.test.ts` are a file per subject, in a folder.)
+    const tests = [here, join(here, 'compiler'), join(here, 'soundness')].flatMap((folder) =>
+      readdirSync(folder).filter((file) => file.endsWith(folder === here ? '.test.ts' : '.ts') && file !== basename(fileURLToPath(import.meta.url)))
+        .map((file) => readFileSync(join(folder, file), 'utf8')));
     for (const row of table) {
       expect([row.method, existsSync(join(fixtures, row.fixture))]).toEqual([row.method, true]);
       const name = basename(row.fixture).replace(/\.tsx?$/, '');
