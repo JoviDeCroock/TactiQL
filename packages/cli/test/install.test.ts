@@ -88,10 +88,12 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-install-')));
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
   const app = join(scratch, 'app');
+  // An install asks the registry which versions there are: with `prefer-offline` npm mixes a package's cached versions with
+  // another's new ones for hours after a release, and writes a lock file `npm ci` refuses. `npm ci` itself may use the cache.
   const run = (command: string, args: string[], cwd = app, env = {}) =>
     spawnSync(command, args, {
       cwd, encoding: 'utf8', timeout: 300_000,
-      env: { ...process.env, NO_COLOR: '1', npm_config_audit: 'false', npm_config_fund: 'false', npm_config_prefer_offline: 'true', ...env },
+      env: { ...process.env, NO_COLOR: '1', npm_config_audit: 'false', npm_config_fund: 'false', ...env },
     });
 
   it('restores the app and workspace lock after a failed npm install without removing a previous build', () => {
