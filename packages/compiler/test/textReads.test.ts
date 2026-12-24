@@ -126,8 +126,10 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'schema/schema.ts': { possible: 'the schema' },
   'compiler/new-notes.ts': { byModule: 'a build session\'s: the text of the notes it handed out' },
   'reports/snapshot/tracker.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
-  'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'retryConfig', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'behind', 'taken', 'ahead'].map((name) =>
-    [name, "a build session's file times, results it handed out and digests of files (`account`, under its own frame)"])),
+  'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'retryConfig', 'prepared', 'behind', 'taken', 'ahead'].map((name) =>
+    [name, "a build session's: results it handed out, names and times of files"])),
+  'build/known-files.ts': { seen: "a build session's: file times", accounted: "a build session's: digests of files (`account`, under its own frame)" },
+  'build/kept-snapshot.ts': { changes: "a build session's: file names", reached: "a build session's: file names" },
   'reports/why.ts': Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
   'reports/why-module.ts': {
     ...Object.fromEntries(['schemaFieldNames', 'documents', 'files', 'structural'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),

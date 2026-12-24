@@ -12,7 +12,6 @@ const FILE = 1000;
 const FUNCTION = 250;
 
 const LONG_FILES: Readonly<Record<string, number>> = {
-  'compiler/src/build.ts': 1241,
   'runtime/src/bindings.ts': 1458,
 };
 

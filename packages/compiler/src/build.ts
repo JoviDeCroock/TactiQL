@@ -4,135 +4,29 @@
  */
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './analysis/builtins.ts';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { sourceText } from './shared/source-text.ts';
-import { digestText, fileStamp, packageFiles, plainText, readText, realpath, SOURCE, statOf } from './shared/files-on-disk.ts';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { fileStamp, packageFiles, readText, realpath, SOURCE, statOf } from './shared/files-on-disk.ts';
+import { relative } from 'node:path';
 import { Compiler } from './compiler/compiler.ts';
-import { manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler/compiler-types.ts';
+import { manifestText, type LinkedOperation } from './compiler/compiler-types.ts';
 import { writeManifestFile } from './project/manifest-file.ts';
-import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './project/config.ts';
-import type { NextOptions } from './project/next.ts';
-import { formatDiagnostic, type Diagnostic } from './diagnostics/diagnostics.ts';
+import { configInputs, loadConfig, reloadConfig, resolveConfig, type ResolvedConfig } from './project/config.ts';
+import type { Diagnostic } from './diagnostics/diagnostics.ts';
 import { companionPath } from './schema/companions.ts';
-import { namesakesIn, snapshotFile, snapshotOf, writeSnapshot as writeSnapshotFile } from './reports/snapshot.ts';
-import { movedName, parseSnapshot, readSnapshot, renderSnapshot, retryNameOf } from './reports/snapshot/format.ts';
-import { SnapshotTracker } from './reports/snapshot/tracker.ts';
-import { renamedNote } from './reports/snapshot-diff.ts';
+import { snapshotFile } from './reports/snapshot.ts';
+import { readSnapshot } from './reports/snapshot/format.ts';
 import { runSteps, type Steps } from './shared/steps.ts';
 import { UnfetchedReads } from './compiler/unfetched-reads.ts';
 import { ownFrame, within } from './checker/text-reads.ts';
 import { NewNotes } from './compiler/new-notes.ts';
 import { splitFileOf } from './project/split-modules.ts';
-
-/**
- * What bundler plugins share: `@tactiql/vite-plugin` and `@tactiql/unplugin` (esbuild,
- * Rollup, Rolldown, webpack, Rspack) are thin adapters around a `BuildSession`.
- */
-
-export interface BuildOptions {
-  /** Inline config, or the path of a config file. Defaults to `tactiql.config.*` in the root. */
-  config?: TactiqlConfig | string;
-  /**
-   * Compile reads of hoisted arguments with the development check (the transform's
-   * `verify`). Defaults to on in the Vite dev server and off in builds; documents and
-   * ids are the same either way.
-   */
-  verify?: boolean;
-  /**
-   * Where every build of this tool, development builds included, writes the manifest of the
-   * build that is running, for a server of that build to read (`@tactiql/next`:
-   * `<distDir>/tactiql/persisted-operations.json`). With it, `persisted.manifest` is
-   * written by production builds only: a dev server never overwrites what a production
-   * build wrote.
-   */
-  buildManifest?: string;
-  /**
-   * What of the Next.js config decides where its routes are, from `withTactiql()`: with
-   * `serverComponents`, route files are where the server starts running the project's code.
-   * Without it, `next.config.*` is read for them.
-   */
-  next?: NextOptions;
-  /**
-   * Whether a dev server or a watch build keeps the operations snapshot current (on by
-   * default, when the project keeps one). A one-off build writes none either way; `false`
-   * leaves the file alone in development too: a test harness whose fixture modules must not
-   * reach the committed snapshot.
-   */
-  snapshot?: boolean;
-}
-
-export interface BuildMode {
-  /** A dev server (Vite's `serve`) rather than a build. */
-  serve: boolean;
-  /** A production build: Vite's or webpack's `mode`, else `NODE_ENV`. */
-  production: boolean;
-  /** Vite's hot updates: modules dispose their live queries when replaced (`TransformOptions.hot`). */
-  hot?: boolean;
-}
-
-/**
- * Whether compiled modules leave out their document text: `stripDocuments: true` in
- * every build, `'production'` in production builds only, never in a dev server (urql
- * checks documents there, and devtools show them).
- */
-export function stripsDocuments(config: ResolvedConfig, mode: BuildMode): boolean {
-  const strip = config.persisted?.stripDocuments ?? false;
-  if (mode.serve || !strip) return false;
-  return strip === true || mode.production;
-}
-
-/** A diagnostic as bundlers take an error: the message, where it is, and the code frame. */
-export interface BuildMessage {
-  /** `TACTIQL1001: Cannot tell where ...` */
-  message: string;
-  id: string;
-  loc: { file: string; line: number; column: number };
-  /** The code frame, related locations and help, as `tactiql check` prints them. */
-  frame: string;
-  /** Everything at once, for bundlers that print only a message (esbuild, webpack). */
-  text: string;
-}
-
-/**
- * `warnings` and `errors` as each compile has them; `notes` only those this compile of the
- * module introduces: a dev server prints a note once, on the save that brings it, not again
- * on every rebuild while it stays (`tactiql check` lists them all).
- *
- * `watchesEveryFile`: a file the module's `dependencies` do not name can change its output. A
- * module that starts importing or calling one whose importers it searched (`depends.importersOf`:
- * the keys its callers pass, the readers of a context), that starts writing a member it looked up
- * by name (`depends.names`), a file of the base name of a module whose name its code holds
- * created or deleted (`namesInCode`), or any module (`depends.anything`). A tool that compiles a module
- * again only when one of its dependencies changes (webpack, Rspack, Next) compiles this one at
- * every change, as it does a module with operations.
- */
-type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[]; watchesEveryFile?: true };
-type Change = { file: string; event: 'create' | 'update' | 'delete' };
-/**
- * A write of the snapshot `scheduleSnapshot` asked for: its delay and `written`, and once the delay passed its steps,
- * with what they began on (the compiler, what it derived, the changes the session had heard of).
- */
-interface PendingSnapshot {
-  delay: number;
-  written: ((wrote: boolean) => void) | undefined;
-  run?: { steps: Steps<boolean>; compiler: Compiler; generation: number; changes: number };
-}
-/** The modules a change left behind whose output it changed, each with who has it already (`transform`'s `by`). */
-type BehindModules = ReadonlyMap<string, ReadonlySet<string>>;
-
-/** What a module was last compiled to, as the build tool got it. */
-interface Handed {
-  /** The text it was compiled from. */
-  code: string;
-  /** A digest of the output and its diagnostics (see `digestOf`). */
-  output: string;
-  /** What that output depends on (see `Compiler.dependencyOf`). */
-  depends: ModuleDependencies;
-  /** Whether that output may name a place in a file: it has a diagnostic, or `file.tsx:12` in its code. */
-  places: boolean;
-}
+import { messageOf, stripsDocuments, type BuildMessage, type BuildMode, type BuildOptions } from './build/options.ts';
+import { digestOf, type BehindModules, type Change, type Handed, type PendingSnapshot, type SessionResult } from './build/session-types.ts';
+import { manifestAsset, manifestOutputs } from './build/manifest-places.ts';
+import { renameNote } from './build/rename-note.ts';
+import { KeptSnapshot } from './build/kept-snapshot.ts';
+import { KnownFiles } from './build/known-files.ts';
+import { MissingFiles } from './build/missing-files.ts';
 
 export class BuildSession {
   readonly options: BuildOptions;
@@ -151,8 +45,7 @@ export class BuildSession {
   }
   /** Files a watcher can follow even when startup fails before the compiler opens. */
   startupFiles: readonly string[] = [];
-  private retryDirectory: string | undefined;
-  private retryTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly missingFiles = new MissingFiles();
   /**
    * How the session says what is not a module's diagnostic (a config that does not load
    * while a dev server runs): plugins set their tool's logger.
@@ -174,17 +67,8 @@ export class BuildSession {
   private watchingSharedReads = false;
   /** The operations each compiled module contains, so a module that changes replaces its own. */
   private operations = new Map<string, readonly LinkedOperation[]>();
-  /** File stamps of the files the compiler has read, to find changes between builds. */
-  private seen = new Map<string, string>();
-  /** When the compiler started reading the project (`start`, a restart): a file written before is as it read it. */
-  private startedAt = -Infinity;
-  /**
-   * What each file held when the session last took it into account (the project's files as
-   * the compiler read them when it started, then each file `changed` took): a reported change
-   * that leaves a file so changes nothing. Not what the checker holds now, which a tool's
-   * `transform` can bring up to date before the file's own change is reported.
-   */
-  private accounted = new Map<string, string>();
+  /** What it knows of the files on disk: which changed since the compiler read them. */
+  private readonly files = new KnownFiles();
   /**
    * The modules a tool compiled from a text the checker did not hold, not reported as changed since, each with what it
    * reached through imports before. A tool can read a save before its watcher reports it (a request comes first): the
@@ -216,12 +100,8 @@ export class BuildSession {
   private holds = 0;
   /** How many steps writes of the snapshot in steps have run (a test counts them). */
   snapshotSlices = 0;
-  /** The operations snapshot as last written, kept up to date from what changes (see `writeSnapshot`). */
-  private snapshotTracker: SnapshotTracker | undefined;
-  /** The files changed, and the modules compiled again because of them, since the snapshot was last made. */
-  private snapshotChanges = new Set<string>();
-  /** The modules those changes reached through imports, before and after (see `Compiler.changes`). */
-  private snapshotReached = new Set<string>();
+  /** The operations snapshot, kept up to date from what changes (see `writeSnapshot`). */
+  private readonly keptSnapshot = new KeptSnapshot();
   /**
    * Where a dev server takes the modules a change left behind (see `behind`) once they are compiled again, those whose
    * output changed: it sends them as an update of their own. Unset, `changed` compiles them before it returns.
@@ -264,9 +144,9 @@ export class BuildSession {
 
   /** Loads the config, generates the schema module and starts the compiler. */
   async start(root: string, mode: BuildMode): Promise<void> {
-    clearInterval(this.retryTimer);
+    this.missingFiles.stop();
     if (this.compiler) this.close({ manifest: false });
-    this.startedAt = Date.now();
+    this.files.startedAt = Date.now();
     this.mode = mode;
     this.failed = true;
     this.interrupted = undefined;
@@ -280,8 +160,7 @@ export class BuildSession {
     this.taken.clear();
     this.behindRun = undefined;
     this.watchingSharedReads = false;
-    this.seen.clear();
-    this.accounted.clear();
+    this.files.clear();
     this.missing = [];
     this.newNotes.clear();
     const { config } = this.options;
@@ -296,8 +175,9 @@ export class BuildSession {
     this.startupFiles = [...this.config.schema, this.config.tsconfig, ...this.config.configFiles];
     const compiler = await Compiler.create(this.config);
     try {
-      for (const file of [...this.config.schema, ...compiler.tsconfigFiles(), ...compiler.manifestFiles(), ...this.config.configFiles]) this.remember(file);
-      this.account(compiler);
+      for (const file of [...this.config.schema, ...compiler.tsconfigFiles(), ...compiler.manifestFiles(), ...this.config.configFiles]) this.files.remember(file);
+      this.ahead.clear();
+      this.files.account(compiler);
       this.missing = compiler.missingPackages();
     } catch (error) {
       compiler.close();
@@ -318,11 +198,7 @@ export class BuildSession {
     this.lastChanged = [];
     if (!this.compiler) return [];
     const changes: Change[] = [];
-    for (const [file, stamp] of this.seen) {
-      const now = fileStamp(file);
-      if (now === stamp) continue;
-      changes.push({ file, event: now === undefined ? 'delete' : 'update' });
-    }
+    for (const [file, now] of this.files.moved()) changes.push({ file, event: now === undefined ? 'delete' : 'update' });
     for (const directory of this.missing) if (statOf(directory)) changes.push({ file: directory, event: 'create' });
     return this.changed(changes);
   }
@@ -337,29 +213,7 @@ export class BuildSession {
    * one file outside the project that changes when a missing input appears.
    */
   watchStartupFiles(): readonly string[] {
-    clearInterval(this.retryTimer);
-    const missing = this.startupFiles.filter((file) => !statOf(file));
-    if (!missing.length) return this.startupFiles;
-    if (!this.retryDirectory) {
-      try {
-        this.retryDirectory = mkdtempSync(join(tmpdir(), 'tactiql-watch-'));
-        writeFileSync(join(this.retryDirectory, 'retry'), '');
-      } catch (error) {
-        this.log(`tactiql: could not watch for missing files: ${(error as Error).message}`);
-        return this.startupFiles;
-      }
-    }
-    const retry = join(this.retryDirectory, 'retry');
-    this.retryTimer = setInterval(() => {
-      if (!missing.some((file) => statOf(file))) return;
-      clearInterval(this.retryTimer);
-      try {
-        writeFileSync(retry, String(Date.now()));
-      } catch (error) {
-        this.log(`tactiql: could not notify the watcher: ${(error as Error).message}`);
-      }
-    }, 250).unref();
-    return [...this.startupFiles.filter((file) => !missing.includes(file)), retry];
+    return this.missingFiles.watch(this.startupFiles, (message) => this.log(message));
   }
 
   /**
@@ -375,7 +229,7 @@ export class BuildSession {
    * definition. Save their timestamps so rebuild() also picks up changes to their text. */
   watchProjectFiles(): string[] {
     const files = this.compiler?.projectFiles() ?? [];
-    for (const file of files) if (!this.seen.has(file)) this.remember(file);
+    this.files.rememberNew(files);
     return files;
   }
 
@@ -482,7 +336,7 @@ export class BuildSession {
     // write from before the compiler started, after it did (macOS's events arrive up to seconds late under
     // load), or a save of the same bytes. A file it never took counts when it is there and was written since
     // the compiler started (a file moved in keeps its time: it is in the project's files when it is a module).
-    const changes = reported.filter((change) => retry.has(change.file) || (this.interrupted && this.config.schema.includes(change.file)) || this.ahead.has(change.file) || this.differs(change.file));
+    const changes = reported.filter((change) => retry.has(change.file) || (this.interrupted && this.config.schema.includes(change.file)) || this.ahead.has(change.file) || this.missing.includes(change.file) || this.files.differs(change.file, this.compiler!));
     const known = new Set(reported.map((change) => change.file));
     const membership = compiler.membership();
     for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
@@ -537,12 +391,12 @@ export class BuildSession {
       }
     }
     for (const { file, event } of changes) {
-      this.takeAccount(file);
+      this.files.take(file);
       if (event === 'delete') {
         this.forget(file);
-        this.seen.delete(file);
+        this.files.forget(file);
       } else {
-        this.remember(file);
+        this.files.remember(file);
       }
     }
     if (created.length || updated.length || deleted.length) compiler.update({ created, changed: updated, deleted });
@@ -553,7 +407,7 @@ export class BuildSession {
     const everything = created.length > 0 || deleted.length > 0 || options;
     this.missing = compiler.missingPackages();
     // What it extends now.
-    if (options) for (const file of [...compiler.tsconfigFiles(), ...compiler.manifestFiles()]) if (!this.seen.has(file)) this.remember(file);
+    if (options) this.files.rememberNew([...compiler.tsconfigFiles(), ...compiler.manifestFiles()]);
     // A changed import can bring an existing file outside tsconfig.include into
     // the program. Its next edit also has to be visible to rebuild().
     if (this.watchingSharedReads) this.watchProjectFiles();
@@ -569,9 +423,7 @@ export class BuildSession {
     for (const file of ahead) this.ahead.delete(file);
     // The snapshot follows the modules: another schema or tsconfig is a new one, and so is a file
     // that appears or goes away (any import may resolve elsewhere: every module may change).
-    if (schema || everything) this.snapshotTracker = undefined;
-    for (const file of [...changes.map((change) => change.file), ...affected, ...(quiet ? [] : compiler.serverChanges()), ...this.behind.keys()]) this.snapshotChanges.add(file);
-    for (const file of reached) this.snapshotReached.add(file);
+    this.keptSnapshot.changed([...changes.map((change) => change.file), ...affected, ...(quiet ? [] : compiler.serverChanges()), ...this.behind.keys()], reached, schema || everything);
     // Sent with this change.
     for (const id of affected) this.taken.delete(id);
     this.followBehind();
@@ -592,7 +444,7 @@ export class BuildSession {
     try {
       config = file === undefined ? this.config : reloadConfig(file, { next: this.options.next, previous: this.config });
       compiler = previous.restart(config);
-      this.startedAt = began;
+      this.files.startedAt = began;
     } catch (error) {
       this.configError = (error as Error).message;
       this.log(`${(error as Error).message}\ntactiql: keeping the last config that loaded.`);
@@ -601,7 +453,7 @@ export class BuildSession {
         this.retryConfig = new Map(inputs.map((path) => [path, fileStamp(path)]));
         this.startupFiles = [...new Set([...this.config.schema, this.config.tsconfig, ...this.config.configFiles, ...inputs])];
       }
-      for (const known of this.config.configFiles) this.remember(known);
+      for (const known of this.config.configFiles) this.files.remember(known);
       return undefined;
     }
     previous.close();
@@ -609,7 +461,7 @@ export class BuildSession {
     if (file !== undefined) {
       this.configError = undefined;
       this.retryConfig.clear();
-      clearInterval(this.retryTimer);
+      this.missingFiles.stop();
     }
     this.config = config;
     this.compiler = compiler;
@@ -622,14 +474,13 @@ export class BuildSession {
     this.taken.clear();
     this.behindRun = undefined;
     this.watchingSharedReads = false;
-    this.seen.clear();
+    this.files.clearStamps();
     // Another config is a new snapshot (key fields, mutation results).
-    this.snapshotTracker = undefined;
-    this.snapshotChanges.clear();
-    this.snapshotReached.clear();
+    this.keptSnapshot.clear();
     this.newNotes.clear();
-    for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...compiler.manifestFiles(), ...config.configFiles]) this.remember(known);
-    this.account(compiler);
+    for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...compiler.manifestFiles(), ...config.configFiles]) this.files.remember(known);
+    this.ahead.clear();
+    this.files.account(compiler);
     this.missing = compiler.missingPackages();
     if (file !== undefined) this.log(`tactiql: ${relative(config.root, file)} changed: compiled again with it.`);
     return handed.sort();
@@ -741,23 +592,12 @@ export class BuildSession {
    * one, which is copied into it before the manifest exists): undefined otherwise.
    */
   manifestAsset(directories: readonly (string | false | undefined)[]): string | undefined {
-    const file = this.config.persisted?.manifest;
-    if (!file) return undefined;
-    for (const directory of directories) {
-      if (!directory) continue;
-      const path = relative(directory, file);
-      if (path && !path.startsWith('..') && !isAbsolute(path)) return path.split('\\').join('/');
-    }
-    return undefined;
+    return manifestAsset(this.config.persisted?.manifest, directories);
   }
 
   /** The build's own manifest, and the configured one unless a dev server has its own. */
   manifestOutputs(): string[] {
-    const configured = this.config.persisted?.manifest;
-    if (!configured) return [];
-    const own = this.options.buildManifest && resolve(this.config.root, this.options.buildManifest);
-    if (!own || own === configured) return [configured];
-    return this.mode.production && !this.mode.serve ? [own, configured] : [own];
+    return manifestOutputs(this.config, this.options.buildManifest, this.mode);
   }
 
   /** Writes the persisted operations. A file that already holds the manifest is left alone. */
@@ -783,41 +623,14 @@ export class BuildSession {
     const current = file && readSnapshot(file);
     if (!file || current === undefined) return undefined;
     this.renamesCompared = true;
-    let committed: Set<string>;
-    try {
-      committed = new Set(parseSnapshot(current).operations.flatMap((operation) => [
-        operation.name,
-        ...(operation.retries ?? []).flatMap((line) => retryNameOf(line) ?? []),
-      ]));
-    } catch {
-      return undefined;
-    }
     const operations = [...this.operations.values()].flat();
     for (const source of compiler.schemaModules()) if (!this.operations.has(source)) operations.push(...compiler.operationsOf(source));
-    const names = new Set(operations.filter((operation) => !operation.test).flatMap((operation) => [
-      operation.name,
-      ...(operation.retries ?? []).flatMap((way) => (way.retry ? [way.retry.name] : [])),
-    ]));
-    const gone = [...committed].filter((name) => !names.has(name));
-    const came = [...names].filter((name) => !committed.has(name));
-    if (!gone.some((name) => came.some((other) => movedName(name, other)))) return undefined;
-    const checked = compiler.check();
-    if (checked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined;
-    const note = renamedNote({ file, text: renderSnapshot(snapshotOf(compiler, checked.operations)), current }, namesakesIn(compiler));
-    return note && `tactiql: ${relative(this.config.root, file)}, the committed operations snapshot, is not what this build sends. ${note} Run "tactiql codegen" and commit it.`;
+    return renameNote(compiler, { file, current }, operations);
   }
 
   /** A diagnostic as a build error or warning; `code` is the text of module `id`, for the frame. */
   message(diagnostic: Diagnostic, id?: string, code?: string): BuildMessage {
-    const source = diagnostic.file === id ? code : undefined;
-    const text = formatDiagnostic(diagnostic, { cwd: this.config.root, source });
-    return {
-      message: `${diagnostic.code}: ${diagnostic.message}`,
-      id: diagnostic.file,
-      loc: { file: diagnostic.file, line: diagnostic.line, column: diagnostic.column - 1 },
-      frame: text.split('\n').slice(1).join('\n'),
-      text,
-    };
+    return messageOf(diagnostic, this.config.root, diagnostic.file === id ? code : undefined);
   }
 
   /**
@@ -826,7 +639,7 @@ export class BuildSession {
    * nothing); nothing is written while the modules it is made of have errors. The first
    * time, and after the schema, the tsconfig or a module with errors, it checks the whole
    * project; after that, only the operations whose modules changed since (see
-   * `SnapshotTracker`). Returns whether it wrote.
+   * `KeptSnapshot`). Returns whether it wrote.
    */
   writeSnapshot(): boolean {
     this.dropSnapshotWrite();
@@ -839,18 +652,7 @@ export class BuildSession {
     const compiler = this.compiler;
     const file = this.options.snapshot === false ? undefined : snapshotFile(this.config);
     if (!compiler || !file) return false;
-    let snapshot;
-    if (this.snapshotTracker?.ready) {
-      snapshot = yield* this.snapshotTracker.updateSteps(this.snapshotChanges, this.snapshotReached);
-    } else {
-      const tracker = new SnapshotTracker(compiler);
-      snapshot = yield* tracker.resetSteps(yield* compiler.checkSteps());
-      this.snapshotTracker = tracker;
-    }
-    this.snapshotChanges.clear();
-    this.snapshotReached.clear();
-    if (!snapshot) return false;
-    return writeSnapshotFile({ file, text: renderSnapshot(snapshot), current: readSnapshot(file) });
+    return yield* this.keptSnapshot.writeSteps(compiler, file);
   }
 
   /**
@@ -1053,15 +855,7 @@ export class BuildSession {
    * seconds on a large one that the build compiled only part of.
    */
   close({ manifest = true }: { manifest?: boolean } = {}): void {
-    clearInterval(this.retryTimer);
-    if (this.retryDirectory) {
-      try {
-        rmSync(this.retryDirectory, { recursive: true, force: true });
-      } catch (error) {
-        this.log(`tactiql: could not remove ${this.retryDirectory}: ${(error as Error).message}`);
-      }
-      this.retryDirectory = undefined;
-    }
+    this.missingFiles.close((message) => this.log(message));
     this.behindRun = undefined;
     this.behind.clear();
     this.taken.clear();
@@ -1082,9 +876,7 @@ export class BuildSession {
     this.compiler = undefined;
     // The tracker holds the compiler it was made with: a host that keeps a closed session (a
     // listener for the process's end) would keep the compiler, and its whole snapshot, with it.
-    this.snapshotTracker = undefined;
-    this.snapshotChanges.clear();
-    this.snapshotReached.clear();
+    this.keptSnapshot.clear();
   }
 
   /** Compiles a module without handing it out. */
@@ -1115,7 +907,7 @@ export class BuildSession {
     // (Not after a change, in a build that watches: each would check the project again.)
     const lost = this.mode.production && !this.mode.serve && !this.changes ? this.unfetched.of(this.compiler!, id) : [];
     const result = lost.length ? { ...compiled, diagnostics: [...compiled.diagnostics, ...lost] } : compiled;
-    this.remember(id);
+    this.files.remember(id);
     // The files whose change can change it, for `rebuild` to look at: those it lists, the
     // modules importing those whose importers it searched, every one for a module computed
     // from the whole project (one whose operations read the shared fields of a type: see
@@ -1123,7 +915,7 @@ export class BuildSession {
     const compiler = this.compiler!;
     const importers = result.depends.importersOf.length ? compiler.importersOf(result.depends.importersOf).filter((file) => file !== id) : [];
     const watched = result.depends.anything ? compiler.projectFiles() : [...result.dependencies, ...importers];
-    for (const file of watched) if (!this.seen.has(file)) this.remember(file);
+    this.files.rememberNew(watched);
     return {
       ...result,
       // A bundler that compiles a module again only when one of its files changes (webpack,
@@ -1170,72 +962,4 @@ export class BuildSession {
     this.handed.delete(id);
     this.operations.delete(id);
   }
-
-  private remember(file: string): void {
-    const stamp = fileStamp(file);
-    if (stamp !== undefined) this.seen.set(file, stamp);
-  }
-
-  /** Takes the project's files as the compiler read them, and the files it reads besides, into account (see `accounted`). */
-  private account(compiler: Compiler): void {
-    // Under a frame of its own, which owes every file of the project: a digest of each, kept only to
-    // tell later which files changed (`accounted`), which nothing the compiler keeps is made of.
-    // What it reads (every file of the project, digested to tell later which ones changed) is owed by no frame.
-    within(ownFrame(), () => this.accountAll(compiler));
-  }
-
-  private accountAll(compiler: Compiler): void {
-    this.accounted.clear();
-    this.ahead.clear();
-    for (const file of compiler.projectFiles()) {
-      const text = compiler.sourceTextOf(file);
-      if (text !== undefined) this.accounted.set(file, digestText(text));
-    }
-    for (const file of this.seen.keys()) if (!this.accounted.has(file)) this.takeAccount(file);
-  }
-
-  /** Takes a file as it is now into account (see `accounted`); a file gone is forgotten. */
-  private takeAccount(file: string): void {
-    // As `accountAll` digests it: the text the checker holds, without a byte order mark.
-    const text = plainText(file);
-    if (text === undefined) this.accounted.delete(file);
-    else this.accounted.set(file, digestText(text));
-  }
-
-  /**
-   * Whether a file a watcher reported differs from what the session took into account (see
-   * `accounted`), or from what the checker holds of it (a tool's `transform` of text the file no
-   * longer has). A directory, and where a missing package would appear, always do: what is in
-   * them is the project's files and packages, which `changed` looks at.
-   */
-  private differs(file: string): boolean {
-    const stat = statOf(file);
-    if (this.missing.includes(file) || stat?.isDirectory()) return true;
-    const text = plainText(file);
-    const held = this.compiler!.sourceTextOf(file);
-    if (held !== undefined && held !== text) return true;
-    const before = this.accounted.get(file);
-    if (before === undefined) return text !== undefined && !((stat?.mtimeMs ?? Infinity) < this.startedAt);
-    if (text === undefined || digestText(text) !== before) return true;
-    // Saving identical bytes should cost one read, even across many polls.
-    // Use the stamp from before the read so an intervening edit is seen too.
-    if (stat && this.seen.has(file)) this.seen.set(file, fileStamp(stat)!);
-    return false;
-  }
-}
-
-/**
- * What a build tool shows and keeps of a module's result: its code, and each diagnostic whole
- * (a warning is shown where the module is transformed). A diagnostic's related locations name
- * lines of other files, and its fix edits them: an edit there that moves them changes what the
- * tool shows though the module's code stays the same. Whether it watches the project or every
- * file is the tool's to act on (`watchesProject`, `watchesEveryFile`).
- */
-function digestOf(result: SessionResult | undefined): string {
-  if (!result) return '';
-  const hash = createHash('sha256').update(result.code ?? '\0');
-  for (const diagnostic of result.diagnostics) hash.update(`\0${JSON.stringify(diagnostic)}`);
-  if (result.watchesProject) hash.update('\0watches the project');
-  if (result.watchesEveryFile) hash.update('\0watches every file');
-  return hash.digest('hex');
 }

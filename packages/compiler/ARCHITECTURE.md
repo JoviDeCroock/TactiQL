@@ -15,7 +15,7 @@ A check or a build goes through the folders of `src/` in this order.
 | `editor/` | What the language server asks. |
 | `shared/` | Small helpers with no knowledge of the rest. |
 
-`build.ts` is the session the bundler plugins compile through, `ir.ts` the operations and
+`build.ts` is the session the bundler plugins compile through, with its parts in `build/`, `ir.ts` the operations and
 fragments as data (what `analysis/` gives `link/`), and `index.ts` what the package exports.
 
 ## The analysis
