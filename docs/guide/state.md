@@ -14,7 +14,7 @@ On this page:
 
 | Where the data goes | What to do |
 | --- | --- |
-| `useState`, `useReducer` or `useRef` that only this component sets | Schema objects are fine |
+| `useState`, `useReducer` or `useRef` that only this component sets | Schema objects are fine, also inside an object: `{ step: 2, todo }` |
 | State whose setter a child gets | Keep the id, and look the object up in the query's data |
 | A store such as zustand | Put in ids or plain objects |
 | A class component | Rewrite it as a function |

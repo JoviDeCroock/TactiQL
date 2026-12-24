@@ -119,7 +119,7 @@ concrete types, and fields with arguments become methods. The compiler then foll
 5. **A condition around a read becomes `@include`** when it can be decided as the query starts.
    Otherwise the field is always fetched. This holds for `if`, `&&`, `||` and `?:`.
 6. **Checking `__typename` narrows a union.** Reads after `node.__typename === 'User'` go into
-   `... on User`.
+   `... on User`. `'text' in node` narrows too.
 7. **Data is the plain JSON response, and it is read-only.** Keep local state next to it:
    `{ ...todo, editing: true }`.
 
