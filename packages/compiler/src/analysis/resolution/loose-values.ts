@@ -21,6 +21,8 @@ export interface KeyedWrite {
 }
 
 export abstract class LooseValues extends ArgumentValues {
+  protected abstract within(node: Ast.Node, outer: Ast.Node): boolean;
+
   /** `heldTypenames` by type id: lists and collections of the same types recur in a module. */
   private held = new Map<number, readonly string[]>();
   private withUnknown = new Set<number>();
@@ -258,6 +260,8 @@ export abstract class LooseValues extends ArgumentValues {
   private genericResult(call: Ast.CallExpression | Ast.NewExpression, receiver: Ast.Node | undefined): Value | undefined {
     const fn = this.functionOf(call);
     if (!fn || !this.inGeneric(call) || !this.mentionsTypeParameter(this.typeAt(call), 0)) return undefined;
+    const computed = this.memoOfParameters(call);
+    if (computed) return computed;
     const { SignatureKind } = this.host.backend.sync;
     const inputs = [...(receiver ? [receiver] : []), ...(call.arguments ?? [])].filter((node) => {
       const inner = this.skipOuter(node.kind === this.kind.SpreadElement ? (node as Ast.SpreadElement).expression : node);
@@ -267,9 +271,41 @@ export abstract class LooseValues extends ArgumentValues {
     for (const input of inputs) {
       const value = this.resolve(input.kind === this.kind.SpreadElement ? (input as Ast.SpreadElement).expression : input);
       if (value.targets.length || value.members || value.lazy) return undefined;
-      if (value.param && same(value.param.fn, fn)) params.push(value.param);
+      // (Of this function, or of one around it: `useMemo(() => items.filter(keep), [items, keep])`.)
+      if (value.param && this.within(call, value.param.fn)) params.push(value.param);
     }
     return params.length === 1 ? { targets: EMPTY.targets, param: params[0]! } : undefined;
+  }
+
+  /**
+   * `useMemo(() => [...items].sort((a, b) => ...), [items, by])` in a generic hook: what its function returns of the
+   * hook's parameters. Each is among the dependencies (or there are none), so the value is computed again whenever the
+   * caller passes other data, and never holds an earlier query's. Undefined for any other call.
+   */
+  private memoOfParameters(call: Ast.CallExpression | Ast.NewExpression): Value | undefined {
+    const k = this.kind;
+    if (call.kind !== k.CallExpression || this.hookName((call as Ast.CallExpression).expression) !== 'useMemo') return undefined;
+    const [compute, dependencies] = (call as Ast.CallExpression).arguments.map((argument) => this.skipOuter(argument));
+    if (!compute || !this.isFunctionLiteral(compute) || (dependencies && dependencies.kind !== k.ArrayLiteralExpression)) return undefined;
+    const keyed = (dependencies as Ast.ArrayLiteralExpression | undefined)?.elements.map((element) => this.resolve(element).param).filter((param) => !!param);
+    const value = this.union(this.returnsOf(compute as FnNode));
+    const read = this.parametersRead(value, 0);
+    return read?.length && read.every((param) => this.within(call, param.fn) &&
+      (!keyed || keyed.some((other) => same(other.fn, param.fn) && other.index === param.index && other.path.every((name, at) => param.path[at] === name)))) ? value : undefined;
+  }
+
+  /** The parameters a value is or holds (`{ sorted, first }`); undefined when it holds anything else that is followed. */
+  private parametersRead(value: Value, depth: number): ParamPath[] | undefined {
+    if (value === CYCLE || value.why || value.targets.length || value.lazy || value.computed?.length || value.feed || value.result || depth > 3) return undefined;
+    const found = value.param ? [value.param] : [];
+    for (const nodes of value.members?.values() ?? []) {
+      for (const node of nodes) {
+        const held = this.parametersRead(this.resolve(node), depth + 1);
+        if (!held) return undefined;
+        found.push(...held);
+      }
+    }
+    return found;
   }
 
   /** Whether code is inside a function with type parameters (`function uniq<T>(...)`), as the syntax says: no checker request. */

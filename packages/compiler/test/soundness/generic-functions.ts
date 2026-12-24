@@ -229,4 +229,11 @@ export function genericFunctions(suite: Suite): void {
     expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
     expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');
   });
+
+  it("follows what a generic hook computes with useMemo from what it is given, and says a memo whose dependencies leave it out", async () => {
+    expect((await run('genericHooks.ts', 'HookSorted')).value).toEqual(['user 1', 'user 2', 'user 3']);
+    expect((await run('genericHooks.ts', 'HookFiltered')).value).toEqual([false, false]);
+    expect((await run('genericHooks.ts', 'HookParts')).value).toEqual([['todo 2'], 'user 1', 1]);
+    expect(errors('genericHooksErrors.ts')).toEqual(['9:88 TACTIQL1001']);
+  });
 }
