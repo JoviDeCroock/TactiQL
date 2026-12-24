@@ -15,7 +15,7 @@ import type { Compiler } from '../compiler/compiler.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from '../ir.ts';
 import { boundLine, listBounds, type ListBound } from '../reports/list-bounds.ts';
 import { printInline } from '../shared/print.ts';
-import { afterMutationLines } from '../reports/snapshot.ts';
+import { afterMutationLines } from '../reports/snapshot/sections.ts';
 import { within } from '../checker/text-reads.ts';
 import { whyOfModule } from '../reports/why.ts';
 

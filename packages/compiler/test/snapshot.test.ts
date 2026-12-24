@@ -36,7 +36,7 @@ import {
   type SnapshotDiff,
 } from '../src/index.ts';
 import { printInline } from '../src/shared/print.ts';
-import { SnapshotTracker } from '../src/reports/snapshot.ts';
+import { SnapshotTracker } from '../src/reports/snapshot/tracker.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));

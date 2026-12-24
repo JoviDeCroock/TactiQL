@@ -2,12 +2,12 @@
  * `tactiql diff`: the change between two operations snapshots, in words (`diffSnapshots`),
  * the forms it is printed in (text, Markdown, JSON), and what TACTIQL1340 and a build say
  * of a snapshot that is stale or whose names changed (`snapshotDiagnostic`, `renamedNote`).
- * Moved from snapshot.ts unchanged; the snapshot's own format and `parseSnapshot` are in
- * snapshot.ts, which imports nothing from here.
+ * The snapshot's own format and `parseSnapshot` are in snapshot/format.ts, which imports nothing from here.
  */
 import { configFileOf, type ResolvedConfig } from '../project/config.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
-import { compare, DEPRECATED_NOTE, fileOfPlace, filesOf, FIRST_PART_NOTE, indexOutside, isDeprecatedNote, LATER_NOTE, LIST_ITEM_COST, movedName, parseSnapshot, PICKED, retriedAlone, retryLabel, retryNameOf, splitOutside, type Snapshot, type SnapshotField, type SnapshotOperation, type SnapshotState } from './snapshot.ts';
+import type { SnapshotState } from './snapshot.ts';
+import { compare, DEPRECATED_NOTE, fileOfPlace, filesOf, FIRST_PART_NOTE, indexOutside, isDeprecatedNote, LATER_NOTE, LIST_ITEM_COST, movedName, parseSnapshot, PICKED, retriedAlone, retryLabel, retryNameOf, splitOutside, type Snapshot, type SnapshotField, type SnapshotOperation } from './snapshot/format.ts';
 
 // ---------------------------------------------------------------------------------------
 // The diff

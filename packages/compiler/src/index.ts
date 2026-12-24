@@ -94,19 +94,10 @@ export { eventLines, laterMount, laterMountLine, patchAsks, patchLines, patchRea
 export { afterMutation, afterMutationGraphcache, afterMutationLines, keptAfter, keptLines, mutationAsks, refetchLines, type KeptAfter, type MutationAsk, type MutationCache } from './link/refetch-rule.ts';
 export type { CompactPlaces, QueryPlaces } from './link/query-places.ts';
 export type { AfterMutation } from './link/refetch-rule.ts';
-export {
-  LIST_ITEM_COST,
-  parseSnapshot,
-  readSnapshot,
-  renderSnapshot,
-  SNAPSHOT_HEADER,
-  namesakesIn,
-  snapshotFile,
-  snapshotOf,
-  snapshotState,
-  writeSnapshot,
-} from './reports/snapshot.ts';
-export type { Snapshot, SnapshotState, SnapshotField, SnapshotOperation } from './reports/snapshot.ts';
+export { namesakesIn, snapshotFile, snapshotOf, snapshotState, writeSnapshot } from './reports/snapshot.ts';
+export { LIST_ITEM_COST, parseSnapshot, readSnapshot, renderSnapshot, SNAPSHOT_HEADER } from './reports/snapshot/format.ts';
+export type { SnapshotState } from './reports/snapshot.ts';
+export type { Snapshot, SnapshotField, SnapshotOperation } from './reports/snapshot/format.ts';
 export { concerning, decidedElsewhere, editCost, NOT_COUNTED, type EditCost, type EditCostOptions } from './reports/edit-cost.ts';
 export { CHANGE_KINDS, changesOfKinds, diffJson, diffSnapshots, formatDiff, formatDiffMarkdown, operationLines, renamedNote, renameNote, snapshotDiagnostic } from './reports/snapshot-diff.ts';
 export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, SnapshotDiff } from './reports/snapshot-diff.ts';

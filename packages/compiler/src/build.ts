@@ -16,18 +16,9 @@ import { configInputs, loadConfig, reloadConfig, resolveConfig, type TactiqlConf
 import type { NextOptions } from './project/next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics/diagnostics.ts';
 import { companionPath } from './schema/companions.ts';
-import {
-  movedName,
-  namesakesIn,
-  parseSnapshot,
-  readSnapshot,
-  renderSnapshot,
-  retryNameOf,
-  snapshotFile,
-  snapshotOf,
-  SnapshotTracker,
-  writeSnapshot as writeSnapshotFile,
-} from './reports/snapshot.ts';
+import { namesakesIn, snapshotFile, snapshotOf, writeSnapshot as writeSnapshotFile } from './reports/snapshot.ts';
+import { movedName, parseSnapshot, readSnapshot, renderSnapshot, retryNameOf } from './reports/snapshot/format.ts';
+import { SnapshotTracker } from './reports/snapshot/tracker.ts';
 import { renamedNote } from './reports/snapshot-diff.ts';
 import { runSteps, type Steps } from './shared/steps.ts';
 import { UnfetchedReads } from './compiler/unfetched-reads.ts';

@@ -12,7 +12,8 @@ import { relative, sep } from 'node:path';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import { diffSnapshots, operationLines, type Change, type OperationDiff, type SnapshotDiff } from './snapshot-diff.ts';
-import { namesakesIn, parseSnapshot, sectionsOf, snapshotOf, type Snapshot, type SnapshotOperation } from './snapshot.ts';
+import { namesakesIn, sectionsOf, snapshotOf } from './snapshot.ts';
+import { parseSnapshot, type Snapshot, type SnapshotOperation } from './snapshot/format.ts';
 import { within } from '../checker/text-reads.ts';
 
 /** What the first stage does not count, in the costs guide's words: the editor shows it with a partial entry. */
