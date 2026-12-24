@@ -121,6 +121,9 @@ export abstract class ErasedTypes extends UntypedCalls {
         return undefined;
       }
     }
+    // An api no value in sight is behind, that a package's class only names in its types (a router typed with its
+    // context, `RootRoute<..., { api: Api }>`): what its fields return is no data the class holds.
+    if (this.facts.isApi(source) && !typeOnly && !values?.().length) return undefined;
     if (this.facts.carried(source).length && (erased || this.anyStands(target, source))) return '';
     if (!erased && this.facts.direct(target).length) return undefined;
     if (this.facts.isList(source)) {
