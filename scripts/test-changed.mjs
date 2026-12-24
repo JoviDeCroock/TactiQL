@@ -12,7 +12,7 @@ const base = args.find((arg) => !arg.startsWith('--')) ?? 'origin/main';
 const given = args.find((arg) => arg.startsWith('--changed='))?.slice('--changed='.length).split(',').filter(Boolean);
 
 /** Always run: the CLI's commands and the config, which any compiler change can move. */
-const CONTRACT = ['packages/cli/test/cli.test.ts', 'packages/compiler/test/config.test.ts'];
+const CONTRACT = [...['agents', 'cli', 'project-setup', 'transform'].map((name) => `packages/cli/test/${name}.test.ts`), 'packages/compiler/test/config.test.ts'];
 
 const git = (...rest) => execFileSync('git', rest, { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
 // A deleted file counts too: the tests that read a fixture's module that is gone.

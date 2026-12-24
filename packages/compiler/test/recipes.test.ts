@@ -76,7 +76,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL2007/narrow-to-types': 'needs a schema where a type lacks a field of an interface it implements: schema.test.ts reports it and compiles the after',
   'TACTIQL2006/download-again': 'a tactiql.config.ts change; the schema error is thrown when the compiler starts: schema.test.ts',
   'TACTIQL2006/add-definition': 'a schema file change; the schema error is thrown when the compiler starts: schema.test.ts',
-  'TACTIQL1250/update-graphcache': 'a package.json change: compiler.test.ts and cli.test.ts check an old Graphcache installed',
+  'TACTIQL1250/update-graphcache': 'a package.json change: compiler.test.ts and project-setup.test.ts check an old Graphcache installed',
   'TACTIQL1250/stop-generating': 'a tactiql.config.ts change',
   'TACTIQL1251/say-graphcache': 'a tactiql.config.ts change: imports.test.ts "warns where the app sets up Graphcache and the config does not say so (TACTIQL1251)"',
   'TACTIQL1353/install-runtime': 'a package to install: test/unresolved-runtime.test.ts reports a generated module whose runtime does not resolve, and not one whose does',
