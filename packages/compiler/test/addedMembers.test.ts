@@ -119,7 +119,8 @@ const CLAIMED: Record<string, readonly [body: string, before?: string]> = {
   'a field of the other type': ['const c = vm(first); return c.name;', "const vm = (t: Todo): Todo & Pick<User, 'name'> => ({ ...t, name: t.text });\n"],
 };
 /** Two components, each with a function `show` of its own, and the module's, handed on by name. */
-const SHOWS = `import { startQuery, type Todo } from './graphql';
+const SHOWS = `import { useMemo } from 'react';
+import { startQuery, type Todo } from './graphql';
 export function show(t: Todo) { return t.id; }
 export function First() { const list = startQuery().todos({ limit: 1 }); const show = (t: Todo) => t.author?.name; return <p>{show(list[0]!)}</p>; }
 export function Second() { const list = startQuery().todos({ limit: 2 }); const show = (t: Todo) => t.text; return <p>{show(list[0]!)}</p>; }
@@ -128,6 +129,9 @@ export function Fourth() { const list = startQuery().todos({ limit: 4 }); const 
 export function Row({ todo }: { todo: Todo }) { return <b>{todo.id}</b>; }
 export function Sixth() { const list = startQuery().todos({ limit: 6 }); const Row = ({ todo, n }: { todo: Todo; n: number }) => <b>{todo.text}{n}</b>; return <p>{list.map((t) => <Row todo={t} n={1} />)}</p>; }
 export function Seventh() { const list = startQuery().todos({ limit: 7 }); const Row = (props: { todo: Todo }) => <b>{String(props.todo.done)}</b>; return <p>{list.map((t) => <Row todo={t} />)}</p>; }
+export function Eighth() { const list = startQuery().todos({ limit: 8 }); const pick = useMemo(() => (t: Todo) => t.done, []); return <p>{list.filter(pick).length}</p>; }
+export function Ninth() { const list = startQuery().todos({ limit: 9 }); const pick = useMemo(() => (t: Todo) => t.text === '', []); return <p>{list.filter(pick).length}</p>; }
+export function Tenth() { const list = startQuery().todos({ limit: 10 }); const pick = useMemo(() => { return (t: Todo) => !!t.author?.name; }, []); return <p>{list.filter(pick).length}</p>; }
 export function Fifth() { return <p>{startQuery().todos({ limit: 5 }).map(show)}</p>; }
 `;
 const cases = Object.entries({ ...ADDED, HANDED, ...OPEN, ...CURRIED, ...CLEAN, ...OWN, ...CLAIMED, MISSPELT: [MISSPELT] as const, RUNTIME: [RUNTIME] as const,
@@ -169,6 +173,7 @@ export function prop<T, K0 extends keyof T, K1 extends keyof NonNullable<T[K0]>,
 type PathValue<T, A extends keyof T, B extends keyof NonNullable<T[A]>> = NonNullable<T[A]>[B];
 export function pathOr<T, A extends keyof T, B extends keyof NonNullable<T[A]>>(data: T, path: readonly [A, B], defaultValue: PathValue<T, A, B>): PathValue<T, A, B>;
 `,
+  react: 'export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T;\n',
   trans: 'type Named<S> = S extends `${string}{{${infer V}}}${string}` ? Record<V, unknown> : {};\n' +
     'type Text<K, O extends { objects?: boolean }> = O["objects"] extends true ? object : K extends string ? string : never;\n' +
     'export function Trans<const K extends string, O extends { objects?: boolean } = {}, E = { title?: string }>(props: { i18nKey: K; options?: O; values?: Named<Text<K, O>> } & E): JSX.Element;\n' +
@@ -273,6 +278,7 @@ export function Page({ id: key }: { id: string }) {
   it('follows functions of one name in several components, each as its own', () => {
     expect(found('Shows.tsx').map((diagnostic) => diagnostic.message)).toEqual([]);
     const selected = (name: string) => checked.operations.find((operation) => operation.name === `Shows_${name}Query`)!.document.match(/\b(author|text|done)\b/g) ?? [];
-    expect(['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh'].map(selected)).toEqual([['author'], ['text'], ['done'], [], [], ['text'], ['done']]);
+    expect(['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'].map(selected))
+      .toEqual([['author'], ['text'], ['done'], [], [], ['text'], ['done'], ['done'], ['text'], ['author']]);
   });
 });

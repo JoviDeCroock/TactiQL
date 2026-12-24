@@ -162,7 +162,8 @@ export abstract class Entries extends CallbacksGiven {
   /**
    * The name of a function written inside another one (`const show = (t: Todo) => ...` of a component) where one before it in
    * this module, or one of the module itself, has the same name and gets data in a parameter written the same: with an
-   * ordinal, `show_2`, so that two components may each have their `show`, and one call be given two functions in place.
+   * ordinal, `show_2`, so that two components may each have their `show`, and one call be given two functions in place. One a
+   * factory gives back (`const show = useMemo(() => (t: Todo) => ..., [])`) goes by the factory's name (see `returnedName`).
    */
   private nestedOrdinal(fn: FnNode): string | undefined {
     if (!this.nestedOrdinals) {
@@ -174,7 +175,7 @@ export abstract class Entries extends CallbacksGiven {
       };
       this.prepare();
       for (const other of [...this.functions].sort((a, b) => Number(inside(a)) - Number(inside(b)) || a.pos - b.pos)) {
-        const name = other.body && other.parameters.length && other.kind !== this.kind.MethodDeclaration ? this.functionName(other) : undefined;
+        const name = other.body && other.parameters.length && other.kind !== this.kind.MethodDeclaration ? this.functionName(other) ?? this.returnedName(other) : undefined;
         if (name !== undefined) groups.set(name, [...groups.get(name) ?? [], other]);
       }
       const holds = (type: Sync.Type) => this.facts.carried(type).length > 0 || this.typeHolds(type);
