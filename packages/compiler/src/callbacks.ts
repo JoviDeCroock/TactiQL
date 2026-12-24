@@ -4231,11 +4231,14 @@ export abstract class Callbacks extends PackageForms {
     }
     let type: Sync.Type | undefined = this.facts.parameterType(this.facts.declaredSignature(declaration), index);
     if (name !== undefined) {
+      const generic = this.withoutNullish(type).isTypeParameter();
       type = this.withoutNullish(this.constraintOf(type));
       // A property of an object handed to a place typed `any` (`Response.json({ todos })`) is as loose,
       // and so is one of an object handed to a type parameter (`structuredClone({ todo })`).
       const { TypeFlags } = this.host.backend.sync;
       if (type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) return type;
+      // (And one of an object handed to a library's `object`, lodash's `template('<%= todo.text %>')({ todo })`.)
+      if (!context.fn && !generic && type.flags & TypeFlags.NonPrimitive) return type;
       type = this.facts.propertyType(type, name) ?? this.genericIndexType(type);
     }
     return type;
@@ -5799,6 +5802,9 @@ export abstract class Callbacks extends PackageForms {
     // (`declared`: the member's declared type, named in the message only when one is said.)
     const listOther: { name: string; declared: Sync.Type | undefined; value: Ast.Node; why: 'unknown' | 'no-field'; whole: boolean; single?: boolean; seen?: boolean;
       containers?: readonly Sync.Type[] }[] = [];
+    // The `id` of a state of the library's own type, no part of it in terms of the rows (TanStack Table's `state: { sorting }`,
+    // `{ id: string; desc: boolean }[]`): it names one of the columns, whose own reads are followed where they are given.
+    const columnIds: typeof listOther = [];
     // A function the walk followed (a column's `render` written in place): what it reads is selected where it is read.
     let followedFunction = false;
     // Whether the call has a place that names a field of the data (a key of `T`, a member typed as a field name): only then
@@ -5972,6 +5978,10 @@ export abstract class Callbacks extends PackageForms {
         // Known to be a key, not a value that may be data (the value of lodash's `[key, value]` pair): the string itself
         // at the position, not an item of a list there. One that names no field is said where a field is near (TACTIQL1019).
         const sure = (key || named) && !this.inList(value);
+        // (Any string, from which the library computes the data's own type (`<K extends string>(key: K, values: Vars<K>)`, a
+        // message's key): one that is no field, nor near one, is no key of the data.)
+        if (type.length && this.unionMembers(type).every((member) => member.isTypeParameter() && own.includes(member.id) && !!((member.getConstraint()?.flags ?? 0) & TypeFlags.String)) &&
+          !startsField(text) && !this.misspeltNear(typenames, text.split('.'), 0, item)) return;
         if (key) {
           addName([...path, text].join('.'));
           if (!writtenAt.has([...path, text].join('.'))) writtenAt.set([...path, text].join('.'), value);
@@ -6442,7 +6452,8 @@ export abstract class Callbacks extends PackageForms {
                   addName([...path, text].join('.'));
                 }
               } else {
-                listOther.push({ name: property.name, declared: declaredAll[0], value, why: 'unknown', whole: true, single: true, containers: declaredTypes });
+                const other = { name: property.name, declared: declaredAll[0], value, why: 'unknown', whole: true, single: true, containers: declaredTypes } as const;
+                (property.name === 'id' && !declaredTypes.some(mentionsTied) ? columnIds : listOther).push(other);
               }
               continue;
             }
@@ -6729,6 +6740,7 @@ export abstract class Callbacks extends PackageForms {
       }
     }
     const callee = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
+    if (!names.size && !followedFunction) listOther.push(...columnIds);
     // A member that names a field by a string in one place and holds a value known only when it runs in another
     // (`[{ field: 'title' }, { field: name }]`): which field the other names is not seen.
     // Otherwise the library may read the rows by it as well as it may show it (`headerName: t('title')`): TACTIQL1352, with
@@ -6884,6 +6896,8 @@ export abstract class Callbacks extends PackageForms {
     }
     // Strings at a place of a type parameter that takes any string (i18next's `t('title', todo)`, whose key type mentions the
     // options') of a call that gives back no data, none of them a field or near one: they name nothing of the data.
+    if (call && node.kind === k.CallExpression && (names.size || unfielded.size) &&
+      this.writtenKey(node as Ast.CallExpression, input.expression, item, typenames, names, unfielded, callee)) return true;
     const noKeys = call && !names.size && unfielded.size > 0 && !this.typeHolds(this.typeAt(node)) && [...unfielded].every(([name, at]) => {
       const place = ((node as Ast.CallExpression).arguments ?? []).findIndex((argument) => argument.pos <= at.pos && at.end <= argument.end);
       return place >= 0 && this.unionMembers([this.facts.parameterType(declared, place)]).some((member) => member.isTypeParameter()) &&
@@ -6994,6 +7008,50 @@ export abstract class Callbacks extends PackageForms {
       this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name), certainKeys.has(name) ? item : undefined);
     }
     return true;
+  }
+
+  /**
+   * For `libraryKeys`: the keys a call names that it writes, not reads: a name of what the call gives back (`owner` of
+   * remeda's `addProp(todo, 'owner', viewer)`), or of another value it is given. Taken out of both: that the data has no
+   * field of that name is no mistake. Where the data itself is what the call gives back there (`viewer`, also of ramda's
+   * `assoc('author', viewer, todo)`), what is read of the result is read of two pieces of data, which no type ties to where
+   * they came from: TACTIQL1352, with the object to write in place of the call. True when it said so.
+   */
+  private writtenKey(node: Ast.CallExpression, data: Ast.Node, item: Sync.Type, typenames: readonly string[], names: Map<string, Ast.Node>,
+    unfielded: Map<string, Ast.Node>, callee: string): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const within = (type: Sync.Type, path: readonly string[]): Sync.Type | undefined => {
+      let at: Sync.Type | undefined = type;
+      for (const name of path) {
+        const holder: Sync.Type | undefined = at && this.withoutNullish(at);
+        if (!holder || !(holder.flags & (TypeFlags.Object | TypeFlags.UnionOrIntersection)) || this.facts.isList(holder)) return undefined;
+        at = this.facts.propertyType(holder, name);
+      }
+      return at;
+    };
+    const ofData = (type: Sync.Type | undefined) => !!type && this.facts.direct(this.withoutNullish(type)).some((typename) => typenames.includes(typename));
+    const result = this.typeAt(node);
+    const others = node.arguments.filter((argument) => argument.kind !== this.kind.SpreadElement && !(argument.pos <= data.pos && data.end <= argument.end));
+    for (const name of [...names.keys(), ...unfielded.keys()]) {
+      const path = name.split('.');
+      const given = within(result, path);
+      if (ofData(given) && !ofData(within(item, path))) {
+        const base = others.find((argument) => this.facts.direct(this.withoutNullish(this.typeAt(argument))).length > 0);
+        const written = path.length === 1 && /^[A-Za-z_$][\w$]*$/.test(name) ? `${name}: ${this.shortText(data)}` : undefined;
+        const fix = base && written ? `, { ...${this.isPlainOperand(this.skipOuter(base)) ? this.shortText(base) : `(${this.shortText(base)})`}, ${written} }` : '';
+        this.report('error', codes.libraryAny, data,
+          `"${callee}" puts "${this.shortText(data)}" under "${name}" of what it gives back, and the compiler cannot tell which data a field read of that ` +
+            `comes from, so it would be missing at run time. Write the object in place of the call${fix}: what is read of it is then followed.`,
+          { recipe: 'write-the-object' });
+        return true;
+      }
+      const fielded = typenames.some((typename) => !!this.schema.field(typename, path[0]!));
+      if (!fielded && (within(result, path.slice(0, 1)) ?? others.map((argument) => within(this.typeAt(argument), path.slice(0, 1))).find((type) => !!type))) {
+        unfielded.delete(name);
+        names.delete(name);
+      }
+    }
+    return false;
   }
 
   /**

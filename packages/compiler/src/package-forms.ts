@@ -1754,7 +1754,10 @@ export abstract class PackageForms extends ReturnSummaries {
     // (Also data typed so that it says nothing of it where it is handed, `rows as readonly unknown[]`, a const annotated
     // so: still the data, and whatever the library's own type, what it is handed tells it nothing of the fields.)
     const typed = this.heldData(this.typeAt(input.expression), 0);
-    if (typed.length && !this.readsAnything(expected, 0)) return false;
+    // (A type the library computes from the rest of the call, react-i18next's `<Trans i18nKey="hello" values={todo} />`,
+    // names no field where the checker, asked what it is in this call, gives an open type or the data's own back.)
+    const computed = typed.length > 0 && this.computedType(expected);
+    if (typed.length && !this.readsAnything(expected, 0) && !(computed && this.asksForNothing(input.expression))) return false;
     const carried = typed.length ? typed : this.looseData(input.expression);
     // A live query's signal handed on is TACTIQL1148's (`checkSignalSites`).
     if (!carried.length || this.isSignalType(this.typeAt(input.expression))) return false;
@@ -1811,7 +1814,7 @@ export abstract class PackageForms extends ReturnSummaries {
     const parameter = call ? (declaration as Ast.SignatureDeclaration).parameters?.[input.index] : undefined;
     const place = input.name !== undefined ? (call ? `"${input.name}" of its argument` : `<${callee} ${input.name}>`)
       : parameter?.name.kind === k.Identifier ? `its parameter "${this.foreignText(parameter.name)}"` : `its argument ${input.index + 1}`;
-    const typeText = this.checker.typeToString(typed.length ? expected : this.typeAt(input.expression));
+    const typeText = computed ? 'by what the rest of the call gives the library' : this.checker.typeToString(typed.length ? expected : this.typeAt(input.expression));
     const list = this.facts.isList(this.withoutNullish(this.typeAt(input.expression)));
     // The fields the call names beside the data (`dataKey="votes"`), else two of the type's.
     const written = new Set<string>();
@@ -2002,6 +2005,22 @@ export abstract class PackageForms extends ReturnSummaries {
         }
       }
     }
+  }
+
+  /** Whether a declared type, possibly null, is a conditional type no type argument has settled. */
+  private computedType(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    return type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => !!(member.flags & TypeFlags.Conditional))
+      : !!(type.flags & TypeFlags.Conditional);
+  }
+
+  /** Whether what the checker expects of an expression where it stands is an open type, or no more than the expression's own. */
+  private asksForNothing(expression: Ast.Node): boolean {
+    const expected = this.checker.getContextualType(expression as Ast.Expression);
+    if (!expected) return true;
+    const own = this.withoutNullish(this.typeAt(expression));
+    const asked = this.withoutNullish(expected);
+    return this.readsAnything(asked, 0) || asked.id === own.id || this.checker.typeToString(asked) === this.checker.typeToString(own);
   }
 
   /** Whether a library's declared type lets it read any field of what it is handed (see `libraryReadsAnything`). */

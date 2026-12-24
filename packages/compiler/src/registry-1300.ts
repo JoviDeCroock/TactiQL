@@ -474,6 +474,16 @@ export const registry1300 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'write-the-object',
+        when: "A library puts one piece of data into a copy of another under a name it is given (ramda's assoc('author', viewer, todo), remeda's addProp)",
+        title: 'Write the object in place of the call',
+        before: "const { viewer } = startQuery();\n  const todo = startQuery().todo({ id: '1' });\n  return todo && viewer && assoc('author', viewer, todo).text;",
+        after: "const { viewer } = startQuery();\n  const todo = startQuery().todo({ id: '1' });\n  return todo && viewer && { ...todo, author: viewer }.text;",
+        setup: 'declare function assoc<K extends PropertyKey, V, T>(prop: K, value: V, data: T): Omit<T, K> & Record<K, V>;\n' +
+          'export function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'call-on-the-data',
         when: "Data is handed to a library's wrapper of it (lodash's _(todo), chain(todo)) whose methods the compiler does not all follow: a path it names, a method on what another one gave back, a wrapper kept in a name",
         title: 'Call the function on the data itself',
