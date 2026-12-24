@@ -184,13 +184,15 @@ export function containers(suite: Suite): void {
     // Was silent where the call gives no schema data (`.length`, a scalar), and TACTIQL1001 about "a function passed in" where it does.
     const at = [...compile('fieldsApart.tsx').diagnostics].sort((a, b) => a.line - b.line);
     expect(at.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
-      '9:14', '15:14', '21:14', '25:23', '30:14', '40:11',
+      '9:14', '15:14', '21:14', '25:23', '30:14', '40:11', '59:14', '59:61', '63:16',
     ].map((at) => `${at} TACTIQL1002[call-on-data]`));
     const said = (line: number) => compile('fieldsApart.tsx').diagnostics.find((d) => d.line === line)!;
     expect(said(9).message).toContain('Call it on its object: query.todos({ limit: 1 }) (after const query = startQuery()).');
     expect(said(15).message).toContain('Call it on its object: query.todos({ limit: 1 }).');
     expect(said(40).message).toContain('write query.search({ text: <String!> }) where it is read');
     expect(said(40).fix).toBeUndefined();
+    expect(said(59).message).toContain('Call the field itself, with its arguments: todo.comments({ first: 2 })');
+    expect(said(63).message).toContain('"todo.comments" is data, not a function, so it has no "bind"');
     const docs = Object.fromEntries(compile('fieldsApart.tsx').operations.map((operation) => [operation.name, operation.document]));
     expect(flat(docs.fieldsApart_ApartValueQuery!)).toMatch(/todos \{[^}]* text /);
     expect(flat(docs.fieldsApart_ApartOnCopyQuery!)).toMatch(/comments_\w+: comments\(first: 2\)/);

@@ -52,3 +52,14 @@ export function ApartOnCopy() {
   const copy = { ...query.todos({ limit: 1 })[0]! };
   return <p>{copy.comments({ first: 2 }).length}{query.todos.length}</p>;
 }
+
+// A function's own methods, which the type of the field lets the code call and the value it holds does not have.
+export function ApartBound() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  return <p>{todo.comments.bind(todo)({ first: 2 }).length}{todo.comments.call(todo, { first: 3 }).length}</p>;
+}
+export function ApartBoundConst() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const load = todo.comments.bind(todo);
+  return <p>{load({ first: 2 }).length}</p>;
+}
