@@ -211,9 +211,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     };
     const startMutation = () => async (artifact: Artifact, field: string, variables?: Record<string, unknown>) =>
       (execute(artifact, variables) as Record<string, unknown>)[field];
-    const startSubscription = () => (artifact: Artifact, field: string, variables?: Record<string, unknown>) => {
-      sent.push({ operation: artifact.name, variables: JSON.parse(JSON.stringify(variables ?? {})) });
-      return null;
+    // One event, as the server answers the document: the reducer folds it, or it is the value; nothing while paused.
+    const startSubscription = () => (artifact: Artifact, field: string, variables?: Record<string, unknown>, reducerOrOptions?: unknown, options?: { pause?: boolean }) => {
+      const variableValues = JSON.parse(JSON.stringify(variables ?? {}));
+      sent.push({ operation: artifact.name, variables: variableValues });
+      const reducer = typeof reducerOrOptions === 'function' ? reducerOrOptions as (previous: unknown, event: unknown) => unknown : undefined;
+      if ((reducer ? options : reducerOrOptions as typeof options)?.pause) return undefined;
+      const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+      expect(result.errors).toBeUndefined();
+      const event = (guardData(JSON.parse(JSON.stringify(result.data)), artifact, variables) as Record<string, unknown>)[field];
+      return reducer ? reducer(undefined, event) : event;
     };
     // Every page, one after another, as the runtime loads them.
     type Page = (query: unknown, param: unknown) => unknown;

@@ -17,6 +17,8 @@ import type { AnalysisHost, CallLike, FnNode } from '../analysis-types.ts';
 import { simplifyGuards } from '../analyze-functions.ts';
 import { REPORTED } from '../analyze-tables.ts';
 import { CompiledCalls } from './compiled-calls.ts';
+import { mergeSelections, placeFree, selectionsClash } from '../operations/shared-subscriptions.ts';
+import { printArguments } from '../../shared/print.ts';
 
 export class ModuleAnalysis extends CompiledCalls {
   private ran = false;
@@ -387,6 +389,7 @@ export class ModuleAnalysis extends CompiledCalls {
     }
 
     this.checkSerialized();
+    this.shareSubscriptions();
     for (const operation of this.operations) this.finalize(operation);
     for (const fragment of this.fragments.values()) this.finalizeFragment(fragment);
     for (const operation of this.operations) this.checkReadsSomething(operation);
@@ -411,6 +414,126 @@ export class ModuleAnalysis extends CompiledCalls {
     this.groupUntraced();
     this.groupKept();
     return this;
+  }
+
+  /**
+   * Calls of one subscription field with the same arguments in one function (a component, a hook) are one operation:
+   * urql runs one stream for a document and its variables, and two calls would otherwise send two documents, which
+   * select what each call reads. The later call's selection goes into the first's, and the later call takes its
+   * name and is compiled with its artifact; each call keeps its reducer, its options and its place among the hooks.
+   * Strict, since a wrong match would be a request the code did not ask for: the same printed arguments, variables
+   * of the same text from the same declarations, nothing selected that a call computes where it is (a condition, a
+   * value handed to a component), no `context` of a call's own (urql would send the first call's), and `insert`,
+   * `remove` or `refetch` with list checks in at most one of them. Anything else stays an operation of its own.
+   * Names stay as they were given: a call that joins another leaves its number unused, so the others keep theirs.
+   */
+  private shareSubscriptions(): void {
+    const groups = new Map<string, OperationIR[]>();
+    for (const operation of this.operations) {
+      const key = this.sharingKey(operation);
+      if (key === undefined) continue;
+      const group = groups.get(key);
+      if (group) group.push(operation);
+      else groups.set(key, [operation]);
+    }
+    for (const [leader, ...followers] of groups.values()) {
+      for (const follower of followers) {
+        if (!this.sameSources(leader!, follower) || selectionsClash(leader!.set, follower.set)) continue;
+        if (hasListChecks(leader!) && hasListChecks(follower)) continue;
+        this.joinOperation(leader!, follower);
+      }
+    }
+  }
+
+  /** What makes two subscription calls one operation (see `shareSubscriptions`); undefined for a call that keeps its own. */
+  private sharingKey(operation: OperationIR): string | undefined {
+    const meta = this.operationMeta.get(operation);
+    const executor = meta?.executor;
+    if (operation.operation !== 'subscription' || !meta?.boundary || !executor || executor.passthrough) return undefined;
+    const { call } = meta;
+    if (call.arguments.some((arg) => arg.kind === this.kind.SpreadElement)) return undefined;
+    // `field(args, reducer, options)`, leaving out what is not given: anything after the options is not the runtime's.
+    const at = (executor.field.args.length ? 1 : 0) + (executor.reducer ? 1 : 0);
+    if (call.arguments.length > at + 1 || !this.optionsShared(call.arguments[at])) return undefined;
+    if (operation.variables.some((variable) => !this.variableNodes.has(variable)) || !placeFree(operation.set)) return undefined;
+    const root = [...operation.set.fields.values()][0];
+    const variables = operation.variables.map((variable) =>
+      [variable.name, variable.type, variable.expr, variable.default ?? null, variable.ambient ? [variable.ambient.template, variable.ambient.bindings] : null]);
+    return JSON.stringify([keyOf(meta.boundary), this.text(executor.receiver), executor.field.name, root ? printArguments(root.args) : '', variables]);
+  }
+
+  /** Options a call can share a stream with: none, or an object literal of named options without `context`. */
+  private optionsShared(options: Ast.Node | undefined): boolean {
+    const k = this.kind;
+    const value = options && this.skipOuter(options);
+    if (!value || (value.kind === k.Identifier && (value as Ast.Identifier).text === 'undefined')) return true;
+    if (value.kind !== k.ObjectLiteralExpression) return false;
+    return (value as Ast.ObjectLiteralExpression).properties.every((property) => {
+      if (property.kind === k.SpreadAssignment) return false;
+      const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+      return name !== undefined && name !== 'context';
+    });
+  }
+
+  /** Whether each variable of two calls is computed from the same values: the same text (`sharingKey`), from the same declarations. */
+  private sameSources(a: OperationIR, b: OperationIR): boolean {
+    const k = this.kind;
+    const alike = (x: Ast.Node, y: Ast.Node): boolean => {
+      const left = this.skipOuter(x);
+      const right = this.skipOuter(y);
+      if (left.kind !== right.kind) return false;
+      switch (left.kind) {
+        case k.Identifier:
+        case k.ShorthandPropertyAssignment: {
+          const name = (node: Ast.Node) => (node.kind === k.ShorthandPropertyAssignment ? (node as Ast.ShorthandPropertyAssignment).name : node);
+          const declaration = this.declarationOf(name(left));
+          return !!declaration && same(declaration, this.declarationOf(name(right)));
+        }
+        case k.PropertyAccessExpression:
+          return alike((left as Ast.PropertyAccessExpression).expression, (right as Ast.PropertyAccessExpression).expression);
+        case k.ThisKeyword:
+        case k.StringLiteral:
+        case k.NumericLiteral:
+        case k.NoSubstitutionTemplateLiteral:
+        case k.TrueKeyword:
+        case k.FalseKeyword:
+        case k.NullKeyword:
+          return true;
+        default:
+          return false;
+      }
+    };
+    return a.variables.length === b.variables.length &&
+      a.variables.every((variable, index) => alike(this.variableNodes.get(variable)!, this.variableNodes.get(b.variables[index]!)!));
+  }
+
+  /** A later call's operation joins the first's (see `shareSubscriptions`). */
+  private joinOperation(leader: OperationIR, follower: OperationIR): void {
+    mergeSelections(leader.set, follower.set);
+    if (hasListChecks(follower)) {
+      for (const key of LIST_CHECKS) (leader as unknown as Record<string, unknown>)[key] = follower[key];
+    }
+    // What was recorded under its name (checked reads, argument sites) is the shared operation's now.
+    const from = follower.name;
+    for (const read of this.checkedReads.values()) {
+      const places = read.roots.get(from);
+      if (places) {
+        read.roots.delete(from);
+        const kept = read.roots.get(leader.name);
+        if (kept) for (const place of places) kept.add(place);
+        else read.roots.set(leader.name, places);
+      }
+      const paths = read.rootPaths.get(from);
+      if (paths) {
+        read.rootPaths.delete(from);
+        if (!read.rootPaths.has(leader.name)) read.rootPaths.set(leader.name, paths);
+      }
+    }
+    for (const site of this.argumentSites) if (site.root.kind === 'operation' && site.root.name === from) site.root = { kind: 'operation', name: leader.name };
+    follower.name = leader.name;
+    follower.sharedWith = leader;
+    this.operations.splice(this.operations.indexOf(follower), 1);
+    this.sharedCalls.push(follower);
   }
 
   /**
@@ -448,3 +571,8 @@ export class ModuleAnalysis extends CompiledCalls {
       `(${START_QUERY}().viewer.name), hand the data to a component or hook that reads them, or remove the call.`, { recipe: 'read-fields' });
   }
 }
+
+/** What a subscription call's `insert` and `remove` give its operation: one call's per operation (see `shareSubscriptions`). */
+const LIST_CHECKS = ['changesLists', 'eventRefetch', 'inserts', 'removeLists', 'removeCall', 'removeFromFeed', 'removeFeeds', 'entities'] as const;
+
+const hasListChecks = (operation: OperationIR): boolean => LIST_CHECKS.some((key) => operation[key] !== undefined);

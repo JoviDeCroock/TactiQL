@@ -30,11 +30,13 @@ import { SiteKeys } from './site-keys.ts';
 export abstract class Linking extends SiteKeys {
   /** @internal An operation's link if one was made (`link`), without making it: what an editor may answer from. */
   heldLink(operation: OperationIR): LinkedOperation | undefined {
-    return this.links.get(operation);
+    return this.links.get(operation.sharedWith ?? operation);
   }
 
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
+    // A subscription call that shares an earlier call's operation is sent as that one.
+    if (operation.sharedWith) return this.link(operation.sharedWith);
     // Under the frame of its module's links: what linking reads of other files is recorded in `linkUses`.
     const file = this.analysisOf(operation.file)?.file ?? operation.file;
     this.linkDepth++;

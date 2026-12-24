@@ -259,7 +259,6 @@ export function manifest(suite: Suite): void {
       'state_StoredQuery',
       'subscriptions_Feed_tickSubscription',
       'subscriptions_Feed_todoAddedSubscription',
-      'subscriptions_Feed_todoAddedSubscription2',
       'subscriptions_Feed_todoAddedSubscription3',
       'transforms_nestedQuery',
       'transforms_nestedQuery2',
@@ -276,6 +275,6 @@ export function manifest(suite: Suite): void {
       'whyDestructured_DestructuredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([223, 21, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([223, 21, 5]);
   });
 }

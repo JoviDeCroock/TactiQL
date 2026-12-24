@@ -68,6 +68,8 @@ The fields you read from an event are the fields the subscription asks for.
 - To stop listening for a while, pass `pause` as the last argument:
   `subscription.todoAdded({ pause: !live })`.
 - When the arguments change, the value is `undefined` again until the first new event.
+- Two calls of one field with the same arguments in a component or hook share one stream. Each keeps its
+  own value and options.
 - An error throws while rendering, so an error boundary catches it.
 
 ```tsx

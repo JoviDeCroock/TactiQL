@@ -90,6 +90,7 @@ export function mutationsAndSubscriptions(suite: Suite): void {
       "subscription subscriptions_Feed_todoAddedSubscription($authorId: ID) {
         todoAdded(authorId: $authorId) {
           __typename
+          text
           ...TodoItem_todo
         }
       }
@@ -107,13 +108,6 @@ export function mutationsAndSubscriptions(suite: Suite): void {
         }
         done
         text
-      }
-
-      subscription subscriptions_Feed_todoAddedSubscription2($authorId: ID) {
-        todoAdded(authorId: $authorId) {
-          __typename
-          text
-        }
       }
 
       subscription subscriptions_Feed_todoAddedSubscription3 {
@@ -149,7 +143,7 @@ export function mutationsAndSubscriptions(suite: Suite): void {
       export function Feed(props: { authorId: string; paused: boolean }) {
         const subscription = startSubscription();
         const latest = subscription($tactiql_subscriptions_Feed_todoAddedSubscription, "todoAdded", { authorId: props.authorId });
-        const texts = subscription($tactiql_subscriptions_Feed_todoAddedSubscription2, "todoAdded", { authorId: props.authorId }, (all: string[] = [], todo) => [...all, todo.text]);
+        const texts = subscription($tactiql_subscriptions_Feed_todoAddedSubscription, "todoAdded", { authorId: props.authorId }, (all: string[] = [], todo) => [...all, todo.text]);
         const todos = subscription($tactiql_subscriptions_Feed_todoAddedSubscription3, "todoAdded", undefined, appendTodo);
         const ticks = subscription($tactiql_subscriptions_Feed_tickSubscription, "tick", undefined, { pause: props.paused });
         return (
@@ -281,9 +275,9 @@ export function mutationsAndSubscriptions(suite: Suite): void {
 
   it('picks an executor field by the value of a constant key, and rejects any other key', () => {
     const result = compiler.transform(file('executors/keys.ts'))!;
+    // The two keys that name tick() are two calls of one field with the same arguments: one operation.
     expect(result.operations.map((operation) => operation.name)).toEqual([
       'keys_Ticks_tickSubscription',
-      'keys_Ticks_tickSubscription2',
       'keys_Ticks_todoAddedSubscription',
     ]);
     expect(messages('executors/keys.ts')).toMatchInlineSnapshot(`
@@ -298,14 +292,8 @@ export function mutationsAndSubscriptions(suite: Suite): void {
       "subscription reducers_Wrapped_todoAddedSubscription {
         todoAdded {
           __typename
-          text
-        }
-      }
-
-      subscription reducers_Wrapped_todoAddedSubscription2 {
-        todoAdded {
-          __typename
           id
+          text
         }
       }
 

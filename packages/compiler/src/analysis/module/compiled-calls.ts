@@ -31,6 +31,9 @@ export abstract class CompiledCalls extends Captures {
 
   private keyParameters = new Map<FragmentIR, { read: string; edits: Edit[] } | { reason: string; cause: KeyRefusalCause }>();
 
+  /** Subscription calls whose operation joined an earlier call's (`OperationIR.sharedWith`): compiled with its artifact and variables. */
+  protected readonly sharedCalls: OperationIR[] = [];
+
   /**
    * Every rewrite of the module, composed inside-out: an edit that contains others
    * carries their rewritten text, so queries, executor calls and field reads nest in
@@ -69,12 +72,22 @@ export abstract class CompiledCalls extends Captures {
       ...this.operations
         .filter((operation) => operation.operation !== 'query')
         .map((operation) => ({ size: operation.end - operation.start, apply: () => this.executorEdits(operation, edits, variablesOf(operation)) })),
+      ...this.sharedCalls.map((call) => ({ size: call.end - call.start, apply: () => this.executorEdits(call, edits, this.sharedVariables(call, variablesOf(call.sharedWith!))) })),
       ...checked.map((read) => ({ size: read.call.end - read.call.getStart(this.sourceFile), apply: () => [this.verifyEdit(read, edits)] })),
     ].sort((a, b) => a.size - b.size);
     for (const { apply } of composite) edits.push(...apply());
     const held = verify ? this.heldEdits() : [];
     this.checksHeld = held.length > 0;
     return outermost([...edits, ...held]);
+  }
+
+  /**
+   * The variables a call that shares an operation sends (see `sharedCalls`): the shared operation's, each of its own
+   * arguments as this call writes it (the same text, from the same declarations), so it is evaluated here.
+   */
+  private sharedVariables(call: OperationIR, linked: readonly VariableDef[]): VariableDef[] {
+    const own = new Map(call.sharedWith!.variables.map((variable, index) => [variable, call.variables[index]!]));
+    return linked.map((variable) => own.get(variable) ?? variable);
   }
 
   /**

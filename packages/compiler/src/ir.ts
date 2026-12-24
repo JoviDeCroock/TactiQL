@@ -531,6 +531,12 @@ export interface OperationIR {
   inserts?: InsertCheck[] | undefined;
   /** A mutation call whose optimistic value writes a field whole: checked against what the project's queries read there once it is linked. */
   values?: ValueCheck[] | undefined;
+  /**
+   * Set on a subscription call that shares an earlier call's operation (the same field with the same arguments in
+   * the same function, see `shareSubscriptions` in module-analysis.ts): that operation, whose name this one takes.
+   * Its call is compiled with that operation's artifact; it is not among its module's operations.
+   */
+  sharedWith?: OperationIR | undefined;
 }
 
 /**

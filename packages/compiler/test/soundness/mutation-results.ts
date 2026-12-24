@@ -1,9 +1,9 @@
-/** What is read of a mutation's result, awaited, in .then, unwrapped or handed on. Run by `soundness.test.ts`. */
+/** What is read of a mutation's result, awaited, in .then, unwrapped or handed on; subscriptions sharing a stream. Run by `soundness.test.ts`. */
 import { expect, it } from 'vitest';
 import type { Suite } from './suite.ts';
 
 export function mutationResults(suite: Suite): void {
-  const { compile, documents, errors, run } = suite;
+  const { compile, documents, errors, run, runProgram } = suite;
 
   it('selects what the caller reads of a member of the mutation result an action returns (AN audit)', async () => {
     // AN's program, `mutation.addTodo(...).author` returned by the action, reads author off the promise: undefined whatever is
@@ -140,5 +140,42 @@ export function mutationResults(suite: Suite): void {
     expect(document('useAll_todoAddedSubscription')).toContain('todoAdded(authorId: $authorId) { __typename done }');
     expect(document('update_updateTodoMutation')).toContain('updateTodo(input: {id: $id}) { __typename done text }');
     expect(compile('../hooks/executorCallers.ts').diagnostics).toEqual([]);
+  });
+
+  it('sends calls of one subscription field with the same arguments in one function as one operation, and keeps the others apart', async () => {
+    const docs = documents('sharedSubscriptions.tsx');
+    const names = Object.keys(docs).map((name) => name.replace(/^sharedSubscriptions_/, ''));
+    // One each for the calls that share; the others keep their own, and their numbers.
+    expect(names).toEqual([
+      'SharedLatest_todoAddedSubscription',
+      'useSharedTicks_tickSubscription',
+      'ApartValues_todoAddedSubscription', 'ApartValues_todoAddedSubscription2', 'ApartValues_todoAddedSubscription3',
+      'ApartShadowed_todoAddedSubscription', 'ApartShadowed_todoAddedSubscription2',
+      'ApartLater_todoAddedSubscription', 'ApartLater_todoAddedSubscription2',
+      'ApartHanded_todoAddedSubscription', 'ApartHanded_todoAddedSubscription2',
+      'ApartContext_todoAddedSubscription', 'ApartContext_todoAddedSubscription2',
+      'useApartOne_todoAddedSubscription', 'useApartTwo_todoAddedSubscription',
+    ]);
+    // What each of the three calls reads.
+    expect(docs.sharedSubscriptions_SharedLatest_todoAddedSubscription!.replace(/\s+/g, ' '))
+      .toContain('todoAdded(authorId: $authorId) { __typename author { __typename name } done text }');
+    const runs: unknown[] = [];
+    for (const [fn, ...args] of [['SharedLatest', 'u1'], ['SharedLatest', ''], ['SharedTicks'], ['ApartValues', 'a', 'b'], ['ApartShadowed', 'u1'], ['ApartLater', 'u1', 2],
+      ['ApartHanded', { base: 4 }], ['ApartContext', 'u1'], ['ApartFunctions', 'u1']] as [string, ...unknown[]][]) {
+      const { value, sent } = await runProgram('sharedSubscriptions.tsx', 'sharedSubscriptions.tsx', fn, ...args);
+      runs.push([fn, ...args, value, new Set(sent.map((each) => each.operation)).size]);
+    }
+    // The value of each call, and how many operations the function sent.
+    expect(runs).toEqual([
+      ['SharedLatest', 'u1', ['user 7', ['todo 7'], false], 1],
+      ['SharedLatest', '', ['user 7', ['todo 7'], undefined], 1],
+      ['SharedTicks', [1, 1], 1],
+      ['ApartValues', 'a', 'b', ['todo 7', false, '7'], 3],
+      ['ApartShadowed', 'u1', ['todo 7', false], 2],
+      ['ApartLater', 'u1', 2, ['todo 7', 3], 2],
+      ['ApartHanded', { base: 4 }, 'todo 7avatar-8', 2],
+      ['ApartContext', 'u1', ['todo 7', false], 2],
+      ['ApartFunctions', 'u1', ['todo 7', false], 2],
+    ]);
   });
 }

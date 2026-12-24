@@ -57,26 +57,6 @@ subscription LatestTodo_todoAddedSubscription {
   }
 }
 
-# LatestTodo_todoAddedSubscription2 · subscription · src/LatestTodo.tsx › LatestTodo · id 277ec8b87e98
-subscription LatestTodo_todoAddedSubscription2 {
-  todoAdded {
-    #@ for other queries (Todo.author): src/Team.tsx › Team, src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
-    author {  # for other queries
-      id  # key
-      #@ for other queries (User.name): src/AllTodos.tsx › AllTodos, src/Header.tsx › Header, src/Search.tsx › Search and 5 more
-      name  # for other queries
-      #@ for other queries (User.status): src/Team.tsx › Team
-      status  # for other queries
-    }
-    #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos and 3 more
-    id  # key · for other queries
-    #@ for other queries (Todo.status): src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList and 1 more
-    status  # for other queries
-    #@ for other queries (Todo.text): src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos, src/TodoDetails.tsx › TodoDetails and 4 more
-    text  # for other queries
-  }
-}
-
 # SearchQuery · query · src/Search.tsx › Search · id 3f99031248d4
 query SearchQuery($text: String!) {
   #@ read at src/Search.tsx › Search

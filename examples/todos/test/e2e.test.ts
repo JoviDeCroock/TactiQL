@@ -162,7 +162,6 @@ describe('example app, compiled by the vite plugin', () => {
       'query pageQueries_todoCommentsQuery',
       'query useViewerQuery',
       'subscription LatestTodo_todoAddedSubscription',
-      'subscription LatestTodo_todoAddedSubscription2',
     ]);
   });
 
@@ -180,10 +179,10 @@ describe('example app, compiled by the vite plugin', () => {
     expect(result.added).toContain('Added “Try mutations” for Ada');
     const [added] = find(requests, documents.manifest, 'mutation TodoList_onSubmit_addTodoMutation');
     expect(added!.variables).toEqual({ text: 'Try mutations' });
-    // Both subscriptions heard of it: the latest event, rendered by a fragment
-    // component, and the reducer's count.
+    // Both calls heard of it, the latest event, rendered by a fragment component,
+    // and the reducer's count, over one stream: their arguments are equal.
     expect(result.added).toMatch(/<p>1 added, latest: <label>.*Try mutations<\/label><\/p>/);
-    expect(find(requests, documents.manifest, 'subscription LatestTodo_todoAddedSubscription')).toHaveLength(2);
+    expect(find(requests, documents.manifest, 'subscription LatestTodo_todoAddedSubscription')).toHaveLength(1);
     // Toggling showed the optimistic value while the server's answer was held back,
     // then refetched the list.
     expect(result.loaded).not.toContain('<s>Write the compiler</s>');

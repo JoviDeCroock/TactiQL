@@ -55,24 +55,6 @@ subscription LatestTodo_todoAddedSubscription {
   }
 }
 
-# LatestTodo_todoAddedSubscription2 · subscription · src/LatestTodo.tsx › LatestTodo · id 4b0106871b29
-subscription LatestTodo_todoAddedSubscription2 {
-  todoAdded {
-    #@ for other queries (Todo.author): src/TodoItem.tsx › TodoItem
-    author {  # for other queries
-      id  # key
-      #@ for other queries (User.name): src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList, src/Viewer.tsx › Avatar and 2 more
-      name  # for other queries
-    }
-    #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList
-    id  # key · for other queries
-    #@ for other queries (Todo.status): src/TodoItem.tsx › TodoItem
-    status  # for other queries
-    #@ for other queries (Todo.text): src/AllTodos.tsx › AllTodos, src/TodoItem.tsx › TodoItem
-    text  # for other queries
-  }
-}
-
 # TodoItem_toggleTodoMutation · mutation · src/TodoItem.tsx › TodoItem · id bc47734225f8
 mutation TodoItem_toggleTodoMutation($id: ID!) {
   toggleTodo(id: $id) {

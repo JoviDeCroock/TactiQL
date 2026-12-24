@@ -58,5 +58,8 @@ export function rootValue() {
     viewer: () => user(0),
     addTodo: ({ text }: { text: string }) => ({ ...todo('9'), text }),
     deleteTodo: ({ id }: { id: string }) => id !== '',
+    // A subscription's event (see `startSubscription` in suite.ts).
+    todoAdded: () => todo('7'),
+    tick: () => 1,
   };
 }
