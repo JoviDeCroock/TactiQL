@@ -176,6 +176,7 @@ export abstract class TypedPositions extends FragmentOwners {
       if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node))) && !this.libraryHolds(node)) continue;
       // The value of a data context's provider: what its readers read is selected member by member (`spreadContextReaders`).
       if (this.providedValue(node)) continue;
+      if (this.ofPattern(node)) continue;
       // A spread into an element's props with attributes written after it: what it passes is checked property by
       // property without those (`spreadPassThrough`), as what they override is not read from it.
       if (node.parent?.kind === k.JsxSpreadAttribute) {
@@ -200,6 +201,21 @@ export abstract class TypedPositions extends FragmentOwners {
       if (!expected || this.isLoose(expected) || this.facts.carried(expected).length) continue;
       this.sink(node, expected, undefined);
     }
+  }
+
+  /**
+   * Whether a value stands in an object or list taken apart where it is written (`const { author, text } = { ...todo,
+   * author: viewer }`): the place has no type of its own, the checker gives it the pattern's names, each any. What the
+   * pattern reads is followed as any pattern's is.
+   */
+  private ofPattern(node: Ast.Node): boolean {
+    const k = this.kind;
+    const passes = new Set<number>([k.SpreadAssignment, k.SpreadElement, k.PropertyAssignment, k.ShorthandPropertyAssignment, k.ObjectLiteralExpression,
+      k.ArrayLiteralExpression, k.ParenthesizedExpression, k.NonNullExpression, k.ConditionalExpression]);
+    let at = node;
+    while (at.parent && passes.has(at.parent.kind)) at = at.parent;
+    const declaration = at.parent as Ast.VariableDeclaration | undefined;
+    return declaration?.kind === k.VariableDeclaration && !same(at, node) && !declaration.type && declaration.name.kind !== k.Identifier;
   }
 
   /**

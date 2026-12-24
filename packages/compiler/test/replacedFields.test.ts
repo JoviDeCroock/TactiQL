@@ -18,6 +18,9 @@ const DRAFT = `import { edit } from 'drafts';\n`;
 const FOLLOWED: Record<string, readonly [body: string, before?: string]> = {
   'a copy read directly': [`const t = list[0]!; const c = { ...t, author: first.author }; return c.author?.name;`],
   'a copy taken apart': [`const t = list[0]!; const c = { ...t, author: first.author }; const { author } = c; return author?.name;`],
+  'a copy taken apart where it is written': [`const { author, text } = { ...list[0]!, author: first.author }; return [author?.name, text];`],
+  'a copy taken apart where it is written, in a list': [`const [{ author }] = [{ ...list[0]!, author: first.author }]; return author?.name;`],
+  'a copy taken apart where it is written, with a default and a rest': [`const { author = null, ...rest } = { ...list[0]!, author: first.author }; return [author?.name, rest.text];`],
   'a copy taken apart with a rest': [`const t = list[0]!; const c = { ...t, author: first.author }; const { author, ...rest } = c; return [author?.name, rest.text];`],
   'Object.assign onto an empty object': [`const t = list[0]!; const c = Object.assign({}, t, { author: first.author }); return c.author?.name;`],
   'a key written in brackets': [`const t = list[0]!; const c: Todo = { ...t, ['author']: first.author }; return c.author?.name;`],
