@@ -105,7 +105,7 @@ query AllTodos_feedPagesQuery($after: String) {
 | `retry()` | Does what failed again |
 
 `startPages()` also takes [options](loading.md#query-options) as its third argument: `keepPrevious`,
-`pollInterval`, `partial` and `directives`.
+`pollInterval`, `partial`, `directives` and [`stableUnder`](cache.md#a-querys-list-that-a-mutation-leaves-alone).
 
 **Refresh** with `refetch(feed)`. It loads the pages again from the first, up to as many as were
 loaded, and shows them together once all are in. When it fails, the promise rejects and the old list

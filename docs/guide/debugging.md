@@ -13,6 +13,9 @@ import { requestLog } from '@tactiql/runtime/testing';
 if (import.meta.env.DEV) requestLog(api.client, console.log);
 ```
 
+`import.meta.env` is Vite's. With Next.js, webpack or another bundler, write
+`if (process.env.NODE_ENV !== 'production')`.
+
 Each line names an operation and, in parentheses, [the reason it was sent](#find-the-reason).
 
 ### In a test

@@ -139,7 +139,7 @@ An api with `shared: true` may serve every request, for data that is the same fo
 ## TanStack Start
 
 Set TactiQL up [as on Vite](setup.md#setup). `init` adds `tactiql()` to the plugins next to
-`tanstackStart()`. Then add three files:
+`tanstackStart()`. Then add these files:
 
 ```tsx fragment
 // src/api.ts
@@ -147,12 +147,14 @@ import { createIsomorphicFn } from '@tanstack/react-start';
 import { getRequestHeader } from '@tanstack/react-start/server';
 import { connect } from './graphql';
 
-const url = 'http://localhost:4000/graphql'; // the server needs the full address
-
-// On the server: an api per request, with this visitor's cookie.
+// The server needs your API's full address, and sends this visitor's cookie on.
 export const createApi = createIsomorphicFn()
-  .server(() => connect({ url, fetchOptions: { headers: { cookie: getRequestHeader('cookie') ?? '' } }, stream: true }))
-  .client(() => connect({ url }));
+  .server(() => connect({
+    url: 'http://localhost:4000/graphql',
+    fetchOptions: { headers: { cookie: getRequestHeader('cookie') ?? '' } },
+    stream: true,
+  }))
+  .client(() => connect({ url: '/graphql' }));
 
 // src/router.tsx
 import { Hydrate } from '@tactiql/runtime/react';
@@ -164,7 +166,7 @@ export function getRouter() {
   const api = createApi();
   return createRouter({
     routeTree,
-    InnerWrap: ({ children }) => <Hydrate api={api} url="http://localhost:4000/graphql">{children}</Hydrate>,
+    InnerWrap: ({ children }) => <Hydrate api={api} url="/graphql">{children}</Hydrate>,
   });
 }
 
@@ -189,6 +191,9 @@ const fetch = createStartHandler(
 
 export default createServerEntry({ fetch });
 ```
+
+The browser asks `/graphql` on your site's own address, so that it sends the cookie too. Serve your API
+there, or forward that path to it, in development with Vite's `server.proxy`.
 
 `getRouter()` runs once per request on the server, so each visitor gets an api of their own.
 
@@ -230,7 +235,7 @@ import { use } from 'react';
 import { ApiContext } from './api';
 
 export default function App() {
-  return <Hydrate api={use(ApiContext)!} url="http://localhost:4000/graphql"><Outlet /></Hydrate>;
+  return <Hydrate api={use(ApiContext)!} url="/graphql"><Outlet /></Hydrate>;
 }
 
 // app/entry.client.tsx
@@ -240,38 +245,74 @@ import { HydratedRouter } from 'react-router/dom';
 import { ApiContext } from './api';
 import { connect } from './graphql';
 
-const api = connect({ url: 'http://localhost:4000/graphql' });
+const api = connect({ url: '/graphql' });
 
 startTransition(() => {
   hydrateRoot(document, <StrictMode><ApiContext value={api}><HydratedRouter /></ApiContext></StrictMode>);
 });
 ```
 
-In `app/entry.server.tsx`, make the api for the request, wrap the tree and pipe through `html`:
+Replace `app/entry.server.tsx`. It makes the api for the request and sends what `<Hydrate>` fetched along
+with the HTML:
 
-```diff
-+import { hydrationStream } from '@tactiql/runtime/react';
-+import { ApiContext } from './api';
-+import { connect } from './graphql';
+```tsx fragment
+// app/entry.server.tsx
+import { PassThrough } from 'node:stream';
+import { createReadableStreamFromReadable } from '@react-router/node';
+import { hydrationStream } from '@tactiql/runtime/react';
+import { isbot } from 'isbot';
+import { renderToPipeableStream } from 'react-dom/server';
+import { type EntryContext, ServerRouter } from 'react-router';
+import { ApiContext } from './api';
+import { connect } from './graphql';
 
-+    const api = connect({
-+      url: 'http://localhost:4000/graphql',
-+      fetchOptions: { headers: { cookie: request.headers.get('cookie') ?? '' } },
-+      signal: request.signal,
-+      stream: true,
-+    });
-+    const html = hydrationStream();
-     const { pipe, abort } = renderToPipeableStream(
--      <ServerRouter context={routerContext} url={request.url} />,
-+      html.wrap(<ApiContext value={api}><ServerRouter context={routerContext} url={request.url} /></ApiContext>),
-       {
-         [readyOption]() {
-           // ...
--          pipe(body);
-+          pipe(html.into(body));
+export default function handleRequest(request: Request, status: number, headers: Headers, routerContext: EntryContext) {
+  // An api for this request alone, with the visitor's cookie.
+  const api = connect({
+    url: 'http://localhost:4000/graphql', // the server needs the full address
+    fetchOptions: { headers: { cookie: request.headers.get('cookie') ?? '' } },
+    signal: request.signal,
+    stream: true,
+  });
+  const html = hydrationStream();
+  const page = html.wrap(<ApiContext value={api}><ServerRouter context={routerContext} url={request.url} /></ApiContext>);
+
+  return new Promise<Response>((resolve, reject) => {
+    const send = () => {
+      const body = new PassThrough();
+      headers.set('Content-Type', 'text/html');
+      resolve(new Response(createReadableStreamFromReadable(body), { headers, status }));
+      pipe(html.into(body));
+    };
+    // A crawler gets the whole page at once.
+    const crawler = isbot(request.headers.get('user-agent') ?? '');
+    const { pipe, abort } = renderToPipeableStream(page, {
+      onShellReady: crawler ? undefined : send,
+      onAllReady: crawler ? send : undefined,
+      onShellError: reject,
+      onError: (error) => console.error(error),
+    });
+    request.signal.addEventListener('abort', () => abort());
+  });
+}
 ```
 
-Render screens from your routes, each in `<QueryRoot>`.
+This is for Node.js. On another host, keep the file that `reveal` wrote. Wrap its tree in `html.wrap()`
+and send the stream through `html.transform`.
+
+Render your screens from the routes:
+
+```tsx fragment
+// app/routes/home.tsx
+import { QueryRoot } from '../QueryRoot';
+import { TodoList } from '../TodoList';
+
+export default function Home() {
+  return <QueryRoot><TodoList /></QueryRoot>;
+}
+```
+
+As with TanStack Start, serve `/graphql` on your site's own address.
 
 ## Preact
 

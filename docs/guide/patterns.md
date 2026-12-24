@@ -29,7 +29,7 @@ This list is fixed for the 0.1 releases:
 | Tell types apart | `node.__typename === 'User'` | [The rules](queries.md#the-rules) |
 | Pass arguments | Literals, props, and state or constants from before `startQuery()`, converted in place with `Number(x)` or `text.trim()` | [Arguments](queries.md#what-a-query-argument-may-be) |
 | Hand a child a callback | The callback reads the field and returns the value the child shows | [Callbacks](components.md#passing-data-through-a-callback) |
-| Remember a selection | Keep its id in state and look it up in the query's list, or keep the object in a `useState`, `useReducer` or `useRef` that only its own component sets | [State](libraries.md#state-stores-and-class-components) |
+| Remember a selection | Keep its id in state and look it up in the query's list, or keep the object in a `useState`, `useReducer` or `useRef` that only its own component sets | [State](state.md#where-the-data-goes) |
 | Share through context | A context made at the top of a module with a `null` default | [Context](components.md#data-through-context) |
 | Query outside a component | `defineQuery()` at the top of a module, run by its name | [Definitions](definitions.md#queries-outside-components) |
 | Load more | `startPages()` with two functions written in the call | [Lists and pagination](pagination.md) |
@@ -175,7 +175,7 @@ query TodoPickerQuery { todos_eae30699: todos(limit: 20) { id status text } }
 ```
 
 You can also keep the object itself in state that only this component sets, but it then stays as it
-was when clicked ([State](libraries.md#state-stores-and-class-components)). The team in
+was when clicked ([State](state.md#where-the-data-goes)). The team in
 [examples/pokedex](../../examples/pokedex/README.md#read-these-first) is a larger example.
 
 **4. A mutation that shows its result at once.**
@@ -331,4 +331,4 @@ context](components.md#data-through-context).
 
 ---
 
-Next: [State, tables and libraries](libraries.md) · [All guides](README.md)
+Next: [State and stores](state.md) · [All guides](README.md)

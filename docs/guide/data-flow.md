@@ -165,7 +165,7 @@ interface, and classes of the same shape.
 
 A class that stores data or callbacks in its constructor to use later is an error. Hand both to one
 call: `render(rows, columns)`. Class components are not followed
-([State, stores and class components](libraries.md#state-stores-and-class-components)).
+([State and stores](state.md#where-the-data-goes)).
 
 ## State, refs and stores
 

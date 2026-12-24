@@ -107,7 +107,7 @@ prop through every component. A component that receives data can use these direc
 argument or a condition:
 
 - a module-level `const`, such as `AVATAR.size`;
-- the `.value` of a module-level [signal](libraries.md#preact-signals), such as `currency.value`;
+- the `.value` of a module-level [signal](state.md#preact-signals), such as `currency.value`;
 - `useContext(Ctx)` of a context made in a module-level `const`;
 - operators over these and literals.
 

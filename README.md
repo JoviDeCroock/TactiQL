@@ -105,12 +105,14 @@ New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
 
 | Guide | Read it to learn about |
 | --- | --- |
+| [Build a small app](docs/guide/tutorial.md) | From an empty folder to a tested todo list, in about fifteen minutes |
 | [Setup and build](docs/guide/setup.md) | Install, connect to your API (also with a token), render a first query, check it in CI |
 | [Reading data](docs/guide/queries.md) | What gets fetched, and what you can pass as an argument |
 | [Loading, refreshing and errors](docs/guide/loading.md) | Loading states, retry, refetching, polling, keeping old data on screen |
 | [Sharing data between components](docs/guide/components.md) | Callbacks, context, and props that change what is fetched |
 | [Supported patterns](docs/guide/patterns.md) | Recipes to copy, and what to write in place of refused code |
-| [State, tables and libraries](docs/guide/libraries.md) | Keeping data in state or a store, table and chart libraries, lodash |
+| [State and stores](docs/guide/state.md) | Keeping a selection, zustand, Preact signals |
+| [Tables, charts and lodash](docs/guide/libraries.md) | TanStack Table, AG Grid, recharts, and libraries that read fields by name |
 
 ### Change data
 
@@ -157,9 +159,6 @@ New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
 | [The CLI and coding agents](docs/guide/cli.md) | Every `tactiql` command, the editor, and working with agents |
 | [Errors and how to fix them](docs/guide/errors.md) | Every `TACTIQL` code with its fix |
 | [Examples](docs/guide/examples.md) | Eleven apps to run, and where each feature is shown |
-
-The docs site is a shorter tour. Run it with `pnpm docs:dev`; its source is in
-[`docs/src`](docs/src/).
 
 ### For coding agents
 

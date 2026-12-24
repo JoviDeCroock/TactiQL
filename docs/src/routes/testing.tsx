@@ -10,7 +10,7 @@ export function Component() {
   return <Guide path="testing" intro="Test what the user sees with a client that answers by schema field name. Your tests can keep using country and name when the generated operation changes its response keys.">
     <h2>Render a screen without a server</h2>
     <p>In the <a href={base + 'get-started'}>Countries app</a>, install Vitest and print a fixture for the screen. The generated <code>graphql.testing.ts</code> provides a client typed against your schema. If you added a child that reads the capital, include its value in the fixture too.</p>
-    <Code file="Terminal">{`npm install -D vitest
+    <Code file="Terminal">{`npm install -D vitest happy-dom
 npx --no -- tactiql print --fixture CountryCard`}</Code>
     <Code file="src/CountryCard.test.tsx">{countryTest}</Code>
     <p>Run <code>npx vitest run</code>. React 19’s <code>prerender</code> waits for the query. With React Testing Library’s <code>render</code>, put <code>QueryRoot</code> around the card. Vitest reads the app’s Vite config. If you use a separate Vitest config, add <code>tactiql()</code> there as well.</p>

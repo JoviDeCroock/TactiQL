@@ -5,6 +5,7 @@ read back to `startQuery()` and writes the GraphQL query for you.
 
 New here? Take one of these routes:
 
+- **Start from nothing.** [Build a small app](tutorial.md) in about fifteen minutes.
 - **See it work.** [Change one row](../../examples/countries/README.md#change-one-row) of an example
   app and watch a field appear in its query.
 - **Use your own API.** [Set up TactiQL](setup.md), then read [Reading data](queries.md).
@@ -22,12 +23,14 @@ shows the common case first and keeps rare ones for a last section, Details.
 
 | Guide | Read it to learn about |
 | --- | --- |
+| [Build a small app](tutorial.md) | From an empty folder to a tested todo list, in about fifteen minutes |
 | [Setup and build](setup.md) | Install, connect to your API (also with a token), render a first query, check it in CI |
 | [Reading data](queries.md) | What gets fetched, and what you can pass as an argument |
 | [Loading, refreshing and errors](loading.md) | Loading states, retry, refetching, polling, keeping old data on screen |
 | [Sharing data between components](components.md) | Callbacks, context, and props that change what is fetched |
 | [Supported patterns](patterns.md) | Recipes to copy, and what to write in place of refused code |
-| [State, tables and libraries](libraries.md) | Keeping data in state or a store, table and chart libraries, lodash |
+| [State and stores](state.md) | Keeping a selection, zustand, Preact signals |
+| [Tables, charts and lodash](libraries.md) | TanStack Table, AG Grid, recharts, and libraries that read fields by name |
 
 ## Change data
 

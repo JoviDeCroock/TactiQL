@@ -104,8 +104,7 @@ npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.
    export default withTactiql({ /* your Next.js config */ });
    ```
 
-5. Fetch in a page. This one uses the Todos schema. Put your API's address in `connect()`. If your
-   app has no `src/` directory, leave `src/` out of the paths; the imports stay the same:
+5. Fetch in a page. This one uses the Todos schema. Put your API's address in `connect()`:
 
 ```tsx
 // src/queries.ts
@@ -113,19 +112,27 @@ import { defineQuery } from './graphql';
 
 export const openTodos = defineQuery((query) => query.todos({ status: 'OPEN', limit: 10 }));
 
-// src/app/page.tsx
-import { cache } from 'react';
-import { connect } from '../graphql';
-import { openTodos } from '../queries';
+// app/page.tsx
+import { cache, Suspense } from 'react';
+import { connect } from '../src/graphql';
+import { openTodos } from '../src/queries';
 
 // One client per request, so visitors never share a cache.
 const getApi = cache(() => connect({ url: 'https://example.com/graphql' }));
 
-export default async function Page() {
+async function TodoList() {
   const todos = await getApi().fetch(openTodos);
   return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
 }
+
+export default function Page() {
+  return <Suspense fallback={<p>Loading…</p>}><TodoList /></Suspense>;
+}
 ```
+
+These are the paths of a new `create-next-app`: pages in `app/`, and TactiQL's files in `src/`. If your
+pages are in `src/app/`, import from `../graphql` and `../queries`. Keep the `<Suspense>`: new apps turn
+on [Cache Components](server.md#with-cache-components), and a fetch outside it is then an error.
 
 Run `npx --no -- tactiql check` and `npm run dev`. For client components that load, refresh or change
 data, read [Server rendering](server.md#server-components) next. In the pages router, use a urql

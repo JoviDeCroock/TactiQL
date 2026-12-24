@@ -98,7 +98,7 @@ Call `refetch(query)` from an event handler or an effect:
 import { refetch, startQuery } from './graphql';
 
 export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
-  const query = startQuery({ requestPolicy: 'cache-and-network' });
+  const query = startQuery();
   const todos = query.todos({ limit: 5 });
   const refresh = () => refetch(query).then(onRefreshed, () => alert('The inbox could not refresh. Try again in a moment.'));
   return (

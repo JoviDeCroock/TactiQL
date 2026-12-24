@@ -108,7 +108,8 @@ catches costs CPU on each run and gives no extra safety, so do not add it.
 
 - Every `ts`/`tsx` block in `README.md`, `docs/guide/*.md`, `packages/cli/agents.md` and
   `packages/cli/topics/*.md` is compiled (`packages/cli/test/snippets.test.ts`): the blocks under
-  one `## ` heading are one project on the todos example's schema. Start a block with its file
+  one `## ` heading are one project on the todos example's schema. `docs/guide/tutorial.md` is one app: a
+  section adds to the files of those before it. Start a block with its file
   name (`// src/TodoList.tsx`); mark partial code ```` ```tsx fragment ```` and a sample that
   must fail ```` ```tsx error TACTIQL1010 ````. A `graphql` block must equal what `tactiql print`
   prints for its section.

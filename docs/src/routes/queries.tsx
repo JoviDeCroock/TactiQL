@@ -55,7 +55,7 @@ fragment Capital_country on Country {
 >
   <CountryCard code="JP" />
 </QueryBoundary>`}</Code>
-    <p>To load the data again after a click, save the query in a variable and call <code>refetch(query)</code> in the handler. The old data stays on screen until the new data arrives.</p>
+    <p>To load the data again after a click, save the query in a variable and call <code>{'refetch(query).catch(() => alert(\'Could not refresh.\'))'}</code> in the handler. The old data stays on screen until the new data arrives, and also when the request fails.</p>
     <h2>Choose what shares a request</h2>
     <p>A read in a child that receives a list item contributes fields for every item. That works well for row labels. For a details panel that opens on click, pass the selected ID and start a query inside the panel. Its fields will be fetched when someone opens it.</p>
     <p>When several components share a hook that returns schema data, each caller’s reads contribute to the hook’s operation. Use <code>npx --no -- tactiql print</code> to inspect the combined selection.</p>

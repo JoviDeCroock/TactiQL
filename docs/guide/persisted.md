@@ -6,12 +6,12 @@ id.
 
 ## Send ids instead of documents
 
-1. Turn it on in the config:
+1. Add `persisted` to your config:
 
    ```ts fragment
    // tactiql.config.ts
    export default defineConfig({
-     schema: 'schema.graphql',
+     // Keep schema, tsconfig and the rest.
      persisted: { manifest: 'persisted-operations.json', stripDocuments: 'production' },
    });
    ```
@@ -74,7 +74,8 @@ ends without errors. Operations in modules the build does not bundle are include
 `next build` also writes the manifest to `<distDir>/tactiql/persisted-operations.json`, and
 `next dev` keeps that file up to date while you edit. `withTactiql()` sets
 `process.env.TACTIQL_MANIFEST` to its path, relative to the project directory. A route can then answer
-ids from the build that is running:
+ids from the build that is running. On any other server, do the same lookup with the manifest that
+the build wrote. In an app with a `src/app` directory, the file is `src/app/graphql/route.ts`:
 
 ```ts fragment
 // app/graphql/route.ts: answers operations sent by id from the build's own manifest. Queries come
@@ -98,8 +99,7 @@ export async function POST(request: Request) {
 answer. Set `preferGetMethod: false` in every `connect()`, or also export a `GET` that reads `documentId`
 and `variables` from the URL.
 
-On any other server, do the same: load the manifest, look the id up, and refuse what is not in it. To
-keep older clients working, merge their manifests into the new one. Don't fall back to `query`: that
+On every server, refuse an id that is not in the manifest. To keep older clients working, merge their manifests into the new one. Don't fall back to `query`: that
 would run any query a client sends.
 
 ## A Grafast server

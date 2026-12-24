@@ -1,8 +1,7 @@
 # Setup and build
 
-Add TactiQL to a React app on Vite, render a query from your own API and check it in CI. To try
-TactiQL without an API first,
-[change a field in the Countries example](../../examples/countries/README.md#change-one-row).
+Add TactiQL to a React app on Vite, render a query from your own API and check it in CI. No app or API yet?
+[Build a small app](tutorial.md) starts from an empty folder.
 
 ## Setup
 
@@ -137,7 +136,9 @@ npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
 ```
 
 `init` sets `runtime: '@tactiql/runtime/preact'` in the config when the app has Preact and no React. The
-components are written as on this page. The entry point differs:
+components are written as on this page. Where a later sample imports from `urql`, import from
+`@urql/preact`. Take hooks such as `useState` from `preact/hooks` instead of `react`. The entry point
+differs:
 
 ```tsx fragment
 // src/main.tsx
@@ -157,7 +158,8 @@ render(
 );
 ```
 
-See also [tests](testing.md#preact) and [server rendering](ssr.md#preact) in Preact.
+If your API needs a token, add the `fetchOptions` from [Render your first
+query](#render-your-first-query). See also [tests](testing.md#preact) and [server rendering](ssr.md#preact) in Preact.
 
 ### Next.js
 

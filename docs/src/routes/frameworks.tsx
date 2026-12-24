@@ -27,23 +27,27 @@ npm install -D @tactiql/cli @tactiql/compiler`}</Code>
     <Code file="next.config.ts">{`import { withTactiql } from '@tactiql/next';
 
 export default withTactiql({});`}</Code>
-    <p>A shared definition gives the query a name you can use on the server and in the browser. The example uses the Countries schema from the installation guide. If your app has no <code>src/</code> directory, leave <code>src/</code> out of the paths.</p>
+    <p>A shared definition gives the query a name you can use on the server and in the browser. The example uses the Countries schema from the installation guide. The paths are those of a new <code>create-next-app</code>. If your pages are in <code>src/app</code>, import from <code>../graphql</code> and <code>../queries</code>.</p>
     <Code file="src/queries.ts">{`import { defineQuery } from './graphql';
 
 export const countryByCode = defineQuery(
   (query, code: string) => query.country({ code }),
 );`}</Code>
-    <Code file="src/app/page.tsx">{`import { cache } from 'react';
-import { connect } from '../graphql';
-import { countryByCode } from '../queries';
+    <Code file="app/page.tsx">{`import { cache, Suspense } from 'react';
+import { connect } from '../src/graphql';
+import { countryByCode } from '../src/queries';
 
 const getApi = cache(() => connect({
   url: 'https://countries.trevorblades.com/graphql',
 }));
 
-export default async function Page() {
+async function Country() {
   const country = await getApi().fetch(countryByCode, 'BE');
   return <h1>{country?.name ?? 'Unknown country'}</h1>;
+}
+
+export default function Page() {
+  return <Suspense fallback={<p>Loading…</p>}><Country /></Suspense>;
 }`}</Code>
     <p>The request-scoped factory keeps one visitor’s cache separate from another’s. For an interactive child that should stay current after edits, render it under <code>{'<Hydrate api={api}>'}</code> from <code>@tactiql/runtime/react</code>. In its <code>'use client'</code> module, call <code>startQuery(countryByCode, 'BE')</code>. It can then reuse the server result on first render.</p>
     <p>For a signed-in page, read the session inside the request-scoped factory. Run <code>npx --no -- tactiql agents auth</code> for the visitor-credential and sign-out patterns supported by the installed version.</p>

@@ -21,6 +21,8 @@ const socket = createClient({
 
 export const api = connect({
   url: '/graphql',
+  // Queries and mutations still go over HTTP, with the token in a header.
+  fetchOptions: () => ({ headers: { authorization: `Bearer ${localStorage.getItem('token') ?? ''}` } }),
   exchanges: [
     cacheExchange,
     fetchExchange,
@@ -33,7 +35,8 @@ export const api = connect({
 });
 ```
 
-Pass `api.client` to the `Provider`, as in [Setup](setup.md#render-your-first-query).
+This `api` replaces the one in your entry point. Import it there and pass `api.client` to the `Provider`,
+as in [Setup](setup.md#render-your-first-query).
 
 ## Subscribing
 

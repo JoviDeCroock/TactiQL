@@ -83,7 +83,8 @@ other arguments show it after they are refetched. When the server answers, its o
 row's place. If the answer has `null` there, the row is removed.
 
 You can also insert into a list that a [definition](definitions.md#queries-outside-components)
-returned:
+returned. The part with `api.live()` needs `signals: true` in the config, as in [Queries as
+signals](signals.md):
 
 ```tsx
 // src/todoLists.ts

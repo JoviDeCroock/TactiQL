@@ -91,6 +91,9 @@ interface Snippets {
   examples: { dir: string; file: string; text: string }[];
 }
 
+/** The first line of the guide's tutorial. */
+const TUTORIAL = '# Build a small app\n';
+
 /** The `## ` headings of a markdown document, after the introduction (`undefined`). */
 function headings(markdown: string): (string | undefined)[] {
   return [undefined, ...[...markdown.matchAll(/^## .+$/gm)].map((match) => match[0])];
@@ -124,6 +127,13 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
   const next = markdown.indexOf('\n## ', start + (heading?.length ?? 0) + 1);
   const section = markdown.slice(start, next === -1 ? undefined : next);
   const files = new Map<string, string>();
+  // The tutorial is one app: a section adds to the files of those before it, and may show a file again.
+  const carried = new Map<string, string>();
+  if (markdown.startsWith(TUTORIAL)) {
+    const before = headings(markdown);
+    const previous = before[before.indexOf(heading) - 1];
+    if (previous) for (const [file, text] of snippets(markdown, previous).files) carried.set(file, text);
+  }
   const documents: string[] = [];
   const errors: Snippets['errors'] = [];
   const prints: Snippets['prints'] = [];
@@ -140,6 +150,8 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
       logs.push({ name: logged[1]!, lines: body!.slice(logged[0].length).split('\n').filter((line) => line.trim()) });
       continue;
     }
+    // The tutorial shows the schema of its own server.
+    if (language === 'graphql' && info!.trim() === 'schema') continue;
     if (language === 'graphql') {
       documents.push(body!);
       continue;
@@ -165,7 +177,7 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
     if (kind) throw new Error(`${where}: unknown info string "${info!.trim()}"`);
     readFiles(body!, files, where);
   }
-  return { files, documents, errors, prints, logs, examples };
+  return { files: files.size ? new Map([...carried, ...files]) : carried, documents, errors, prints, logs, examples };
 }
 
 /** A document on one line without `__typename`, split into its definitions by name. */
@@ -243,12 +255,13 @@ function writeProject({ files }: Pick<Snippets, 'files'>, options: { serverCompo
         skipLibCheck: true,
         types: nodeTypes ? ['node'] : [],
       },
-      include: ['src', 'root'],
+      include: ['src', 'app', 'root'],
     }),
   );
-  const sources = [...files.keys()].filter((file) => file.startsWith('src/'));
+  const isSource = (file: string) => /^(src|app)\//.test(file);
+  const sources = [...files.keys()].filter(isSource);
   for (const [file, text] of files) {
-    const path = join(dir, file.startsWith('src/') ? file : join('root', file));
+    const path = join(dir, isSource(file) ? file : join('root', file));
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
   }
