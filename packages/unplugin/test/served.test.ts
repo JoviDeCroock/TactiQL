@@ -1,6 +1,6 @@
 /**
  * Rollup's watch mode, esbuild's `rebuild()` and a model of webpack's watch mode against a
- * cold build: after each edit of each scenario (the Vite plugin's `served.ts`), every module
+ * cold build: after each edit of each scenario (the Vite plugin's `served-scenarios.ts`), every module
  * of the bundle is what a new session compiles it to, and the manifest on disk is the one a
  * cold build writes.
  */
@@ -13,7 +13,10 @@ import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import tactiqlRollup from '../src/rollup.ts';
 import { tactiql } from '../src/index.ts';
-import { backendFor, errorText, makeProject, play, scenarios, scratch, type Live, type Tool } from '../../vite-plugin/test/served.ts';
+import { play, type Live } from '../../vite-plugin/test/served-play.ts';
+import { errorText } from '../../vite-plugin/test/served-reference.ts';
+import { backendFor, scenarios, type Tool } from '../../vite-plugin/test/served-scenarios.ts';
+import { makeProject, scratch } from '../../vite-plugin/test/served.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

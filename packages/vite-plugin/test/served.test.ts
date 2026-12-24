@@ -1,5 +1,5 @@
 /**
- * The Vite dev server against a cold build: after each edit of each scenario (`served.ts`),
+ * The Vite dev server against a cold build: after each edit of each scenario (`served-scenarios.ts`),
  * every module a browser would load is what a new session compiles it to, and the operations
  * snapshot the dev server keeps (`snapshot: true`) is what a check of the project makes.
  */
@@ -10,7 +10,10 @@ import { createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
-import { backendFor, errorText, makeProject, play, replace, scenarios, scratch, sources, type Live, type Served } from './served.ts';
+import { play, type Live } from './served-play.ts';
+import { errorText, type Served } from './served-reference.ts';
+import { backendFor, scenarios } from './served-scenarios.ts';
+import { makeProject, replace, scratch, sources } from './served.ts';
 import { viteWatch, watched } from './watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
