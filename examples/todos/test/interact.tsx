@@ -29,7 +29,8 @@ export async function interact(): Promise<Record<string, string>> {
   const snapshots: Record<string, string> = {};
 
   await until(() => text().includes('Write the compiler'), 'the todo list');
-  await until(() => subscriptionCount() === 2, 'the subscriptions to start');
+  // LatestTodo's two calls have equal arguments: one stream.
+  await until(() => subscriptionCount() === 1, 'the subscription to start');
   snapshots.loaded = container.innerHTML;
 
   // Search for something nothing matches yet: the result is an empty list, with no

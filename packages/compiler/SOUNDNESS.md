@@ -1230,6 +1230,7 @@ analysis.
 | `selectIndexedParameter` | 1 | identity |  |
 | `sink` | 1 | nodes | an imported list's declaration (`importedRegistry`) |
 | `checkSerialized` | 2 | nodes | a callee's declared return type syntax (a type predicate); the binding a serialized name is declared by (a key that names object fields) |
+| `sameSources` | 2 | identity | whether two subscription calls' argument names are one declaration, so the calls share an operation |
 | `checkUntypedTags` | 1 | nodes | whether a tag typed any is a function of the project the compiler finds (`calleeFunction`), in whichever file it is; nothing of its body |
 | `storeHookName` | 1 | nodes | (names only, `functionName`) whether the hook a selector is handed to is an imported store: a module-level `const use… = call(...)`; the fragment's name, not what it selects |
 | `storeInProperty` | 2 | own |  |
