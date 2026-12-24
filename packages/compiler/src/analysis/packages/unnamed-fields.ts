@@ -443,7 +443,7 @@ export abstract class UnnamedFields extends ChildElements {
   }
 
   /** (The rest of a path a library reads by key, from `at` on, of a value the code wrote into the data: see `selectPath`.) */
-  private selectWritten(value: Value, path: readonly string[], at: number, site: Ast.Node, callee: string, read: Ast.Node, written: Ast.Node): void {
+  protected selectWritten(value: Value, path: readonly string[], at: number, site: Ast.Node, callee: string, read: Ast.Node, written: Ast.Node): void {
     while (at < path.length && /^\d+$/.test(path[at]!)) at++;
     if (at === path.length) return;
     if (value.targets.length) {
@@ -534,7 +534,8 @@ export abstract class UnnamedFields extends ChildElements {
    */
   protected misspeltNear(types: readonly string[], path: readonly string[], at: number, rows: Sync.Type): { owners: Map<string, string[]>; nearest: string[] } | undefined {
     const name = path[at]!;
-    const own = /^\d+$/.test(name) ? undefined : this.rowsNames(rows, path.slice(0, at));
+    // (A text with anything else in it is a template or a sentence, i18n's `'{text} left'`, not a field's name written wrong.)
+    const own = !/^[\w$-]+$/.test(name) || /^\d+$/.test(name) ? undefined : this.rowsNames(rows, path.slice(0, at));
     if (!own || own.includes(name)) return undefined;
     const owners = this.byKeyFields(types);
     const nearest = nearestNames(name, [...owners.keys(), ...own]);

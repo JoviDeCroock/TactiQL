@@ -657,14 +657,16 @@ export abstract class FormValues extends CurriedCalls {
     return value(type, depth);
   }
 
-  /** The schema types of data given to a form: its own, or for an object made of spreads (`{ ...todo, ...viewer }`), theirs. */
+  /** The schema types of data given to a form: its own, or for an object made of data (`{ ...todo, ...viewer }`, `{ owner: viewer }`), theirs. */
   private formDataTypenames(node: Ast.Node): readonly string[] {
     const own = this.dataTypenames(this.withoutNullish(this.typeAt(node)));
     if (own.length) return own;
     const inner = this.skipOuter(node);
     if (inner.kind !== this.kind.ObjectLiteralExpression) return [];
     return (inner as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
-      property.kind === this.kind.SpreadAssignment ? this.dataTypenames(this.withoutNullish(this.typeAt((property as Ast.SpreadAssignment).expression))) : []);
+      property.kind === this.kind.SpreadAssignment ? this.dataTypenames(this.withoutNullish(this.typeAt((property as Ast.SpreadAssignment).expression)))
+        : property.kind === this.kind.PropertyAssignment ? this.heldTypenames(this.withoutNullish(this.typeAt((property as Ast.PropertyAssignment).initializer)))
+        : property.kind === this.kind.ShorthandPropertyAssignment ? this.carriedAt((property as Ast.ShorthandPropertyAssignment).name) : []);
   }
 
   /** The schema types at a path below some (`author.todos` of Todo: Todo), lists stepped through. */
@@ -725,18 +727,20 @@ export abstract class FormValues extends CurriedCalls {
     const part = this.formMade(call) ? undefined : this.formPart(call.expression);
     const made = this.formMade(call) ? call : part?.path.length ? part.made : undefined;
     if (!made) return false;
-    // The data, and below which path of the form it is: an object made of it (`{ ...todo, ...viewer }`, `{ author: todo.author }`)
-    // gives each its own.
-    const sources: { expression: Ast.Node; prefix: string[] }[] = [];
+    // The data, and below which path of the form it is: an object made of it (`{ ...todo, ...viewer }`, `{ author: todo.author }`,
+    // `{ ...todo, owner: viewer }`) gives each its own, and the names written after a spread are not read of what it spreads.
+    const sources: { expression: Ast.Node; prefix: string[]; over?: Set<string> }[] = [];
     const inner = this.skipOuter(input.expression);
-    if (inner.kind === k.ObjectLiteralExpression && !this.formDataTypenames(inner).length) return false;
-    if (inner.kind === k.ObjectLiteralExpression && !this.dataTypenames(this.withoutNullish(this.typeAt(inner))).length) {
+    if (inner.kind === k.ObjectLiteralExpression) {
+      if (!this.formDataTypenames(inner).length) return false;
       for (const property of (inner as Ast.ObjectLiteralExpression).properties) {
-        if (property.kind === k.SpreadAssignment) sources.push({ expression: (property as Ast.SpreadAssignment).expression, prefix: [] });
+        if (property.kind === k.SpreadAssignment) sources.push({ expression: (property as Ast.SpreadAssignment).expression, prefix: [], over: new Set() });
         else if (property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment) {
           const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name;
           const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
-          if (name !== undefined && this.carriedAt(value).length) sources.push({ expression: value, prefix: [name] });
+          if (name === undefined) continue;
+          for (const source of sources) source.over?.add(name);
+          if (this.mayCarry(value)) sources.push({ expression: value, prefix: [name] });
         }
       }
     } else sources.push({ expression: input.expression, prefix: [] });
@@ -753,8 +757,12 @@ export abstract class FormValues extends CurriedCalls {
     const callee = this.shortText(made.expression);
     let handled = false;
     for (const source of sources) {
-      const targets = this.resolve(source.expression).targets;
-      const typenames = [...new Set(targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
+      const value = this.resolve(source.expression);
+      const { targets } = value;
+      // (An object or a list the code writes there, `{ ...todo, meta: { by: viewer } }`: the data in it, below its members.)
+      const made = !targets.length && source.prefix.length > 0;
+      const typenames = made ? this.heldTypenames(this.withoutNullish(this.typeAt(source.expression)))
+        : [...new Set(targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
       if (!typenames.length) continue;
       handled = true;
       // (What the place's type reads of it, `DeepPartial<T>` of every field, is what the form reads: see `sinkFlows`.)
@@ -768,8 +776,14 @@ export abstract class FormValues extends CurriedCalls {
       const text = this.shortText(source.expression);
       for (const key of uses.keys) {
         if (key.path.length <= source.prefix.length || source.prefix.some((step, at) => key.path[at] !== step)) continue;
-        const path = key.path.slice(source.prefix.length);
-        if (!typenames.some((typename) => this.schema.field(typename, path[0]!))) continue;
+        if (made) {
+          this.selectWritten(value, key.path, source.prefix.length, source.expression, callee, key.at, key.at);
+          continue;
+        }
+        let path = key.path.slice(source.prefix.length);
+        while (path.length > 1 && source.prefix.length && /^\d+$/.test(path[0]!)) path = path.slice(1);
+        if (source.over?.has(path[0]!)) continue;
+        if (!typenames.some((typename) => this.schema.field(typename, path[0]!)) && !this.writtenAnew(targets, path[0]!)) continue;
         this.selectPath(targets, typenames, path, source.expression, callee, key.at);
       }
       for (const at of uses.runtime) this.formRuntimeKey(at, typenames, text);
@@ -812,9 +826,19 @@ export abstract class FormValues extends CurriedCalls {
   /** TACTIQL1013 where a form takes a path of the data and is given one known only when the program runs. */
   private formRuntimeKey(at: Ast.Node, typenames: readonly string[], text: string): void {
     const { TypeFlags } = this.host.backend.sync;
-    const expected = this.checker.getContextualType(at as Ast.Expression) ?? this.typeAt(at);
+    const given = this.outermost(at);
+    const expected = this.checker.getContextualType(given as Ast.Expression) ?? this.typeAt(at);
     const members = this.unionMembers([expected]);
-    const paths = members.some((member) => {
+    // (A string cast to any, `watch(name as any)`, makes the place any too: a path where the method declares a type
+    // parameter there, `<Name extends FieldPath<Values>>(name: Name)`.)
+    const cast = (): boolean => {
+      const call = given.parent;
+      if (!(expected.flags & TypeFlags.Any) || !(this.typeAt(at).flags & TypeFlags.StringLike) || call?.kind !== this.kind.CallExpression) return false;
+      const declaration = this.signatureOf(call as Ast.CallExpression).declaration?.resolve();
+      const index = (call as Ast.CallExpression).arguments.findIndex((argument) => same(argument, given));
+      return !!declaration && index >= 0 && this.facts.parameterType(this.facts.declaredSignature(declaration), index).isTypeParameter();
+    };
+    const paths = cast() || members.some((member) => {
       if (member.flags & TypeFlags.StringLiteral) {
         const first = String((member as Sync.LiteralType).value).split('.')[0]!;
         return typenames.some((typename) => !!this.schema.field(typename, first));

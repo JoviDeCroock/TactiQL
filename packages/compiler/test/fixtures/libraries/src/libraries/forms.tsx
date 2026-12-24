@@ -184,3 +184,32 @@ export function SetValueAt() {
   useEffect(() => setValue('author', todo.author), [todo, setValue]);
   return <input {...register('author.name')} />;
 }
+
+// A copy of the data with a member the code adds, the viewer or an object that holds it: a path below the member selects
+// on the viewer. The rest are the todo's. Written in place and in a const.
+export function AddedMember() {
+  const query = startQuery();
+  const todo = query.todos({ limit: 1 })[0]!;
+  const { register } = useForm({ defaultValues: { ...todo, owner: query.viewer! } });
+  return <><input {...register('owner.name')} /><input {...register('text')} /></>;
+}
+
+export function AddedInConst() {
+  const query = startQuery();
+  const row = { ...query.todos({ limit: 1 })[0]!, owner: query.viewer! };
+  const { handleSubmit, register } = useForm({ values: row });
+  return <form onSubmit={handleSubmit((values) => console.log(values.owner.name))}><input type="checkbox" {...register('done')} /></form>;
+}
+
+export function AddedBelow() {
+  const query = startQuery();
+  const todo = query.todos({ limit: 1 })[0]!;
+  const { watch } = useForm({ values: { ...todo, meta: { by: query.viewer! }, owners: [query.viewer!] } });
+  return <p>{watch('meta.by.name')}{watch('owners.0.name')}{watch('text')}</p>;
+}
+
+export function CastKey({ field }: { field: string }) {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const { watch } = useForm({ defaultValues: { ...todo } });
+  return <p>{watch(field as any)}</p>;
+}
