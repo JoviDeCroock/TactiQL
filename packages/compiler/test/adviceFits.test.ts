@@ -24,6 +24,7 @@ type User { id: ID! name: String! avatar(size: Int!): String! status: String pin
 type Comment { id: ID! body: String! author: User! }
 type Task { id: ID! title: String! done: Boolean! owner: User! size(unit: String!): Int! old: String @deprecated(reason: "Use title.") }
 enum Status { OPEN DONE }
+type Mutation { rename(id: ID!, text: String!): Todo! }
 `;
 
 /** A program's files by the suffix of their name (`.tsx`, `Lib.ts`); `$` is the program's own prefix. */
@@ -2730,6 +2731,29 @@ const store = { opened: [] as string[], open(id: string) { this.opened.push(id);
 export function $Opened() {
   const todos = startQuery().todos({ limit: 2 });
   return <ul>{todos.map((t) => <li key={t.id} onClick={() => store.open(t.id)}>{t.text}</li>)}{store.opened.map((id) => todos.find((todo) => todo.id === id)).map((t) => t && <li key={t.id}>{t.author.name}</li>)}</ul>;
+}
+`,
+  },
+  // An optimistic value spread from the data: TACTIQL1070 alone, not the generated type's nesting or a field with arguments
+  // (User.avatar) checked as if the value were handed to a structural parameter.
+  K1070s: {
+    reported: ["TACTIQL1070[spread]"],
+    says: 'Write the fields of rename() one by one instead of spreading "todo"',
+    reads: ["Todo.text"],
+    before: `import { startMutation, startQuery } from './graphql';
+
+export function $Rename() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const mutation = startMutation();
+  return <button onClick={() => mutation.rename({ id: todo.id, text: 'n' }, { optimistic: { ...todo, text: 'n' } })}>{todo.text}</button>;
+}
+`,
+    after: `import { startMutation, startQuery } from './graphql';
+
+export function $Rename() {
+  const todo = startQuery().todo({ id: '1' })!;
+  const mutation = startMutation();
+  return <button onClick={() => mutation.rename({ id: todo.id, text: 'n' }, { optimistic: { id: todo.id, text: 'n' } })}>{todo.text}</button>;
 }
 `,
   },

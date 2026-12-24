@@ -87,7 +87,7 @@ import {
 } from 'graphql';
 import type { Ast, Sync } from './backend.ts';
 import { CONNECT, DEFINE_PAGES, DEFINE_QUERY, START_QUERY } from './codegen.ts';
-import { codes, type Code } from './diagnostics.ts';
+import { codes, type Code, type Diagnostic } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { FieldWriteCycles } from './field-writes.ts';
 import { alternatives, listed, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
@@ -551,9 +551,24 @@ export class ModuleAnalysis extends FragmentSpreads {
     }
     this.edits.push(...this.aliasEdits.values());
     this.checkClassMethods();
+    this.dropOptimisticShapes();
     this.groupUntraced();
     this.groupKept();
     return this;
+  }
+
+  /**
+   * An optimistic value that spreads the data (`{ optimistic: { ...todo, name } }`) is TACTIQL1070, whose fix is to write its
+   * fields. The value is also checked against the generated optimistic type as data handed to a structural parameter, which
+   * says what is not true of it (TACTIQL1016 for a field nothing reads, TACTIQL1017 for its nesting): those go.
+   */
+  private dropOptimisticShapes(): void {
+    const spread = this.diagnostics.filter((diagnostic) => diagnostic.code === codes.optimisticLiteral);
+    if (!spread.length) return;
+    const shape = (diagnostic: Diagnostic) => (diagnostic.code === codes.structuralArguments || diagnostic.code === codes.structuralDepth) &&
+      spread.some((each) => each.file === diagnostic.file && diagnostic.start <= each.start && each.end <= diagnostic.end);
+    if (!this.diagnostics.some(shape)) return;
+    this.diagnostics.splice(0, this.diagnostics.length, ...this.diagnostics.filter((diagnostic) => !shape(diagnostic)));
   }
 
   /**
