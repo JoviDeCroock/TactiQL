@@ -387,15 +387,16 @@ for (const test of all) builtFor(test);
 if (unfollowed.size) console.log(`  ${unfollowed.size} test(s) name a package in a way the script does not follow, and run for any change of its build (--unfollowed lists them).`);
 if (args.includes('--unfollowed')) for (const [test, packages] of unfollowed) console.log(`    ${test}: ${packages.join(', ')}`);
 if (matrixReasons.length) console.log(`  and the edit matrix (pnpm test:matrix, hours: run it alone on a quiet machine; not run here), for: ${matrixReasons.join(', ')}`);
-if (list) process.exit(0);
+// After --list the script ends by itself: process.exit() drops what the reader of a pipe has not taken yet, on Linux the end of a long list.
+if (!list) {
+  // TACTIQL_TESTS=changed: a test may run less of itself here than in pnpm test (the library oracle, one backend).
+  const run = (command, rest) => spawnSync(command, rest, { cwd: root, stdio: 'inherit', env: { ...process.env, TACTIQL_TESTS: 'changed' } }).status ?? 1;
+  const build = run('pnpm', ['build']);
+  if (build !== 0) process.exit(build);
 
-// TACTIQL_TESTS=changed: a test may run less of itself here than in pnpm test (the library oracle, one backend).
-const run = (command, rest) => spawnSync(command, rest, { cwd: root, stdio: 'inherit', env: { ...process.env, TACTIQL_TESTS: 'changed' } }).status ?? 1;
-const build = run('pnpm', ['build']);
-if (build !== 0) process.exit(build);
-
-// Vitest includes test files passed to related. A contract test may also import a changed module.
-const tests = [...reasons.keys()];
-process.env.TACTIQL_EDITED = changed.filter(isTest).join(',');
-const config = args.includes('--all') ? [] : ['--config', 'vitest.changed.config.ts'];
-process.exit(run('pnpm', ['exec', 'vitest', ...(sources.length ? ['related', '--run', ...sources] : ['run']), ...tests, ...config]));
+  // Vitest includes test files passed to related. A contract test may also import a changed module.
+  const tests = [...reasons.keys()];
+  process.env.TACTIQL_EDITED = changed.filter(isTest).join(',');
+  const config = args.includes('--all') ? [] : ['--config', 'vitest.changed.config.ts'];
+  process.exit(run('pnpm', ['exec', 'vitest', ...(sources.length ? ['related', '--run', ...sources] : ['run']), ...tests, ...config]));
+}
