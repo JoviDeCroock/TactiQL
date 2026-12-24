@@ -14,7 +14,7 @@ const FUNCTION = 250;
 const LONG_FILES: Readonly<Record<string, number>> = {
   'compiler/src/build.ts': 1250,
   'compiler/src/reports/snapshot.ts': 1200,
-  'runtime/src/bindings.ts': 1850,
+  'runtime/src/bindings.ts': 1458,
 };
 
 const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
