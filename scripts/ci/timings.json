@@ -1,0 +1,941 @@
+{
+ "examples/adopt-urql/test/unit.test.ts": {
+  "seconds": 4.8
+ },
+ "examples/countries/test/e2e.test.ts": {
+  "seconds": 2.8
+ },
+ "examples/countries/test/unit.test.ts": {
+  "seconds": 1.9
+ },
+ "examples/next/e2e/countries.test.ts": {
+  "seconds": 120
+ },
+ "examples/next/e2e/next.test.ts": {
+  "seconds": 3600
+ },
+ "examples/next/test/unit.test.ts": {
+  "seconds": 6.6
+ },
+ "examples/pokedex/test/e2e.test.ts": {
+  "seconds": 6.5
+ },
+ "examples/pokedex/test/unit.test.ts": {
+  "seconds": 3.7
+ },
+ "examples/preact/test/e2e.test.ts": {
+  "seconds": 1.2
+ },
+ "examples/rick-and-morty/test/e2e.test.ts": {
+  "seconds": 1.6
+ },
+ "examples/rick-and-morty/test/unit.test.ts": {
+  "seconds": 2.2
+ },
+ "examples/session/test/unit.test.ts": {
+  "seconds": 2.3
+ },
+ "examples/ssr/test/ssr.test.ts": {
+  "seconds": 9.0
+ },
+ "examples/todos/test/e2e.test.ts": {
+  "seconds": 5.4
+ },
+ "examples/todos/test/fixtures.test.ts": {
+  "seconds": 13.2
+ },
+ "examples/todos/test/flows.test.ts": {
+  "seconds": 3.9
+ },
+ "examples/todos/test/screen-fixtures.test.ts": {
+  "seconds": 3.8
+ },
+ "examples/todos/test/unit.test.ts": {
+  "seconds": 2.5
+ },
+ "examples/worker/test/run.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/cli/test/at.test.ts": {
+  "seconds": 0.4
+ },
+ "packages/cli/test/byte-order-mark.test.ts": {
+  "seconds": 27.1
+ },
+ "packages/cli/test/cli.test.ts": {
+  "seconds": 27.3
+ },
+ "packages/cli/test/diff.test.ts": {
+  "seconds": 18.3
+ },
+ "packages/cli/test/examples.test.ts": {
+  "seconds": 11.6
+ },
+ "packages/cli/test/generated-aliases.test.ts": {
+  "seconds": 1.4
+ },
+ "packages/cli/test/guide-links.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/cli/test/guide-names.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/cli/test/impact.test.ts": {
+  "seconds": 4.6
+ },
+ "packages/cli/test/init.test.ts": {
+  "seconds": 2.3
+ },
+ "packages/cli/test/install.test.ts": {
+  "seconds": 16.9
+ },
+ "packages/cli/test/no-download.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/cli/test/operation-directives.test.ts": {
+  "seconds": 1.1
+ },
+ "packages/cli/test/optimized-print.test.ts": {
+  "seconds": 2.1
+ },
+ "packages/cli/test/os-events.test.ts": {
+  "seconds": 1.7
+ },
+ "packages/cli/test/prose-forms.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/cli/test/query-opportunities.test.ts": {
+  "seconds": 6.7
+ },
+ "packages/cli/test/runner.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/cli/test/schema-files.test.ts": {
+  "seconds": 0.8
+ },
+ "packages/cli/test/snippets.test.ts": {
+  "seconds": 28.9
+ },
+ "packages/cli/test/syntax-errors.test.ts": {
+  "seconds": 4.9
+ },
+ "packages/cli/test/test-changed.test.ts": {
+  "seconds": 19.1
+ },
+ "packages/cli/test/unsent.test.ts": {
+  "seconds": 9.4
+ },
+ "packages/cli/test/watch.test.ts": {
+  "seconds": 5.5
+ },
+ "packages/compiler/test/abstract-keys.test.ts": {
+  "seconds": 0.9
+ },
+ "packages/compiler/test/again.test.ts": {
+  "seconds": 1.5
+ },
+ "packages/compiler/test/argumentKeys.test.ts": {
+  "seconds": 1.8
+ },
+ "packages/compiler/test/argumentRecipes.test.ts": {
+  "seconds": 1.0
+ },
+ "packages/compiler/test/backend.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/compiler/test/big-schema.test.ts": {
+  "seconds": 10.3
+ },
+ "packages/compiler/test/byte-order-mark.test.ts": {
+  "seconds": 16.0
+ },
+ "packages/compiler/test/callers.test.ts": {
+  "seconds": 1.2
+ },
+ "packages/compiler/test/checkerFailure.test.ts": {
+  "seconds": 15.9
+ },
+ "packages/compiler/test/checkerRequests.test.ts": {
+  "seconds": 4.1
+ },
+ "packages/compiler/test/checkerWatchdog.test.ts": {
+  "seconds": 10.9
+ },
+ "packages/compiler/test/compact.test.ts": {
+  "seconds": 22.7
+ },
+ "packages/compiler/test/compiler.test.ts": {
+  "seconds": 28.0
+ },
+ "packages/compiler/test/config.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/compiler/test/connections.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/compiler/test/declarationDigests.test.ts": {
+  "seconds": 2.7
+ },
+ "packages/compiler/test/deprecated.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/compiler/test/diagnostics.test.ts": {
+  "seconds": 25.0
+ },
+ "packages/compiler/test/editCost.test.ts": {
+  "seconds": 0.6
+ },
+ "packages/compiler/test/editMatrixCut.test.ts": {
+  "seconds": 162.9
+ },
+ "packages/compiler/test/editRequests.test.ts": {
+  "seconds": 116.8
+ },
+ "packages/compiler/test/editSequence.test.ts": {
+  "seconds": 10.5
+ },
+ "packages/compiler/test/editorApi.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/compiler/test/feed-definitions.test.ts": {
+  "seconds": 1.2
+ },
+ "packages/compiler/test/feeds.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/compiler/test/field-writes.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/compiler/test/fields.test.ts": {
+  "seconds": 17.4
+ },
+ "packages/compiler/test/fileSpellings.test.ts": {
+  "seconds": 1.2
+ },
+ "packages/compiler/test/fixes.test.ts": {
+  "seconds": 10.1
+ },
+ "packages/compiler/test/fixtures.test.ts": {
+  "seconds": 38.1
+ },
+ "packages/compiler/test/foreignReads.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/compiler/test/fragment-data.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/compiler/test/framework.test.ts": {
+  "seconds": 4.1
+ },
+ "packages/compiler/test/graphcache.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/compiler/test/guards-qa.test.ts": {
+  "seconds": 1.1
+ },
+ "packages/compiler/test/guards.test.ts": {
+  "seconds": 1.2
+ },
+ "packages/compiler/test/handed.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/compiler/test/imports.test.ts": {
+  "seconds": 1.2
+ },
+ "packages/compiler/test/jsxCalls.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/compiler/test/keys.test.ts": {
+  "seconds": 8.5
+ },
+ "packages/compiler/test/later.test.ts": {
+  "seconds": 7.8
+ },
+ "packages/compiler/test/lazy-session.test.ts": {
+  "seconds": 2.3
+ },
+ "packages/compiler/test/lenses.test.ts": {
+  "seconds": 0.4
+ },
+ "packages/compiler/test/libraries.test.ts": {
+  "seconds": 5.3
+ },
+ "packages/compiler/test/link.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/compiler/test/list-patches.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/compiler/test/listBounds.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/compiler/test/listHints.test.ts": {
+  "seconds": 0.3
+ },
+ "packages/compiler/test/lists.test.ts": {
+  "seconds": 22.5
+ },
+ "packages/compiler/test/live.test.ts": {
+  "seconds": 2.7
+ },
+ "packages/compiler/test/moduleNames.test.ts": {
+  "seconds": 0.4
+ },
+ "packages/compiler/test/monorepo.test.ts": {
+  "seconds": 0.3
+ },
+ "packages/compiler/test/namesInCode.test.ts": {
+  "seconds": 25.5
+ },
+ "packages/compiler/test/notes-hold.test.ts": {
+  "seconds": 7.2
+ },
+ "packages/compiler/test/oneEdit.test.ts": {
+  "seconds": 59.5
+ },
+ "packages/compiler/test/operation-directives.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/compiler/test/optimistic-reactions.test.ts": {
+  "seconds": 5.0
+ },
+ "packages/compiler/test/optimize-query.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/compiler/test/oracleMatrix.test.ts": {
+  "seconds": 65.2
+ },
+ "packages/compiler/test/oracleRecorder.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/compiler/test/own-packages.test.ts": {
+  "seconds": 1.6
+ },
+ "packages/compiler/test/pages-shapes.test.ts": {
+  "seconds": 0.8
+ },
+ "packages/compiler/test/places.test.ts": {
+  "seconds": 0.6
+ },
+ "packages/compiler/test/previous-pages.test.ts": {
+  "seconds": 1.3
+ },
+ "packages/compiler/test/private-cache.test.ts": {
+  "seconds": 1.2
+ },
+ "packages/compiler/test/query-opportunities.test.ts": {
+  "seconds": 2.2
+ },
+ "packages/compiler/test/reads.test.ts": {
+  "seconds": 59.1
+ },
+ "packages/compiler/test/rechartsTypes.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/compiler/test/recipes.test.ts": {
+  "seconds": 26.7
+ },
+ "packages/compiler/test/refetch-rule.test.ts": {
+  "seconds": 1.8
+ },
+ "packages/compiler/test/refreshing-helper.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/compiler/test/relay-connections.test.ts": {
+  "seconds": 2.1
+ },
+ "packages/compiler/test/remove-types.test.ts": {
+  "seconds": 0.3
+ },
+ "packages/compiler/test/repeats.test.ts": {
+  "seconds": 11.7
+ },
+ "packages/compiler/test/result-arms.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/compiler/test/runtime-exports.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/compiler/test/scaling.test.ts": {
+  "seconds": 41.7
+ },
+ "packages/compiler/test/schema-defaults.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/compiler/test/schema.test.ts": {
+  "seconds": 0.3
+ },
+ "packages/compiler/test/schemaAt.test.ts": {
+  "seconds": 0.4
+ },
+ "packages/compiler/test/scope.test.ts": {
+  "seconds": 213.6
+ },
+ "packages/compiler/test/server-session.test.ts": {
+  "seconds": 2.5
+ },
+ "packages/compiler/test/server-shapes.test.ts": {
+  "seconds": 3.8
+ },
+ "packages/compiler/test/server.test.ts": {
+  "seconds": 2.6
+ },
+ "packages/compiler/test/shared-fields.test.ts": {
+  "seconds": 4.4
+ },
+ "packages/compiler/test/snapshot.test.ts": {
+  "seconds": 33.8
+ },
+ "packages/compiler/test/soundness.test.ts": {
+  "seconds": 123.0
+ },
+ "packages/compiler/test/soundnessSites.test.ts": {
+  "seconds": 24.7
+ },
+ "packages/compiler/test/stub-types.test.ts": {
+  "seconds": 0.6
+ },
+ "packages/compiler/test/test-modules.test.ts": {
+  "seconds": 3.3
+ },
+ "packages/compiler/test/textReads.test.ts": {
+  "seconds": 27.6
+ },
+ "packages/compiler/test/tooling.test.ts": {
+  "seconds": 0.4
+ },
+ "packages/compiler/test/unresolved-runtime.test.ts": {
+  "seconds": 0.8
+ },
+ "packages/compiler/test/usage.test.ts": {
+  "seconds": 0.6
+ },
+ "packages/compiler/test/visitor-flag.test.ts": {
+  "seconds": 1.1
+ },
+ "packages/library-oracle/test/libraryOracle.test.ts": {
+  "seconds": 37.1
+ },
+ "packages/next/test/loader-dependencies.test.ts": {
+  "seconds": 0.4
+ },
+ "packages/next/test/loader-notes.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/next/test/loader-options.test.ts": {
+  "seconds": 6.1
+ },
+ "packages/next/test/routes.test.ts": {
+  "seconds": 1.0
+ },
+ "packages/next/test/snapshot.test.ts": {
+  "seconds": 5.5
+ },
+ "packages/next/test/store-kinds.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/abort.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/runtime/test/after-cache-position.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/runtime/test/again-compiled.test.ts": {
+  "seconds": 10.8
+ },
+ "packages/runtime/test/again-later-keys.test.ts": {
+  "seconds": 1.9
+ },
+ "packages/runtime/test/again-server.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/runtime/test/answer-order-property.test.ts": {
+  "seconds": 7.2
+ },
+ "packages/runtime/test/answer-unordered-warning.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/client-switch-boundary.test.ts": {
+  "seconds": 1.9
+ },
+ "packages/runtime/test/client-switch-pending.test.ts": {
+  "seconds": 1.3
+ },
+ "packages/runtime/test/client-switch.test.ts": {
+  "seconds": 15.4
+ },
+ "packages/runtime/test/clone.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/connect.test.ts": {
+  "seconds": 0.3
+ },
+ "packages/runtime/test/defer-urql.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/definition-lists.test.ts": {
+  "seconds": 2.2
+ },
+ "packages/runtime/test/event-insert-compiled.test.ts": {
+  "seconds": 1.4
+ },
+ "packages/runtime/test/feed-definitions.test.ts": {
+  "seconds": 4.5
+ },
+ "packages/runtime/test/feed-later-page-optimistic.test.ts": {
+  "seconds": 15.9
+ },
+ "packages/runtime/test/feed-later-page-writers.test.ts": {
+  "seconds": 30.0
+ },
+ "packages/runtime/test/feed-nested-clear-errors.test.ts": {
+  "seconds": 1.3
+ },
+ "packages/runtime/test/feed-nested-third-page.test.ts": {
+  "seconds": 1.5
+ },
+ "packages/runtime/test/feed-overlap.test.ts": {
+  "seconds": 56.4
+ },
+ "packages/runtime/test/fetch-options.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/first-load-then-write.test.ts": {
+  "seconds": 1.0
+ },
+ "packages/runtime/test/first-part-abort.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/fold-keys.test.ts": {
+  "seconds": 1.9
+ },
+ "packages/runtime/test/github-shapes.test.ts": {
+  "seconds": 5.9
+ },
+ "packages/runtime/test/graphcache-abstract-keys.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/graphcache-dropped-async.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/graphcache-dropped-reask.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/graphcache-dropped.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/graphcache-options.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/graphcache-pending-mutation-reask.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/guard.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/held-stale.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/held-state.test.ts": {
+  "seconds": 1.0
+ },
+ "packages/runtime/test/helpdesk-app.test.ts": {
+  "seconds": 0.9
+ },
+ "packages/runtime/test/html-stream.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/hydrate-late.test.ts": {
+  "seconds": 6.7
+ },
+ "packages/runtime/test/hydrate-stream-two-providers.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/hydrate-stream.test.ts": {
+  "seconds": 0.3
+ },
+ "packages/runtime/test/hydrate-two-providers.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/hydrate.test.ts": {
+  "seconds": 3.8
+ },
+ "packages/runtime/test/id-change-log.test.ts": {
+  "seconds": 5.1
+ },
+ "packages/runtime/test/init-component.test.ts": {
+  "seconds": 2.3
+ },
+ "packages/runtime/test/keyless-member.test.ts": {
+  "seconds": 3.2
+ },
+ "packages/runtime/test/later-compiled.test.ts": {
+  "seconds": 9.9
+ },
+ "packages/runtime/test/later-live.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/later-mount.test.ts": {
+  "seconds": 81.4
+ },
+ "packages/runtime/test/later-mutation-compiled.test.ts": {
+  "seconds": 12.8
+ },
+ "packages/runtime/test/later-server.test.ts": {
+  "seconds": 5.4
+ },
+ "packages/runtime/test/live-batch-lifecycle.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/live-compiled.test.ts": {
+  "seconds": 4.0
+ },
+ "packages/runtime/test/live-failed-first-load.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/live-feed-types.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/runtime/test/live-feeds.test.ts": {
+  "seconds": 3.9
+ },
+ "packages/runtime/test/live-first-subscriber.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/live-hook-sharing.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/runtime/test/live-late-reader.test.ts": {
+  "seconds": 0.9
+ },
+ "packages/runtime/test/live-mock-cleanup-globals.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/live-mock-cleanup.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/live-refetch-cache-read.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/live-session.test.ts": {
+  "seconds": 1.6
+ },
+ "packages/runtime/test/live-suspended-computed.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/live.test.ts": {
+  "seconds": 1.9
+ },
+ "packages/runtime/test/mock-client.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/nested-flagged.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/null-links.test.ts": {
+  "seconds": 20.9
+ },
+ "packages/runtime/test/null-place.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/operation-directives-change.test.ts": {
+  "seconds": 4.8
+ },
+ "packages/runtime/test/operation-directives-graphcache-qa.test.ts": {
+  "seconds": 20.9
+ },
+ "packages/runtime/test/operation-directives-graphcache.test.ts": {
+  "seconds": 3.9
+ },
+ "packages/runtime/test/operation-directives-html-qa.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/runtime/test/operation-directives-hydrate.test.ts": {
+  "seconds": 0.6
+ },
+ "packages/runtime/test/operation-directives-qa.test.ts": {
+  "seconds": 12.5
+ },
+ "packages/runtime/test/operation-directives.test.ts": {
+  "seconds": 1.7
+ },
+ "packages/runtime/test/optimistic-reactions.test.ts": {
+  "seconds": 18.7
+ },
+ "packages/runtime/test/optimistic-reread.test.ts": {
+  "seconds": 9.9
+ },
+ "packages/runtime/test/optimistic-values.test.ts": {
+  "seconds": 2.4
+ },
+ "packages/runtime/test/overlap-reversed.test.ts": {
+  "seconds": 7.9
+ },
+ "packages/runtime/test/overlay-older-answer.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/runtime/test/own-answer.test.ts": {
+  "seconds": 0.3
+ },
+ "packages/runtime/test/pages-fixtures.test.ts": {
+  "seconds": 1.1
+ },
+ "packages/runtime/test/partial-cache.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/patch-during-page.test.ts": {
+  "seconds": 13.7
+ },
+ "packages/runtime/test/patch-keys.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/runtime/test/patch-later-mount.test.ts": {
+  "seconds": 14.5
+ },
+ "packages/runtime/test/patch-print.test.ts": {
+  "seconds": 14.1
+ },
+ "packages/runtime/test/persisted-wire.test.ts": {
+  "seconds": 28.5
+ },
+ "packages/runtime/test/preact-again.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/preact-cache.test.ts": {
+  "seconds": 24.9
+ },
+ "packages/runtime/test/preact-keys.test.ts": {
+  "seconds": 1.5
+ },
+ "packages/runtime/test/preact-later.test.ts": {
+  "seconds": 1.3
+ },
+ "packages/runtime/test/preact-live.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/preact-matrix.test.ts": {
+  "seconds": 13.8
+ },
+ "packages/runtime/test/preact-mock-client.test.ts": {
+  "seconds": 0.4
+ },
+ "packages/runtime/test/preact-optimistic.test.ts": {
+  "seconds": 7.3
+ },
+ "packages/runtime/test/preact-pages.test.ts": {
+  "seconds": 32.6
+ },
+ "packages/runtime/test/preact-patch.test.ts": {
+  "seconds": 2.5
+ },
+ "packages/runtime/test/preact-refetch-rule.test.ts": {
+  "seconds": 5.5
+ },
+ "packages/runtime/test/preact-refreshing.test.ts": {
+  "seconds": 0.4
+ },
+ "packages/runtime/test/preact-session.test.ts": {
+  "seconds": 1.0
+ },
+ "packages/runtime/test/preact-variables.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/preact.test.ts": {
+  "seconds": 0.8
+ },
+ "packages/runtime/test/previous-stream.test.ts": {
+  "seconds": 0.8
+ },
+ "packages/runtime/test/print-against-log-helpdesk.test.ts": {
+  "seconds": 6.7
+ },
+ "packages/runtime/test/print-against-log-scenarios.test.ts": {
+  "seconds": 19.2
+ },
+ "packages/runtime/test/qa13/hydrate-part-ended.test.ts": {
+  "seconds": 2.3
+ },
+ "packages/runtime/test/qa13/server.test.ts": {
+  "seconds": 2.2
+ },
+ "packages/runtime/test/qa13/shared-render.test.ts": {
+  "seconds": 0.7
+ },
+ "packages/runtime/test/qa13/window.test.ts": {
+  "seconds": 7.6
+ },
+ "packages/runtime/test/query-edges.test.ts": {
+  "seconds": 5.4
+ },
+ "packages/runtime/test/react-again.test.ts": {
+  "seconds": 2.5
+ },
+ "packages/runtime/test/react-app-server.test.ts": {
+  "seconds": 3.7
+ },
+ "packages/runtime/test/react-cache.test.ts": {
+  "seconds": 77.8
+ },
+ "packages/runtime/test/react-keys.test.ts": {
+  "seconds": 7.2
+ },
+ "packages/runtime/test/react-later.test.ts": {
+  "seconds": 38.8
+ },
+ "packages/runtime/test/react-live.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/react-matrix.test.ts": {
+  "seconds": 72.8
+ },
+ "packages/runtime/test/react-mock-client.test.ts": {
+  "seconds": 6.8
+ },
+ "packages/runtime/test/react-optimistic.test.ts": {
+  "seconds": 52.2
+ },
+ "packages/runtime/test/react-pages.test.ts": {
+  "seconds": 230.8
+ },
+ "packages/runtime/test/react-patch.test.ts": {
+  "seconds": 10.5
+ },
+ "packages/runtime/test/react-refetch-rule.test.ts": {
+  "seconds": 30.6
+ },
+ "packages/runtime/test/react-refreshing.test.ts": {
+  "seconds": 7.6
+ },
+ "packages/runtime/test/react-server-exports.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/react-session.test.ts": {
+  "seconds": 0.9
+ },
+ "packages/runtime/test/react.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/reask-leans.test.ts": {
+  "seconds": 1.1
+ },
+ "packages/runtime/test/refetch-rule-live.test.ts": {
+  "seconds": 0.4
+ },
+ "packages/runtime/test/refetch-rule-property.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/refetch-share.test.ts": {
+  "seconds": 5.2
+ },
+ "packages/runtime/test/refreshing-hydrate.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/refreshing-live.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/refreshing-mock.test.ts": {
+  "seconds": 0.3
+ },
+ "packages/runtime/test/relay-connections.test.ts": {
+  "seconds": 3.6
+ },
+ "packages/runtime/test/request-log.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/request-restored.test.ts": {
+  "seconds": 0.6
+ },
+ "packages/runtime/test/request-tags.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/runtime/test/retired-views.test.ts": {
+  "seconds": 15.5
+ },
+ "packages/runtime/test/session-warning.test.ts": {
+  "seconds": 1.6
+ },
+ "packages/runtime/test/shared-hydrate-qa.test.ts": {
+  "seconds": 3.6
+ },
+ "packages/runtime/test/shared-hydrate.test.ts": {
+  "seconds": 0.5
+ },
+ "packages/runtime/test/shared-provider-html.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/stale.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/subscription-errors.test.ts": {
+  "seconds": 0.2
+ },
+ "packages/runtime/test/subscription-transition.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/test-limits.test.ts": {
+  "seconds": 1.2
+ },
+ "packages/runtime/test/token-refresh.test.ts": {
+  "seconds": 0.1
+ },
+ "packages/runtime/test/urql-dedup-release.test.ts": {
+  "seconds": 0.0
+ },
+ "packages/runtime/test/visitor.test.ts": {
+  "seconds": 1.1
+ },
+ "packages/unplugin/test/bundlers.test.ts": {
+  "seconds": 2.6
+ },
+ "packages/unplugin/test/dependencies.test.ts": {
+  "seconds": 14.5
+ },
+ "packages/unplugin/test/incremental.test.ts": {
+  "seconds": 15.4
+ },
+ "packages/unplugin/test/manifest.test.ts": {
+  "seconds": 2.5
+ },
+ "packages/unplugin/test/notes.test.ts": {
+  "seconds": 0.9
+ },
+ "packages/unplugin/test/os-events.test.ts": {
+  "seconds": 14.3
+ },
+ "packages/unplugin/test/served.test.ts": {
+  "seconds": 330.1
+ },
+ "packages/unplugin/test/snapshot.test.ts": {
+  "seconds": 3.8
+ },
+ "packages/unplugin/test/webpack.test.ts": {
+  "seconds": 5.8
+ },
+ "packages/vite-plugin/test/dependencies.test.ts": {
+  "seconds": 31.0
+ },
+ "packages/vite-plugin/test/dev.test.ts": {
+  "seconds": 4.5
+ },
+ "packages/vite-plugin/test/manifest.test.ts": {
+  "seconds": 2.3
+ },
+ "packages/vite-plugin/test/os-events.test.ts": {
+  "seconds": 2.7
+ },
+ "packages/vite-plugin/test/plugin.test.ts": {
+  "seconds": 5.3
+ },
+ "packages/vite-plugin/test/served.test.ts": {
+  "seconds": 227.8
+ },
+ "packages/vite-plugin/test/snapshot.test.ts": {
+  "seconds": 1.8
+ },
+ "packages/vite-plugin/test/vitest.test.ts": {
+  "seconds": 7.7
+ },
+ "packages/vite-plugin/test/watch.test.ts": {
+  "seconds": 1.1
+ }
+}
