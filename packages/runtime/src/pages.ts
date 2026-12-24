@@ -1467,6 +1467,25 @@ export function createPages(host: PagesHost) {
     return undefined;
   };
 
+  /**
+   * The list to show with these callbacks once the first page is in: the consistent one (the
+   * one shown before when it has the same values); while the chain is not consistent, the one
+   * shown before with the overlays as they are now.
+   */
+  const shownNow = (feed: Feed, callbacks: Callbacks, before: Shown | undefined): Shown => {
+    const now = consistent(feed, callbacks);
+    if (now) {
+      const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length &&
+        before.values.every((value, index) => value === now.values[index]);
+      return same ? before : now;
+    }
+    if (before) return repatched(feed, before, callbacks);
+    // The first page is in, so the feed has been consistent at least with that page alone.
+    const first = feed.pages[0]!;
+    valueOf(feed, first, callbacks);
+    return listOf(feed, callbacks, [sourceOf(first)], callbacks.next(chainOf(feed, first, callbacks), first.param) != null);
+  };
+
   /** Settles a running `refetch(feed)`: it failed, or the whole chain is in again since it started. */
   const checkRefresh = (feed: Feed) => {
     const refresh = feed.refresh;
@@ -2172,20 +2191,7 @@ export function createPages(host: PagesHost) {
     const before = feed.shown;
     let shown: Shown;
     const handed = feed.nested && feed.nested.source !== source!.value ? handedOver(feed, feed.nested, source!.value, callbacks, before) : undefined;
-    const now = handed ? undefined : consistent(feed, callbacks);
-    if (handed) {
-      shown = handed;
-    } else if (now) {
-      const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length &&
-        before.values.every((value, index) => value === now.values[index]);
-      shown = same ? before : now;
-    } else if (before) {
-      shown = repatched(feed, before, callbacks);
-    } else {
-      // The first page is in, so the feed has been consistent at least with that page alone.
-      valueOf(feed, first, callbacks);
-      shown = listOf(feed, callbacks, [sourceOf(first)], next(chainOf(feed, first, callbacks), first.param) != null);
-    }
+    shown = handed ?? shownNow(feed, callbacks, before);
     // Page one handed over with errors inside its list (the parent shows it with `partial`): a
     // first page with errors, which only a feed with `partial` shows, like a feed's own.
     const head = shown.sources[0];
@@ -2305,19 +2311,7 @@ export function createPages(host: PagesHost) {
       let shown: Shown | undefined;
       if (feed.skipped) shown = { values: [], hasMore: false, sources: [] };
       else if (first.good) {
-        const before = feed.shown;
-        const now = consistent(feed, feed.callbacks);
-        if (now) {
-          const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length &&
-            before.values.every((value, index) => value === now.values[index]);
-          shown = same ? before : now;
-        } else if (before) {
-          shown = repatched(feed, before, feed.callbacks);
-        } else {
-          // The first page is in, so the feed has been consistent at least with that page alone.
-          valueOf(feed, first, feed.callbacks);
-          shown = listOf(feed, feed.callbacks, [sourceOf(first)], feed.callbacks.next(chainOf(feed, first, feed.callbacks), first.param) != null);
-        }
+        shown = shownNow(feed, feed.callbacks, feed.shown);
         show(feed, shown);
         for (const value of shown.values) markStale(value, false);
       }
