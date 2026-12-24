@@ -374,7 +374,7 @@ from a prop a package sets keeps the value written on the element or its default
 
 A function handed on in a way no place above follows (a wrapper that calls it through a rest parameter typed by a type
 parameter, an event bus that keeps handlers as `unknown`, an object of callbacks a generic function calls by key) gets
-a fragment that nothing spreads. Its reads are in no document, and no place said so. `src/orphan-reads.ts` finds them
+a fragment that nothing spreads. Its reads are in no document, and no place said so. `src/link/orphan-reads.ts` finds them
 from the other end, once a whole check (`compiler.check()` with no files: `tactiql check`, `codegen --snapshot`,
 `check --watch`) has linked every operation: a fragment no operation includes and no fragment spreads, of a function
 the code hands on as a value, with a read that lands nowhere reached, is TACTIQL1020 at the function. It asks the
