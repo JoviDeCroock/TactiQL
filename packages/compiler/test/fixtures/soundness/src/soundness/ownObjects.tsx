@@ -5,7 +5,7 @@ import { startQuery, type PageInfo } from '../graphql';
 const ooFirst: PageInfo = { __typename: 'PageInfo', hasNextPage: false, endCursor: null };
 export function OoInline() {
   const start: PageInfo = { __typename: 'PageInfo', hasNextPage: true, endCursor: 'c' };
-  return <p>{start.endCursor}{String(ooFirst.hasNextPage)}{startQuery().viewer.name}</p>;
+  return <p>{start.endCursor}{String(ooFirst.hasNextPage)}{startQuery().viewer?.name}</p>;
 }
 
 // Returned by a function of the module that writes it in its return.
@@ -16,5 +16,5 @@ function ooMade(n: number): PageInfo {
 }
 export function OoMade() {
   const start = ooMake(3);
-  return <p>{start.endCursor}{ooMade(1).endCursor}{startQuery().viewer.name}</p>;
+  return <p>{start.endCursor}{ooMade(1).endCursor}{startQuery().viewer?.name}</p>;
 }

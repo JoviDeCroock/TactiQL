@@ -2657,7 +2657,8 @@ export abstract class Resolution extends ContextData {
         const holder = root && this.holderOfIdentifier(root, 0);
         // The hook a library made, called with the data as a value (`const useStyles = makeStyles(...)`, `useStyles(props)`), not
         // with a selector or a function it runs: data handed to a library, as to a hook imported (TACTIQL1007 says so), not kept.
-        if (holder && holder.kind === 'store' && same(this.skipOuter(call.expression), root) && !this.isFunctionLiteral(this.skipOuter(argument!)) &&
+        if (holder && holder.kind === 'store' && holder.name === this.text(root!) && same(this.skipOuter(call.expression), root) &&
+          !this.isFunctionLiteral(this.skipOuter(argument!)) &&
           !this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(argument!))).length) continue;
         if (holder) return holder;
       }
