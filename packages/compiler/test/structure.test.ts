@@ -12,7 +12,6 @@ const FILE = 1000;
 const FUNCTION = 250;
 
 const LONG_FILES: Readonly<Record<string, number>> = {
-  'cli/src/index.ts': 2400,
   'compiler/src/analysis/optimistic.ts': 1750,
   'compiler/src/build.ts': 1250,
   'compiler/src/diagnostics/registry-1000.ts': 1559,
@@ -32,8 +31,6 @@ const LONG_FILES: Readonly<Record<string, number>> = {
 };
 
 const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
-  'cli/src/index.ts run': 300,
-  'cli/src/index.ts print': 300,
   'compiler/src/analysis/resolution/resolved-calls.ts resolveCall': 300,
   'runtime/src/bindings.ts createBindings': 1250,
   'runtime/src/list-overlays.ts pass': 400,
