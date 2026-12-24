@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { countRequests as countEditRequests, EDITS, generate, measureEdit, type EditCost } from '../bench/app.ts';
+import { applyEdit, countRequests as countEditRequests, EDITS, generate, measureEdit, type EditCost } from '../bench/app.ts';
 import { ModuleAnalysis } from '../src/analysis/module/module-analysis.ts';
 import { BuildSession, Compiler, hoverAt, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
 import { operationsIncluding } from '../src/reports/scope.ts';
@@ -1024,6 +1024,34 @@ describe('what an edit costs a session', () => {
     expect(small.edits.global!.affected).toEqual([]);
     // The update and the edit record: a handful of requests, where every module was compiled again (a cold compile).
     expect(small.edits.global!.requests).toBeLessThan(small.handOut / 100);
+  });
+
+  it('the operations snapshot written after an edit: from the operations the edit changed, whatever the size of the app', { timeout: compileLimit(6) }, async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tactiql-scaling-snapshot-'));
+    const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, snapshot: true } });
+    try {
+      generate(root, SMALL);
+      await session.start(root, { serve: true, production: false });
+      const counts = countEditRequests(session.compiler!);
+      const take = (files: readonly string[]) => { for (const file of files) session.transform(file, readFileSync(file, 'utf8')); };
+      take(session.compiler!.sourceFiles());
+      expect(session.writeSnapshot()).toBe(true);
+      const made: Record<string, number> = {};
+      for (const name of ['utility', 'leaf'] as const) {
+        applyEdit(root, EDITS[name]);
+        const file = join(root, 'src', EDITS[name].file);
+        take([file, ...session.changed([{ file, event: 'update' }])]);
+        counts.clear();
+        expect(session.writeSnapshot(), name).toBe(name === 'leaf');
+        made[name] = [...counts.values()].reduce((sum, count) => sum + count, 0);
+      }
+      console.log(`checker requests on ${backend} to write the snapshot, ${SMALL} features: ${JSON.stringify(made)}`);
+      // 19 and 56 on tsrs. (A mutation in the app made it analyse every module, for an index no operation asks: 2,500.)
+      for (const count of Object.values(made)) expect(count).toBeLessThan(100);
+    } finally {
+      session.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('the markup of a component every feature renders: no document changes', () => {

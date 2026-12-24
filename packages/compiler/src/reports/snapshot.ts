@@ -547,7 +547,7 @@ export class SnapshotTracker {
     // what queries elsewhere do: when that changed, linked again, its reads (in modules that did
     // not change) kept.
     const relinked: Part[] = [];
-    if ([...previous.values()].some((part) => !touched.has(part) && this.compiler.readsSharedFields(part.operation))) yield* this.compiler.sharedFieldsSteps();
+    if ([...previous.values()].some((part) => !touched.has(part) && this.compiler.readsFieldIndex(part.operation))) yield* this.compiler.sharedFieldsSteps();
     for (const part of previous.values()) {
       if (touched.has(part)) continue;
       yield;
