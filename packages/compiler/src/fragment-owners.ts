@@ -663,8 +663,10 @@ export abstract class FragmentOwners extends Provenance {
     if (!members.every((member) => member.flags & (TypeFlags.Object | TypeFlags.Intersection))) return [];
     const byName = new Map<string, Sync.Type[]>();
     for (const member of members) {
-      // Each member as a plain props object is (see `recordSlots`): a list, a definition or a library's type is none.
+      // Each member as a plain props object is (see `recordSlots`): a list, a definition or a library's type is none, nor a
+      // function (zustand's `set(partial: T | Partial<T> | ((state: T) => ...))` takes a value or an updater, no props).
       if (this.facts.isList(member) || this.facts.isDefinition(member) || this.facts.isApi(member)) return [];
+      if (this.facts.callSignaturesOf(member).length) return [];
       const symbol = member.getSymbol();
       const mapped = member.flags & TypeFlags.Object && (member as Sync.ObjectType).objectFlags & this.host.backend.sync.ObjectFlags.Mapped;
       if (!mapped && symbol && symbol.declarations.some((declaration) => isPackagePath(declaration.path))) return [];

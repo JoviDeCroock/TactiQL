@@ -759,6 +759,7 @@ analysis.
 | `isGenericData` | 1 | path |  |
 | `isRenderHook` | 1 | path | whether every declaration of a function named as a render hook (useMemo, useCallback, useDeferredValue) is in a `.d.ts` file of React's or Preact's packages (by the package.json's name) or of the project; one written with a body is never the hook. A project `.d.ts` that declares a function by a render hook's name is trusted to be the hook, its code not seen. |
 | `recordSlots` | 1 | path |  |
+| `unionRecordSlots` | 1 | path | whether the type of each member of a union of props objects is declared in a package, as `recordSlots` asks of one |
 | `screenOf` | 1 | nodes | the kind and file of an imported name's declaration |
 | `moduleConstant` | 1 | own |  |
 | `moduleFunction` | 1 | nodes | the function a module exports by the name called, of a namespace import or `await import()`; the one the checker names, and a value that may be another module goes to `mayBeOtherModule` |
@@ -888,7 +889,8 @@ analysis.
 | `fixtureShape` | 1 | path | whether a mapped type a prop's member is typed with is declared in TactiQL's own packages (`tactiqlPackageOf`): a mock client's fixture (`Answered<Query>`), which a test writes and no query fetches |
 | `projectCallArgument` | 1 | mixed | whether a call's callee is a function of the project: its declaration (a `const`'s initializer) is a function with a body (nodes), outside packages and declaration files (path) |
 | `argumentObjects` | 1 | own |  |
-| `untracedStep` | 3 | nodes | where a declaration is and whether it is module-level, and whether a binding is destructured from a `Promise.withResolvers()` call (a message only) |
+| `untracedStep` | 4 | nodes | where a declaration is and whether it is module-level, whether a binding is destructured from a `Promise.withResolvers()` call, and whether what `Object.values()` is given is a parameter of a named function (each a message only) |
+| `ownObject` | 2 | mixed | whether the declaration of a called name or of a read's root is in M's file (path); only then its nodes, M's own: a function's return type and returns, a `const`'s annotation and initializer |
 | `containerStep` | 1 | own |  |
 | `isEmptyCollection` | 1 | path |  |
 | `madeHere` | 1 | own |  |
@@ -915,6 +917,7 @@ analysis.
 | `keptFunctionWhy` | 1 | own |  |
 | `keptWrapperKeys` | 1 | type | the declaration of each overload of a method called on a library's wrapper kept in a const (lodash's `wrapped.map('text')`), for its declared parameter types: whether a literal there names a field |
 | `namedPaths` | 1 | nodes | a const's initializer, which may be another module's (a curried call kept in a const, `const authorName = fp.get('author.name')`), for the field names its arguments spell (a message only: the fix text's plain object) |
+| `unionMemberWhy` | 1 | nodes | whether a read's root is declared as a parameter or as a binding element of one, and that parameter's type (a message only) |
 | `parameterMemberWhy` | 2 | mixed | this module's own declarations; whether an event type is the standard library's (`lib.*.d.ts`, path), for what it says of `detail` (a message only) |
 | `unfollowedSourceWhy` | 1 | own | the declaration of the binding a read starts from, checked to be in this module: a `for await` binding, a parameter of a function called in place or handed to `.call()` (a message only) |
 | `callbackPlaceWhy` | 2 | own | the parameter a read starts from, checked to be in this module, and the binding a call in that function's owner names (a message only) |
