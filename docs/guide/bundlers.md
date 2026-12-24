@@ -34,7 +34,7 @@ each module whose output it affects.
 | `config` | found from `root` | The config file |
 | `root` | the bundler's working directory | Where to look for the config |
 | `production` | from the bundler's mode, else `NODE_ENV` | Whether `stripDocuments: 'production'` applies |
-| `verify` | off | `true` adds the development [check of arguments](costs.md#assumptions) to the output |
+| `verify` | off | `true` adds the development [check of arguments](data-flow.md#assumptions) to the output |
 
 Each entry exports the types `TactiqlUnpluginOptions` and `BuildOptions`. Import them from there:
 the package root refers to the types of every bundler.
@@ -65,7 +65,12 @@ npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.
    npm install -D @tactiql/cli @tactiql/compiler
    ```
 
-2. Wrap your config:
+2. Save your API's `schema.graphql` next to `package.json` and run `npx --no -- tactiql init`. It writes
+   `tactiql.config.ts`, `src/graphql.ts` and `src/QueryRoot.tsx`.
+
+3. Add `serverComponents: true` to `tactiql.config.ts` if you use the app router.
+
+4. Wrap your Next.js config:
 
    ```ts fragment
    // next.config.ts
@@ -74,8 +79,31 @@ npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.
    export default withTactiql({ /* your Next.js config */ });
    ```
 
-3. For the app router, set `serverComponents: true` in `tactiql.config.ts`
-   ([Server components](server.md#server-components)).
+5. Fetch in a page. Here with the Todos schema:
+
+```tsx
+// src/queries.ts
+import { defineQuery } from './graphql';
+
+export const openTodos = defineQuery((query) => query.todos({ status: 'OPEN', limit: 10 }));
+
+// src/app/page.tsx
+import { cache } from 'react';
+import { connect } from '../graphql';
+import { openTodos } from '../queries';
+
+// One client per request, so visitors never share a cache.
+const getApi = cache(() => connect({ url: 'https://example.com/graphql' }));
+
+export default async function Page() {
+  const todos = await getApi().fetch(openTodos);
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+```
+
+Run `npx --no -- tactiql check` and `npm run dev`. For client components that load, refresh or change
+data, read [Server rendering](server.md#server-components) next. In the pages router, use a urql
+`Provider` and `QueryRoot` as in [Setup](setup.md#render-your-first-query).
 
 It works with Turbopack and webpack:
 
@@ -90,7 +118,7 @@ It works with Turbopack and webpack:
 | --- | --- | --- |
 | `config` | found from `root` | The TactiQL config file |
 | `root` | the directory `next` runs in | Where to look for the config |
-| `verify` | on in `next dev` | The development [check of arguments](costs.md#assumptions) |
+| `verify` | on in `next dev` | The development [check of arguments](data-flow.md#assumptions) |
 | `buildManifest` | `<distDir>/tactiql/persisted-operations.json` | Where the build's own [manifest](persisted.md#in-nextjs) goes |
 
 ### Memory in Turbopack builds

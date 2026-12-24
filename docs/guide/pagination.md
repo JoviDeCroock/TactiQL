@@ -91,14 +91,14 @@ query AllTodos_feedPagesQuery($after: String) {
 
 | Member | What it does |
 | --- | --- |
-| `pages` | The pages loaded so far. The first one suspends, and its error goes to the [`QueryBoundary`](queries.md#errors) |
+| `pages` | The pages loaded so far. The first one suspends, and its error goes to the [`QueryBoundary`](loading.md#loading-and-errors) |
 | `hasMore` | Whether there is a next page |
 | `loadMore()` | Loads the next page without suspending. The promise resolves when the page is in or failed, and never rejects |
 | `loading` | `true` while `loadMore()` runs |
 | `error` | Set when a page fails. The loaded pages stay. `error.during` says what the feed was doing |
 | `retry()` | Does what failed again |
 
-`startPages()` also takes [options](queries.md#query-options) as its third argument: `keepPrevious`,
+`startPages()` also takes [options](loading.md#query-options) as its third argument: `keepPrevious`,
 `pollInterval`, `partial` and `directives`.
 
 **Refresh** with `refetch(feed)`. It loads the pages again from the first, up to as many as were
@@ -161,7 +161,7 @@ the matching pair.
 ## Changing a feed's items
 
 Name the feed in a mutation's `insert` or `remove`, as for [other
-lists](mutations.md#lists-remove-and-insert):
+lists](lists.md#remove-and-insert):
 
 ```tsx
 // src/EditableTodos.tsx
@@ -201,7 +201,8 @@ don't have this problem.
 ## A list read from its end: `{ previous }`
 
 A chat opens at its newest messages, and the reader scrolls up for older ones. Pass `{ previous }`
-in place of the second function. It returns the cursor of the page *before* a page.
+in place of the second function. It returns the cursor of the page *before* a page. This sample's schema
+has a `messages` connection that takes `last` and `before`.
 
 ```tsx
 // src/Chat.tsx
@@ -313,7 +314,7 @@ query feeds_todoFeedPagesQuery($status: Status, $offset: Int) {
 | A component | `startPages(definition, arg, options?)` | The same feed as above. Components with the same argument share its pages |
 | Before a render | `api.preload(definition, arg)` | Loads the first page, which the next render uses |
 | Any code | `api.pages(definition, arg, options?)` | Yields every page to a `for await` loop, one request each. Leaving the loop stops. A page with an error rejects it |
-| Signals | `api.live(definition, arg)` | See [Queries as signals](definitions.md#queries-as-signals) |
+| Signals | `api.live(definition, arg)` | See [Queries as signals](signals.md) |
 
 A few things to know:
 
@@ -499,4 +500,4 @@ export default defineConfig({
 
 ---
 
-Next: [Definitions, preloading and signals](definitions.md) · [All guides](README.md)
+Next: [Definitions and preloading](definitions.md) · [All guides](README.md)

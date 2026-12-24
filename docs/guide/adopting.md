@@ -115,10 +115,10 @@ What changes from your current setup:
 | --- | --- |
 | Hand-written `keys` | Delete them. They are generated from the config's `keyFields` and [`keys`](cache.md#keys) |
 | `updates`, `optimistic`, `resolvers` | Keep working |
-| `updates` that add or remove list items | Keep them, or use [`insert` and `remove`](mutations.md#lists-remove-and-insert) on the call |
+| `updates` that add or remove list items | Keep them, or use [`insert` and `remove`](lists.md#remove-and-insert) on the call |
 | `updates` for a count on a parent | Keep them, or use [`patch`](mutations.md#objects-the-result-does-not-return-patch) on the call |
 | `relayPagination()` | Remove it from any field you read with [`startPages()`](pagination.md#pagination). The two do not combine |
-| `schema` for partial results | Set `graphcache: 'schema'`. Partial data shows in queries with [`partial: true`](queries.md#partial-data) |
+| `schema` for partial results | Set `graphcache: 'schema'`. Partial data shows in queries with [`partial: true`](loading.md#partial-data) |
 
 [What Graphcache asks again](cache.md#what-graphcache-asks-again) lists when a query is refetched.
 
@@ -211,12 +211,21 @@ export function TodoDetails({ id }: { id: string }) {
 }
 ```
 
-Loading and errors move to `<QueryRoot>`, as with Apollo's `useSuspenseQuery`.
+Put `<QueryRoot>`, which `tactiql init` wrote, around the screen where you render it. It shows the
+loading message, and an error with a Retry button:
+
+```tsx fragment
+<QueryRoot><TodoDetails id={id} /></QueryRoot>
+```
+
+Give each screen you move its own. One around the whole app would hide the Apollo screens while a
+TactiQL screen loads.
 
 ### Keep both caches in step
 
-The two clients do not see each other's requests or mutations. Move screens that show the same
-objects together, for example a route at a time. Until then, pass mutation results across:
+The two clients do not see each other's requests or mutations. The first load of a TactiQL screen
+sends a request even when Apollo already has the data, and the other way round. Move screens that
+show the same objects together, for example a route at a time. Until then, pass mutation results across:
 
 ```tsx fragment
 // An Apollo mutation: the TactiQL screens show its result.
@@ -256,19 +265,19 @@ the config's `keyFields` and `keys`.
 | --- | --- |
 | `useQuery`, `useSuspenseQuery` | `startQuery()`, then read fields. Loading and errors go to a `QueryBoundary` |
 | Fragments, `useFragment` | A prop typed `Todo`. What the component reads is its fragment |
-| `skip` | A condition around the reads ([Not running a query](queries.md#not-running-a-query)) |
-| `fetchPolicy` | `requestPolicy` ([Request policies](queries.md#request-policies)). `no-cache`, `cache-only` and `standby` have no counterpart |
-| `pollInterval` | `pollInterval` ([Polling](queries.md#polling)) |
-| `refetch()` | `refetch(query)` ([Refetching](queries.md#refetching)) |
-| `networkStatus === NetworkStatus.refetch` | `isRefreshing(query)` ([Keeping data on screen](queries.md#keeping-data-on-screen)) |
-| `previousData` | `keepPrevious: true` and `isStale(query)` ([Keeping data on screen](queries.md#keeping-data-on-screen)) |
+| `skip` | A condition around the reads ([Not running a query](queries.md#skip-a-query)) |
+| `fetchPolicy` | `requestPolicy` ([Request policies](loading.md#request-policies)). `no-cache`, `cache-only` and `standby` have no counterpart |
+| `pollInterval` | `pollInterval` ([Polling](loading.md#polling)) |
+| `refetch()` | `refetch(query)` ([Refetching](loading.md#refetching)) |
+| `networkStatus === NetworkStatus.refetch` | `isRefreshing(query)` ([Keeping data on screen](loading.md#keeping-data-on-screen)) |
+| `previousData` | `keepPrevious: true` and `isStale(query)` ([Keeping data on screen](loading.md#keeping-data-on-screen)) |
 | `refetchQueries` on a mutation | Mostly nothing. Name other types with [`{ refetch: ['Todo'] }`](cache.md#choose-what-is-asked-again) |
 | `fetchMore` with a pagination policy | `startPages()` ([Pagination](pagination.md#pagination)) |
 | `useLazyQuery`, `client.query()` | `await api.fetch(definition, arg)` ([Queries outside components](definitions.md#queries-outside-components)) |
 | `useMutation` | `startMutation()`, with [`useAction()`](mutations.md#pending-state-useaction) for pending and error state |
 | `optimisticResponse` | `optimistic` on the call ([Optimistic updates](mutations.md#optimistic-updates)) |
-| `update(cache, result)`, `cache.modify`, `cache.evict` | [`insert` and `remove`](mutations.md#lists-remove-and-insert) for lists, [`patch`](mutations.md#objects-the-result-does-not-return-patch) for objects the result does not return |
-| `errorPolicy: 'all'` | `partial: true` and `errorsOf()` ([Partial data](queries.md#partial-data)) |
+| `update(cache, result)`, `cache.modify`, `cache.evict` | [`insert` and `remove`](lists.md#remove-and-insert) for lists, [`patch`](mutations.md#objects-the-result-does-not-return-patch) for objects the result does not return |
+| `errorPolicy: 'all'` | `partial: true` and `errorsOf()` ([Partial data](loading.md#partial-data)) |
 | `useSubscription`, `subscribeToMore` | `startSubscription()`, with `insert` for lists ([Subscriptions](subscriptions.md)) |
 | `@client` fields, `makeVar` | React state, a context or a signal ([Client state](client-state.md)) |
 | `@defer` | `<Later>` ([Parts that come later](later.md)) |
@@ -299,10 +308,10 @@ writes it.
 | Type refinement | `if (actor.__typename === 'Bot')` |
 | `useMutation`, `commitMutation` | `startMutation()`, with [`useAction()`](mutations.md#pending-state-useaction) for pending and error state |
 | `optimisticResponse` | `optimistic` on the call ([Optimistic updates](mutations.md#optimistic-updates)) |
-| `@appendEdge`, `@deleteEdge`, `ConnectionHandler` | [`insert` and `remove`](mutations.md#lists-remove-and-insert) on the call |
+| `@appendEdge`, `@deleteEdge`, `ConnectionHandler` | [`insert` and `remove`](lists.md#remove-and-insert) on the call |
 | `updater`, `commitLocalUpdate` | [`patch`](mutations.md#objects-the-result-does-not-return-patch) for objects the result does not return, `api.accept(result)` for a result from elsewhere |
 | `useSubscription` | `startSubscription()` ([Subscriptions](subscriptions.md)) |
-| Suspense, error boundaries | `QueryBoundary` ([Errors](queries.md#errors)) |
+| Suspense, error boundaries | `QueryBoundary` ([Errors](loading.md#loading-and-errors)) |
 | `@required(action: THROW)` | A null check where you read it: `if (!issue.author) throw ...` |
 | Client schema extensions, Relay Resolvers | Functions of the data, and React state, a context or a signal ([Client state](client-state.md)) |
 | `@defer` | `<Later>` ([A slow part of a page](later.md#a-slow-part-of-a-page)) |

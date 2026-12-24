@@ -40,6 +40,6 @@ export function ReadingList() {
   const books = startQuery().books({ limit: 10 });
   return <ul>{books.map(book => <BookRow key={book.id} book={book} />)}</ul>;
 }`}</Code>
-    <p>For a mutation that returns a payload such as <code>{'{ book }'}</code>, nest the optimistic value under <code>book</code> too. If the screen still fetches after a successful edit, run <code>npx --no -- tactiql check</code> and print the mutation by name. Its report explains which lists need another request.</p>
+    <p>For a mutation that returns a payload such as <code>{'{ book }'}</code>, nest the optimistic value under <code>book</code> too. The list of books is asked again after a successful edit, because the edit may have moved a book into or out of it. If it can’t, start the query with <code>{"startQuery({ stableUnder: ['finished'] })"}</code> and the list is left alone.</p>
   </Guide>;
 }

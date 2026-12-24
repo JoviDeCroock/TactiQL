@@ -15,7 +15,7 @@ sign out.
 2. [`src/App.tsx`](src/App.tsx#L18-L35) gives the Provider a new client and key on
    sign-in. Type a note as Alice and switch to Bob without saving. The client
    loads Bob's notes and the key gives him a fresh form, including its errors.
-3. [`test/rules.test.tsx`](test/rules.test.tsx): the [guide's rules](../../docs/guide/definitions.md#sign-in-and-sign-out-connectsignal) for `connect(signal)`, one
+3. [`test/rules.test.tsx`](test/rules.test.tsx): the [guide's rules](../../docs/guide/signals.md#sign-in-and-sign-out-connectsignal) for `connect(signal)`, one
    test each, with `requestLog` saying `client` for the new account's first request.
 
 The main screen, [`src/Notes.tsx`](src/Notes.tsx): what it reads is merged into the query of

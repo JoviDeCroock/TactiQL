@@ -18,7 +18,8 @@ New here? Take one of these routes:
 | Guide | Read it to learn about |
 | --- | --- |
 | [Setup and build](setup.md) | Install, render a first query, check it in CI |
-| [Reading data](queries.md) | What gets fetched, arguments, loading and errors, refetching |
+| [Reading data](queries.md) | What gets fetched, and what you can pass as an argument |
+| [Loading, refreshing and errors](loading.md) | Loading states, retry, refetching, polling, keeping old data on screen |
 | [Sharing data between components](components.md) | Callbacks, context, and props that change what is fetched |
 | [Supported patterns](patterns.md) | Recipes to copy, and what to write in place of refused code |
 | [State, tables and libraries](libraries.md) | Keeping data in state or a store, table and chart libraries, lodash |
@@ -27,7 +28,8 @@ New here? Take one of these routes:
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Mutations](mutations.md) | Pending state, optimistic updates, adding to and removing from lists |
+| [Mutations](mutations.md) | Run a mutation, show that it is pending, update the screen at once |
+| [Changing lists](lists.md) | Add, remove and reorder rows, also in connections |
 | [The cache](cache.md) | What a mutation refetches, and the opt-in normalized cache |
 | [Subscriptions](subscriptions.md) | Live events, and showing them in a list |
 | [Client state](client-state.md) | Selections, drafts and other state the server does not have |
@@ -37,16 +39,21 @@ New here? Take one of these routes:
 | Guide | Read it to learn about |
 | --- | --- |
 | [Lists and pagination](pagination.md) | Load more, infinite lists, chats, lists inside an object |
-| [Definitions, preloading and signals](definitions.md) | Queries for route loaders, scripts and signals |
+| [Definitions and preloading](definitions.md) | Queries for route loaders, hover and scripts |
+| [Queries as signals](signals.md) | Results in Preact signals, and switching accounts |
 | [Parts that come later](later.md) | Show the page at once and a slow part when it arrives |
-| [Server rendering](server.md) | React server components, streaming, server actions, signed-in apps |
+| [Server rendering](server.md) | React server components, `<Hydrate>`, server actions, cached pages |
+| [Signed-in apps](signed-in.md) | Fetch as the visitor on the server, and values from a cookie |
+| [Rendering without server components](ssr.md) | Your own server, TanStack Start, React Router, Preact |
 
 ## Test and ship
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Testing and debugging](testing.md) | Test a screen without a server, and find out why a query was sent |
-| [Costs and data flow](costs.md) | Review what a change fetches, the bundle size, what the compiler can follow |
+| [Testing](testing.md) | Test a screen without a server |
+| [Why did it fetch?](debugging.md) | Find what sent a request, and how to stop it |
+| [Costs](costs.md) | Review what a change fetches in a pull request, and the bundle size |
+| [What the compiler can follow](data-flow.md) | Which code keeps its query, and when a condition saves a fetch |
 | [Persisted operations](persisted.md) | Send ids instead of query text |
 | [Bundlers, Next.js and monorepos](bundlers.md) | webpack, Rspack, Rollup, esbuild, Next.js, shared packages |
 | [A REST API without a GraphQL server](rest-api.md) | Run the queries in the browser against REST endpoints |
@@ -56,7 +63,12 @@ New here? Take one of these routes:
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Configuration](configuration.md) | Every option of `tactiql.config.ts` |
+| [Configuration](configuration.md) | Every option of `tactiql.config.ts` and `connect()` |
 | [The CLI and coding agents](cli.md) | Every `tactiql` command, the editor, and working with agents |
 | [Errors and how to fix them](errors.md) | Every `TACTIQL` code with its fix |
 | [Examples](examples.md) | Eleven apps to run, and where each feature is shown |
+
+## About the samples
+
+Most samples use the [Todos schema](../../examples/todos/schema.graphql), plus a few fields of their own
+where a page needs another shape. Put your own fields in their place.

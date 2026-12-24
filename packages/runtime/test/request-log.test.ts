@@ -104,8 +104,8 @@ describe('requestLog()', () => {
     log.stop();
   });
 
-  it("says call for each call the testing guide's table names in its call row, for a watch started again too; mount for a live query", async () => {
-    const guide = readFileSync(new URL('../../../docs/guide/testing.md', import.meta.url), 'utf8');
+  it("says call for each call the debugging guide's table names in its call row, for a watch started again too; mount for a live query", async () => {
+    const guide = readFileSync(new URL('../../../docs/guide/debugging.md', import.meta.url), 'utf8');
     const row = guide.split('\n').find((line) => line.startsWith('| `call` |'))!;
     const named = [...row.matchAll(/`api\.(\w+)`/g)].map((name) => name[1]!);
     const client = mockClientOf({ ...table, roots: { ...table.roots, subscription: 'Subscription' }, types: { ...table.types, Subscription: { renamed: 'User' } } }, {

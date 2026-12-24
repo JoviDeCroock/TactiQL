@@ -23,9 +23,9 @@ This list is fixed for the 0.1 releases:
 | --- | --- | --- |
 | Start a query | `startQuery()` at the top of a component or a `use...` hook | [Queries](queries.md#queries) |
 | Pass data down | A prop or parameter with a type from `./graphql`, or a type that names the fields (`{ name: string }`) | [The rules](queries.md#the-rules) |
-| Name it | `const`, destructuring, `?.`, `??`, `{ ...todo, editing: true }` | [Data flows](costs.md#data-flows-the-compiler-follows) |
-| Go through a list | `map`, `filter`, `find`, `sort` on a copy, `for…of`, a list or `Map` the component fills itself | [Data flows](costs.md#data-flows-the-compiler-follows) |
-| Read on a condition | `if`, `&&`, `?:`, an early `return`. Known before `startQuery()`: the field is left out when it is false. Otherwise: always fetched | [Guards](costs.md#guards-the-query-keeps-and-those-it-cannot) |
+| Name it | `const`, destructuring, `?.`, `??`, `{ ...todo, editing: true }` | [Data flows](data-flow.md) |
+| Go through a list | `map`, `filter`, `find`, `sort` on a copy, `for…of`, a list or `Map` the component fills itself | [Data flows](data-flow.md) |
+| Read on a condition | `if`, `&&`, `?:`, an early `return`. Known before `startQuery()`: the field is left out when it is false. Otherwise: always fetched | [Guards](data-flow.md#when-a-condition-saves-a-fetch) |
 | Tell types apart | `node.__typename === 'User'` | [The rules](queries.md#the-rules) |
 | Pass arguments | Literals, props, and state or constants from before `startQuery()`, converted in place with `Number(x)` or `text.trim()` | [Arguments](queries.md#what-a-query-argument-may-be) |
 | Hand a child a callback | The callback reads the field and returns the value the child shows | [Callbacks](components.md#passing-data-through-a-callback) |
@@ -213,7 +213,7 @@ export function Inbox() {
 ```
 
 The data stays on screen while the request runs. A child that needs to refresh takes an `onRefresh`
-prop. See [Refetching](queries.md#refetching).
+prop. See [Refetching](loading.md#refetching).
 
 **6. Page numbers.** The page is a query argument, and one page shows at a time.
 
@@ -234,7 +234,7 @@ query PagedTodosQuery($offset: Int) { todos_dcffc55c: todos(limit: 10, offset: $
 ```
 
 `startTransition` keeps the current page on screen while the next loads. In Preact, use
-[`keepPrevious`](queries.md#keeping-data-on-screen).
+[`keepPrevious`](loading.md#keeping-data-on-screen).
 
 **7. A filtered list loaded page by page, whose rows run a mutation.** A hook owns the feed and
 takes the filter. The page hands each row a callback.

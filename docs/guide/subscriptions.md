@@ -2,11 +2,39 @@
 
 Show events as they arrive, and put them into the lists on screen without a refetch.
 
-Your client needs urql's `subscriptionExchange` to receive events.
+## Connect to your server
+
+Queries go over HTTP. Events usually need a WebSocket, so give your client urql's
+`subscriptionExchange`. With `npm install graphql-ws`:
+
+```ts fragment
+// src/api.ts
+import { createClient } from 'graphql-ws';
+import { cacheExchange, fetchExchange, subscriptionExchange } from 'urql';
+import { connect } from './graphql';
+
+const socket = createClient({ url: 'wss://example.com/graphql' });
+
+export const api = connect({
+  url: '/graphql',
+  exchanges: [
+    cacheExchange,
+    fetchExchange,
+    subscriptionExchange({
+      forwardSubscription: (request) => ({
+        subscribe: (sink) => ({ unsubscribe: socket.subscribe({ ...request, query: request.query ?? '' }, sink) }),
+      }),
+    }),
+  ],
+});
+```
+
+Pass `api.client` to the `Provider`, as in [Setup](setup.md#render-your-first-query).
 
 ## Subscribing
 
-Call `startSubscription()` at the top of a component and call the field you want:
+Call `startSubscription()` at the top of a component and call the field you want. In this schema,
+`todoAdded` takes the id of a list:
 
 ```tsx
 // src/Feed.tsx
@@ -85,11 +113,11 @@ export function LiveComments({ todo }: { todo: Todo }) {
 }
 ```
 
-- `insert: { into, at }` names the list as [a mutation's insert](mutations.md#insert-an-object)
+- `insert: { into, at }` names the list as [a mutation's insert](lists.md#insert-an-object)
   does. The event is the value, or the field of its payload that has the list's type.
 - `remove: 'Comment'` treats each event as the id of a comment to remove.
 - `remove: true` removes the object the event carries from every list on screen. To remove it from
-  one feed, name the feed, as a mutation's [`remove`](mutations.md#remove-an-object) does.
+  one feed, name the feed, as a mutation's [`remove`](lists.md#remove-an-object) does.
 
 The subscription selects what the list's rows read, here the author's name. A new row shows at once
 and stays until the list is next asked. A comment you posted yourself shows once, even though the

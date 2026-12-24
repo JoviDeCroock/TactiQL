@@ -59,7 +59,7 @@ fragment TodoPage_Comments_todo on Todo {
 ```
 
 `<Later>` takes the same `pending` and `fallback(error, retry)` as a
-[`QueryBoundary`](queries.md#errors). The type of `todo` doesn't change.
+[`QueryBoundary`](loading.md#loading-and-errors). The type of `todo` doesn't change.
 
 **Your server must support `@defer`.** graphql-js 17 with `experimentalExecuteIncrementally`,
 GraphQL Yoga and Apollo Server do. The compiler looks for the directive in your schema, and
@@ -106,7 +106,7 @@ is on screen. A server that answers in one piece never shows `pending`.
 **A part that fails** shows its `fallback`, and the rest of the page stays. `retry` asks for that
 part alone when its object can be fetched by its key and isn't in a list. Otherwise it asks the
 whole query again. `tactiql print` says which applies to each part. With
-[`partial: true`](queries.md#partial-data), a nullable field that failed is `null` and
+[`partial: true`](loading.md#partial-data), a nullable field that failed is `null` and
 `errorsOf(data)` lists it.
 
 **A refresh whose part fails** counts as a failed refresh. The part on screen stays, and `refetch()`
@@ -230,8 +230,8 @@ Next.js route handler that answers the same way.
 ## A part that may come later
 
 Use this for a server without `@defer`, or for a part that another request should fetch.
-The part that may come later is a component with its own query, both
-preloaded together; a list that arrives in pieces is a feed ([Pagination](pagination.md#pagination)).
+Give the slow part its own component with its own query, and preload both queries together. For a
+list that arrives page by page, use a [feed](pagination.md#pagination).
 
 In the example below:
 

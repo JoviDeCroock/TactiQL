@@ -31,18 +31,43 @@ import { defineConfig } from 'vite';
 export default defineConfig({ plugins: [tactiql(), react()] });
 ```
 
+### Options of `connect()`
+
+`connect(options)` makes the client your app sends its requests with. Pass `connect(options).client` to
+the `Provider`. It also takes a urql `Client` you made yourself.
+
+| Option | What it sets |
+| --- | --- |
+| `url` | Your GraphQL endpoint. Required |
+| `fetchOptions` | Headers and other options of `fetch`, or a function that returns them for each request |
+| `fetch` | A function to use in place of the global `fetch` |
+| `exchanges` | urql exchanges, such as one for [subscriptions](subscriptions.md#connect-to-your-server) or auth. By default urql's `cacheExchange` and `fetchExchange` |
+| `requestPolicy` | The [request policy](loading.md#request-policies) of queries that don't set one |
+| `preferGetMethod` | `false` sends every query as POST. urql otherwise uses GET for short ones |
+| `directives` | Values for [operation directives](definitions.md#operation-directives) |
+
+On a server there are five more:
+
+| Option | What it sets |
+| --- | --- |
+| `clientComponentsAsVisitor`, `session` | For pages of [signed-in visitors](signed-in.md#what-each-option-does) |
+| `shared` | `true` allows [one api for every visitor](signed-in.md#one-api-for-public-data) |
+| `stream` | `true` streams a [`<Later>`](later.md#a-slow-part-of-a-page) part after the rest of the page. On by default in Next.js |
+| `signal` | An `AbortSignal`, or a function that returns one. Aborting it stops the visitor's queries. Next.js sets it for you |
+
 ### The client and its boundaries
 
 - **Provider.** Wrap the app in urql's `Provider`, exported by `@tactiql/runtime/react` and
   `@tactiql/runtime/preact`.
 - **Loading and errors.** Render components that call `startQuery()` under a `QueryBoundary` from
   the generated module. It shows a first load, and a failed one with a retry
-  ([Errors](queries.md#errors)). `src/QueryRoot.tsx` has one.
-- **Subscriptions** need urql's `subscriptionExchange` in the client.
+  ([Errors](loading.md#loading-and-errors)). `src/QueryRoot.tsx` has one.
+- **Subscriptions** need urql's `subscriptionExchange`. See
+  [Connect to your server](subscriptions.md#connect-to-your-server).
 - **A new client.** When the `Provider` gets another client, queries start over and polling on the
   old client stops. The first load suspends, even with `keepPrevious`. Component state such as an
   unsaved draft stays: to clear it when accounts change,
-  [key the Provider by session](definitions.md#sign-in-and-sign-out-connectsignal).
+  [key the Provider by session](signals.md#sign-in-and-sign-out-connectsignal).
 
 ## Every option
 
@@ -93,7 +118,7 @@ the config gives a warning (TACTIQL1251), which `graphcache: false` turns off.
 
 | Option | Default | What it sets |
 | --- | --- | --- |
-| `signals` | `false` | `true` adds `live()` to `connect()`. See [Queries as signals](definitions.md#queries-as-signals) |
+| `signals` | `false` | `true` adds `live()` to `connect()`. See [Queries as signals](signals.md) |
 | `serverComponents` | `false` | `true` for React server components: a hook in a function the server runs is then an error. `{ entries: ['src/routes/*.tsx'] }` names more files that the framework runs. See [Server components](server.md#server-components) |
 
 ### Test files

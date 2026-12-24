@@ -1,5 +1,5 @@
 /**
- * The guide's rules for `connect(signal)` (docs/guide/definitions.md) ("Sign-in and sign-out"), one test each, on the
+ * The guide's rules for `connect(signal)` (docs/guide/signals.md) ("Sign-in and sign-out"), one test each, on the
  * app as it runs: sign in as either user, switch while the notes are on screen, a mutation
  * on its way at the switch, sign out. `requestLog` says why each request was sent.
  */

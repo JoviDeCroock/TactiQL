@@ -65,6 +65,8 @@ const drafts = new Map<string, string>();
 const listeners = new Set<() => void>();
 let version = 0;
 
+export const draftOf = (id: string) => drafts.get(id);
+
 export function setDraft(id: string, text: string | undefined): void {
   if (text === undefined) drafts.delete(id);
   else drafts.set(id, text);
@@ -89,14 +91,15 @@ export function useDraftText(todo: Pick<Todo, 'id' | 'text'>): string {
 ```tsx
 // src/TodoEditor.tsx
 import { startMutation, type Todo } from './graphql';
-import { setDraft, useDraftText } from './drafts';
+import { draftOf, setDraft, useDraftText } from './drafts';
 
 export function TodoEditor({ todo }: { todo: Todo }) {
   const mutation = startMutation();
   const text = useDraftText(todo);
   const save = async () => {
     await mutation.renameTodo({ id: todo.id, text }, { optimistic: { todo: { id: todo.id, text } } });
-    setDraft(todo.id, undefined);
+    // Keep what was typed while the request ran.
+    if (draftOf(todo.id) === text) setDraft(todo.id, undefined);
   };
   return (
     <form
@@ -143,12 +146,12 @@ export function Progress() {
 }
 ```
 
-With [queries as signals](definitions.md#queries-as-signals), use `computed()` instead of `useMemo`.
+With [queries as signals](signals.md), use `computed()` instead of `useMemo`.
 
 ### Rows that are not saved yet
 
 Keep them as plain objects in state. A component typed with `Pick<Todo, …>` renders both saved and
-unsaved rows. To save one, send the mutation with [`insert`](mutations.md#lists-remove-and-insert),
+unsaved rows. To save one, send the mutation with [`insert`](lists.md#remove-and-insert),
 which shows the row in the server's list right away.
 
 ```tsx
@@ -169,9 +172,13 @@ export function Checklist() {
   // Typed but not sent: the app's own objects, with ids of their own.
   const [unsent, setUnsent] = useState<readonly Line[]>([]);
   const add = (text: string) => setUnsent((lines) => [...lines, { id: temporaryId(), text }]);
-  const send = (line: Line) => {
+  const send = async (line: Line) => {
     setUnsent((lines) => lines.filter((each) => each.id !== line.id));
-    return mutation.addTodo({ text: line.text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text: line.text } } });
+    try {
+      await mutation.addTodo({ text: line.text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text: line.text } } });
+    } catch {
+      setUnsent((lines) => [...lines, line]); // it failed: the line is unsent again
+    }
   };
   return (
     <ul>

@@ -15,14 +15,17 @@ npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
 npx --no -- tactiql init
 ```
 
-`tactiql init` does three things:
+`tactiql init` writes these files. Commit them all:
 
-- It generates `src/graphql.ts` from your schema: the types and functions your components import.
-- It writes `src/QueryRoot.tsx`, a component that shows loading and retry states.
-- It adds `tactiql()` to your Vite plugins. If it can't edit the config, it prints the change to
-  make.
+- `tactiql.config.ts`, with the schema and the tsconfig that includes your components. In a Vite
+  starter that is `tsconfig.app.json`.
+- `src/graphql.ts`, generated from your schema: the types and functions your components import. Next
+  to it, `src/graphql.testing.ts` has a mock client for tests.
+- `src/QueryRoot.tsx`, which shows a loading message while a query loads, and an error with a Retry
+  button when it fails.
 
-It then prints a first component for your schema.
+It also adds `tactiql()` to your Vite plugins, before React's plugin. If it can't edit the config, it
+prints the change to make. Last, it prints a first component for your schema.
 
 No schema file at hand? `npx --no -- tactiql init --schema <url>` reads it from an endpoint. The
 option also takes an SDL file or an introspection result (`.json`). Add `--dry-run` to see the
@@ -62,6 +65,20 @@ createRoot(document.getElementById('root')!).render(
   </Provider>,
 );
 ```
+
+If your API needs a token, add it to `connect()`. A function is called again for each request:
+
+```ts fragment
+const api = connect({
+  url: '/graphql',
+  fetchOptions: () => ({ headers: { authorization: `Bearer ${localStorage.getItem('token') ?? ''}` } }),
+});
+```
+
+[Options of `connect()`](configuration.md#options-of-connect) lists the rest.
+
+`QueryRoot` shows `error.message`, which is written for developers. Put your own text there before you
+ship.
 
 TactiQL runs its queries on [urql](https://github.com/urql-graphql/urql). If your app already has an
 urql `Provider`, keep it and put `QueryRoot` around the component inside it.
@@ -105,10 +122,14 @@ root.
 | Preact | 10.7.2 or later, with `@urql/preact` 5. Set `runtime: '@tactiql/runtime/preact'` in the [config](configuration.md) |
 | TypeScript | Your own. The compiler brings the TypeScript 7 checker it needs, and the generated code type-checks under 5.x |
 
+The samples in this guide are written for React 19. On React 18, write `<Ctx.Provider value>` in place
+of `<Ctx value>`, `useContext(Ctx)` in place of `use(Ctx)`, and test with React Testing Library in
+place of `prerender`.
+
 ### Next.js
 
-Install `@tactiql/next` as a dependency, wrap your config in `withTactiql()`, and set
-`serverComponents: true` for the app router. See [Next.js](bundlers.md#nextjs).
+The packages and the plugin differ. Follow [the Next.js steps](bundlers.md#nextjs) in place of this
+page.
 
 ### Without Vite
 

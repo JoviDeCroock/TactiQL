@@ -2,7 +2,8 @@
 
 TactiQL is a GraphQL client for React and Preact. **Read a field once, right where you
 use it.** At build time TactiQL follows those reads through your TypeScript code and
-writes the query for each screen.
+writes the query for each screen. Your components import from `src/graphql.ts`, a module
+TactiQL generates from your schema.
 
 For example, the row needs the text of a todo. Read `todo.text` in the row.
 
@@ -56,6 +57,7 @@ You only edit `TodoItem`.
 
 TactiQL also selects `__typename` and cache keys such as `id`. If the compiler can’t
 trace a read back to a query, the build fails with an error that says how to fix it.
+The `todos_10fafee0:` in the query is a name TactiQL generates; your code keeps saying `todos`.
 [See how conditions and lists affect what gets fetched](docs/guide/queries.md#queries).
 
 ## Quick start
@@ -104,7 +106,8 @@ New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
 | Guide | Read it to learn about |
 | --- | --- |
 | [Setup and build](docs/guide/setup.md) | Install, render a first query, check it in CI |
-| [Reading data](docs/guide/queries.md) | What gets fetched, arguments, loading and errors, refetching |
+| [Reading data](docs/guide/queries.md) | What gets fetched, and what you can pass as an argument |
+| [Loading, refreshing and errors](docs/guide/loading.md) | Loading states, retry, refetching, polling, keeping old data on screen |
 | [Sharing data between components](docs/guide/components.md) | Callbacks, context, and props that change what is fetched |
 | [Supported patterns](docs/guide/patterns.md) | Recipes to copy, and what to write in place of refused code |
 | [State, tables and libraries](docs/guide/libraries.md) | Keeping data in state or a store, table and chart libraries, lodash |
@@ -113,7 +116,8 @@ New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Mutations](docs/guide/mutations.md) | Pending state, optimistic updates, adding to and removing from lists |
+| [Mutations](docs/guide/mutations.md) | Run a mutation, show that it is pending, update the screen at once |
+| [Changing lists](docs/guide/lists.md) | Add, remove and reorder rows, also in connections |
 | [The cache](docs/guide/cache.md) | What a mutation refetches, and the opt-in normalized cache |
 | [Subscriptions](docs/guide/subscriptions.md) | Live events, and showing them in a list |
 | [Client state](docs/guide/client-state.md) | Selections, drafts and other state the server does not have |
@@ -123,16 +127,21 @@ New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
 | Guide | Read it to learn about |
 | --- | --- |
 | [Lists and pagination](docs/guide/pagination.md) | Load more, infinite lists, chats, lists inside an object |
-| [Definitions, preloading and signals](docs/guide/definitions.md) | Queries for route loaders, scripts and signals |
+| [Definitions and preloading](docs/guide/definitions.md) | Queries for route loaders, hover and scripts |
+| [Queries as signals](docs/guide/signals.md) | Results in Preact signals, and switching accounts |
 | [Parts that come later](docs/guide/later.md) | Show the page at once and a slow part when it arrives |
-| [Server rendering](docs/guide/server.md) | React server components, streaming, server actions, signed-in apps |
+| [Server rendering](docs/guide/server.md) | React server components, `<Hydrate>`, server actions, cached pages |
+| [Signed-in apps](docs/guide/signed-in.md) | Fetch as the visitor on the server, and values from a cookie |
+| [Rendering without server components](docs/guide/ssr.md) | Your own server, TanStack Start, React Router, Preact |
 
 ### Test and ship
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Testing and debugging](docs/guide/testing.md) | Test a screen without a server, and find out why a query was sent |
-| [Costs and data flow](docs/guide/costs.md) | Review what a change fetches, the bundle size, what the compiler can follow |
+| [Testing](docs/guide/testing.md) | Test a screen without a server |
+| [Why did it fetch?](docs/guide/debugging.md) | Find what sent a request, and how to stop it |
+| [Costs](docs/guide/costs.md) | Review what a change fetches in a pull request, and the bundle size |
+| [What the compiler can follow](docs/guide/data-flow.md) | Which code keeps its query, and when a condition saves a fetch |
 | [Persisted operations](docs/guide/persisted.md) | Send ids instead of query text |
 | [Bundlers, Next.js and monorepos](docs/guide/bundlers.md) | webpack, Rspack, Rollup, esbuild, Next.js, shared packages |
 | [A REST API without a GraphQL server](docs/guide/rest-api.md) | Run the queries in the browser against REST endpoints |
@@ -142,7 +151,7 @@ New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Configuration](docs/guide/configuration.md) | Every option of `tactiql.config.ts` |
+| [Configuration](docs/guide/configuration.md) | Every option of `tactiql.config.ts` and `connect()` |
 | [The CLI and coding agents](docs/guide/cli.md) | Every `tactiql` command, the editor, and working with agents |
 | [Errors and how to fix them](docs/guide/errors.md) | Every `TACTIQL` code with its fix |
 | [Examples](docs/guide/examples.md) | Eleven apps to run, and where each feature is shown |
@@ -158,11 +167,11 @@ installed version. Working on this repository: read [AGENTS.md](AGENTS.md).
 
 ## Not built yet
 
-- **`@stream`**: a list whose items arrive one by one in one response. A list that arrives
-  in pieces is a feed ([A part that may come later](docs/guide/later.md#a-part-that-may-come-later));
-  `@defer` is [`<Later>`](docs/guide/later.md#a-slow-part-of-a-page).
-- **`<Hydrate>` for Preact**: streaming what a server fetched into a Preact app (it renders
-  on the server with urql's `ssrExchange`, see [Server components](docs/guide/server.md#server-components)).
+- **`@stream`**, a list whose items arrive one by one in one response. For a long list, use
+  [a feed](docs/guide/pagination.md#pagination) that loads page by page. For a slow part of a page
+  (`@defer`), use [`<Later>`](docs/guide/later.md#a-slow-part-of-a-page).
+- **`<Hydrate>` for Preact**. A Preact app renders on the server with urql's `ssrExchange`. See
+  [Rendering without server components](docs/guide/ssr.md#preact).
 
 ## Packages
 

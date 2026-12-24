@@ -166,8 +166,8 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
     }
   }, compileLimit(2));
 
-  it("logs a mount answered with what a screen that left showed as the testing guide writes it, with the patches over it", async () => {
-    const guide = readFileSync(new URL('../../../docs/guide/testing.md', import.meta.url), 'utf8');
+  it("logs a mount answered with what a screen that left showed as the debugging guide writes it, with the patches over it", async () => {
+    const guide = readFileSync(new URL('../../../docs/guide/debugging.md', import.meta.url), 'utf8');
     const passage = guide.slice(guide.indexOf('Under urql\'s document cache, a query that mounts where a screen left'));
     const [plain, patched] = [...passage.slice(0, passage.indexOf('\n\n')).matchAll(/`(\[cache: kept[^`]*\])`/g)].map((form) => form[1]);
     expect([plain, patched]).toEqual(['[cache: kept]', '[cache: kept, 2 patches]']);

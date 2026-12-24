@@ -204,15 +204,18 @@ query TodoSearchQuery($limit: Int, $details: Boolean!) {
 ```
 
 Setting a signal while rendering, before the read, is an error (TACTIQL1004). To hold a query's
-result in signals, see [Queries as signals](definitions.md#queries-as-signals).
+result in signals, see [Queries as signals](signals.md).
 
 ## Tables
 
-A table library calls your column functions with the rows you gave the table. The compiler can't
-tell which query those rows came from, so `createColumnHelper<Todo>()` with
-`helper.accessor((todo) => todo.author.name, ...)` is refused (TACTIQL1001).
+How you write the columns of a TanStack Table decides what you give it:
 
-Make plain rows from the query's data, and type the columns by that row:
+| Columns | Rows |
+| --- | --- |
+| `{ accessorKey: 'author.name' }` in a `ColumnDef<Todo>[]` | The query's data, as it is. [See the sample](#libraries-that-read-fields-by-name) |
+| `createColumnHelper()`, or an `accessorFn` | Plain rows, as below. With `Todo` rows this is TACTIQL1001: the compiler can't tell which query the rows came from |
+
+Make the plain rows from the query's data, and type the columns by that row:
 
 ```tsx
 // src/TodoTable.tsx

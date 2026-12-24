@@ -25,7 +25,41 @@ The most common causes:
 - **An argument computed too late**, from the query's own data or by a function call: TACTIQL1004.
 - **A condition that doesn't save a fetch**: TACTIQL1342.
 
-Codes by subject: [following data](#following-data),
+Here is the first of these, with a store in between:
+
+```tsx error TACTIQL1001
+// src/Picked.tsx
+import { create } from 'zustand';
+import type { Todo } from './graphql';
+
+export const usePicked = create<{ todo: Todo | null }>()(() => ({ todo: null }));
+
+export function Picked() {
+  const todo = usePicked((state) => state.todo);
+  return <p>{todo?.text}</p>; // TACTIQL1001: which query did this todo come from?
+}
+```
+
+Keep the id in the store and look the todo up where you show it:
+
+```tsx
+// src/Picked.tsx
+import { create } from 'zustand';
+import { startQuery } from './graphql';
+
+export const usePicked = create<{ id: string | null }>()(() => ({ id: null }));
+
+export function Picked() {
+  const id = usePicked((state) => state.id);
+  const query = startQuery();
+  const todo = id ? query.todo({ id }) : null;
+  return <p>{todo?.text}</p>;
+}
+```
+
+## Codes by subject
+
+Jump to [following data](#following-data),
 [arguments and conditions](#arguments-and-conditions), [context](#context),
 [queries and definitions](#queries-and-definitions), [signals](#signals),
 [mutations and subscriptions](#mutations-and-subscriptions),
@@ -72,7 +106,7 @@ Codes by subject: [following data](#following-data),
 | TACTIQL1016 | A field with arguments is read through a structural type | Call the field where the data is and pass the result |
 | TACTIQL1040 | A component passes too many props on for the query to follow | Compute the value in the component that starts the query, and render the child from there |
 | TACTIQL1101 | The condition around a root field can't be decided when the query starts, so the query is sent (warning) | Compute it into a `const` before `startQuery()` |
-| TACTIQL1342 | A condition can't be decided when the query starts, so what it covers is always fetched (note) | [Compute it earlier, or give the part its own query](costs.md#guards-the-query-keeps-and-those-it-cannot). To keep it: `// tactiql-ignore TACTIQL1342` |
+| TACTIQL1342 | A condition can't be decided when the query starts, so what it covers is always fetched (note) | [Compute it earlier, or give the part its own query](data-flow.md#when-a-condition-saves-a-fetch). To keep it: `// tactiql-ignore TACTIQL1342` |
 | TACTIQL2005 | One field is read with two sets of arguments on one object | Pass the same value to both, read the field once where both are rendered, or move one to its own query |
 
 ### Context

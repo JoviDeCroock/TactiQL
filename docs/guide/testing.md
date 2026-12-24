@@ -1,14 +1,14 @@
-# Testing and debugging
+# Testing
 
-Render your components on a mock client that answers from a fixture, and find out why your app sent
-a request.
+Render your components in a test on a mock client that answers from a fixture. No server needed.
 
 - [Test a screen](#test-a-screen), with [Vitest](#with-vitest)
 - [Write a fixture](#write-a-fixture): arguments, errors, pending requests
 - Test [mutations](#mutations), [subscriptions](#subscriptions), [refreshes](#pending-requests) and
   [server components](#server-components-and-actions)
 - [Components given data](#components-given-data), without a query
-- [Why did it fetch?](#why-did-it-fetch)
+
+To find out why your app sent a request, see [Why did it fetch?](debugging.md)
 
 ## Testing
 
@@ -30,19 +30,37 @@ export function Header() {
 }
 ```
 
-Run `npx --no -- tactiql print --fixture Header` to print the smallest fixture it needs, and paste
-that into the test:
+Install the test runner with `npm install -D vitest happy-dom` and [set it up](#with-vitest). Then run
+`npx --no -- tactiql print --fixture Header` to print the smallest fixture the component needs, and
+paste that into the test:
 
 ```tsx
 // src/Header.test.tsx
 import { Provider } from '@tactiql/runtime/react';
 import { prerender } from 'react-dom/static';
+import { expect, it } from 'vitest';
 import { mockClient, type ClientFixture } from './graphql.testing';
 import { Header } from './Header';
 
 const fixture = { query: { viewer: { id: '1', name: 'Ada' } } } satisfies ClientFixture;
-const { prelude } = await prerender(<Provider value={mockClient(fixture)}><Header /></Provider>);
-export const html = await new Response(prelude).text(); // <header>Hello, Ada</header>
+
+it('greets the viewer', async () => {
+  const { prelude } = await prerender(<Provider value={mockClient(fixture)}><Header /></Provider>);
+  expect(await new Response(prelude).text()).toBe('<header>Hello, Ada</header>');
+});
+```
+
+React 19's `prerender` waits for the query and gives you the HTML. To click and type, use React Testing
+Library. Put a boundary around the component, because it suspends while the query loads:
+
+```tsx fragment
+import { render, screen } from '@testing-library/react';
+import { QueryRoot } from './QueryRoot';
+
+it('greets the viewer', async () => {
+  render(<Provider value={mockClient(fixture)}><QueryRoot><Header /></QueryRoot></Provider>);
+  expect(await screen.findByText('Hello, Ada')).toBeTruthy();
+});
 ```
 
 The printed fixture covers every query, mutation and subscription of the screen and the components
@@ -146,6 +164,7 @@ import { requestLog } from '@tactiql/runtime/testing';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { QueryBoundary } from './graphql';
 import { defineFixture, mockClient } from './graphql.testing';
 import { TodoThread } from './TodoThread';
 
@@ -171,7 +190,7 @@ it('shows each comment as it is added, and asks nothing', async () => {
   const log = requestLog(client);
   const container = document.createElement('div');
   const root = createRoot(container);
-  await act(async () => root.render(<Provider value={client}><TodoThread id="t1" /></Provider>));
+  await act(async () => root.render(<Provider value={client}><QueryBoundary fallback="Failed"><TodoThread id="t1" /></QueryBoundary></Provider>));
   await vi.waitFor(() => expect(container.textContent).toBe('first (Ada)'));
   added.push({ id: 'c9', body: 'live', author: { id: 'u3', name: 'Bo' } });
   await act(async () => wake());
@@ -211,6 +230,7 @@ import { Provider } from '@tactiql/runtime/react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { QueryBoundary } from './graphql';
 import { defineFixture, mockClient } from './graphql.testing';
 import { OpenTodos } from './OpenTodos';
 
@@ -227,7 +247,7 @@ const fixture = defineFixture({
 it('dims the list while it is asked again, until the answer is in', async () => {
   const container = document.createElement('div');
   const root = createRoot(container);
-  await act(async () => root.render(<Provider value={mockClient(fixture)}><OpenTodos /></Provider>));
+  await act(async () => root.render(<Provider value={mockClient(fixture)}><QueryBoundary fallback="Failed"><OpenTodos /></QueryBoundary></Provider>));
   await vi.waitFor(() => expect(container.textContent).toBe('RefreshWrite'));
   const list = () => container.querySelector('section')!;
   hold = true;
@@ -351,38 +371,45 @@ app itself does not read, that is TACTIQL1320:
 
 ```ts error TACTIQL1320
 // src/todoQueries.ts
-import { Client, cacheExchange, fetchExchange } from 'urql';
-import { connect, defineQuery } from './graphql';
+import { defineQuery, type Api } from './graphql';
 
-export const api = connect(new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] }));
 export const todoById = defineQuery((query, id: string) => query.todo({ id }));
-export const todoText = async (id: string) => (await api.fetch(todoById, id))?.text;
+export const todoText = async (api: Api, id: string) => (await api.fetch(todoById, id))?.text;
 
 // src/todoStatus.test.ts
-import { api, todoById } from './todoQueries';
+import { expect, it } from 'vitest';
+import { connect } from './graphql';
+import { mockClient } from './graphql.testing';
+import { todoById } from './todoQueries';
 
-const todo = await api.fetch(todoById, '1');
-export const status = todo?.status; // TACTIQL1320: no app module reads status
+it('loads the status', async () => {
+  const api = connect(mockClient({ query: { todo: { id: '1', text: 'Write', status: 'OPEN' } } }));
+  const todo = await api.fetch(todoById, '1');
+  expect(todo?.status).toBe('OPEN'); // TACTIQL1320: no app module reads status
+});
 ```
 
 Read the field in the app where it is shown, or start a query of its own in the test:
 
 ```ts
 // src/todoQueries.ts
-import { Client, cacheExchange, fetchExchange } from 'urql';
-import { connect, defineQuery } from './graphql';
+import { defineQuery, type Api } from './graphql';
 
-export const api = connect(new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] }));
 export const todoById = defineQuery((query, id: string) => query.todo({ id }));
 /** What the app shows of a todo: its text. */
-export const todoText = async (id: string) => (await api.fetch(todoById, id))?.text;
+export const todoText = async (api: Api, id: string) => (await api.fetch(todoById, id))?.text;
 
 // src/todoQueries.test.ts
-import { api, todoById } from './todoQueries';
+import { expect, it } from 'vitest';
+import { connect } from './graphql';
+import { mockClient } from './graphql.testing';
+import { todoText } from './todoQueries';
 
-const todo = await api.fetch(todoById, '1');
-export const text = todo?.text; // the app reads text: it is in the document
-export const status = await api.query((query) => query.todo({ id: '1' })?.status); // the test's own query
+it('loads the text, and the status in a query of its own', async () => {
+  const api = connect(mockClient({ query: { todo: { id: '1', text: 'Write', status: 'OPEN' } } }));
+  expect(await todoText(api, '1')).toBe('Write');
+  expect(await api.query((query) => query.todo({ id: '1' })?.status)).toBe('OPEN'); // the test's own query
+});
 ```
 
 Queries that only tests start are left out of the persisted manifest. The config's
@@ -406,11 +433,14 @@ export function TodoCard({ todo }: { todo: Todo }) {
 // src/TodoCard.test.tsx
 import { mock } from '@tactiql/runtime/testing';
 import { renderToString } from 'react-dom/server';
+import { expect, it } from 'vitest';
 import type { Todo } from './graphql';
 import { TodoCard } from './TodoCard';
 
-const todo = mock<Todo>({ text: 'Write tests', comments: ({ first }) => [{ id: 'c1', body: `first ${first}` }] });
-export const html = renderToString(<TodoCard todo={todo} />); // <article><h2>Write tests</h2><p>first 2</p></article>
+it('shows the text and two comments', () => {
+  const todo = mock<Todo>({ text: 'Write tests', comments: ({ first }) => [{ id: 'c1', body: `first ${first}` }] });
+  expect(renderToString(<TodoCard todo={todo} />)).toBe('<article><h2>Write tests</h2><p>first 2</p></article>');
+});
 ```
 
 - `npx --no -- tactiql print --fixture TodoCard` prints that call. For an interface or union, choose
@@ -420,7 +450,7 @@ export const html = renderToString(<TodoCard todo={todo} />); // <article><h2>Wr
   (TACTIQL1110).
 - If a custom scalar is an object, name its fields: `mock(data, { scalars: ['price'] })`.
 
-**Live queries.** For a component that takes [a live query's](definitions.md#queries-as-signals) data
+**Live queries.** For a component that takes [a live query's](signals.md) data
 as a prop, put the mock in a signal: `signal(mock<Todo>({ text: 'Write tests' }))`. For one that reads
 the live query itself, use `mockLive()` from `@tactiql/runtime/testing`:
 
@@ -433,93 +463,6 @@ mockLive(dashboard, { todo: mock<Todo>({ text: 'text' }), me: mock<User>({ name:
 No request is sent. The mock is undone when the test ends, by `restoreLive()`, or by the function
 that `mockLive()` returns. Called outside a test, as in `beforeAll`, it stays until you undo it.
 
-### Why did it fetch?
-
-`requestLog(client)` records every operation your app starts on a client and the reason for it. It
-works with a real client too, so you can use it in the running app.
-
-```ts
-// src/whyFetched.test.ts
-import { requestLog } from '@tactiql/runtime/testing';
-import { connect, defineQuery, type Status } from './graphql';
-import { defineFixture, mockClient } from './graphql.testing';
-
-const openTodos = defineQuery((query) => query.todos({ limit: 10 }));
-const todos = [{ id: 't1', text: 'Write', status: 'OPEN' as Status }];
-const fixture = defineFixture({
-  query: { todos: () => todos },
-  mutation: { deleteTodo: ({ id }) => todos.splice(todos.findIndex((todo) => todo.id === id), 1).length > 0 },
-});
-
-/** Deletes the todo a watched query shows; why each operation went to the network. */
-export async function whyFetched() {
-  const client = mockClient(fixture);
-  const api = connect(client);
-  const log = requestLog(client);
-  const shown: number[] = [];
-  let changed = () => {};
-  const next = () => new Promise<void>((resolve) => (changed = resolve));
-  const stop = api.watch(openTodos, (state) => {
-    if (state.data) shown.push(state.data.length);
-    changed();
-  });
-  while (shown.at(-1) !== 1) await next();
-  // deleteTodo returns a Boolean: refetch names the type it changed.
-  await api.mutation.deleteTodo({ id: 't1' }, { refetch: ['Todo'] });
-  while (shown.at(-1) !== 0) await next();
-  stop();
-  return log.sent;
-}
-```
-
-```text
-$ log whyFetched
-query whyFetched_openTodosQuery (call)
-mutation deleteTodo (call)
-query whyFetched_openTodosQuery (mutation: deleteTodo) after 2
-```
-
-Read the last line as: the query was asked again because of the mutation `deleteTodo`, which is
-entry 2 of the log.
-
-| | |
-| --- | --- |
-| `log.sent` | Lines for the operations that went to the network. Use this in assertions |
-| `log.lines` | Lines for all of them. A line ends in `[cache]`, `[cancelled]` or `[superseded]` when its answer did not come from the network or was not shown |
-| `log.clear()` | Forgets the entries so far. Numbering starts at 1 again |
-| `log.stop()` | Stops listening |
-| `requestLog(client, console.log)` | Prints each line as it happens |
-
-Find the reason in the table to see what to change:
-
-| Reason | What started it | What to change |
-| --- | --- | --- |
-| `mount` | A component, hook, live query or subscription mounted | Move the query to a parent that stays mounted, or use `keepPrevious` |
-| `arguments` | Its variables changed. `cause.variables` names them | Keep arguments stable: no new object or `Date.now()` on each render |
-| `directives` | `api.setDirectives()` changed a value the operation is sent with | Nothing: its results were for the old value |
-| `client` | The client of `connect(signal)` changed, as on sign-in | Nothing. `api.preload` on sign-in starts it sooner |
-| `call` | Your code called `api.fetch`, `api.query`, `api.preload`, `api.watch`, `api.subscription` or a mutation | Call it less often, or read the data from a query that has it |
-| `refetch` | `refetch()`, a boundary's retry, or `pollInterval` | Remove the call, or poll less often |
-| `part` | The retry of a [`<Later>`](later.md#a-slow-part-of-a-page) part that failed | Find why the part fails. Its fallback has the error |
-| `mutation` | A mutation's result. `cause.rule` says which [cache rule](cache.md#what-a-mutation-asks-again) applied, such as `list of Todo` | Return the fields the query shows, or narrow the `refetch` option |
-| `subscription` | The `refetch` option of a subscription | Narrow that option |
-| `page` | `loadMore()` or `loadPrevious()` | Load fewer or larger pages |
-| `consistency` | A feed asked for a page again so that its pages fit together | Update items in place instead of asking the list again. Page by cursor where rows are removed |
-| `stale` | Shown data was older than a mutation, came from `cache-and-network`, was restored from the server with `staleWhileRevalidate`, or was dropped by Graphcache | Use `cache-first` where cached data is good enough, and drop `staleWhileRevalidate` where the server's data is fresh enough |
-| `cache` | urql's cache asked by itself, for a reason TactiQL cannot see | Check Graphcache's `updates` and `keys` |
-
-**Entries as objects.** The log is an array of `{ id, kind, operation, variables, reason, cause?, after?,
-outcome?, detail? }`. `outcome` is `network`, `cache`, `failed`, `cancelled` (nothing needed the
-answer any more) or `superseded` (a newer answer was already shown). A mutation's entry lists in
-`skipped` the queries it did not have to ask. The text in `detail` can change between versions.
-
-**In production**, every operation carries its reason in `operation.context.tactiql`, without the
-variables. A urql exchange can read it, for example to send it to your server's logs.
-
-Under urql's document cache, a query that mounts where a screen left is answered with what that
-screen showed (see [The cache](cache.md#coming-back-to-a-screen)). Its line ends in `[cache: kept]`, or
-in `[cache: kept, 2 patches]` when later changes were applied to it.
-
 ---
 
-Next: [Costs and data flow](costs.md) · [All guides](README.md)
+Next: [Why did it fetch?](debugging.md) · [All guides](README.md)

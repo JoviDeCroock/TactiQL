@@ -118,7 +118,7 @@ catches costs CPU on each run and gives no extra safety, so do not add it.
 - `docs/guide/errors.md` must list every code in the registry. A new diagnostic needs a registry
   entry with its recipes (compiled by `packages/compiler/test/recipes.test.ts`) and a row there.
 - Other tests read specific passages: the `<Later>` example in `docs/guide/later.md`, the request
-  reasons table in `docs/guide/testing.md`, the cost diff, the todos example's snapshot lines and the
+  reasons table in `docs/guide/debugging.md`, the cost diff, the todos example's snapshot lines and the
   raised limit in `docs/guide/costs.md`, the "Costs to know" bullet in `docs/guide/queries.md`, the
   example links in `docs/guide/examples.md`. Edit those passages together with their code.
 - The guide is for people with a task: a page opens with what the reader can do after it, leads with a

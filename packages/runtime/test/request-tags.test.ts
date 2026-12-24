@@ -208,9 +208,9 @@ describe("an operation's context keeps the app's fetch", () => {
   });
 });
 
-it("the testing guide's table lists every reason, in order", () => {
-  const readme = readFileSync(new URL('../../../docs/guide/testing.md', import.meta.url), 'utf8');
-  const section = readme.slice(readme.indexOf('### Why did it fetch?'));
+it("the debugging guide's table lists every reason, in order", () => {
+  const readme = readFileSync(new URL('../../../docs/guide/debugging.md', import.meta.url), 'utf8');
+  const section = readme.slice(readme.indexOf('## Find the reason'));
   const table = section.slice(0, section.search(/\n#+ /));
   const reasons = [...table.matchAll(/^\| `(\w+)` \|/gm)].map((row) => row[1]);
   expect(reasons).toEqual([...REQUEST_REASONS]);

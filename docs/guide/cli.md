@@ -39,7 +39,7 @@ The exit code is 0 without errors, 1 with errors, and 2 for a usage or config pr
 
 | Command | What it does |
 | --- | --- |
-| `tactiql init` | Writes the config, the schema module and `src/QueryRoot.tsx`, adds the Vite plugin and prints a first component. Leaves files you already have alone |
+| `tactiql init` | Writes the config, `src/graphql.ts`, `src/graphql.testing.ts` and `src/QueryRoot.tsx`, adds the Vite plugin and prints a first component. Leaves files you already have alone |
 | `init --schema <file or url>` | Reads the schema from a file, or introspects an endpoint. `--header "Name: value"` sends a header |
 | `init --dry-run` | Shows the same and writes nothing |
 | `init --agents` | Also writes the [agent guide](#working-with-coding-agents) into `AGENTS.md` |
@@ -47,7 +47,7 @@ The exit code is 0 without errors, 1 with errors, and 2 for a usage or config pr
 | `codegen --snapshot` | Writes the snapshot for the first time |
 | `codegen --check` | Writes nothing. Exits 1 when a generated file is out of date |
 | `tactiql persist [file]` | Writes the [persisted operations](persisted.md) manifest |
-| `tactiql transform [files...]` | Compiles modules [without a bundler plugin](bundlers.md#without-a-plugin-api), with `--out-dir <dir>` or `--stdout`. `--verify` adds the [check of arguments](costs.md#the-check-in-development-and-tests) |
+| `tactiql transform [files...]` | Compiles modules [without a bundler plugin](bundlers.md#without-a-plugin-api), with `--out-dir <dir>` or `--stdout`. `--verify` adds the [check of arguments](data-flow.md#the-check-in-development-and-tests) |
 | `tactiql --version` | Prints the version, also outside a project (`-v`) |
 
 Dev servers, builds and `check` also write the schema module when the schema or the config changed.
@@ -360,7 +360,7 @@ The `because` of a field lists every reason it is there:
 | `siteKey` | Two places read it with other arguments, so this one has a response key of its own |
 
 `ignoredGuard` marks a read behind a condition
-[the query can't keep](costs.md#guards-the-query-keeps-and-those-it-cannot). With `--fields`, the
+[the query can't keep](data-flow.md#when-a-condition-saves-a-fetch). With `--fields`, the
 exit code is about the operations you asked for. `errors` counts the errors in other modules.
 
 ### `why --json`

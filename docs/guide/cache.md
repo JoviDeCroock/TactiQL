@@ -268,7 +268,7 @@ your config, and entries you write after the spread win. `updates`, `optimistic`
 stay yours to write.
 
 **`graphcache: 'schema'`** also puts the schema in the file. Graphcache can then answer a query
-with the part it has. That part shows only in queries with [`partial: true`](queries.md#partial-data).
+with the part it has. That part shows only in queries with [`partial: true`](loading.md#partial-data).
 
 **`tactiql check` notes types without a key.** Give each a key or `null` in `keys`. If they are
 all embedded on purpose, set `embedKeyless: true`. Types with a field of type `ID` are still named.
@@ -305,7 +305,7 @@ shows and is asked again when it is shown.
 **Partial results.** A query waits for its whole result, also when the cache has part of it. Use
 `partial: true` to show the part.
 
-**Finding out why.** [`requestLog`](testing.md#why-did-it-fetch) names the mutation and the rule
+**Finding out why.** [`requestLog`](debugging.md) names the mutation and the rule
 behind every request, for example `list of Todo`.
 
 ---

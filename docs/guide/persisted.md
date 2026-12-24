@@ -79,16 +79,23 @@ running:
 ```ts fragment
 // app/graphql/route.ts: answers operations sent by id from the build's own manifest
 import { readFileSync } from 'node:fs';
+import { execute, parse } from 'graphql';
+import { schema } from '../../schema'; // your executable schema
 
 export async function POST(request: Request) {
   const { documentId, query, variables } = await request.json();
   // Read per request: `next dev` rewrites it as you edit.
   const manifest: Record<string, string> = JSON.parse(readFileSync(process.env.TACTIQL_MANIFEST!, 'utf8'));
-  const document = query ?? manifest[documentId];
+  // In production only ids from the manifest run. Query text is accepted in development only.
+  const document = process.env.NODE_ENV === 'production' ? manifest[documentId] : (query ?? manifest[documentId]);
   if (!document) return Response.json({ errors: [{ message: 'PersistedQueryNotFound' }] });
-  return Response.json(await execute(document, variables)); // your GraphQL server
+  return Response.json(await execute({ schema, document: parse(document), variableValues: variables }));
 }
 ```
+
+On any other server, do the same: load the manifest, look the id up, and refuse what is not in it. To
+keep older clients working, merge their manifests into the new one. Don't fall back to `query`: that
+would run any query a client sends.
 
 The path is relative to the project directory, where `next dev` and `next start` run.
 

@@ -580,16 +580,20 @@ describe('documented patterns compile and print the documents shown', { timeout:
     const shown = (file: string) => sections.filter((section) => section.file === file).map((section) => section.heading);
     expect(shown('README.md')).toEqual(expect.arrayContaining([undefined]));
     expect(shown('docs/guide/setup.md')).toEqual(expect.arrayContaining(['## Setup']));
-    expect(shown('docs/guide/queries.md')).toEqual(expect.arrayContaining(['## Queries', '## Refetching']));
+    expect(shown('docs/guide/queries.md')).toEqual(expect.arrayContaining(['## Queries']));
+    expect(shown('docs/guide/loading.md')).toEqual(expect.arrayContaining(['## Loading and errors', '## Refetching']));
     expect(shown('docs/guide/components.md')).toEqual(expect.arrayContaining(['## Fragment arguments']));
     expect(shown('docs/guide/patterns.md')).toEqual(expect.arrayContaining(['## Patterns']));
     expect(shown('docs/guide/mutations.md')).toEqual(expect.arrayContaining(['## Run a mutation']));
+    expect(shown('docs/guide/lists.md')).toEqual(expect.arrayContaining(['## Remove and insert']));
     expect(shown('docs/guide/pagination.md')).toEqual(expect.arrayContaining(['## Pagination']));
-    expect(shown('docs/guide/definitions.md')).toEqual(expect.arrayContaining(['## Queries outside components', '## Queries as signals']));
+    expect(shown('docs/guide/definitions.md')).toEqual(expect.arrayContaining(['## Queries outside components']));
+    expect(shown('docs/guide/signals.md')).toEqual(expect.arrayContaining(['## Hold a result in signals']));
     expect(shown('docs/guide/testing.md')).toEqual(expect.arrayContaining(['## Testing']));
+    expect(shown('docs/guide/debugging.md')).toEqual(expect.arrayContaining(['## Log every request']));
   });
   // A page about server components compiles with serverComponents, as a topic of them does.
-  const SERVER_PAGES = new Set(['docs/guide/server.md']);
+  const SERVER_PAGES = new Set(['docs/guide/server.md', 'docs/guide/signed-in.md']);
 
   // Every section's project, written first and type-checked by one tsc.
   let projects = new Map<string, Prepared>();
@@ -608,13 +612,13 @@ describe('documented patterns compile and print the documents shown', { timeout:
     const topic = snippets(readFileSync(join(here, '..', 'topics', 'later-parts.md'), 'utf8'), '## A header at once, a slow panel later');
     const later = doc('docs/guide/later.md');
     expect(snippets(later, '## A part that may come later').files).toEqual(topic.files);
-    expect(later).toContain('The part that may come later is a component with its own query, both\npreloaded together; a list that arrives in pieces is a feed');
+    expect(later).toContain('Give the slow part its own component with its own query, and preload both queries together. For a\nlist that arrives page by page, use a [feed]');
   });
 
   it('a block marked as an example\'s is that example\'s file, whole', () => {
     const shown = manual.flatMap(({ file, text }) => headings(text).flatMap((heading) => snippets(text, heading).examples.map((example) => ({ ...example, page: file }))));
-    // The recipe of directive values from a cookie (the server rendering guide) is one.
-    expect(shown.filter((example) => example.page === 'docs/guide/server.md').map((example) => example.file)).toEqual(
+    // The recipe of directive values from a cookie (the signed-in apps guide) is one.
+    expect(shown.filter((example) => example.page === 'docs/guide/signed-in.md').map((example) => example.file)).toEqual(
       expect.arrayContaining(['src/country.ts', 'src/app/shop/[id]/page.tsx', 'src/app/shop/[id]/Shop.tsx']),
     );
     for (const { dir, file, text, page } of shown) {

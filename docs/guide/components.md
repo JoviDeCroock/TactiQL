@@ -259,7 +259,7 @@ the field in its own body. In other cases you get TACTIQL2005. Common causes are
 - a component that is called as a function, or created with `createElement`;
 - the read happening in a helper function that gets the value;
 - a component that hands on its whole props object (`Object.keys(props)`);
-- a list named in a mutation's [`insert`](mutations.md#lists-remove-and-insert), or a feed's pages;
+- a list named in a mutation's [`insert`](lists.md#remove-and-insert), or a feed's pages;
 - two components that read one definition's data with different values.
 
 To fix it, read the field in the parent and pass the value, or give one of the components its own
