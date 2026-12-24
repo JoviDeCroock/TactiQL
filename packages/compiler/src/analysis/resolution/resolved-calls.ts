@@ -11,9 +11,9 @@ import { isExternalPath } from '../builtins.ts';
 import { START_PAGES } from '../../schema/codegen.ts';
 import type { FragmentIR } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
-import { PagesData } from './pages-data.ts';
+import { FieldCalls } from './field-calls.ts';
 
-export abstract class ResolvedCalls extends PagesData {
+export abstract class ResolvedCalls extends FieldCalls {
   private sealed = new Map<string, boolean>();
   /** What calling a callback parameter returns (`const picked = props.pick(todos)`): what each function bound to it returns of its parameters, replayed on what this call passes. Data a bound function gets from elsewhere cannot be added to, so it is an error. With no function bound in the project, the result can only be checked by the development guard: it reads from what this call passes, as a library function's would (in `BoundCallbacks`). */
   protected abstract callbackResult(call: Ast.CallExpression, param: ParamPath): Value;
@@ -239,6 +239,7 @@ export abstract class ResolvedCalls extends PagesData {
       if (!typenames.length && !this.typeHolds(this.typeAt(call))) return EMPTY;
       // A test's helper that makes a fixture of `mock()` (`makeTodo('x')`): data of no query.
       if (body && this.isMockValue(call)) return EMPTY;
+      if (!body && this.fieldCalledApart(call)) return { targets: EMPTY.targets, why: REPORTED };
       const declared = fn ? this.facts.declaredSignature(fn) : undefined;
       const returned = declared ? this.checker.getReturnTypeOfSignature(declared) : undefined;
       // The ids of its own type parameters.
@@ -250,6 +251,8 @@ export abstract class ResolvedCalls extends PagesData {
         const declared = name && this.declarationOf(name);
         // A function passed in (a prop, a parameter): any caller may pass any function.
         const passed = declared && (declared.kind === k.Parameter || declared.kind === k.BindingElement || declared.kind === k.PropertySignature);
+        // (A field with arguments taken out in braces: said there, TACTIQL1002.)
+        if (passed && this.rejectedFields.has(keyOf(declared))) return { targets: EMPTY.targets, why: REPORTED };
         // A method an interface or type declares (`getter.get()` of `Getter<Todo>`): which object's runs is not followed to what it returns.
         const member = !body && !passed && (fn?.kind === k.MethodSignature || fn?.kind === k.PropertySignature) ? fn : undefined;
         const calleeNode = this.skipOuter(call.expression);

@@ -104,6 +104,16 @@ export abstract class Selections extends MutationCalls {
             this.rejectedFields.add(keyOf(access));
             continue;
           }
+          if (access.kind === this.kind.BindingElement) {
+            // (Its name in the braces: a call written there is no code.)
+            const holder = this.holderOf(access);
+            this.report('error', codes.argsNotCalled, access,
+              `"${fieldName}" takes arguments, so it has to be called on its object: write ${holder.text}.${fieldName}(${optional ? '' : `{ ${required.join(', ')} }`}) ` +
+                `where it is read${holder.how}, instead of taking it out in braces.`,
+              { recipe: 'call-on-data' });
+            this.rejectedFields.add(keyOf(access));
+            continue;
+          }
           this.report('error', codes.argsNotCalled, access,
             optional
               ? `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }). Its arguments are optional, but it can be null, ` +
@@ -183,6 +193,18 @@ export abstract class Selections extends MutationCalls {
   private keyTypeExample(typename: string, names: readonly string[]): string {
     const examples = this.schema.keyExamples([typename], names);
     return (examples.length ? examples : names).slice(0, 3).map((name) => `'${name}'`).join(' | ');
+  }
+
+  /** What to call a field on that a pattern takes out (`const { note } = todo`), and what to write first where that has no name. */
+  protected holderOf(binding: Ast.Node): { text: string; how: string } {
+    const k = this.kind;
+    const of = binding.parent?.parent;
+    const given = of?.kind === k.VariableDeclaration ? (of as Ast.VariableDeclaration).initializer : undefined;
+    if (!given) return { text: '<data>', how: ' (with the object it is a field of kept under a name)' };
+    const text = this.text(this.skipOuter(given));
+    if (/^[\w$]+(?:\.[\w$]+)*$/.test(text)) return { text, how: '' };
+    const name = text === `${START_QUERY}()` ? 'query' : 'data';
+    return { text: name, how: ` (after const ${name} = ${this.shortText(given)})` };
   }
 
   /** Calling a field whose arguments are all optional is a certain fix: `todo.comments()`. */

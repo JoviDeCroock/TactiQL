@@ -2688,6 +2688,22 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said).toContain('Pass the arguments one by one: new SpreadView(args[0]) in place of new SpreadView(...args)');
   });
 
+  it('says that a field with arguments is called where it was taken out of its object', () => {
+    // Was silent where the call gives no schema data (`.length`, a scalar), and TACTIQL1001 about "a function passed in" where it does.
+    const at = [...compile('fieldsApart.tsx').diagnostics].sort((a, b) => a.line - b.line);
+    expect(at.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '9:14', '15:14', '21:14', '25:23', '30:14', '40:11',
+    ].map((at) => `${at} TACTIQL1002[call-on-data]`));
+    const said = (line: number) => compile('fieldsApart.tsx').diagnostics.find((d) => d.line === line)!;
+    expect(said(9).message).toContain('Call it on its object: query.todos({ limit: 1 }) (after const query = startQuery()).');
+    expect(said(15).message).toContain('Call it on its object: query.todos({ limit: 1 }).');
+    expect(said(40).message).toContain('write query.search({ text: <String!> }) where it is read');
+    expect(said(40).fix).toBeUndefined();
+    const docs = Object.fromEntries(compile('fieldsApart.tsx').operations.map((operation) => [operation.name, operation.document]));
+    expect(flat(docs.fieldsApart_ApartValueQuery!)).toMatch(/todos \{[^}]* text /);
+    expect(flat(docs.fieldsApart_ApartOnCopyQuery!)).toMatch(/comments_\w+: comments\(first: 2\)/);
+  });
+
   it('selects what a path names past the members and indexes of an object or list the code made around the data', () => {
     // Each was silent: `get({ row: todo }, 'row.text')` and the rest named no field of the data, so none was selected.
     expect(compile('heldPaths.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}`)).toEqual([]);

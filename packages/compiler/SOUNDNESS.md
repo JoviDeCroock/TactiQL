@@ -989,6 +989,8 @@ analysis.
 | `madeVariable` | 1 | path | whether the declaration the name a value starts at points to is a variable of this module declared with an object, a list, a call or `new`, and only then its initializer |
 | `formMadeUncached` | 3 | path | whether the callee's file is a package's (not the language's, the runtime or the generated module), and its declaration, for whether its signature is generic |
 | `formRuntimeKey` | 1 | nodes | whether a method of a package's form types the parameter a string cast to `any` is given for by a type parameter (`watch(name as any)`) |
+| `checkFieldCalls` | 1 | path | the kind of a called name's declaration (a parameter, a destructured name, a variable), from its handle: no file is read |
+| `fieldCalledApart` | 2 | nodes | whether a function in the called value's type is the generated module's (`$Field`), by its path; the declaration of the called name, in M, for the message |
 | `formPart` | 1 | path | whether the declaration a name points to is in this module, and only then a `const` or a name it destructures, for the form it holds |
 | `formHandlers` | 1 | path | whether the declaration of a function given to a form's method is in this module, and only then whether it is a function or a `const` of a function written out, to follow it as one written there |
 | `formKeys` | 1 | path | whether the declaration a name written where a form takes a path points to is a `const` of this module, and only then its initializer |

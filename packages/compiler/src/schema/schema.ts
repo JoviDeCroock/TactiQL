@@ -7,6 +7,7 @@ import { isAbsolute, relative } from 'node:path';
 import { codes } from '../diagnostics/diagnostics.ts';
 import { nearestNote, nearestPhrase, nearestTypeNames } from '../shared/nearest-names.ts';
 import { codegenWork } from './generated-record.ts';
+import { isRequiredInput } from './schema-defaults.ts';
 import {
   buildASTSchema,
   buildClientSchema,
@@ -28,6 +29,7 @@ import {
   isEnumType,
   isInterfaceType,
   isListType,
+  isNonNullType,
   isObjectType,
   isSpecifiedScalarType,
   type GraphQLField,
@@ -45,6 +47,7 @@ export class SchemaModel {
   readonly mutationType: string | undefined;
   readonly subscriptionType: string | undefined;
   private possible = new Map<string, readonly string[]>();
+  private callable: boolean | undefined;
   private names: Set<string> | undefined;
 
   constructor(schema: GraphQLSchema) {
@@ -221,6 +224,12 @@ export class SchemaModel {
   nearestType(name: string): string {
     const types = Object.values(this.schema.getTypeMap()).filter((type) => !type.name.startsWith('__') && isCompositeType(type)).map((type) => type.name);
     return nearestPhrase(nearestTypeNames(name, types));
+  }
+
+  /** Whether a type has a field that is read with and without its arguments (see `readableWithout`), so typed a value and a function. */
+  hasCallableField(): boolean {
+    return (this.callable ??= Object.values(this.schema.getTypeMap()).some((type) => (isObjectType(type) || isInterfaceType(type)) &&
+      Object.values(type.getFields()).some((field) => field.args.length > 0 && isNonNullType(field.type) && !field.args.some(isRequiredInput))));
   }
 
   /** Whether any object or interface type has a field of this name; a cheap filter. */

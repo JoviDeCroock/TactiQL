@@ -347,6 +347,7 @@ export class ModuleAnalysis extends CompiledCalls {
     this.checkUntypedTags(calls);
     this.checkUndeclaredProps(calls);
     this.checkIndirectCalls(calls);
+    this.checkFieldCalls(calls);
     this.checkMemoComparators(calls);
     this.checkWholeReads(calls);
     this.checkWholeReadersHanded(calls);

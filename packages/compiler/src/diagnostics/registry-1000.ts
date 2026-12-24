@@ -376,6 +376,15 @@ export const registry1000 = {
         reads: ['Todo.note'],
       },
       {
+        id: 'call-on-data',
+        when: 'It is taken out of its object first, in braces or in a const, or handed on as a value',
+        title: 'Call it on its object, where it is read',
+        before: 'const { comments } = todo;\n  return <p>{comments({ first: 2 }).length}</p>;',
+        after: 'return <p>{todo.comments({ first: 2 }).length}</p>;',
+        setup: onTodo('{{recipe}}'),
+        reads: ['Todo.comments'],
+      },
+      {
         id: 'read-by-name',
         when: 'It is read by a key that may name it or another field (`user[field]`)',
         title: 'Read it by name with its arguments, and the other fields by the key',
