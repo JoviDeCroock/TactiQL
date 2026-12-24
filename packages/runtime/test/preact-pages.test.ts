@@ -1,7 +1,7 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import { connectScenarios } from './connect.ts';
-import { nestedScenarios } from './nested.ts';
+import { nestedScenarios } from './nested/suite.ts';
 import { policyScenarios } from './policy.ts';
 import type { View } from './scenarios.ts';
 import { scenarios } from './scenarios/suite.ts';
