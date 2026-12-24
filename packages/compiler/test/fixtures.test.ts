@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { getNamedType, getNullableType, isEnumType, isListType, isNonNullType, type GraphQLOutputType } from 'graphql';
+import { buildSchema, getNamedType, getNullableType, isEnumType, isListType, isNonNullType, parse, type FieldNode, type GraphQLOutputType, type OperationDefinitionNode } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tscDiagnostics } from '../../../vitest.shared.ts';
 import { verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { Compiler, fixtureOf, fixturesOf, loadConfig, resolveConfig, type BackendName } from '../src/index.ts';
 import type { FragmentIR, SelectionSet } from '../src/ir.ts';
+import { argumentsOf, type Collecting } from '../src/reports/fixture.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
@@ -518,5 +519,19 @@ describe('printed fixtures of custom scalars', () => {
     expect(mock<{ money: typeof money }>({ money }, { scalars: ['money'] }).money).toBe(money);
     // Without the option it is taken for schema data, whose missing fields throw.
     expect(() => (mock<{ money: typeof money & { note?: string } }>({ money }).money.note)).toThrow(/has no "note"/);
+  });
+});
+
+describe('printed fixtures of fields with arguments', () => {
+  it('show how to answer per value with a test of what the field is given: a list holds the value the code sends', () => {
+    const schema = buildSchema('enum State { OPEN CLOSED }\ntype Item { id: ID! }\n' +
+      'type Query { items(states: [State!], ids: [ID!]!, nested: [[Int!]], first: Int, state: State): [Item!]! }');
+    const field = schema.getQueryType()!.getFields().items!;
+    const operation = parse('query($s: State!, $id: ID!, $n: Int!, $f: Int) { items(states: [$s], ids: [$id], nested: [[$n]], first: $f, state: $s) { id } }');
+    const selection = (operation.definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as FieldNode;
+    const args = argumentsOf({} as Collecting, field.args, selection.arguments!, undefined)!;
+    expect(Object.fromEntries(args.params)).toEqual({
+      states: "states?.includes('CLOSED')", ids: "ids?.includes('2')", nested: 'nested?.length', first: 'first === 2', state: "state === 'CLOSED'",
+    });
   });
 });

@@ -751,28 +751,43 @@ function pathTo(node: ValueNode, type: GraphQLInputType, variable: string, at: s
   return undefined;
 }
 
-/** A test of an argument against a sample value of its type: `id === '2'`, `filter?.name === 'name'`. */
+/**
+ * A test of an argument against a sample value of its type: `id === '2'`, `filter?.name === 'name'`, and for a list
+ * whether it holds one (`states?.includes('OPEN')`): what the fixture's function is given is the list the code sends.
+ */
 function sampleTest(name: string, type: GraphQLInputType, depth = 0): string {
+  const nullable = getNullableType(type);
+  if (isListType(nullable)) {
+    const item = sampleValue(name, nullable.ofType as GraphQLInputType);
+    return item === undefined ? `${name}?.length` : `${name}?.includes(${item})`;
+  }
   const named = getNamedType(type);
-  if (isEnumType(named)) return `${name} === ${quote(named.getValues()[1]?.name ?? named.getValues()[0]?.name ?? '')}`;
   if (isInputObjectType(named)) {
     const fields = Object.values(named.getFields()).filter((candidate) => !isListType(getNullableType(candidate.type)));
     const field = depth < 2 ? fields.find((candidate) => !isInputObjectType(getNamedType(candidate.type))) : undefined;
     return field ? sampleTest(`${name}?.${field.name}`, field.type, depth + 1) : `${name} !== undefined`;
   }
-  if (isListType(getNullableType(type))) return `${name}?.length`;
+  const value = sampleValue(name, type);
+  return value === undefined ? `${name} !== undefined` : `${name} === ${value}`;
+}
+
+/** A sample value of a scalar or enum type, as code: `'2'`, `2`, `true`, `'name'`; undefined for any other. */
+function sampleValue(name: string, type: GraphQLInputType): string | undefined {
+  const named = getNamedType(type);
+  if (isListType(getNullableType(type))) return undefined;
+  if (isEnumType(named)) return quote(named.getValues()[1]?.name ?? named.getValues()[0]?.name ?? '');
   switch (named.name) {
     case 'ID':
-      return `${name} === '2'`;
+      return "'2'";
     case 'Int':
     case 'Float':
-      return `${name} === 2`;
+      return '2';
     case 'Boolean':
-      return `${name} === true`;
+      return 'true';
     case 'String':
-      return `${name} === ${quote(name.replace(/^.*\?\./, ''))}`;
+      return quote(name.replace(/^.*\?\./, ''));
   }
-  return `${name} !== undefined`;
+  return undefined;
 }
 
 /**
