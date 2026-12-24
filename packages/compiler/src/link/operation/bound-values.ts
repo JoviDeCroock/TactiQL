@@ -11,6 +11,19 @@ import type { KeyRefusal } from '../link.ts';
 import { AmbientBindings } from './ambient-values.ts';
 
 export abstract class BoundValues extends AmbientBindings {
+  /**
+   * TACTIQL1012 where the props a child reads a field argument of are handed on whole (`<Face {...props} />`): the prop
+   * that carries the value (`look` of `look.size`), which is what to pass by name.
+   */
+  private wholeMessage(arg: FragmentArgument, child: FragmentIR, prop: string): string {
+    const component = this.host.functionOf?.(child) ?? 'Child';
+    const attribute = arg.slot.path[0] ?? prop;
+    const read = arg.slot.path.length > 1 ? `"${arg.slot.path.join('.')}", from its prop "${attribute}"` : `its prop "${attribute}"`;
+    return `<${component}> reads a field with ${read}, so that value must be known when the query starts, but "${attribute}" is not passed ` +
+      'by name here: only the spread attribute could hold it, and the compiler does not see into a props object handed on as a whole. ' +
+      `Destructure the props this component uses and pass each prop <${component}> takes by name, "${attribute}" among them: ${attribute}={${attribute}}.`;
+  }
+
   /** Values change which data comes back, so one that is not known is an error. */
   protected valueBinding(
     arg: FragmentArgument,
@@ -101,9 +114,7 @@ export abstract class BoundValues extends AmbientBindings {
           spread: `${what}, but a spread attribute after it may override it. Pass "${prop}" after the spread.`,
           cloned: `${what}, but ${passed.text} may give this element another "${prop}" once it is made. Pass "${prop}" where the element is ` +
             'written and leave it out of the clone, or have the child read it from a context.',
-          whole: `${what}, but it is not passed by name here: only the spread attribute could hold it, and the compiler does not see ` +
-            `into a props object handed on as a whole. Destructure the props this component uses and pass "${prop}" by name ` +
-            `(<${this.host.functionOf?.(child) ?? 'Child'} ${prop}={${prop}} />).`,
+          whole: this.wholeMessage(arg, child, prop),
           computed: `${what}, but the computed key in "${passed.text}" after it may override it. Use a plain property name, or pass "${prop}" after it.`,
           opaque: `${what}, but the compiler cannot see what is passed as "${prop}" here. Call it directly with "${prop}" as a literal or a prop.`,
           default: `${what}, but nothing is passed for it here and the default that applies (${passed.text}) is not a literal. Pass "${prop}", or use a literal default.`,

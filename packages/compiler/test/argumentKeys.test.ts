@@ -338,7 +338,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
         expect.stringMatching(new RegExp(`^${at('<Tasks user={viewer} limit={2}')} TACTIQL2005 .*Tasks names "user\\.tasks\\(\\{ limit \\}\\)" in insert\\.into`)),
         expect.stringMatching(new RegExp(`^${at('<Feed user={viewer} size={2}')} TACTIQL2005 .*is the page of a feed of Feed's data`)),
         // Props handed on whole to a child that needs a value of them: that one error, with the fix.
-        expect.stringMatching(new RegExp(`^${at('<Inner {...props} />')} TACTIQL1012 .*it is not passed by name here: only the spread attribute could hold it.*\\(<Inner size=\\{size\\} />\\)\\.$`)),
+        expect.stringMatching(new RegExp(`^${at('<Inner {...props} />')} TACTIQL1012 <Inner> reads a field with its prop "size", .*"size" is not passed by name here: only the spread attribute could hold it.*pass each prop <Inner> takes by name, "size" among them: size=\\{size\\}\\.$`)),
       ]);
       // Each refusal's help ends with its cause's recipe.
       const helps = failures(result.diagnostics).filter((diagnostic) => diagnostic.code === 'TACTIQL2005').map((diagnostic) => diagnostic.help!.split('\n').filter((line) => /^\S.*:$/.test(line)).at(-1));

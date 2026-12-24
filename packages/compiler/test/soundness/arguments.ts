@@ -160,6 +160,14 @@ export function callArguments(suite: Suite): void {
     }
   });
 
+  it('names the prop that carries a field argument where props are handed on whole, and what to pass by name', () => {
+    const reported = compile('wholePropsErrors.tsx').diagnostics;
+    expect(reported.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message.replace(/, so that value .* by name, /, ' ... ')}`)).toEqual([
+      '9:25 TACTIQL1012[pass-by-name] <WholeFace> reads a field with "look.size", from its prop "look" ... "look" among them: look={look}.',
+      '15:26 TACTIQL1012[pass-by-name] <WholeSized> reads a field with its prop "size" ... "size" among them: size={size}.',
+    ]);
+  });
+
   it('says why an arguments object in a function given data is not one each query computes, and to write one call per value of a loop', () => {
     const reported = compile('argumentObjectsHeldErrors.ts').diagnostics;
     expect(reported.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
