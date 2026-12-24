@@ -16,6 +16,6 @@ export function AddTodo(props: { first: number }) {
 export function EditTodo({ mutation, input }: { mutation: $Mutation; input: { text: string } }) {
   const save = () => mutation.addTodo(input).then((todo) => todo.text);
   const rename = (id: string) => mutation.updateTodo({ input: { id, text: input.text } });
-  const clear = () => mutation.clearCompleted();
+  const clear = () => mutation.clearCompleted({ refetch: false });
   return [save, rename, clear];
 }

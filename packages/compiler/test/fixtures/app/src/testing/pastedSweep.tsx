@@ -15,7 +15,7 @@ function Avatar({ user, size }: { user: User; size: number }) {
 
 export function PastedGrouped({ todos }: { todos: readonly Todo[] }) {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   const groups = new Map<boolean, Todo[]>();
   for (const todo of todos) {
     const list = groups.get(todo.done) ?? [];

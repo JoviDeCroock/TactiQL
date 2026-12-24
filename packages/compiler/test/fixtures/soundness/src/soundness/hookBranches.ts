@@ -8,8 +8,8 @@ const second = () => startQuery().todos({ limit: 2 })[1]!;
 // One of two actions: `run` is called with the todo, and what either action reads of it is selected.
 function useEither(byText: boolean) {
   const mutation = startMutation();
-  const [byId] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
-  const [byTitle] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.text }));
+  const [byId] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
+  const [byTitle] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.text }, { refetch: false }));
   return byText ? byTitle : byId;
 }
 export async function EitherAction(byText: boolean) {
@@ -20,8 +20,8 @@ export async function EitherAction(byText: boolean) {
 // An early return of another action.
 function useEarly(byText: boolean) {
   const mutation = startMutation();
-  const [byId] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
-  const [byTitle] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.text }));
+  const [byId] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
+  const [byTitle] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.text }, { refetch: false }));
   if (byText) return { run: byTitle };
   return { run: byId };
 }
@@ -33,7 +33,7 @@ export async function EarlyAction(byText: boolean) {
 // The caller's own action, or the hook's (`own ?? fallback`): the caller passes none.
 function useMaybe(own?: (todo: Todo) => Promise<boolean | undefined>) {
   const mutation = startMutation();
-  const [fallback] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [fallback] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return own ?? fallback;
 }
 export async function FallbackAction() {

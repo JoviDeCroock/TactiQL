@@ -11,7 +11,7 @@ export function Calls({ out }: { out: Record<string, unknown> }) {
   out.insert = () => mutation.addTodo({ text: 'new' }, { insert: { into: query.todos({ limit: 3 }), value: { id: temporaryId(), text: 'new', done: false } } });
   out.added = () => mutation.addTodo({ text: 'plain' });
   out.remove = () => mutation.deleteTodo({ id: 't2' }, { remove: { __typename: 'Todo', id: 't2' } });
-  out.removed = () => mutation.deleteTodo({ id: 't2' });
+  out.removed = () => mutation.deleteTodo({ id: 't2' }, { refetch: false });
   out.all = () => mutation.setAll({ done: true });
   out.moved = () => mutation.assign({ id: 't1', author: 'u2' });
   out.quiet = () => mutation.setDone({ id: 't1', done: true }, { optimistic: { id: 't1', done: true }, refetch: false });

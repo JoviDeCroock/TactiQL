@@ -9,14 +9,14 @@ export const TodoActions = createContext<{ remove: (todo: Todo) => Promise<boole
 
 export function RemoveProvider({ children }: { children: ReactNode }) {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
   return <Remove value={remove}>{children}</Remove>;
 }
 
 export function ActionsProvider({ children }: { children: ReactNode }) {
   const mutation = startMutation();
-  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }));
-  const [rename] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.text }));
+  const [remove] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.done ? todo.id : '' }, { refetch: false }));
+  const [rename] = useAction((todo: Todo) => mutation.deleteTodo({ id: todo.text }, { refetch: false }));
   const actions = useMemo(() => ({ remove, rename }), [remove, rename]);
   return <TodoActions.Provider value={actions}>{children}</TodoActions.Provider>;
 }

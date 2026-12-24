@@ -4,7 +4,7 @@ import { startMutation, type Todo } from '../graphql';
 export function Calls({ todo, todos }: { todo: Todo; todos: Todo[] }) {
   const mutation = startMutation();
   return [
-    () => mutation.clearCompleted(),
+    () => mutation.clearCompleted({ refetch: false }),
     () => mutation.clearCompleted({ optimistic: todos.map((each) => ({ __typename: 'Todo' as const, id: each.id, done: false })) }),
     () => mutation.addTodo({ text: 'a' }),
     () => mutation.addTodo({ text: 'a' }, { refetch: false, context: { requestPolicy: 'network-only' } }),
