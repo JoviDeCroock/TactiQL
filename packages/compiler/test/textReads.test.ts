@@ -139,6 +139,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     real: "a directory's real path (ProgramLinks), asked of the file system, not of any text; made again with each program",
   },
   'link/link-functions.ts': { lackingBySchema: 'the schema' },
+  'schema/type-text.ts': Object.fromEntries(['optimistic', 'values'].map((name) => [name, 'one generation of the schema module, from the schema: no source text'])),
   'reports/fields.ts': { branchOf: 'a flag of a guard its asker holds' },
 };
 

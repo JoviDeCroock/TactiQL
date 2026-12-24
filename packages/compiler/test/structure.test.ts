@@ -42,7 +42,6 @@ const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
   'compiler/src/compiler/insert-plans.ts insertDiagnostics': 350,
   'compiler/src/compiler/linking.ts linkOnce': 450,
   'compiler/src/project/server.ts serverRun': 350,
-  'compiler/src/schema/codegen.ts generateSchemaModule': 700,
   'runtime/src/bindings.ts createBindings': 1250,
   'runtime/src/list-overlays.ts pass': 400,
   'runtime/src/pages.ts createPages': 1800,
