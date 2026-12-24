@@ -141,3 +141,7 @@ map; detail belongs in `docs/guide/`.
   depends on the modules it found again`. Commit in small steps.
 - Other sessions push to `main` concurrently: `git fetch && git rebase origin/main` before every
   push, and check `git log main..origin/main` for overlapping work.
+- A change that someone installing a package can notice brings a changeset in the same commit:
+  `pnpm changeset --patch @tactiql/<name> -m '<what is now true for the app developer>'`, `--minor`
+  for a breaking change. [`.changeset/README.md`](.changeset/README.md) says what belongs in one.
+  Never edit a version or a `CHANGELOG.md` by hand: the release pull request does.

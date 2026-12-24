@@ -1,0 +1,92 @@
+name: Release
+
+# Changesets on main open or update the "Version Packages" pull request. Merging it stages the new version on
+# npm, where it waits for approval. CONTRIBUTING.md, Publishing, has the steps.
+
+on:
+  push:
+    branches: [main]
+    # Nothing else can add a changeset or a version, and main is pushed to often.
+    paths:
+      - .changeset/**
+      - packages/*/package.json
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: release
+
+jobs:
+  version:
+    name: Version
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+    outputs:
+      should-publish: ${{ steps.status.outputs.should-publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # The changelog names the commit that added each changeset.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6, reads packageManager
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Open or update the version pull request
+        id: changesets
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          version-script: pnpm run version
+          # git knows this repository's SHA-256 objects.
+          push-with-git-cli: true
+
+      - name: Look for a version npm does not have
+        id: status
+        if: steps.changesets.outputs.has-changesets == 'false'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-status.mjs
+
+  stage:
+    name: Stage on npm
+    needs: version
+    if: needs.version.outputs.should-publish == 'true'
+    runs-on: ubuntu-latest
+    # npm trusts this workflow from this environment only.
+    environment:
+      name: npm
+      url: https://www.npmjs.com/org/tactiql
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6, reads packageManager
+      - run: pnpm install --frozen-lockfile
+
+      - name: Pack the packages and install them in clean apps
+        run: pnpm test:release
+
+      - name: Stage the archives that were checked
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        env:
+          REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+        with:
+          publish-script: node scripts/stage-release.mjs
+          push-with-git-cli: true

@@ -80,19 +80,55 @@ the archives, `tactiql-build.json` and `SHA256SUMS` under `dist/release/<version
 Run `shasum -a 256 -c SHA256SUMS` there to check a copy. The build record
 identifies Node.js, pnpm and the source commit. A dirty checkout or a source
 archive without Git metadata gets `commit: null`. Use a clean checkout for
-a release. Neither the command nor CI publishes packages or creates a tag.
+a release. The command publishes nothing.
 
 ### Publishing
 
-You need to be logged in to npm (`npm login`) as a member of the `tactiql` organization.
+Releases are made with [Changesets](https://github.com/changesets/changesets) and staged on npm by
+[a workflow](.github/workflows/release.yml), which npm trusts, so there is no npm token anywhere.
 
-1. Set the new version in the six packages, commit, and push.
-2. In a clean checkout of that commit, run `pnpm test:release`.
-3. Run `pnpm publish:release`. It checks the archives against `SHA256SUMS` and the commit, and shows
-   what npm would publish, in dependency order. Nothing is published yet.
-4. Run `pnpm publish:release --publish`. A prerelease goes to the `next` tag, any other version to
-   `latest`. If it stops halfway, run it again: it skips the packages that are already there.
-5. Tag the commit: `git tag v<version> && git push origin v<version>`.
+1. A change that someone installing a package can notice brings a changeset: `pnpm changeset`.
+   [.changeset/README.md](.changeset/README.md) says what to write in it.
+2. When changesets reach `main`, the workflow opens a pull request, "Version Packages". It sets the
+   next version in all six packages, writes their changelogs and deletes the changesets. More
+   changesets on `main` update it. Leave it open until you want a release.
+3. Merge it. The workflow runs `pnpm test:release`, stages the archives that passed on npm, and
+   makes a tag and a GitHub release for each package.
+4. A staged version cannot be installed yet. The run's summary lists an `npm stage approve <id>`
+   for each package: run them in that order, with your second factor. `npm stage list` shows what
+   is waiting.
+
+A prerelease goes to the `next` tag on npm, any other version to `latest`. From `0.1.0-rc.0`, the
+next release is `0.1.0`. For another candidate instead, run `pnpm changeset pre enter rc` and commit
+the file it writes; `pnpm changeset pre exit` ends that.
+
+If a run stops halfway, run the workflow again: it skips what is published or already staged. To stage a
+version again after `npm stage reject <id>`, delete its tag (`@tactiql/<name>@<version>`) and its
+GitHub release first, because the tag is how the workflow knows it was staged.
+
+### A package npm does not have
+
+npm can only trust a workflow to release a package that exists, so the first version of a package
+is published by hand, by a member of the `tactiql` organization who is logged in (`npm login`).
+
+1. In a clean checkout of `main`, run `pnpm test:release`.
+2. Run `pnpm publish:release`. It checks the archives against `SHA256SUMS` and the commit, and shows
+   what npm would publish. Nothing is published yet.
+3. Run `pnpm publish:release --publish`. If it stops halfway, run it again: it skips the packages
+   that are already there.
+4. Let the workflow stage later versions of each new package: `npm trust github <package> --file
+   release.yml --repository JoviDeCroock/NoGQL --environment npm --allow-stage-publish`.
+
+Until then the workflow only warns that packages are missing, and holds back the releases of the
+others. It also needs the repository setting that lets GitHub Actions create pull requests.
+
+After renaming the repository, change `repository` in each `package.json` and `repo` in
+`.changeset/config.json`. npm keeps one trusted publisher for a package and compares the
+repository's name: remove the old ones (`npm trust list <package>`, `npm trust revoke <package>
+--id=<id>`) and trust the new name as in step 4.
+
+npm attests where a package was built only when the repository is public. The workflow
+asks for that attestation as soon as it is.
 
 ## Writing tests
 
