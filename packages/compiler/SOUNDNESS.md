@@ -1166,6 +1166,7 @@ analysis.
 | `parameterTag` | 1 | own |  |
 | `isLaterTag` | 1 | path |  |
 | `laterOf` | 2 | own |  |
+| `rendersChildren` | 1 | nodes | whether the class a tag names has `componentDidCatch` or `getDerivedStateFromError`: an error boundary renders its children, so a lazy component in it loads with the query |
 | `spreadsFor` | 1 | host |  |
 | `spreadsForTag` | 1 | nodes | whether a variable has an initializer |
 | `bindsData` | 1 | path |  |
