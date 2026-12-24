@@ -73,11 +73,12 @@ ends without errors. Operations in modules the build does not bundle are include
 
 `next build` also writes the manifest to `<distDir>/tactiql/persisted-operations.json`, and
 `next dev` keeps that file up to date while you edit. `withTactiql()` sets
-`process.env.TACTIQL_MANIFEST` to its path, so a route can answer ids from the build that is
-running:
+`process.env.TACTIQL_MANIFEST` to its path, relative to the project directory. A route can then answer
+ids from the build that is running:
 
 ```ts fragment
-// app/graphql/route.ts: answers operations sent by id from the build's own manifest
+// app/graphql/route.ts: answers operations sent by id from the build's own manifest. Queries come
+// here because the client sends them as POST: connect({ url: '/graphql', preferGetMethod: false })
 import { readFileSync } from 'node:fs';
 import { execute, parse } from 'graphql';
 import { schema } from '../../schema'; // your executable schema
@@ -93,11 +94,13 @@ export async function POST(request: Request) {
 }
 ```
 
+**Send queries as POST.** By default the client sends short queries as GET, which this route doesn't
+answer. Set `preferGetMethod: false` in every `connect()`, or also export a `GET` that reads `documentId`
+and `variables` from the URL.
+
 On any other server, do the same: load the manifest, look the id up, and refuse what is not in it. To
 keep older clients working, merge their manifests into the new one. Don't fall back to `query`: that
 would run any query a client sends.
-
-The path is relative to the project directory, where `next dev` and `next start` run.
 
 ## A Grafast server
 

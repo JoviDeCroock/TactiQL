@@ -228,7 +228,7 @@ Behind a condition, such as `{open && <Details todo={todo} />}`, only the open r
 
 **The type needs a way to be fetched.** It implements `Node`, or the config's `refetch` names a
 Query field for it, as in [How later pages find the
-parent](pagination.md#how-later-pages-find-the-parent). Otherwise you get TACTIQL1348, with the
+parent](nested-lists.md#how-later-pages-find-the-parent). Otherwise you get TACTIQL1348, with the
 config line when a field fits.
 
 A few more rules:

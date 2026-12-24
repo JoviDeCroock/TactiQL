@@ -129,7 +129,7 @@ hydrateRoot(document.getElementById('root')!, <Page api={connect({ url: '/graphq
 - **Stop when the visitor leaves.** Pass an `AbortSignal` to `connect` and abort React's render, as
   above. A mutation that has started still completes.
 - **For crawlers**, wait for `onAllReady` instead of `onShellReady`, so the whole page comes at once.
-- **For [`<Later>`](later.md#a-slow-part-of-a-page)**, set `stream: true` on the server's api. Without
+- **For [`<Later>`](later-server.md#stream-the-html)**, set `stream: true` on the server's api. Without
   it, each query is sent when it is complete.
 - **Not `renderToString`.** It does not wait for queries, so the page has only `pending` states.
 
@@ -138,8 +138,13 @@ An api with `shared: true` may serve every request, for data that is the same fo
 
 ## TanStack Start
 
-Write your own server entry. Make an api per request in the router's `getRouter()` and give it to a
-`<Hydrate>` in the root route:
+This is an outline: it shows where TactiQL goes in an app that already runs on TanStack Start. For a
+complete app with every file, start from [`examples/ssr`](../../examples/ssr).
+
+1. In `getRouter()`, make an api with `connect()` and put it in the router's context. `getRouter()` runs
+   once per request, so each visitor gets an api of their own.
+2. In the root route, render `<Hydrate api={api} url="/graphql">` around the `<Outlet />`.
+3. Write your own server entry, which sends what `<Hydrate>` fetched along with the HTML:
 
 ```tsx fragment
 // src/server.tsx
@@ -160,8 +165,13 @@ export default createServerEntry({ fetch });
 
 ## React Router
 
-In framework mode, make the api in `app/entry.server.tsx`. Pass it through a context to the
-`<Hydrate>` in the root route, and do the same in `entry.client.tsx`:
+This too is an outline, for framework mode.
+
+1. Make a React context for the api, `ApiContext`, and render
+   `<Hydrate api={use(ApiContext)} url="/graphql">` around the `<Outlet />` in `app/root.tsx`.
+2. In `app/entry.client.tsx`, wrap `<HydratedRouter />` in `<ApiContext value={connect({ url: '/graphql' })}>`.
+3. In `app/entry.server.tsx`, make the api for the request. Run `npx react-router reveal` to get that
+   file; `readyOption` and the parts left out here are in it:
 
 ```tsx fragment
 // app/entry.server.tsx, in handleRequest
@@ -194,4 +204,4 @@ For live queries, `await api.preload(definition, arg)` before you render.
 
 ---
 
-Next: [Testing](testing.md) · [All guides](README.md)
+Next: [Deferred parts on the server](later-server.md) · [All guides](README.md)

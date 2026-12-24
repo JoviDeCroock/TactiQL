@@ -22,7 +22,7 @@ npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin`}</Code>
     <Code file="schema.graphql">{schema}</Code>
     <Code file="Terminal">{'npx --no -- tactiql init'}</Code>
     <p>Keep the <code>--no --</code>. The npm package named plain <code>tactiql</code> is an unrelated project, and this form never downloads it.</p>
-    <p>This creates <code>tactiql.config.ts</code>, the schema types and helpers in <code>src/graphql.ts</code>, and a <code>QueryRoot</code> component for loading and retrying. In a Vite starter, point TactiQL at the TypeScript project that includes <code>src</code>. If that’s already <code>tsconfig.json</code>, keep the generated config.</p>
+    <p>This creates <code>tactiql.config.ts</code>, the schema types and helpers in <code>src/graphql.ts</code>, a mock client for tests in <code>src/graphql.testing.ts</code>, and a <code>QueryRoot</code> component for loading and retrying. In a Vite starter, point TactiQL at the TypeScript project that includes <code>src</code>. If that’s already <code>tsconfig.json</code>, keep the generated config.</p>
     <Code file="tactiql.config.ts · Vite starter">{config}</Code>
     <p>If the CLI couldn’t edit your Vite config, add <code>tactiql()</code> before the React plugin, keeping the other plugins your app uses.</p>
     <Code file="vite.config.ts">{vite}</Code>

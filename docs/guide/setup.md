@@ -21,14 +21,15 @@ npx --no -- tactiql init
   starter that is `tsconfig.app.json`.
 - `src/graphql.ts`, generated from your schema: the types and functions your components import. Next
   to it, `src/graphql.testing.ts` has a mock client for tests.
-- `src/QueryRoot.tsx`, which shows a loading message while a query loads, and an error with a Retry
-  button when it fails.
+- `src/QueryRoot.tsx`, a [`QueryBoundary`](loading.md#loading-and-errors) that shows a loading message
+  while a query loads, and an error with a Retry button when it fails.
 
 It also adds `tactiql()` to your Vite plugins, before React's plugin. If it can't edit the config, it
 prints the change to make. Last, it prints a first component for your schema.
 
 No schema file at hand? `npx --no -- tactiql init --schema <url>` reads it from an endpoint. The
-option also takes an SDL file or an introspection result (`.json`). Add `--dry-run` to see the
+option also takes an SDL file or an introspection result (`.json`). If the endpoint needs a token, add
+`--header "Authorization: Bearer $TOKEN"`; it is not saved. Add `--dry-run` to see the
 changes without writing them.
 
 ### Render your first query
@@ -125,6 +126,18 @@ root.
 The samples in this guide are written for React 19. On React 18, write `<Ctx.Provider value>` in place
 of `<Ctx value>`, `useContext(Ctx)` in place of `use(Ctx)`, and test with React Testing Library in
 place of `prerender`.
+
+### Preact
+
+Install `@urql/preact` in place of `urql`, then run `npx --no -- tactiql init` as above:
+
+```sh
+npm install @tactiql/runtime @urql/core @urql/preact
+npm install -D @tactiql/cli @tactiql/compiler @tactiql/vite-plugin
+```
+
+Import `Provider` from `@tactiql/runtime/preact`. `init` sets `runtime: '@tactiql/runtime/preact'` in the
+config when the app has Preact and no React. The rest of this page is the same.
 
 ### Next.js
 

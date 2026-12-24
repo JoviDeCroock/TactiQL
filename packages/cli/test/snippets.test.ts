@@ -29,7 +29,7 @@ const tactiql = async (cwd: string, ...args: string[]): Promise<string> => (awai
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
   const extended = schema
-    .replace('  todoAdded: Todo!', '  todoAdded(listId: ID): Todo!\n  commentAdded(todo: ID!): Comment!\n  commentDeleted(todo: ID!): ID!')
+    .replace('  todoAdded: Todo!', '  todoAdded: Todo!\n  commentAdded(todo: ID!): Comment!\n  commentDeleted(todo: ID!): ID!')
     .replace(
       '  deleteTodo(id: ID!): Boolean!\n',
       '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n  react(todoId: ID!, emoji: String!): Todo!\n' +
@@ -40,7 +40,7 @@ function snippetSchema(): string {
     // Drag-to-reorder: an order field the list sorts by, and the mutation that writes it.
     .replace('  comments(first: Int): [Comment!]!\n  reactions', '  comments(first: Int): [Comment!]!\n  position: Float!\n  reactions')
     .replace('  deleteTodo(id: ID!): Boolean!\n', '  deleteTodo(id: ID!): Boolean!\n  moveTodo(id: ID!, position: Float!): Todo!\n');
-  if (!extended.includes('todoAdded(listId') || !extended.includes('commentAdded') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount') || !extended.includes('reactions:') ||
+  if (!extended.includes('commentAdded') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount') || !extended.includes('reactions:') ||
     !extended.includes('position: Float!') || !extended.includes('moveTodo')) {
     throw new Error('The example schema changed: update snippetSchema()');
   }
@@ -611,7 +611,9 @@ describe('documented patterns compile and print the documents shown', { timeout:
   it('the guide shows the same part that may come later as the topic (where a reader looks for @defer)', () => {
     const topic = snippets(readFileSync(join(here, '..', 'topics', 'later-parts.md'), 'utf8'), '## A header at once, a slow panel later');
     const later = doc('docs/guide/later.md');
-    expect(snippets(later, '## A part that may come later').files).toEqual(topic.files);
+    // The topic also shows the test an agent writes for it.
+    const app = (files: Map<string, string>) => [...files].filter(([file]) => !file.includes('.test.')).map(([file, text]) => [file, text.trimEnd()]);
+    expect(app(snippets(later, '## A part that may come later').files)).toEqual(app(topic.files));
     expect(later).toContain('Give the slow part its own component with its own query, and preload both queries together. For a\nlist that arrives page by page, use a [feed]');
   });
 

@@ -105,7 +105,7 @@ New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Setup and build](docs/guide/setup.md) | Install, render a first query, check it in CI |
+| [Setup and build](docs/guide/setup.md) | Install, connect to your API (also with a token), render a first query, check it in CI |
 | [Reading data](docs/guide/queries.md) | What gets fetched, and what you can pass as an argument |
 | [Loading, refreshing and errors](docs/guide/loading.md) | Loading states, retry, refetching, polling, keeping old data on screen |
 | [Sharing data between components](docs/guide/components.md) | Callbacks, context, and props that change what is fetched |
@@ -126,13 +126,15 @@ New to TactiQL? Read [Setup and build](docs/guide/setup.md), then
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Lists and pagination](docs/guide/pagination.md) | Load more, infinite lists, chats, lists inside an object |
+| [Lists and pagination](docs/guide/pagination.md) | Load more, infinite lists, chats |
+| [Lists inside an object](docs/guide/nested-lists.md) | Load more of an author's todos or an issue's comments |
 | [Definitions and preloading](docs/guide/definitions.md) | Queries for route loaders, hover and scripts |
 | [Queries as signals](docs/guide/signals.md) | Results in Preact signals, and switching accounts |
 | [Parts that come later](docs/guide/later.md) | Show the page at once and a slow part when it arrives |
 | [Server rendering](docs/guide/server.md) | React server components, `<Hydrate>`, server actions, cached pages |
-| [Signed-in apps](docs/guide/signed-in.md) | Fetch as the visitor on the server, and values from a cookie |
+| [Signed-in apps](docs/guide/signed-in.md) | Render on the server as the visitor, and read values from a cookie |
 | [Rendering without server components](docs/guide/ssr.md) | Your own server, TanStack Start, React Router, Preact |
+| [Deferred parts on the server](docs/guide/later-server.md) | Stream `<Later>` in HTML, or answer `@defer` yourself |
 
 ### Test and ship
 

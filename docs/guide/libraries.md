@@ -208,17 +208,42 @@ result in signals, see [Queries as signals](signals.md).
 
 ## Tables
 
-How you write the columns of a TanStack Table decides what you give it:
-
-| Columns | Rows |
-| --- | --- |
-| `{ accessorKey: 'author.name' }` in a `ColumnDef<Todo>[]` | The query's data, as it is. [See the sample](#libraries-that-read-fields-by-name) |
-| `createColumnHelper()`, or an `accessorFn` | Plain rows, as below. With `Todo` rows this is TACTIQL1001: the compiler can't tell which query the rows came from |
-
-Make the plain rows from the query's data, and type the columns by that row:
+TanStack Table takes the query's data as it is when every column has an `accessorKey`. A dotted name
+is a path:
 
 ```tsx
 // src/TodoTable.tsx
+import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
+import { startQuery, type Todo } from './graphql';
+
+const columns: ColumnDef<Todo>[] = [
+  { accessorKey: 'text', header: 'Text' },
+  { accessorKey: 'author.name', header: 'Author' },
+];
+
+export function TodoTable() {
+  const todos = startQuery().todos({ limit: 20 });
+  const table = useReactTable({ data: [...todos], columns, getCoreRowModel: getCoreRowModel() });
+  return (
+    <table>
+      <tbody>
+        {table.getRowModel().rows.map((row) => (
+          <tr key={row.id}>
+            {row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+```
+
+With `createColumnHelper()` or an `accessorFn`, `Todo` rows are refused (TACTIQL1001), because the
+compiler can't tell which query the rows came from. Make plain rows from the query's data, and type
+the columns by that row:
+
+```tsx
+// src/TodoRowsTable.tsx
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
 import { startQuery } from './graphql';
 
@@ -230,7 +255,7 @@ const columns = [
   helper.accessor('author', { header: 'Author' }),
 ];
 
-export function TodoTable() {
+export function TodoRowsTable() {
   const todos = startQuery().todos({ limit: 20 });
   const rows = todos.map((todo): Row => ({ id: todo.id, text: todo.text, author: todo.author.name }));
   const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.id });
@@ -250,6 +275,7 @@ export function TodoTable() {
 
 ```graphql
 query TodoTableQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
+query TodoRowsTableQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
 ```
 
 Every field a row takes is fetched. Do the same for a virtual list's item renderer, or any library
@@ -374,8 +400,7 @@ instead (TACTIQL1352).
 
 ## Libraries that read fields by name
 
-Hand schema data straight to a library when its types say what it reads. This works for lodash, and
-for TanStack Table when each column has an `accessorKey`.
+Hand schema data straight to a library when its types say what it reads. This works for lodash:
 
 ```tsx
 // src/SortedTodos.tsx
@@ -385,21 +410,10 @@ export function SortedTodos() {
   const todos = startQuery().todos({ limit: 20 });
   return <ul>{sortBy(todos, 'text').map((todo) => <li key={todo.id}>{get(todo, 'author.name')}</li>)}</ul>;
 }
-
-// src/TodoTable.tsx
-import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
-import { startQuery, type Todo } from './graphql';
-const columns: ColumnDef<Todo>[] = [{ accessorKey: 'status', header: 'Status' }];
-export function TodoTable() {
-  const todos = startQuery().todos({ limit: 20 });
-  const table = useReactTable({ data: [...todos], columns, getCoreRowModel: getCoreRowModel() });
-  return <p>{table.getRowModel().rows.length} todos</p>;
-}
 ```
 
 ```graphql
 query SortedTodosQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
-query TodoTableQuery { todos_eae30699: todos(limit: 20) { id status } }
 ```
 
 What the compiler understands:

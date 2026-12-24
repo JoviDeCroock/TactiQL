@@ -50,16 +50,32 @@ it('greets the viewer', async () => {
 });
 ```
 
-React 19's `prerender` waits for the query and gives you the HTML. To click and type, use React Testing
-Library. Put a boundary around the component, because it suspends while the query loads:
+React 19's `prerender` waits for the query and gives you the HTML.
+
+To click and type, use React Testing Library:
+`npm install -D @testing-library/react @testing-library/dom`. Put a boundary around the component,
+because it suspends while the query loads. This tests the `SaveTodo` button of
+[Mutations](mutations.md#pending-state-useaction):
 
 ```tsx fragment
-import { render, screen } from '@testing-library/react';
+// src/SaveTodo.test.tsx
+import { Provider } from '@tactiql/runtime/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it } from 'vitest';
+import { mockClient } from './graphql.testing';
 import { QueryRoot } from './QueryRoot';
+import { SaveTodo } from './SaveTodo';
 
-it('greets the viewer', async () => {
-  render(<Provider value={mockClient(fixture)}><QueryRoot><Header /></QueryRoot></Provider>);
-  expect(await screen.findByText('Hello, Ada')).toBeTruthy();
+afterEach(cleanup);
+
+it('saves the todo when clicked', async () => {
+  const saved: string[] = [];
+  const client = mockClient({
+    mutation: { addTodo: ({ text }) => (saved.push(text), { id: 't1', text }) },
+  });
+  render(<Provider value={client}><QueryRoot><SaveTodo text="Write" /></QueryRoot></Provider>);
+  fireEvent.click(await screen.findByText('Save'));
+  await expect.poll(() => saved).toEqual(['Write']);
 });
 ```
 
@@ -141,7 +157,7 @@ export const fixture = defineFixture({
 
 The test decides when each event arrives. Here a comment is added to a list with
 [`insert`](subscriptions.md#a-subscriptions-events-in-a-list), and the log shows that no query was
-sent for it:
+sent for it. `commentAdded(todo: ID!): Comment!` is not in the Todos schema:
 
 ```tsx
 // src/TodoThread.tsx
@@ -200,7 +216,7 @@ it('shows each comment as it is added, and asks nothing', async () => {
 });
 ```
 
-An event can also be a function of the subscription's arguments, `yield ({ listId }) => ({ ... })`.
+An event can also be a function of the subscription's arguments, `yield ({ todo }) => ({ ... })`.
 Throwing from the generator is an error of the subscription and ends it.
 
 With Graphcache, the last event is delivered a second time when the subscription ends, as urql does.

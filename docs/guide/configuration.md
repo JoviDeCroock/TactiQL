@@ -31,7 +31,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({ plugins: [tactiql(), react()] });
 ```
 
-### Options of `connect()`
+## Options of `connect()`
 
 `connect(options)` makes the client your app sends its requests with. Pass `connect(options).client` to
 the `Provider`. It also takes a urql `Client` you made yourself.
@@ -55,7 +55,7 @@ On a server there are five more:
 | `stream` | `true` streams a [`<Later>`](later.md#a-slow-part-of-a-page) part after the rest of the page. On by default in Next.js |
 | `signal` | An `AbortSignal`, or a function that returns one. Aborting it stops the visitor's queries. Next.js sets it for you |
 
-### The client and its boundaries
+## The client and its boundaries
 
 - **Provider.** Wrap the app in urql's `Provider`, exported by `@tactiql/runtime/react` and
   `@tactiql/runtime/preact`.
@@ -94,7 +94,7 @@ place, write `// tactiql-ignore <code>` on the line before.
 | --- | --- | --- |
 | `keyFields` | `['id']` | Fields selected on every object that has them. `false` selects only what you read |
 | `keys` | `{}` | Key fields of one type: `{ Repository: ['nameWithOwner'] }`, or `null` for a type without a key: `{ ReactionGroup: null }`. See [Keys](cache.md#keys) |
-| `refetch` | `{}` | The Query field that loads an object of a type by its key: `{ Board: 'board' }`. Types that implement `Node` use `node(id:)`. See [A list that belongs to something](pagination.md#a-list-that-belongs-to-something) |
+| `refetch` | `{}` | The Query field that loads an object of a type by its key: `{ Board: 'board' }`. Types that implement `Node` use `node(id:)`. See [Lists inside an object](nested-lists.md) |
 | `later` | from the schema | `'defer'` when your server answers `@defer` but its SDL does not declare it. See [`<Later>`](later.md#a-slow-part-of-a-page) |
 | `operationDirectives` | `{}` | Directives sent on every operation, with their arguments: `{ inContext: ['country', 'language'] }`. See [Operation directives](definitions.md#operation-directives) |
 | `optimizeQueries` | `false` | [Shorter documents](persisted.md#shorter-documents) |

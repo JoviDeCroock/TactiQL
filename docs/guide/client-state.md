@@ -88,6 +88,8 @@ export function useDraftText(todo: Pick<Todo, 'id' | 'text'>): string {
 }
 ```
 
+Save it with a mutation. `renameTodo` stands for the one your API has:
+
 ```tsx
 // src/TodoEditor.tsx
 import { startMutation, type Todo } from './graphql';

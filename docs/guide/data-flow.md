@@ -40,7 +40,7 @@ notes it (TACTIQL1342). You have three choices:
    That is a request of its own, sent only where the component is shown
    ([The same object again, by its key](definitions.md#the-same-object-again-by-its-key)). A type
    without `node(id:)` needs `refetch: { Board: 'board' }` in the config
-   ([as for a board](pagination.md#a-list-that-belongs-to-something)).
+   ([as for a board](nested-lists.md)).
 3. Keep it, with `// tactiql-ignore TACTIQL1342` on the line before.
 
 To find such guards, run `tactiql print`, which lists each with its field count, or
@@ -223,7 +223,7 @@ To set it by hand in Vitest:
 import tactiql from '@tactiql/vite-plugin';
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig({ plugins: [tactiql({ verify: true })], test: { environment: 'jsdom' } });
+export default defineConfig({ plugins: [tactiql({ verify: true })], test: { environment: 'happy-dom' } });
 ```
 
 ---

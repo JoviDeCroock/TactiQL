@@ -33,6 +33,9 @@ export function AddTodo() {
 }
 ```
 
+The call rejects when it fails. [`useAction`](#pending-state-useaction) catches that and gives you the
+error to show.
+
 As with queries, the fields you read are the fields you ask for:
 
 ```graphql

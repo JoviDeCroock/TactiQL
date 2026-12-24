@@ -87,6 +87,12 @@ To send other headers from the browser, put your own client in a urql `Provider`
 fetches go through:
 
 ```ts fragment
+import type { CombinedError } from '@urql/core';
+import { redirect } from 'next/navigation';
+import type { Api } from './graphql';
+import { me } from './queries'; // defineQuery((query) => query.viewer)
+import { getApi } from './visitor-api';
+
 async function asMember<T>(run: (api: Api) => Promise<T>): Promise<T> {
   try {
     return await run(await getApi());

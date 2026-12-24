@@ -4,6 +4,7 @@ See what an edit does to your requests before you merge it, and what TactiQL add
 
 - [What a change costs](#what-a-change-costs): the operations snapshot and `tactiql diff`
 - [What the runtime weighs](#what-the-runtime-weighs)
+
 ## What a change costs
 
 One new read can fetch a field for every item of a list, and the component's diff does not show it.
@@ -254,7 +255,8 @@ build of a small app, compared with the app under "On top of", without React or 
 You pay for a feature only when you use it, in the chunk of the screen that uses it. The compiler
 adds the import. The normalized cache is the one you turn on yourself.
 
-The setup in this guide, `connect({ url })`, is "Queries" plus "Queries on connect()". "Live
+Add the rows up. The app of [Setup](setup.md), which only reads, is the first three: about 34 KB, of which
+urql is 11. "Live
 queries" includes `connect()`.
 
 ### The normalized cache in your client

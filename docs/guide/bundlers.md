@@ -11,8 +11,24 @@ an old query. For React on Vite, [Setup](setup.md) is all you need.
 
 ## Without Vite
 
-Install `@tactiql/unplugin` in place of `@tactiql/vite-plugin` and import the entry for your
-bundler:
+Save your API's `schema.graphql` next to `package.json`, then install the plugin and set up the project:
+
+```sh
+npm install @tactiql/runtime @urql/core urql
+npm install -D @tactiql/cli @tactiql/compiler @tactiql/unplugin
+npx --no -- tactiql init
+```
+
+Add the plugin to your bundler. For webpack:
+
+```ts fragment
+// webpack.config.js
+import tactiql from '@tactiql/unplugin/webpack';
+
+export default { /* your config */ plugins: [tactiql()] };
+```
+
+For esbuild:
 
 ```ts fragment
 // build.mjs
@@ -20,10 +36,10 @@ import tactiql from '@tactiql/unplugin/esbuild';
 import { build } from 'esbuild';
 
 await build({ entryPoints: ['src/main.tsx'], bundle: true, outdir: 'dist', plugins: [tactiql()] });
-
-// rolldown.config.ts: import tactiql from '@tactiql/unplugin/rolldown'; plugins: [tactiql()]
-// (also '@tactiql/unplugin/rollup', '/webpack' and '/rspack')
 ```
+
+`@tactiql/unplugin/rollup`, `@tactiql/unplugin/rolldown` and `@tactiql/unplugin/rspack` work the same
+way. Then [render your first query](setup.md#render-your-first-query).
 
 The plugin generates the schema module when the build starts, compiles your modules, fails the build
 on an error and writes the [persisted manifest](persisted.md). In watch mode, a change recompiles
@@ -66,7 +82,7 @@ npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.
    ```
 
 2. Save your API's `schema.graphql` next to `package.json` and run `npx --no -- tactiql init`. It writes
-   `tactiql.config.ts`, `src/graphql.ts` and `src/QueryRoot.tsx`.
+   `tactiql.config.ts`, `src/graphql.ts`, `src/graphql.testing.ts` and `src/QueryRoot.tsx`.
 
 3. Add `serverComponents: true` to `tactiql.config.ts` if you use the app router.
 
@@ -79,7 +95,8 @@ npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.
    export default withTactiql({ /* your Next.js config */ });
    ```
 
-5. Fetch in a page. Here with the Todos schema:
+5. Fetch in a page. This one uses the Todos schema and a `src/` directory. Put your API's address in
+   `connect()`:
 
 ```tsx
 // src/queries.ts

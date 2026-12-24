@@ -129,7 +129,8 @@ that after a re-render.
 ### Results that are an interface or a union
 
 A mutation can return a type such as `Todo | ValidationError`. Fields are selected only for the
-types your code narrows to:
+types your code narrows to. Here `retitleTodo` returns that union and `pin` returns a `Node`; the Todos
+schema has neither:
 
 ```tsx
 // src/Retitle.tsx

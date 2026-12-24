@@ -187,6 +187,8 @@ query TodoPageQuery($status: Status, $limit: Int) {
 }
 ```
 
+This block, like most in the guide, leaves out `__typename`, which TactiQL also selects.
+
 A literal is written into the query. Anything else becomes a variable. To see which variable an
 argument became, run `tactiql why <file>:<line>:<column>` on it.
 

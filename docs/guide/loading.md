@@ -223,8 +223,11 @@ React's `useDeferredValue` and `startTransition` also keep the old screen while 
 | `'cache-and-network'` | Shows cached data and asks the server for fresh data |
 | `'network-only'` | Asks the server |
 
-Opening a component sends at most one request, whatever the policy. When the HTML came from the
-server with its data, the first render uses that data and sends nothing.
+Opening a component sends at most one request, whatever the policy.
+
+**On a server-rendered page**, the first render in the browser uses the server's data and sends nothing,
+even with `cache-and-network` or `network-only`. The policy applies from the next request on: new
+arguments, or the component opening again.
 
 If your client has no cache exchange, components that are mounted together and read the same query
 share one request. After the last one unmounts, the next mount asks again.

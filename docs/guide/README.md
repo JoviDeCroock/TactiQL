@@ -13,11 +13,14 @@ New here? Take one of these routes:
 - **Stuck on an error?** Run `npx --no -- tactiql explain <code>` or look it up in
   [Errors and how to fix them](errors.md).
 
+The first group below is enough to build a screen. Come back for the rest when you need it. Each page
+shows the common case first and keeps rare ones for a last section, Details.
+
 ## Start here
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Setup and build](setup.md) | Install, render a first query, check it in CI |
+| [Setup and build](setup.md) | Install, connect to your API (also with a token), render a first query, check it in CI |
 | [Reading data](queries.md) | What gets fetched, and what you can pass as an argument |
 | [Loading, refreshing and errors](loading.md) | Loading states, retry, refetching, polling, keeping old data on screen |
 | [Sharing data between components](components.md) | Callbacks, context, and props that change what is fetched |
@@ -38,13 +41,15 @@ New here? Take one of these routes:
 
 | Guide | Read it to learn about |
 | --- | --- |
-| [Lists and pagination](pagination.md) | Load more, infinite lists, chats, lists inside an object |
+| [Lists and pagination](pagination.md) | Load more, infinite lists, chats |
+| [Lists inside an object](nested-lists.md) | Load more of an author's todos or an issue's comments |
 | [Definitions and preloading](definitions.md) | Queries for route loaders, hover and scripts |
 | [Queries as signals](signals.md) | Results in Preact signals, and switching accounts |
 | [Parts that come later](later.md) | Show the page at once and a slow part when it arrives |
 | [Server rendering](server.md) | React server components, `<Hydrate>`, server actions, cached pages |
-| [Signed-in apps](signed-in.md) | Fetch as the visitor on the server, and values from a cookie |
+| [Signed-in apps](signed-in.md) | Render on the server as the visitor, and read values from a cookie |
 | [Rendering without server components](ssr.md) | Your own server, TanStack Start, React Router, Preact |
+| [Deferred parts on the server](later-server.md) | Stream `<Later>` in HTML, or answer `@defer` yourself |
 
 ## Test and ship
 
@@ -71,4 +76,5 @@ New here? Take one of these routes:
 ## About the samples
 
 Most samples use the [Todos schema](../../examples/todos/schema.graphql), plus a few fields of their own
-where a page needs another shape. Put your own fields in their place.
+where a page needs another shape. Put your own fields in their place. Most GraphQL blocks leave out
+`__typename`, which TactiQL adds to what it selects.

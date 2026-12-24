@@ -13,7 +13,11 @@ import { createClient } from 'graphql-ws';
 import { cacheExchange, fetchExchange, subscriptionExchange } from 'urql';
 import { connect } from './graphql';
 
-const socket = createClient({ url: 'wss://example.com/graphql' });
+const socket = createClient({
+  url: 'wss://example.com/graphql',
+  // Only if your server needs a token: the headers of `fetchOptions` don't reach a WebSocket.
+  connectionParams: () => ({ authorization: `Bearer ${localStorage.getItem('token') ?? ''}` }),
+});
 
 export const api = connect({
   url: '/graphql',
@@ -33,19 +37,19 @@ Pass `api.client` to the `Provider`, as in [Setup](setup.md#render-your-first-qu
 
 ## Subscribing
 
-Call `startSubscription()` at the top of a component and call the field you want. In this schema,
-`todoAdded` takes the id of a list:
+Call `startSubscription()` at the top of a component and call the field you want. This one works on the
+[Todos schema](../../examples/todos/schema.graphql):
 
 ```tsx
 // src/Feed.tsx
 import { startSubscription } from './graphql';
 
-export function Feed({ listId }: { listId: string }) {
+export function Feed() {
   const subscription = startSubscription();
   // The latest event, undefined until the first one arrives.
-  const latest = subscription.todoAdded({ listId });
+  const latest = subscription.todoAdded();
   // Or collect events into a value. The function gets the value so far and the new event.
-  const texts = subscription.todoAdded({ listId }, (all: string[] = [], todo) => [...all, todo.text]);
+  const texts = subscription.todoAdded((all: string[] = [], todo) => [...all, todo.text]);
   return (
     <section>
       <p>Latest: {latest?.text ?? 'nothing yet'}</p>
@@ -59,7 +63,7 @@ The fields you read from an event are the fields the subscription asks for.
 
 - These calls follow the rules of hooks: call them at the top level, on every render.
 - To stop listening for a while, pass `pause` as the last argument:
-  `subscription.todoAdded({ listId }, { pause: !listId })`.
+  `subscription.todoAdded({ pause: !live })`.
 - When the arguments change, the value is `undefined` again until the first new event.
 - An error throws while rendering, so an error boundary catches it.
 
@@ -67,8 +71,8 @@ The fields you read from an event are the fields the subscription asks for.
 // src/PausedFeed.tsx
 import { startSubscription } from './graphql';
 
-export function PausedFeed({ listId, live }: { listId: string; live: boolean }) {
-  const latest = startSubscription().todoAdded({ listId }, { pause: !live });
+export function PausedFeed({ live }: { live: boolean }) {
+  const latest = startSubscription().todoAdded({ pause: !live });
   return <p>{latest?.text}</p>;
 }
 ```
@@ -92,7 +96,8 @@ the subscribing component reads. Do this when no other screen shows what the eve
 
 ## A subscription's events in a list
 
-Pass `insert` to put each event's object into a list, and `remove` to take objects out:
+Pass `insert` to put each event's object into a list, and `remove` to take objects out. This sample's
+schema also has `commentAdded(todo: ID!): Comment!` and `commentDeleted(todo: ID!): ID!`:
 
 ```tsx
 // src/LiveComments.tsx
@@ -155,7 +160,7 @@ export function CommentCount({ todo }: { todo: Todo }) {
   // Without insert: each event asks again the queries that hold a Comment.
   subscription.commentAdded({ todo: todo.id }, { refetch: ['Comment'] });
   // Each todo added asks again the queries that hold a Todo.
-  subscription.todoAdded({}, { refetch: ['Todo'] });
+  subscription.todoAdded({ refetch: ['Todo'] });
   return <span>{todo.comments({ first: 50 }).length} comments</span>;
 }
 ```
@@ -164,7 +169,7 @@ Use `refetch: ['Comment']` without `insert` in two other cases: when the rows re
 argument comes from a prop or state (TACTIQL1361), or when the event has no object to insert
 (TACTIQL1362).
 
-### Limits
+## Details
 
 **Growing lists.** `at: 'end'` does nothing in a list whose `first` is already full, since the
 server's list would not have the row either. For a chat or a log, use

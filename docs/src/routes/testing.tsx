@@ -13,7 +13,7 @@ export function Component() {
     <Code file="Terminal">{`npm install -D vitest
 npx --no -- tactiql print --fixture CountryCard`}</Code>
     <Code file="src/CountryCard.test.tsx">{countryTest}</Code>
-    <p>Run <code>npx vitest run</code>. This React 19 test waits for the query before checking the rendered HTML. Vitest reads the app’s Vite config. If you use a separate Vitest config, add <code>tactiql()</code> there as well.</p>
+    <p>Run <code>npx vitest run</code>. React 19’s <code>prerender</code> waits for the query. With React Testing Library’s <code>render</code>, put <code>QueryRoot</code> around the card. Vitest reads the app’s Vite config. If you use a separate Vitest config, add <code>tactiql()</code> there as well.</p>
     <p>For a child that only receives a <code>Country</code> prop, pass <code>{'mock<Country>({ name: "Belgium", capital: "Brussels" })'}</code> from <code>@tactiql/runtime/testing</code>. A screen that starts a query needs a client in its Provider.</p>
     <h2>Explain an unexpected field</h2>
     <p>If a request contains a field you didn’t expect, print the operation with <code>--fields --json</code> to find the reader that selected it. To trace in the other direction, give <code>why</code> the file and line of a read in your component.</p>

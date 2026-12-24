@@ -173,6 +173,7 @@ import { TactiqlScreens } from './TactiqlScreens';
 root.render(
   <ApolloProvider client={apolloClient}>
     <TactiqlScreens>
+      {/* The app as it is. Each screen you move gets a <QueryRoot> of its own, as below. */}
       <App />
     </TactiqlScreens>
   </ApolloProvider>,
@@ -265,7 +266,7 @@ the config's `keyFields` and `keys`.
 | --- | --- |
 | `useQuery`, `useSuspenseQuery` | `startQuery()`, then read fields. Loading and errors go to a `QueryBoundary` |
 | Fragments, `useFragment` | A prop typed `Todo`. What the component reads is its fragment |
-| `skip` | A condition around the reads ([Not running a query](queries.md#skip-a-query)) |
+| `skip` | A condition around the reads ([Skip a query](queries.md#skip-a-query)) |
 | `fetchPolicy` | `requestPolicy` ([Request policies](loading.md#request-policies)). `no-cache`, `cache-only` and `standby` have no counterpart |
 | `pollInterval` | `pollInterval` ([Polling](loading.md#polling)) |
 | `refetch()` | `refetch(query)` ([Refetching](loading.md#refetching)) |
@@ -301,7 +302,7 @@ writes it.
 | `loadQuery` and `usePreloadedQuery` | `defineQuery()`, `api.preload(definition, arg)` in the route or on hover, `startQuery(definition, arg)` in the component |
 | `@argumentDefinitions`, `@arguments` | Props: `<Avatar user={user} size={128} />` ([Fragment arguments](components.md#fragment-arguments)) |
 | `@refetchable`, `useRefetchableFragment` | `refetch(query)`. Keep new variables in state where the query starts, with `keepPrevious: true` |
-| `usePaginationFragment`, `@connection` | `startPages()` on the object that holds the list ([A list that belongs to something](pagination.md#a-list-that-belongs-to-something)) |
+| `usePaginationFragment`, `@connection` | `startPages()` on the object that holds the list ([Lists inside an object](nested-lists.md)) |
 | A paginated root query | `startPages((query, after = null) => query.issues({ first, after }), next)` |
 | `@include`, `@skip` | `if` and `?:` around the reads |
 | `@alias` | Automatic: each set of arguments gets its own response key |
