@@ -8,10 +8,11 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request stops the run of the one before. Each commit on main keeps its run.
+# A new push to a pull request stops the run of the one before. On main a run always finishes: pushes
+# that come meanwhile wait, and only the last of them gets a run.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NEXT_TELEMETRY_DISABLED: '1'

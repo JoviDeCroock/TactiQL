@@ -13,7 +13,9 @@ export default class TimingReporter implements Reporter {
     for (const module of modules) {
       const pieces: Record<string, number> = {};
       const visit = (task: RunnerTask): void => {
-        if (task.meta.piece !== undefined && task.mode === 'run') pieces[task.meta.piece] = (task.result?.duration ?? 0) / 1000;
+        const { piece } = task.meta;
+        // A piece may be several tests.
+        if (piece !== undefined && task.mode === 'run') pieces[piece] = (pieces[piece] ?? 0) + (task.result?.duration ?? 0) / 1000;
         else if (task.type === 'suite') task.tasks.forEach(visit);
       };
       const { task } = module as unknown as { task: RunnerTask };
