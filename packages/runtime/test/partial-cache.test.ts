@@ -2,7 +2,7 @@
  * What a schema-aware Graphcache has of a query in part (`cacheOutcome: 'partial'`) is not
  * the query's answer: definitions (`api.fetch`, `api.preload`, `api.watch`) and live
  * queries wait for the whole result, or report the failure of its request. The components'
- * side runs in `scenarios.ts`.
+ * side runs in `scenarios/partial-cache.ts`.
  */
 import { effect } from '@preact/signals-core';
 import { describe, expect, it } from 'vitest';

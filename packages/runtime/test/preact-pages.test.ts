@@ -1,10 +1,11 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import { connectScenarios } from './connect.ts';
-import { scenarios, type View } from './scenarios.ts';
-import { verifyScenarios } from './verify-scenarios.ts';
-import { policyScenarios } from './policy.ts';
 import { nestedScenarios } from './nested.ts';
+import { policyScenarios } from './policy.ts';
+import type { View } from './scenarios.ts';
+import { scenarios } from './scenarios/suite.ts';
+import { verifyScenarios } from './verify-scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
