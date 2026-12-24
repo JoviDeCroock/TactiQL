@@ -59,7 +59,7 @@ export function TodoEditor({ todo }: { todo: Todo }) {
 ```
 
 A Map by id beside the data; the server's value shows again once the draft is dropped. Drafts that outlive the
-component go in a module store (`useSyncExternalStore`) or a signal, read the same way: "Client state" in the TactiQL guide (https://github.com/JoviDeCroock/TactiQL/blob/main/docs/guide/mutations.md#client-state).
+component go in a module store (`useSyncExternalStore`) or a signal, read the same way: "Client state" in the TactiQL guide (https://github.com/JoviDeCroock/TactiQL/blob/main/docs/guide/client-state.md).
 
 ## Computed values
 

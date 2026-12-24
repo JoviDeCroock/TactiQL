@@ -79,7 +79,7 @@ fragment PostRow_post on Post {
 
 To use an API of your own, write its types in [`schema.graphql`](schema.graphql), run
 `tactiql codegen` and change the resolvers. The guide says
-[what this costs and when to move the resolvers to a server](../../docs/guide/setup.md#a-rest-api-without-a-graphql-server).
+[what this costs and when to move the resolvers to a server](../../docs/guide/rest-api.md).
 
 ## Run its tests
 

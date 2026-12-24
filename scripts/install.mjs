@@ -16,11 +16,11 @@ function plan() {
   const before = readFileSync('package.json', 'utf8');
   const pkg = JSON.parse(before);
   if (pkg.packageManager && !pkg.packageManager.startsWith('npm@')) {
-    throw new Error(`The app uses ${pkg.packageManager}. This installer is for npm. See Manual installation in docs/guide/setup.md.`);
+    throw new Error(`The app uses ${pkg.packageManager}. This installer is for npm. See Manual installation in docs/guide/bundlers.md.`);
   }
   for (let dir = app; ; dir = dirname(dir)) {
     const other = ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'].find(file => existsSync(join(dir, file)));
-    if (other) throw new Error(`Found ${join(dir, other)}. This installer uses npm. Keep your package manager and follow the manual setup in docs/guide/setup.md.`);
+    if (other) throw new Error(`Found ${join(dir, other)}. This installer uses npm. Keep your package manager and follow Manual installation in docs/guide/bundlers.md.`);
     if (existsSync(join(dir, 'package-lock.json')) || dirname(dir) === dir) break;
   }
 
