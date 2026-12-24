@@ -1060,6 +1060,15 @@ export const registry1000 = {
         reads: ['User.avatar'],
       },
       {
+        id: 'pass-where-written',
+        when: 'cloneElement() may give the element the prop after it is written',
+        title: 'Pass the value where the element is written, and leave it out of the clone',
+        before: 'const avatar = cloneElement(<Avatar user={user} />, { size: 64 });',
+        after: 'const avatar = <Avatar user={user} size={64} />;',
+        setup: "import { cloneElement } from 'react';\n" + AVATAR + 'export function Page() {\n  const user = startQuery().viewer;\n  if (!user) return null;\n  {{recipe}}\n  return avatar;\n}',
+        reads: ['User.avatar'],
+      },
+      {
         id: 'plain-key',
         when: 'A computed key in the object passed after the property may override it',
         title: 'Use plain property names, or pass the property after the computed key',

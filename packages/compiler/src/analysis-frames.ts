@@ -11,7 +11,7 @@ import { frameMethods } from './text-reads.ts';
 
 const ENTRIES = [
   'againDeclarations', 'ambientImports', 'ambientOf', 'ambientVariables', 'argumentsIn', 'artifactBinding', 'binding',
-  'callbacksPassed', 'calledFunctions', 'callersOf', 'carriedTypesAt', 'callsIn', 'computedOf', 'computedReadersOf', 'consumerBase', 'contextFeeds',
+  'callbacksPassed', 'calledFunctions', 'callersOf', 'carriedTypesAt', 'callsIn', 'clonedProps', 'computedOf', 'computedReadersOf', 'consumerBase', 'contextFeeds',
   'contextFunctions', 'contextReadersOf', 'dataContext', 'dataContextOf', 'dataProps', 'definitionOf', 'definitionUse', 'diagnostic', 'elementPropErrors',
   'dynamicLoadOf', 'enclosingFunctions', 'entryOf', 'failurePlace', 'feedOriginOf', 'feedsPassed', 'fieldWrites', 'firstReads',
   'fixtureSlotOf', 'fragmentFunction', 'functionMemberNames', 'genericEffects', 'guardSourcesOf', 'handedAt', 'heldValues',

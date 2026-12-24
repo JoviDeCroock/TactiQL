@@ -1337,7 +1337,11 @@ fragment TodoItem_todo_0dd82ab3 on Todo {
 - **Conditions** (`if`, `&&`, `||`, `?:`) on a prop become `@include`. If the condition
   can't be decided when the query starts (`showAuthor={todo.done}`, a spread
   `{...rest}` after the prop, a prop the component reassigns), the field is fetched
-  regardless.
+  regardless. So is one on a prop that a `cloneElement()` in your code sets, for an element that
+  may reach it (`<Tabs><Tab todo={todo} /></Tabs>`). The compiler does not see inside a
+  library that clones its children: a component written for one to add a prop to
+  (`selected`, from a tab bar) should read what that prop decides in the component around it, or
+  read it whatever the prop says. In development a read that was not fetched throws.
 
 By default the compiler compiles fragment arguments away: each fragment is specialized
 per distinct set of argument values (`TodoItem_todo_0dd82ab3` above), so documents are plain

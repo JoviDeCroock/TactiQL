@@ -2600,7 +2600,7 @@ export abstract class Places extends QueriesAsSignals {
     return { kind: 'data', text: this.text(holder ?? data) };
   }
 
-  private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'definition', node: Ast.Node): Extract<PassedValue, { kind: 'unknown' }> {
+  private unknownPassed(reason: 'cloned' | 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'definition', node: Ast.Node): Extract<PassedValue, { kind: 'unknown' }> {
     return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
 
@@ -3056,9 +3056,67 @@ export abstract class Places extends QueriesAsSignals {
       }
     }
 
-    const passed: PassedValues = { values, literal, open, restFrom };
+    const clones = this.isCallLike(node) || this.staysAsWritten(node) ? undefined : this.host.clonedProps();
+    for (const name of clones?.names ?? []) {
+      if (!isSchemaSlot(0, name)) values.set(passedValueKey(0, name), { ...this.unknownPassed('cloned', node), text: this.cloneText(clones!.at.get(name)!) });
+    }
+    if (clones?.any) for (const [key, value] of values) if (value.kind !== 'unknown') values.set(key, { ...this.unknownPassed('cloned', node), text: this.cloneText(clones.any) });
+    const passed: PassedValues = { values, literal, open, restFrom, ...(clones?.any ? { cloned: { text: this.cloneText(clones.any) } } : {}) };
     this.passedCache.set(cacheKey, passed);
     return passed;
+  }
+
+  private cloneText(call: Ast.Node): string {
+    return `cloneElement() at ${this.host.position(call)}`;
+  }
+
+  /**
+   * Whether an element is rendered with the props written on it: it is a child of a DOM element or a fragment, or what a
+   * component returns, so only React holds it. Any other may reach a `cloneElement()`: passed to one, handed to a component
+   * as a prop or a child (`<Tabs><Tab todo={todo} /></Tabs>`), kept in a variable, returned by a helper.
+   */
+  private staysAsWritten(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): boolean {
+    const k = this.kind;
+    let at: Ast.Node = node.kind === k.JsxOpeningElement ? node.parent : node;
+    for (;;) {
+      const parent: Ast.Node | undefined = at.parent;
+      if (!parent) return false;
+      switch (parent.kind) {
+        case k.ParenthesizedExpression:
+        case k.AsExpression:
+        case k.SatisfiesExpression:
+        case k.NonNullExpression:
+        case k.ConditionalExpression:
+        case k.JsxExpression:
+        case k.ArrayLiteralExpression:
+          at = parent;
+          continue;
+        case k.BinaryExpression: {
+          const operator = (parent as Ast.BinaryExpression).operatorToken.kind;
+          if (operator !== k.AmpersandAmpersandToken && operator !== k.BarBarToken && operator !== k.QuestionQuestionToken) return false;
+          at = parent;
+          continue;
+        }
+        case k.JsxFragment:
+          return true;
+        case k.JsxElement:
+          return /^[a-z]|-/.test(this.text((parent as Ast.JsxElement).openingElement.tagName));
+        case k.ReturnStatement:
+        case k.ArrowFunction: {
+          let fn: Ast.Node | undefined = parent;
+          while (fn && !this.isFunctionBoundary(fn)) fn = fn.parent;
+          if (!fn) return false;
+          if (this.isArrayCallback(fn)) {
+            at = fn.parent;
+            continue;
+          }
+          const name = (fn as Ast.FunctionDeclaration).name ?? (fn.parent.kind === k.VariableDeclaration ? (fn.parent as Ast.VariableDeclaration).name : undefined);
+          return !!name && /^[A-Z]/.test(this.text(name));
+        }
+        default:
+          return false;
+      }
+    }
   }
 
   /** Whether a computed key may be `name`: its type allows it (a literal, a union of them), or any name. */

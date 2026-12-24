@@ -8,11 +8,11 @@
  */
 import { getNamedType, getNullableType, isCompositeType, isListType, type GraphQLField } from 'graphql';
 import { basename } from 'node:path';
-import type { Entry, FixtureSite, Member, Passed, Slot } from './analysis-results.ts';
+import type { ClonedProps, Entry, FixtureSite, Member, Passed, Slot } from './analysis-results.ts';
 import { ANY_FIELD } from './analysis-types.ts';
 import type { CalleeTarget, CallLike, FnNode, GetterReader, Input, ParamPath, PropertyValues, SinkContext, Target, Value } from './analysis-types.ts';
 import { mergeFeedOrigins, readableWithout } from './analyze-functions.ts';
-import { ANY_MEMBER, ASSERTION_PACKAGES, BUILTIN_WRITES, CALLS_DEEP, CYCLE, DEFAULT_KEY_NAMES, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING, MAX_CALLBACK_HOPS, PROTOTYPE, RENDER_HOOKS, REPORTED } from './analyze-tables.ts';
+import { ANY_MEMBER, ASSERTION_PACKAGES, BUILTIN_WRITES, CALLS_DEEP, CLONE, CYCLE, DEFAULT_KEY_NAMES, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING, MAX_CALLBACK_HOPS, PROTOTYPE, RENDER_HOOKS, REPORTED } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath, isLanguageLibPath } from './builtins.ts';
 import { childColumns } from './children-columns.ts';
@@ -54,6 +54,9 @@ export abstract class Callbacks extends PackageForms {
   /** Members this module writes, by name (see `membersNamed`). */
   private members: Map<string, Member[]> | undefined;
   private readonly computedWrites: Member[] = [];
+  /** The names this module calls `cloneElement` by (`import { cloneElement as clone }`). */
+  private readonly clones = new Set([CLONE]);
+  private cloned: ClonedProps | undefined;
   /** What `memberImplementations` found for a callee. */
   private implementations = new Map<string, Passed | undefined>();
   /** Where `sayAlsoHolds` reported a copy. */
@@ -1985,6 +1988,7 @@ export abstract class Callbacks extends PackageForms {
         }
         entries.push([key, entry]);
       };
+      const clone = this.sourceFile.text.includes(CLONE);
       const isStatic = (node: Ast.Node) => !!(node as { modifiers?: readonly Ast.Node[] }).modifiers?.some((modifier) => modifier.kind === k.StaticKeyword);
       const visit = (node: Ast.Node): void => {
         const parent = node.parent;
@@ -2008,6 +2012,8 @@ export abstract class Callbacks extends PackageForms {
             if (access.name === undefined) this.computedWrites.push(entry);
             else add(access.name, entry);
           }
+        } else if (clone && node.kind === k.Identifier && this.clones.has((node as Ast.Identifier).text)) {
+          this.indexClone(node as Ast.Identifier, add);
         } else if (node.kind === k.CallExpression) {
           for (const write of this.builtinMemberWrites(node as Ast.CallExpression, false)) {
             const global = this.globalWrite(node as Ast.CallExpression);
@@ -2038,6 +2044,76 @@ export abstract class Callbacks extends PackageForms {
       this.members = all;
     }
     return this.members.get(name) ?? [];
+  }
+
+  /** Indexes a use of `cloneElement` under its name: a call, with the props it sets, or a use as a value, which may set any. */
+  private indexClone(name: Ast.Identifier, add: (key: string, entry: Member) => void): void {
+    const k = this.kind;
+    const parent = name.parent;
+    if (parent.kind === k.ImportSpecifier) {
+      this.clones.add((parent as Ast.ImportSpecifier).name.text);
+      return;
+    }
+    // (`typeof cloneElement`, or a function of the project by that name: what is called by the name is indexed where it is called.)
+    if (parent.kind === k.TypeQuery || parent.kind === k.FunctionDeclaration) return;
+    let callee: Ast.Node = parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, name) ? parent : name;
+    while (callee.parent.kind === k.ParenthesizedExpression) callee = callee.parent;
+    const call = callee.parent;
+    if (call.kind !== k.CallExpression || !same((call as Ast.CallExpression).expression, callee)) return add(CLONE, { member: name, holder: name });
+    add(CLONE, { member: call, holder: call });
+  }
+
+  /**
+   * The props this module's calls of `cloneElement(element, props, ...children)` may set on the element: an element's own
+   * attributes do not say what its component gets when one of these reaches it (see `Places.clonesOf`).
+   */
+  clonedProps(): ClonedProps {
+    if (this.cloned) return this.cloned;
+    const k = this.kind;
+    const names = new Set<string>();
+    const at = new Map<string, Ast.Node>();
+    let any: Ast.Node | undefined;
+    for (const { member } of this.membersNamed(CLONE)) {
+      // (A member the module writes under that name is no call: what calls it is not known to clone.)
+      if (member.kind !== k.CallExpression) {
+        if (member.kind === k.Identifier) any ??= member;
+        continue;
+      }
+      const [element, props, ...children] = (member as Ast.CallExpression).arguments;
+      const add = (name: string) => {
+        names.add(name);
+        if (!at.has(name)) at.set(name, member);
+      };
+      const typed = (node: Ast.Node) => {
+        const type = this.typeAt(node);
+        const { TypeFlags } = this.host.backend.sync;
+        for (const each of type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]) {
+          if (each.flags & (TypeFlags.Undefined | TypeFlags.Null | TypeFlags.BooleanLiteral)) continue;
+          if (this.isLoose(each) || each.flags & TypeFlags.TypeParameter || this.checker.getIndexInfosOfType(each).length) any ??= member;
+          else for (const property of this.checker.getPropertiesOfType(each)) add(property.name);
+        }
+      };
+      if (children.length) add('children');
+      if (element?.kind === k.SpreadElement || props?.kind === k.SpreadElement) any ??= member;
+      if (!props || props.kind === k.SpreadElement) continue;
+      const literal = this.skipOuter(props);
+      if (literal.kind !== k.ObjectLiteralExpression) {
+        typed(literal);
+        continue;
+      }
+      for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind === k.SpreadAssignment) {
+          typed((property as Ast.SpreadAssignment).expression);
+          continue;
+        }
+        const key = (property as Ast.PropertyAssignment).name;
+        const name = this.nameOfProperty(key);
+        const several = name === undefined && key.kind === k.ComputedPropertyName ? this.computedNames((key as Ast.ComputedPropertyName).expression) : name === undefined ? undefined : [name];
+        if (several) several.forEach(add);
+        else any ??= member;
+      }
+    }
+    return (this.cloned = { names, any, at });
   }
 
   /**

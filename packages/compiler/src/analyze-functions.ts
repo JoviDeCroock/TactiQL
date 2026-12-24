@@ -136,11 +136,11 @@ export function printDefault(arg: GraphQLArgument): string | undefined {
 
 /** Canonical text of what a spread passes; empty when it passes nothing of note. */
 export function passedKey(passed: PassedValues): string {
-  if (!passed.values.size && !passed.open.size && passed.restFrom === undefined) return '';
+  if (!passed.values.size && !passed.open.size && !passed.cloned && passed.restFrom === undefined) return '';
   const values = [...passed.values]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, value]) => [key, value.kind === 'unknown' ? '?' : value]);
-  return JSON.stringify([values, [...passed.open].sort(), passed.restFrom ?? null]);
+  return JSON.stringify([values, [...passed.open].sort(), passed.restFrom ?? null, ...(passed.cloned ? ['cloned'] : [])]);
 }
 
 type Written = NonNullable<Target['written']>;

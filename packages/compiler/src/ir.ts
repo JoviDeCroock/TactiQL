@@ -308,8 +308,9 @@ export type PassedValue =
        * `default`: nothing is passed, and the default that applies is not a literal.
        * `definition`: passed by a reader of the definition `definition`, whose query has only its argument.
        * `whole`: not passed by name, only a spread attribute could hold it (`<Inner {...props} />`).
+       * `cloned`: a `cloneElement()` the element may reach may set it (`text`: that call).
        */
-      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default' | 'definition' | 'whole';
+      readonly reason: 'cloned' | 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default' | 'definition' | 'whole';
       readonly definition?: string;
       readonly text: string;
       /** The live query whose reader passes it (`local` only): its variables are computed where it runs. */
@@ -342,6 +343,8 @@ export interface PassedValues {
   readonly literal: ReadonlySet<number>;
   /** Of those, the ones with a spread (`{...rest}`): properties not listed are unknown. */
   readonly open: ReadonlySet<number>;
+  /** The `cloneElement()` that may set any prop of this element: properties not listed are unknown. */
+  readonly cloned?: { readonly text: string } | undefined;
   /** Positional arguments from this index on are unknown (`f(...args)`, callbacks). */
   readonly restFrom: number | undefined;
 }

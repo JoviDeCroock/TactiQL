@@ -33,6 +33,8 @@ import {
   moduleNamesFor,
   moduleParts,
 } from './analyze.ts';
+import type { ClonedProps } from './analysis-results.ts';
+import { CLONE } from './analyze-tables.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { checkerProcessOf, loadBackend, transportOf, type Ast, type Backend, type CheckerProcess, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
@@ -3547,6 +3549,17 @@ export class Compiler implements AnalysisHost {
         for (const member of found) analyses.add(fileOf(member.member));
         return found;
       },
+      clonedProps: () => {
+        uses.names.add(CLONE);
+        // (A clone only tests make reaches no element of the app; the test files it is asked of are importers, as below.)
+        const inTest = compiler.testOnlyForDispatch(file);
+        const files = new Set(compiler.membersNamed(CLONE).map((each) => fileOf(each.member)).filter((each) => {
+          if (compiler.isTest(each)) importers.add(each);
+          return inTest || !compiler.testOnlyForDispatch(each);
+        }));
+        for (const each of files) analyses.add(each);
+        return compiler.clonedProps(files);
+      },
       memberFunctions: (member) => {
         analyses.add(fileOf(member.member));
         return passed(compiler.memberFunctions(member));
@@ -4389,6 +4402,16 @@ export class Compiler implements AnalysisHost {
       for (const file of [...files].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
       return members;
     });
+  }
+
+  /** The props the `cloneElement()` calls of these modules may set (see `ModuleAnalysis.clonedProps`). */
+  clonedProps(files: ReadonlySet<string> = new Set(this.membersNamed(CLONE).map((each) => each.member.getSourceFile().fileName))): ClonedProps {
+    const all = [...files].flatMap((file) => this.analysisOf(file)?.clonedProps() ?? []);
+    return {
+      names: new Set(all.flatMap((each) => [...each.names])),
+      any: all.find((each) => each.any)?.any,
+      at: new Map(all.toReversed().flatMap((each) => [...each.at])),
+    };
   }
 
   memberFunctions(member: Member): Passed {

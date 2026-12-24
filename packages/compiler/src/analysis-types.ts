@@ -4,7 +4,7 @@
  * analyze.ts unchanged; analyze.ts imports them back and re-exports those it exported.
  */
 import type { GraphQLField } from 'graphql';
-import type { Binders, Consumer, Entry, LiveQuery, Lost, Member, OpaqueRun, Passed, Returned } from './analysis-results.ts';
+import type { Binders, ClonedProps, Consumer, Entry, LiveQuery, Lost, Member, OpaqueRun, Passed, Returned } from './analysis-results.ts';
 import type { Ast, Backend, Sync } from './backend.ts';
 import type { Fix, RelatedLocation } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
@@ -109,6 +109,8 @@ export interface AnalysisHost {
   listWriter(variable: Ast.VariableDeclaration, elsewhere?: boolean): Ast.Node | undefined;
   /** Every member named `name` the project writes (see `ModuleAnalysis.membersNamed`), in the modules that mention the name. */
   membersNamed(name: string): readonly Member[];
+  /** The props any `cloneElement()` of the project may set on an element another component wrote (see `ModuleAnalysis.clonedProps`). */
+  clonedProps(): ClonedProps;
   /** The functions a member of the index holds (see `ModuleAnalysis.memberFunctions`). */
   memberFunctions(member: Member): Passed;
   /** The keys every call of a function passes for a parameter, or undefined (see `Compiler.keysPassed`). */

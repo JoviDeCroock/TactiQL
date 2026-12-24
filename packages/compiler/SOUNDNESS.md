@@ -199,6 +199,11 @@ These places take the checker's one function and have no fixture for a value of 
 
 None is known to be wrong. A fixture that shows one wrong moves it into the table with its fix.
 
+Known, and not said: a package that clones the elements it is given with a prop of its choosing (`<Tabs><Tab todo={todo} />
+</Tabs>` of a library that sets `selected`). `Tab` reads a field under `selected`, which nothing passes in the project, so
+the field is left out and only the development guard says so. A `cloneElement()` of the project counts for every element that
+may reach it (`staysAsWritten` in `places.ts`, `clonedElements.test.ts`).
+
 ## The backstop: reads that land in no operation
 
 A function handed on in a way no place above follows (a wrapper that calls it through a rest parameter typed by a type
@@ -1148,6 +1153,7 @@ analysis.
 | `heldValues` | nothing: what an imported const holds, read from its module's nodes; covered by the import closure only |
 | `contextFunctionsOf` | importers: the context's file; analyses: each provider, and each function found |
 | `membersNamed` | names: the name; analyses: each member's file |
+| `clonedProps` | names: `cloneElement`; analyses: each file that calls it |
 | `memberFunctions` | analyses: the member's file, and each function found |
 | `implementationsByType` | `get` of an answer another module computed: names, the test files among the members' holders as importers, analyses of each member, and the files computing it read (a `ReadingCache`); of one it computes: what computing it asks |
 | `testOnlyForDispatch` | importers: the file, when it is a test |

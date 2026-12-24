@@ -381,6 +381,7 @@ export function lookup(spread: SpreadNode, arg: FragmentArgument): PassedValue |
   if (first !== undefined && passed.literal.has(slot.index)) {
     const property = passed.values.get(passedValueKey(slot.index, first));
     if (property) return follow(spread, arg, 1, property);
+    if (passed.cloned) return { kind: 'unknown', reason: 'cloned', text: passed.cloned.text, start: spread.start, end: spread.end };
     // Not passed by name: only a spread attribute could hold it.
     return passed.open.has(slot.index) ? unknown('whole') : fromLevel(spread, arg, 1, undefined);
   }

@@ -42,6 +42,8 @@ export const ELEMENT = '[*]';
 export const PROTOTYPE = '__proto__';
 /** The index name of a write of a member whose name the compiler cannot tell (`Object.defineProperty(r, key, ...)`). */
 export const ANY_MEMBER = '\0any';
+/** React's and Preact's function that copies an element with other props: the index name of its calls (`membersNamed`). */
+export const CLONE = 'cloneElement';
 /** How many calls deep `callbacksIn` follows what a call returns (`make()` returning `inner()` returning a function). */
 export const CALLS_DEEP = 8;
 /**

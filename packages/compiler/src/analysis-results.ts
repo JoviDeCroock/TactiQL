@@ -64,6 +64,14 @@ export interface Member {
   created?: Lazy<boolean>;
 }
 
+/** The props `cloneElement()` may set on an element: under these names, or under any name (`any`: the call that may). */
+export interface ClonedProps {
+  readonly names: ReadonlySet<string>;
+  readonly any?: Ast.Node | undefined;
+  /** The first call that sets each name, for messages. */
+  readonly at: ReadonlyMap<string, Ast.Node>;
+}
+
 /** The functions callers bind to a callback parameter, as far as the compiler can find them. */
 export interface Binders {
   readonly fns: readonly FnNode[];

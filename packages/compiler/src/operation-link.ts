@@ -1430,6 +1430,8 @@ export class OperationLink {
             `and nothing else, not with this component's props or state. Make "${prop}" part of the argument ((query, { ..., ${prop} }) => ...), read the ` +
             `field with it in the definition, and pass it where the definition runs: startQuery(${passed.definition}, { ..., ${prop}: ${passed.text} }).`,
           spread: `${what}, but a spread attribute after it may override it. Pass "${prop}" after the spread.`,
+          cloned: `${what}, but ${passed.text} may give this element another "${prop}" once it is made. Pass "${prop}" where the element is ` +
+            'written and leave it out of the clone, or have the child read it from a context.',
           whole: `${what}, but it is not passed by name here: only the spread attribute could hold it, and the compiler does not see ` +
             `into a props object handed on as a whole. Destructure the props this component uses and pass "${prop}" by name ` +
             `(<${this.host.functionOf?.(child) ?? 'Child'} ${prop}={${prop}} />).`,
@@ -1449,7 +1451,7 @@ export class OperationLink {
           `called here, and "${passed.part ?? passed.text}" is not known in "${passed.startsIn}". Start the query in this component ` +
           `(startQuery() in place of the call of "${passed.startsIn}"), where "${passed.part ?? passed.text}" is known, or pass a literal.`;
         const recipes = {
-          late: 'declare-before', throws: 'guard-or-property-reads', written: 'never-reassigned', local: 'pass-literal-or-prop',
+          cloned: 'pass-where-written', late: 'declare-before', throws: 'guard-or-property-reads', written: 'never-reassigned', local: 'pass-literal-or-prop',
           definition: 'definition-argument', spread: 'pass-after-spread', whole: 'pass-by-name', computed: 'plain-key', opaque: 'call-directly', default: 'literal-default',
         } as const;
         this.problem(codes.unknownArgument, live || helper || messages[passed.reason], at,
