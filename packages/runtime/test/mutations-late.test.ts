@@ -197,6 +197,36 @@ async function both(scenario: (w: World) => Promise<unknown>, cache: 'document' 
   return outcomes;
 }
 
+// First, before anything rendered: React's work left by a screen of another test reads `window`, which this one hides.
+describe('the store of mutations on a server', () => {
+  it('keeps each request\'s client apart: a result one accepts makes only its own data older', async () => {
+    const w = await world(true);
+    const value = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', { value: undefined, configurable: true, writable: true });
+    try {
+      const api = (client: Client) => w.screen.connect(client);
+      const [one, other] = [w.connect(), w.connect()];
+      // Two requests rendering at once, each with its own client: the first accepts a server action's result.
+      const cached = { requestPolicy: 'cache-first' };
+      await api(one).fetch(w.screen.byId, 't1', cached);
+      await api(other).fetch(w.screen.byId, 't1', cached);
+      expect(w.features.features.store).toBeUndefined();
+      const { accept } = await w.load('Accept.tsx');
+      accept(api(one), { toggle: { __typename: 'Todo', id: 't1', done: true } });
+      const before = w.sent().length;
+      // The other request's client answers from its cache; the one that accepted asks the network once.
+      await api(other).fetch(w.screen.byId, 't1', cached);
+      expect(w.sent().slice(before)).toEqual([]);
+      await api(one).fetch(w.screen.byId, 't1', cached);
+      expect(w.sent().slice(before)).toEqual(['Screen_byIdQuery t1']);
+      expect(w.optimistic.overlayCount(other)).toBe(0);
+    } finally {
+      Object.defineProperty(globalThis, 'window', value!);
+      w.close();
+    }
+  }, compileLimit(2));
+});
+
 describe('the store of mutations loaded after queries mounted', () => {
   it('decides for the views mounted before it as for its own: the same screen and requests', async () => {
     const [early, late] = await both(async (w) => {
@@ -368,34 +398,5 @@ describe('the store of mutations loaded after queries mounted', () => {
     // The toggle, and the first client's comments asked again; the other client shows what it had.
     expect(early!.shown).toEqual({ first: 'comments: t1 done first;', second: 'comments: t1 open first;t1 one open;', after: ['Mutator_toggle_toggleMutation t1', 'Screen_CommentsQuery t1'] });
     expect(late).toEqual(early);
-  }, compileLimit(2));
-});
-
-describe('the store of mutations on a server', () => {
-  it('keeps each request\'s client apart: a result one accepts makes only its own data older', async () => {
-    const w = await world(true);
-    const value = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    Object.defineProperty(globalThis, 'window', { value: undefined, configurable: true, writable: true });
-    try {
-      const api = (client: Client) => w.screen.connect(client);
-      const [one, other] = [w.connect(), w.connect()];
-      // Two requests rendering at once, each with its own client: the first accepts a server action's result.
-      const cached = { requestPolicy: 'cache-first' };
-      await api(one).fetch(w.screen.byId, 't1', cached);
-      await api(other).fetch(w.screen.byId, 't1', cached);
-      expect(w.features.features.store).toBeUndefined();
-      const { accept } = await w.load('Accept.tsx');
-      accept(api(one), { toggle: { __typename: 'Todo', id: 't1', done: true } });
-      const before = w.sent().length;
-      // The other request's client answers from its cache; the one that accepted asks the network once.
-      await api(other).fetch(w.screen.byId, 't1', cached);
-      expect(w.sent().slice(before)).toEqual([]);
-      await api(one).fetch(w.screen.byId, 't1', cached);
-      expect(w.sent().slice(before)).toEqual(['Screen_byIdQuery t1']);
-      expect(w.optimistic.overlayCount(other)).toBe(0);
-    } finally {
-      Object.defineProperty(globalThis, 'window', value!);
-      w.close();
-    }
   }, compileLimit(2));
 });
