@@ -273,6 +273,14 @@ export class SchemaModel {
     }
     return best;
   }
+
+  /** The union or interface of the fewest types that can be one of each of these groups of object types, if there is any. */
+  mixing(groups: readonly (readonly string[])[]): string | undefined {
+    const size = (name: string) => this.possibleTypes(name).length;
+    return Object.keys(this.schema.getTypeMap())
+      .filter((name) => this.isAbstract(name) && groups.every((group) => this.possibleTypes(name).some((type) => group.includes(type))))
+      .sort((a, b) => size(a) - size(b) || (a < b ? -1 : 1))[0];
+  }
 }
 
 /**

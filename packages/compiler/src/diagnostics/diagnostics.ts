@@ -5,6 +5,7 @@
 import { readSourceText, sourceText } from '../shared/source-text.ts';
 import type { Topic } from './topics.ts';
 import { registry1000 } from './registry-1000.ts';
+import { registry1040 } from './registry-1040.ts';
 import { registry1100 } from './registry-1100.ts';
 import { registry1300 } from './registry-1300.ts';
 import { registry2000 } from './registry-2000.ts';
@@ -248,6 +249,7 @@ export interface CodeInfo {
  */
 const entries = {
   ...registry1000,
+  ...registry1040,
   ...registry1100,
   ...registry1300,
   ...registry2000,

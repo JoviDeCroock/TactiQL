@@ -229,6 +229,7 @@ const alsoReported: Record<string, string[]> = {
   'TACTIQL1007/callback-of-type-parameter': ['TACTIQL1001'],
   // A parameter that cannot become a fragment (TACTIQL1008): the reads of it are then from nowhere (TACTIQL1001), and the data
   // handed to it at the call has nothing to read it (TACTIQL1007).
+  'TACTIQL1008/narrow-by-type': ['TACTIQL1001', 'TACTIQL1007'],
   'TACTIQL1008/split-parameter': ['TACTIQL1001', 'TACTIQL1007'],
   // A definition the compiler cannot build (TACTIQL1090) is then run as something it cannot tell (TACTIQL1095).
   'TACTIQL1090/write-inline': ['TACTIQL1095'],

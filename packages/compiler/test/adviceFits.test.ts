@@ -24,7 +24,12 @@ type User { id: ID! name: String! avatar(size: Int!): String! status: String pin
 type Comment { id: ID! body: String! author: User! }
 type Task { id: ID! title: String! done: Boolean! owner: User! size(unit: String!): Int! old: String @deprecated(reason: "Use title.") }
 enum Status { OPEN DONE }
-type Mutation { rename(id: ID!, text: String!): Todo! }
+type Mutation { rename(id: ID!, text: String!): Todo! archive(id: ID!): ArchiveResult! }
+interface Problem { message: String! }
+type Locked implements Problem { message: String! by: User! }
+type Missing implements Problem { message: String! }
+type Expired implements Problem { message: String! }
+union ArchiveResult = Todo | Locked | Missing
 `;
 
 /** A program's files by the suffix of their name (`.tsx`, `Lib.ts`); `$` is the program's own prefix. */
@@ -50,6 +55,35 @@ interface Case {
 }
 
 const CASES: Record<string, Case> = {
+  // A mutation's result handed to a function that throws for each error type and returns the object (a Vendure storefront).
+  K1008m: {
+    reported: ["TACTIQL1001[pass-as-parameter]", "TACTIQL1001[return-what-it-is-given]", "TACTIQL1007[type-each-type]", "TACTIQL1008[narrow-by-type]"],
+    says: 'No GraphQL type covers Todo | Problem, so "result" cannot become a fragment. A value of ArchiveResult is one or the other',
+    reads: ["Locked.message", "Missing.message", "Todo.text"],
+    before: `import { startMutation, type Problem, type Todo } from './graphql';
+
+function $unwrap(result: Todo | Problem): Todo {
+  if (result.__typename !== 'Todo') throw new Error(result.message);
+  return result;
+}
+export async function $archive(id: string) {
+  const mutation = startMutation();
+  return $unwrap(await mutation.archive({ id })).text;
+}
+`,
+    after: `import { startMutation, type Problem } from './graphql';
+
+function $isProblem(result: { __typename: string }): result is Problem {
+  return result.__typename !== 'Todo';
+}
+export async function $archive(id: string) {
+  const mutation = startMutation();
+  const result = await mutation.archive({ id });
+  if ($isProblem(result)) throw new Error(result.message);
+  return result.text;
+}
+`,
+  },
   // A zustand store keeps the picked todo; another component reads it.
   K1001a: {
     reported: ["TACTIQL1001[store-ids-or-rows]"],

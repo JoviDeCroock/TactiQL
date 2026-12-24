@@ -17,7 +17,7 @@ const LONG_FILES: Readonly<Record<string, number>> = {
   'compiler/src/analysis/generic-effects.ts': 1150,
   'compiler/src/analysis/optimistic.ts': 1750,
   'compiler/src/build.ts': 1300,
-  'compiler/src/diagnostics/registry-1000.ts': 2408,
+  'compiler/src/diagnostics/registry-1000.ts': 1550,
   'compiler/src/diagnostics/registry-1100.ts': 1550,
   'compiler/src/link/orphan-reads.ts': 1100,
   'compiler/src/link/refetch-rule.ts': 1700,

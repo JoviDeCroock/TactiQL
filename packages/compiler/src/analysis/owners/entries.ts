@@ -67,7 +67,10 @@ export abstract class Entries extends CallbacksGiven {
       if (!on) {
         // A prop of a union of props objects that is a schema type in one member and another in the next: what works instead.
         const members = props && this.unionPropWhy(props, label);
-        this.report('error', codes.typeCondition, node, members ? `${members}.` : `No GraphQL type covers ${carried.join(' | ')}, so "${label}" cannot become a fragment.`);
+        const mixed = members ? undefined : this.mixedParameter(node);
+        this.report('error', codes.typeCondition, node, members ? `${members}.`
+          : `No GraphQL type covers ${mixed?.written ?? carried.join(' | ')}, so "${label}" cannot become a fragment.` +
+            (mixed ? ` A value of ${mixed.union} is one or the other: tell which where it is read, and hand on that one.` : ''), { recipe: mixed ? 'narrow-by-type' : 'split-parameter' });
         return;
       }
       slots.push({ index, path, on, fragment: `${prefix}_${graphqlName(label)}` });
@@ -99,6 +102,19 @@ export abstract class Entries extends CallbacksGiven {
     entry = { file: this.file, name: name!, slots };
     this.entries.set(key, entry);
     return entry;
+  }
+
+  /**
+   * How a parameter typed by several schema types is written (`Order | ErrorResult`), and the union or interface whose
+   * values are of each of them (a mutation's result): the caller has one of those, and can tell which it is.
+   */
+  private mixedParameter(node: Ast.Node): { written: string; union: string } | undefined {
+    let written = node.kind === this.kind.Parameter ? (node as Ast.ParameterDeclaration).type : undefined;
+    while (written?.kind === this.kind.ParenthesizedType) written = (written as Ast.ParenthesizedTypeNode).type;
+    if (written?.kind !== this.kind.UnionType) return undefined;
+    const members = (written as Ast.UnionTypeNode).types.map((member) => this.carriedAt(member)).filter((member) => member.length);
+    const union = this.schema.mixing(members);
+    return union === undefined ? undefined : { written: this.text(written), union };
   }
 
   /**
