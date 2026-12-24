@@ -36,6 +36,7 @@ export abstract class FragmentOwners extends Provenance {
   private retyped: Set<string> | undefined;
   private boundNames: Map<string, string> | undefined;
   private propertyOrdinals: Map<string, string> | undefined;
+  private nestedOrdinals: Map<string, string> | undefined;
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** The name of a function given to `useAction(fn)`: the action is called through `run`, so its parameters get fragments as a named function's do, from what the calls of `run` pass. It goes by the function it is written in and by `run`'s name (`<Component>_<run>`, `<Component>_action` when the tuple is kept whole), with an ordinal when another action of this module goes by the same, so the locals of different functions never collide. Only syntax goes into it (in `FragmentSpreads`). */
@@ -1349,7 +1350,7 @@ export abstract class FragmentOwners extends Provenance {
     let prefix: string | undefined;
     const add = (index: number, path: readonly string[], label: string, carried: readonly string[], node: Ast.Node) => {
       if (prefix === undefined) {
-        name ??= callback?.bound ? this.boundName(fn as CallbackFn, callback.bound) : this.actionName(fn) ?? this.propertyOrdinal(fn) ?? this.functionName(fn) ?? this.returnedName(fn) ?? this.elementName(fn) ?? this.defaultName(fn);
+        name ??= callback?.bound ? this.boundName(fn as CallbackFn, callback.bound) : this.actionName(fn) ?? this.propertyOrdinal(fn) ?? this.nestedOrdinal(fn) ?? this.functionName(fn) ?? this.returnedName(fn) ?? this.elementName(fn) ?? this.defaultName(fn);
         if (!name) return;
         prefix = callback?.bound ? name : this.qualifiedName(name);
       }
@@ -1429,6 +1430,45 @@ export abstract class FragmentOwners extends Provenance {
       }
     }
     return this.propertyOrdinals.get(keyOf(fn));
+  }
+
+  /**
+   * The name of a function written inside another one (`const show = (t: Todo) => ...` of a component) where one before it in
+   * this module, or one of the module itself, has the same name and gets data in a parameter written the same: with an
+   * ordinal, `show_2`, so that two components may each have their `show`, and one call be given two functions in place.
+   */
+  private nestedOrdinal(fn: FnNode): string | undefined {
+    if (!this.nestedOrdinals) {
+      this.nestedOrdinals = new Map();
+      const groups = new Map<string, FnNode[]>();
+      const inside = (each: FnNode) => {
+        for (let node = each.parent; node; node = node.parent) if (this.isFnNode(node)) return true;
+        return false;
+      };
+      this.prepare();
+      for (const other of [...this.functions].sort((a, b) => Number(inside(a)) - Number(inside(b)) || a.pos - b.pos)) {
+        const name = other.body && other.parameters.length && other.kind !== this.kind.MethodDeclaration ? this.functionName(other) : undefined;
+        if (name !== undefined) groups.set(name, [...groups.get(name) ?? [], other]);
+      }
+      const holds = (type: Sync.Type) => this.facts.carried(type).length > 0 || this.typeHolds(type);
+      // The names its slots may have: a parameter's, or those of the properties of one that is no data itself (props).
+      const labels = (each: FnNode) => each.parameters.flatMap((parameter) => {
+        const type = this.parameterDataType(each, parameter);
+        return !holds(type) ? [] : this.facts.carried(type).length ? [this.text(parameter.name)] : this.checker.getPropertiesOfType(type).map((property) => property.name);
+      });
+      for (const [name, group] of groups) {
+        if (group.length < 2 || !inside(group.at(-1)!)) continue;
+        const before: { labels: readonly string[]; ordinal: number }[] = [];
+        for (const each of group) {
+          const own = this.propertyOrdinal(each) ? [] : labels(each);
+          if (!own.length) continue;
+          const ordinal = 1 + Math.max(0, ...before.filter((other) => other.labels.some((label) => own.includes(label))).map((other) => other.ordinal));
+          before.push({ labels: own, ordinal });
+          if (ordinal > 1 && inside(each)) this.nestedOrdinals.set(keyOf(each), `${name}_${ordinal}`);
+        }
+      }
+    }
+    return this.nestedOrdinals.get(keyOf(fn));
   }
 
   /** The named function a node is in, or the module. */

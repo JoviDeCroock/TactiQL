@@ -14,7 +14,7 @@ export const registry2000 = {
       'Operation and fragment names come from module and function names, and GraphQL documents need unique names. A ' +
       'module is named by its file, after the directories that tell it apart from other modules of that file name ' +
       '(src/users/List.tsx and src/orders/List.tsx are users_List and orders_List), so two names are the same only when ' +
-      'one module names two functions alike (in different scopes), or names joined by `_` meet: the function Page of ' +
+      'one module gives two functions names that meet once made into GraphQL names, or names joined by `_` meet: the function Page of ' +
       'src/a/list.ts and the function list_Page of src/a.ts are both a_list_Page. So do the labels of the parts of a ' +
       'response (`<Later>`: the function and the component inside it, after the module), which a response tells its ' +
       'parts apart by.',
@@ -25,15 +25,6 @@ export const registry2000 = {
         title: 'Rename one of the functions',
         before: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function list_Page()',
         after: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function ListPage()',
-      },
-      {
-        id: 'rename-parameter',
-        when: 'The two are functions written in place, each named by where it is and by its parameter',
-        title: 'Rename the parameter of one of them',
-        before: 'const label = memoize((todo: Todo) => todo.text, (todo: Todo) => todo.id);',
-        after: 'const label = memoize((todo: Todo) => todo.text, (row: Todo) => row.id);',
-        setup: "import { memoize } from 'lodash';\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  {{recipe}}\n  return todo && <p>{label(todo)}</p>;\n}",
-        reads: ['Todo.text'],
       },
     ],
   },

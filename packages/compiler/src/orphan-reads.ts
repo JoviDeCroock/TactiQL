@@ -651,9 +651,11 @@ function valueUses(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Ide
     }
   }
   const out: Ast.Identifier[] = [];
+  // (The name of another function's own is another function's: two components may each have their `show`.)
+  const scope = bindingScope(compiler, name.parent!, name.text);
   for (const file of files) {
     for (const id of identifiersNamed(compiler, file, name.text)) {
-      if (id === name) continue;
+      if (id === name || bindingScope(compiler, id, name.text) !== (file === sourceFile ? scope : undefined)) continue;
       const parent = id.parent;
       if (!parent) continue;
       if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && (parent as Ast.CallExpression).expression === id) continue;
@@ -670,6 +672,24 @@ function valueUses(compiler: Compiler, sourceFile: Ast.SourceFile, name: Ast.Ide
     }
   }
   return out;
+}
+
+/** The innermost function around a node that binds a name, as a parameter or in its body; undefined for the module. */
+function bindingScope(compiler: Compiler, node: Ast.Node, name: string): Ast.Node | undefined {
+  const k = compiler.backend.ast.SyntaxKind;
+  const binds = (at: Ast.Node, fn: Ast.Node): boolean => {
+    if ((at.kind === k.Parameter || at.kind === k.VariableDeclaration || at.kind === k.BindingElement || at.kind === k.FunctionDeclaration) && at !== fn) {
+      const declared = (at as Ast.ParameterDeclaration).name as Ast.Node | undefined;
+      if (declared?.kind === k.Identifier && (declared as Ast.Identifier).text === name) return true;
+    }
+    if (at !== fn && isFunction(compiler, at)) return false;
+    return !!at.forEachChild((child) => binds(child, fn) || undefined);
+  };
+  // (A function declaration's own name is bound around it.)
+  let from: Ast.Node | undefined = node;
+  if (node.kind === k.FunctionDeclaration && ((node as Ast.FunctionDeclaration).name as Ast.Identifier | undefined)?.text === name) from = node.parent;
+  for (; from; from = from.parent) if (isFunction(compiler, from) && binds(from, from)) return from;
+  return undefined;
 }
 
 /** The first use of a declared function's name as a value that hands it on (see `walkUp`). */

@@ -524,18 +524,6 @@ export class ModuleAnalysis extends FragmentSpreads {
         const existing = this.fragments.get(slot.fragment);
         const fragment = this.fragmentFor(fn, slot);
         if (existing && existing.start !== fn.getStart(this.sourceFile)) {
-          // (Two functions written in place, `memoize((t: Todo) => ..., (t: Todo) => t.id)`: named by where they are and by
-          // their parameter, which is what to rename.)
-          const other = this.functions.find((each) => each.getStart(this.sourceFile) === existing.start);
-          const parameter = (each: FnNode | undefined) => each && this.isFunctionLiteral(each) && !(each as Ast.FunctionExpression).name
-            ? each.parameters.find((one) => one.name.kind === this.kind.Identifier && fragment.name.endsWith(`_${this.text(one.name)}`)) : undefined;
-          const own = parameter(fn);
-          if (own && parameter(other)) {
-            this.report('error', codes.duplicateName, fn,
-              `Two functions in this module produce the fragment "${fragment.name}": both are written in place, and each is named by where ` +
-                `it is and by its parameter "${this.text(own.name)}". Rename the parameter of one of them, and its reads.`, { recipe: 'rename-parameter' });
-            continue;
-          }
           this.report('error', codes.duplicateName, fn,
             `Two functions in this module produce the fragment "${fragment.name}". Rename one of them.`, { recipe: 'rename' });
         }
