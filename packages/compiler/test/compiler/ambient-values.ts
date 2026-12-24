@@ -60,7 +60,7 @@ export function ambientValues(suite: Suite): void {
       '$first: Int = settings.locale === \'en\' ? 2 : 3',
       '$detailed: Boolean! = !!(detailed)',
     ]);
-    expect(list!.document).toContain('note_e7ebe99e: note(locale: $locale)');
+    expect(list!.document).toMatch(/note_\w{8}: note\(locale: \$locale\)/);
     expect(list!.document).toContain('tags @include(if: $detailed)');
     // The owner computes them with its own names for what they read, importing those.
     expect(result.code).toContain('import { locale as $tactiql_locale, sizes as $tactiql_sizes, LocaleContext as $tactiql_LocaleContext } from "./session";');
@@ -106,7 +106,7 @@ export function ambientValues(suite: Suite): void {
       "query AppQuery($size: Int!) {
         viewer {
           __typename
-          avatar_659d836a: avatar(size: $size)
+          avatar_e4a4c0f6: avatar(size: $size)
           id
           name
           todos {
@@ -128,7 +128,7 @@ export function ambientValues(suite: Suite): void {
     // Readers compile on their own, and rewrite their reads like any other.
     const header = compiler.transform(file('context/Header.tsx'))!;
     expect(header.diagnostics).toEqual([]);
-    expect(header.code).toContain('session?.viewer?.avatar_659d836a');
+    expect(header.code).toContain('session?.viewer?.avatar_e4a4c0f6');
     expect(compiler.transform(file('context/Menu.tsx'))!.diagnostics).toEqual([]);
     // Editing a reader recompiles the modules of the providers' queries.
     expect(compiler.dependentsOf(file('context/Header.tsx'))).toEqual([file('context/App.tsx')]);

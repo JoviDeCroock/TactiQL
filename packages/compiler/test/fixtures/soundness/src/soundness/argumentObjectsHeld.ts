@@ -36,3 +36,15 @@ export function SpreadObject() {
 export function EitherObject(big: boolean) {
   return startQuery().todos({ limit: 1 }).map((todo: Todo) => eitherObjectAvatar(todo.author!, big));
 }
+
+// Two functions given the same object, each with a constant of its own under the same argument: two answers.
+const ROOMY = { size: 64 };
+function plainMemberAvatar(user: User) {
+  return user.avatar({ size: PLAIN.size });
+}
+function roomyMemberAvatar(user: User) {
+  return user.avatar({ size: ROOMY.size });
+}
+export function TwoConstants() {
+  return startQuery().todos({ limit: 1 }).map((todo: Todo) => `${plainMemberAvatar(todo.author!)} ${roomyMemberAvatar(todo.author!)}`);
+}

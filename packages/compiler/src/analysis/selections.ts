@@ -3,6 +3,7 @@
  * into a read of its response key. What it calls further up the chain is declared as abstract
  * members in the layers below, or here when no other layer calls it.
  */
+import { dirname, relative, sep } from 'node:path';
 import type { GraphQLField } from 'graphql';
 import type { Edit, ReadProvenance } from './analysis-results.ts';
 import type { CheckedRead, Target } from './analysis-types.ts';
@@ -10,7 +11,7 @@ import { dedupeTargets, isOptionalArgument, readableWithout, responsePath, short
 import type { Ast, Sync } from '../checker/backend.ts';
 import { START_QUERY } from '../schema/codegen.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
-import { createSelectionSet, mergeCondition, type Argument, type RootIR, type SelectionSet } from '../ir.ts';
+import { ambientBindingKey, createSelectionSet, mergeCondition, type Argument, type ArgValue, type RootIR, type SelectionSet } from '../ir.ts';
 import { keyOf } from '../shared/node-keys.ts';
 import { MutationCalls } from './operations/mutation-calls.ts';
 import { printArguments } from '../shared/print.ts';
@@ -131,7 +132,7 @@ export abstract class Selections extends MutationCalls {
           }
           args = printed;
         }
-        let key = known?.key ?? (args.length ? `${fieldName}_${shortHash(printArguments(args))}` : fieldName);
+        let key = known?.key ?? (args.length ? `${fieldName}_${shortHash(printArguments(args) + this.ambientIn(args, target.root))}` : fieldName);
         let note: string | undefined;
         if (feed && target.root === feed) feedKey ??= key;
         else if (feed && feedKey !== undefined && feedKey !== key) {
@@ -168,6 +169,19 @@ export abstract class Selections extends MutationCalls {
     }
     if (targets.some((target) => target.written)) out.push(...this.writtenTargets(targets, fieldName, access));
     return dedupeTargets(out);
+  }
+
+  /**
+   * What the values a fragment's arguments take from its module are (`SMALL.size`), for the response key: a fragment calls
+   * its variable by the argument, so two components given one object would read `avatar({ size: SMALL.size })` and
+   * `avatar({ size: LARGE.size })` under one key. By the declarations read, their files as the generated module sees them.
+   */
+  private ambientIn(args: readonly Argument[], root: RootIR): string {
+    if (root.kind !== 'fragment' || !root.ambient) return '';
+    const names = new Set(args.flatMap((arg) => variablesIn(arg.value)));
+    const from = dirname(this.host.generatedPath);
+    return root.ambient.filter((value) => names.has(value.name)).map((value) => `|${JSON.stringify([value.name, value.template,
+      value.bindings.map((binding) => (binding.file === undefined ? ambientBindingKey(binding) : `${relative(from, binding.file).split(sep).join('/')}#${binding.local}`))])}`).join('');
   }
 
   /**
@@ -281,3 +295,7 @@ export abstract class Selections extends MutationCalls {
     this.aliasEdits.set(`${id}:call`, { start: call.expression.end, end: call.end, text: '' });
   }
 }
+
+/** The names of the variables in an argument's value. */
+const variablesIn = (value: ArgValue): string[] =>
+  value.kind === 'variable' ? [value.name] : value.kind === 'list' ? value.items.flatMap(variablesIn) : value.kind === 'object' ? value.fields.flatMap((field) => variablesIn(field.value)) : [];

@@ -493,7 +493,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on
       "query queries_argumentQueryQuery($id: ID!, $locale: String, $count: Int, $size: Int) {
         todo_ddac779b: todo(id: $id) {
           __typename
-          note_e7ebe99e: note(locale: $locale)
+          note_8b59fb90: note(locale: $locale)
           ...argument_firstOf_todo_e92b2410
           ...argument_first_todo
         }
@@ -508,7 +508,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on
 
       fragment argument_first_todo on Todo {
         __typename
-        comments_0148f628: comments(first: $size) {
+        comments_28a019d0: comments(first: $size) {
           __typename
         }
       }

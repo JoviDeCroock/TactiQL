@@ -158,6 +158,8 @@ export function callArguments(suite: Suite): void {
       const ran = await run('argumentObjectsHeld.ts', 'EitherObject', big);
       expect([ran.value, ran.sent[0]!.variables]).toEqual([[`avatar-${size}`], { size }]);
     }
+    // Each function's constant is its own answer, on one object.
+    expect((await run('argumentObjectsHeld.ts', 'TwoConstants')).value).toEqual(['avatar-20 avatar-64']);
   });
 
   it('names the prop that carries a field argument where props are handed on whole, and what to pass by name', () => {
