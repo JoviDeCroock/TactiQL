@@ -705,6 +705,15 @@ export abstract class FragmentOwners extends Provenance {
     return { carried: [...carried].sort() };
   }
 
+  /** The schema types the values of a record type hold (`Record<string, Todo>`, `{ [id: string]: Todo }`), when it has no properties of its own. */
+  protected recordValues(type: Sync.Type): readonly string[] | undefined {
+    const base = this.facts.nonNullable(type);
+    if (!(base.flags & this.host.backend.sync.TypeFlags.Object) || this.facts.isList(base)) return undefined;
+    const [properties, indexes] = this.facts.recordMembers(base);
+    const held = properties.length ? [] : [...new Set(indexes.flatMap((info) => this.facts.carried(info.valueType)))];
+    return held.length ? held : undefined;
+  }
+
   /**
    * Why a property of a union of props objects (`{ item: Todo; kind: 'a' } | { item: object; kind: 'b' }`) gets no fragment,
    * for a message; undefined when the type is no such union or the property gets one.

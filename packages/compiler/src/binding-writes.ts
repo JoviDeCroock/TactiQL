@@ -1277,12 +1277,60 @@ export abstract class BindingWrites extends Resolution {
           'where its methods may put data into it that the compiler does not follow. Fill it where it is read, with its methods that take the data, and pass on what is read of it';
       }
       if (!force || !escape) return undefined;
+      const nested = this.nestedReduce(label, escape);
+      if (nested) return nested;
       return `"${label}" is handed on at line ${this.lineOf(escape)} ("${this.shortText(escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), where code may put schema data into it that the compiler does not follow. ` +
         this.fillAdvice(name, label, escape);
     }
     if (!escape) return puts;
+    const nested = this.nestedReduce(label, escape);
+    if (nested) return nested;
     return `"${label}" is filled at line ${this.lineOf(filled[0]!)}, and handed on at line ${this.lineOf(escape)} ("${this.shortText(escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), ` +
       'where code may put other data into it. ' + (typedBy ? 'Fill it where it is read, with its methods that take the data, and pass on what is read of it' : this.fillAdvice(name, label, escape));
+  }
+
+  /**
+   * The accumulator of a reduce handed on as the seed of another reduce inside its callback (`todos.reduce((all, todo) =>
+   * todo.comments()?.reduce((all, comment) => ..., all) ?? all, [])`): what to write instead, one list reduced once.
+   */
+  private nestedReduce(label: string, escape: Ast.Node): string | undefined {
+    const k = this.kind;
+    let callback: Ast.Node | undefined = escape.parent;
+    while (callback && !this.isFunctionLiteral(callback)) callback = callback.parent;
+    const accumulator = callback && (callback as FnNode).parameters[0]?.name;
+    if (accumulator?.kind !== k.Identifier || this.text(accumulator) !== label) return undefined;
+    const outer = this.skipOuterUp(callback!.parent);
+    const outerMember = outer.kind === k.CallExpression && same((outer as Ast.CallExpression).arguments[0], this.outermost(callback!))
+      ? this.calleeMember((outer as Ast.CallExpression).expression) : undefined;
+    if (!outerMember?.name?.startsWith('reduce') || !outerMember.receiver) return undefined;
+    // The reduce inside the callback that is seeded with the accumulator.
+    let inner: { call: Ast.CallExpression; receiver: Ast.Node } | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (inner) return;
+      if (node.kind === k.CallExpression) {
+        const call = node as Ast.CallExpression;
+        const member = this.calleeMember(call.expression);
+        const seed = call.arguments[1] && this.skipOuter(call.arguments[1]);
+        if (member?.name?.startsWith('reduce') && member.receiver && seed?.kind === k.Identifier && this.text(seed) === label) {
+          inner = { call, receiver: member.receiver };
+          return;
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit((callback as FnNode).body!);
+    if (!inner) return undefined;
+    const { call, receiver } = inner;
+    const item = (callback as FnNode).parameters[1]?.name;
+    const items = this.shortText(receiver);
+    // `todo.comments()?.reduce(...)`: the list may be missing.
+    const each = (call.expression as Ast.PropertyAccessExpression).questionDotToken ? `${items} ?? []` : items;
+    const flat = item?.kind === k.Identifier
+      ? `${this.shortText(outerMember.receiver)}.flatMap((${this.text(item)}) => ${each}).reduce(...)`
+      : `list.flatMap((item) => ${each}).reduce(...)`;
+    return `"${label}" is handed on at line ${this.lineOf(call)} as the seed of the reduce over "${items}" inside the ` +
+      `reduce that fills it, and the compiler does not follow what that reduce puts into it. Make one list of the items first and ` +
+      `reduce it once: ${flat}`;
   }
 
   /**

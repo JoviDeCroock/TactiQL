@@ -247,6 +247,9 @@ const alsoReported: Record<string, string[]> = {
   // at the element (TACTIQL1007).
   'TACTIQL1001/type-each-member': ['TACTIQL1007'],
   'TACTIQL1007/type-each-member': ['TACTIQL1001'],
+  // The values of a record handed to a function: the read of them (TACTIQL1001) and the data handed to it (TACTIQL1007).
+  'TACTIQL1001/take-a-list': ['TACTIQL1007'],
+  'TACTIQL1007/take-a-list': ['TACTIQL1001'],
 };
 
 /**

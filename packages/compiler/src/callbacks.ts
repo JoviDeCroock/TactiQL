@@ -4348,9 +4348,16 @@ export abstract class Callbacks extends PackageForms {
         `(typeof value === 'object', typeof value !== 'string'), which the compiler follows to what is read after it.`;
     }
     if (fn && this.functionName(fn)) {
-      const parameter = prop?.name === undefined ? undefined : fn.parameters[prop.index];
-      const member = parameter && !parameter.dotDotDotToken ? this.unionPropWhy(this.typeAt(parameter), prop!.name!) : undefined;
+      const parameter = prop && fn.parameters[prop.index] && !fn.parameters[prop.index]!.dotDotDotToken ? fn.parameters[prop.index] : undefined;
+      const member = parameter && prop!.name !== undefined ? this.unionPropWhy(this.typeAt(parameter), prop!.name) : undefined;
       if (member) return `"${callee}" does not get a fragment for it: ${member}.`;
+      // `first(g: Record<string, Todo>)`: the values of a record get no fragment.
+      const values = parameter ? this.recordValues(this.typeAt(parameter)) : undefined;
+      if (values) {
+        return `"${callee}" does not get a fragment for it: it takes the data as the values of a record (${this.checker.typeToString(this.typeAt(parameter!))}), ` +
+          `and the compiler makes a fragment for a parameter that is a schema type or a list of one, not for the values of a record. Take a list ` +
+          `(${this.shortText(parameter!.name)}: readonly ${values.join(' | ')}[]) and pass Object.values(...) here.`;
+      }
       return `"${callee}" does not get a fragment for it: it takes the data inside a type of the project's own, and only a parameter typed ` +
         'by a schema type or by some of its fields (Pick<>, Omit<>), or a prop typed so, gets one';
     }
@@ -4512,6 +4519,8 @@ export abstract class Callbacks extends PackageForms {
     if (/as built code/.test(reason)) return 'consume-as-source';
     if (/where the compiler follows each read\.$/.test(reason)) return 'read-in-component';
     if (/in a member of the union|in one member of the union and /.test(reason)) return 'type-each-member';
+    if (/not for the values of a record/.test(reason)) return 'take-a-list';
+    if (/is picked from "[^"]*" by a key that /.test(reason)) return 'pick-by-own-key';
     return 'type-with-fields';
   }
 

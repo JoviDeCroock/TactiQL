@@ -71,6 +71,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/may return what a function written in it is given/, 'keep-the-id'],
   [/is memo's comparator/, 'compare-a-prop'],
   [/passes through .+? here and comes back typed as|a cast hides/, 'drop-the-cast'],
+  [/as the seed of the reduce over "[^"]*" inside the reduce that fills it/, 'one-list'],
   [/is filled |Fill it |is handed on at line|is given data at line \d+ /, 'fill-where-read'],
   [/is returned at line \d+, and where it goes its methods/, 'return-what-is-read'],
   [/is a field of a class instance|is declared (at module level|in )/, 'local-list'],
@@ -85,9 +86,13 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/is a parameter of a function put in "/, 'write-in-the-list'],
   [/holds the data inside a type of the project's own/, 'type-the-parameter'],
   [/in a member of the union|in one member of the union and /, 'type-each-member'],
+  [/not for the values of a record/, 'take-a-list'],
+  [/returns data of "[^"]*", which it takes from the function around it/, 'hand-the-data'],
+  [/a function written in (it|"[^"]*" \([^)]*\)), and the compiler follows what such a\s+function returns/, 'write-at-module-level'],
   [/is an object this code writes|returns an object it writes/, 'drop-the-annotation'],
   // (Data that is a parameter already, or a loop's, where the compiler does not follow what hands it over: see `UNFOLLOWED_SOURCE`.)
   [/is a parameter of a function called where it is written/, 'call-it-by-name'],
+  [/\(\S+:\d+:\d+\), and the compiler follows what a call returns only where the function is called by name/, 'call-it-by-name'],
   [/is a generator, and the compiler does not follow what it yields|is what "for await" gets of|is spread by its iterator|is made by Promise\.withResolvers\(\)|run through \.(call|apply)\(\) hands it|is an event, and the compiler does not follow/, 'use-followed-code'],
 ];
 

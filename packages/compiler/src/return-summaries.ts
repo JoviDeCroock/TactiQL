@@ -283,10 +283,18 @@ export abstract class ReturnSummaries extends BindingWrites {
         const other = root.kind === 'fragment' ? this.fragmentFns.get(root) : undefined;
         const taken = other && !same(other, fn) && within(other, fn) ? this.entryOf(other)?.slots.find((candidate) => candidate.fragment === root.name) : undefined;
         const parameter = taken && other!.parameters[taken.index];
+        // A closure over the data of the function around it (`const who = () => todo.author`): what to write instead.
+        const around = !parameter && other && !same(other, fn) && within(fn, other) ? this.entryOf(other)?.slots.find((candidate) => candidate.fragment === root.name) : undefined;
+        const aroundName = around && other!.parameters[around.index]!.name;
+        const held = around && [aroundName!.kind === this.kind.Identifier ? this.text(aroundName!) : undefined, ...around.path].filter((part) => part !== undefined).join('.');
         opaque(parameter
           ? `"${name}" may return what a function written in it is given ("${this.shortText(parameter.name)}", at ${this.host.position(other!)}), and the compiler does not follow that to where the function is called. ` +
             `Keep the id of the object in "${name}" and look it up in the query's data where it is read, or keep plain values, one for each field that is edited`
-          : `"${name}" returns data it does not get through its parameters`);
+          : held
+            ? `"${name}" returns data of "${held}", which it takes from the function around it, not through its parameters, and the compiler ` +
+              `follows what a function returns only from what it is given. Read the fields of "${held}" where "${name}" is called, or give ` +
+              `"${name}" the data as a parameter and pass it there: const ${name} = (data: ${around!.on}) => ...; ${name}(${held})`
+            : `"${name}" returns data it does not get through its parameters`);
         continue;
       }
       const variable = steps.find((step) => step.args.some(dependsOnVariable));
@@ -301,7 +309,16 @@ export abstract class ReturnSummaries extends BindingWrites {
     if (own) out.push({ kind: 'query', on: '' });
     if (value.param) {
       if (same(value.param.fn, fn)) out.push({ kind: 'slot', index: value.param.index, path: value.param.path, steps: [] });
-      else opaque(`"${name}" returns an object it does not get through its parameters`);
+      else {
+        // A function written in it, handed out (`const { paginate } = usePages()`): what a call of it returns is followed
+        // where it is called by name, in the function that writes it.
+        const handed = within(value.param.fn, fn) ? this.functionName(value.param.fn) : undefined;
+        opaque(handed
+          ? `"${name}" returns "${handed}", a function written in it, and the compiler follows what such a function returns of the ` +
+            `data it is given only where it is called by name in the function that writes it. Write "${handed}" at module level, ` +
+            `with what it takes from "${name}" as a parameter, and call it by name: ${handed}(data, ...)`
+          : `"${name}" returns an object it does not get through its parameters`);
+      }
     }
     // Fields a copy of the data writes anew where the value has no members of its own (`Object.assign({}, todo, { author })`, a
     // list of such copies, see `Target.written`): what they are written as is what the caller reads there.

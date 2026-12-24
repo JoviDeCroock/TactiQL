@@ -53,6 +53,47 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'hand-the-data',
+        when: 'A function written in another returns data it takes from the function around it, not through its parameters, and what it returns is read',
+        title: 'Give the function the data as a parameter, and pass it where it is called',
+        before: 'const who = () => todo.author;\nreturn <p>{who()?.name}</p>;',
+        after: 'const who = (of: Todo) => of.author;\nreturn <p>{who(todo)?.name}</p>;',
+        setup: onTodo('{{recipe}}'),
+        reads: ['User.name'],
+      },
+      {
+        id: 'write-at-module-level',
+        when: 'A hook returns a function written in it, and what that function returns of the data it is given is read where the hook is used',
+        title: 'Write the function at module level, with what it takes from the hook as a parameter, and call it by name',
+        before: 'function usePages() {\n  const [page] = useState(0);\n  const paginate = <T,>(data: readonly T[]) => data.slice(page, page + 5);\n  return { paginate };\n}\n' +
+          'export function List() {\n  const { paginate } = usePages();\n  return <ul>{paginate(startQuery().todos({ limit: 50 })).map((todo) => <li>{todo.text}</li>)}</ul>;\n}',
+        after: 'function paginate<T>(data: readonly T[], page: number) {\n  return data.slice(page, page + 5);\n}\n' +
+          'function usePage() {\n  const [page] = useState(0);\n  return page;\n}\n' +
+          'export function List() {\n  const page = usePage();\n  return <ul>{paginate(startQuery().todos({ limit: 50 }), page).map((todo) => <li>{todo.text}</li>)}</ul>;\n}',
+        setup: "import { useState } from 'react';\n{{recipe}}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'take-a-list',
+        when: 'A parameter is typed as a record whose values are schema data (Record<string, Todo>), and its values are read',
+        title: 'Take a list of the schema type, and pass Object.values(...) where the function is called',
+        before: 'function texts(group: Record<string, Todo>) {\n  return Object.values(group).map((todo) => todo.text);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts({ first: todo })}</p>;\n}",
+        after: 'function texts(group: readonly Todo[]) {\n  return group.map((todo) => todo.text);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts(Object.values({ first: todo }))}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'one-list',
+        when: 'A reduce inside the callback of another reduce is seeded with what the outer one carries, and the outer callback returns more than that reduce (inner ?? all)',
+        title: 'Make one list of the items first, and reduce it once',
+        before: 'const authors = todos.reduce((all, todo) => todo.comments().reduce((all, comment) => [...all, comment.author], all) ?? all, [] as User[]);',
+        after: 'const authors = todos.flatMap((todo) => todo.comments()).reduce((all, comment) => [...all, comment.author], [] as User[]);',
+        setup: 'function Authors({ todos }: { todos: readonly Todo[] }) {\n  {{recipe}}\n  return <ul>{authors.map((user) => <li>{user.name}</li>)}</ul>;\n}\n' +
+          'export function Page() {\n  return <Authors todos={startQuery().todos({ limit: 5 })} />;\n}',
+        reads: ['User.name'],
+      },
+      {
         id: 'pass-by-itself',
         when: 'The compiler followed the value to data of a type it cannot be, with nothing in the code saying it is',
         title: 'Pass each value on by itself, as a property of its own',
@@ -570,6 +611,26 @@ export const registry1000 = {
         after: "function Row(props: { todo: Todo; full: true } | { todo: Todo; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
         setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row todo={todo} full />;\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'take-a-list',
+        when: 'Data goes to a function whose parameter is a record whose values are schema data (Record<string, Todo>)',
+        title: 'Take a list of the schema type, and pass Object.values(...) where the function is called',
+        before: 'function texts(group: Record<string, Todo>) {\n  return Object.values(group).map((todo) => todo.text);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts({ first: todo })}</p>;\n}",
+        after: 'function texts(group: readonly Todo[]) {\n  return group.map((todo) => todo.text);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts(Object.values({ first: todo }))}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'pick-by-own-key',
+        when: 'Data goes to a function picked from an object of functions written in the module, by a key that does not say which of them runs (a Record<string, ...> type, a string key)',
+        title: 'Declare the object without its type, and pick by one of its own keys',
+        before: 'const cells: Record<string, (todo: Todo) => string> = { text: (todo) => todo.text, done: (todo) => String(todo.done) };\n' +
+          'export function List({ column }: { column: string }) {\n  return <ul>{startQuery().todos({ limit: 5 }).map((todo) => <li>{cells[column]?.(todo)}</li>)}</ul>;\n}',
+        after: 'const cells = { text: (todo: Todo) => todo.text, done: (todo: Todo) => String(todo.done) };\n' +
+          'export function List({ column }: { column: string }) {\n  return <ul>{startQuery().todos({ limit: 5 }).map((todo) => <li>{cells[column as keyof typeof cells](todo)}</li>)}</ul>;\n}',
+        reads: ['Todo.text', 'Todo.done'],
       },
       {
         id: 'read-in-component',

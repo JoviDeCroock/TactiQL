@@ -335,6 +335,20 @@ export abstract class Resolution extends ContextData {
       return `"${text}" is made by Promise.withResolvers(), and the compiler does not follow what its "resolve" is given to where the ` +
         'promise is read. Make the promise of the data itself (`Promise.resolve(todo)`), or read the fields where it is resolved';
     }
+    // `Object.values(byId)` of a parameter typed `Record<string, Todo>`: no fragment is made for the values of a record.
+    const values = inner.kind === k.CallExpression && /^Object\.(values|entries)$/.test(this.text((inner as Ast.CallExpression).expression))
+      ? (inner as Ast.CallExpression).arguments[0] : undefined;
+    const record = values && this.skipOuter(values);
+    const parameter = record?.kind === k.Identifier ? this.declarationOf(record) : undefined;
+    if (parameter?.kind === k.Parameter && parameter.parent && this.isFnNode(parameter.parent)) {
+      const of = this.facts.carried(this.typeAt(inner));
+      const fn = this.functionName(parameter.parent as FnNode);
+      if (of.length && fn) {
+        return `"${this.text(record!)}" is a parameter of "${fn}" typed ${this.checker.typeToString(this.typeAt(record!))}, and the compiler makes a fragment ` +
+          `for a parameter that is a schema type or a list of one, not for the values of a record. Take a list ` +
+          `(${this.text(record!)}: readonly ${of.join(' | ')}[]) and pass Object.values(...) where "${fn}" is called`;
+      }
+    }
     return `"${text}" may be the value here, and it cannot be traced`;
   }
 
@@ -3481,6 +3495,23 @@ export abstract class Resolution extends ContextData {
         const text = this.text(call.expression);
         const factory = values.unknown ? this.contextFactoryWhy(call.expression) : undefined;
         if (factory) return { targets: EMPTY.targets, why: factory };
+        const one = !values.unknown && values.fns.length === 1 ? values.fns[0]! : undefined;
+        const named = one && this.functionName(one);
+        if (one && named) {
+          // One function it may be (`const handleSubmit = useHandleSubmit(...)`): say which, and what to write instead.
+          let around: Ast.Node | undefined = one.parent;
+          while (around && !this.isFnNode(around)) around = around.parent;
+          const writer = around && this.functionName(around);
+          return {
+            targets: EMPTY.targets,
+            why: writer
+              ? `"${text}" is ${text === named ? 'the function of that name' : `"${named}"`}, a function written in "${writer}" (${this.host.position(one)}), and the compiler follows what such a ` +
+                `function returns of the data it is given only where it is called by name in the function that writes it. Write "${named}" ` +
+                `at module level, with what it uses of "${writer}" as parameters, and call it by name: ${named}(data, ...)`
+              : `"${text}" is "${named}" (${this.host.position(one)}), and the compiler follows what a call returns only where the function is ` +
+                `called by name. Call "${named}" by its name where its result is read`,
+          };
+        }
         return {
           targets: EMPTY.targets,
           why: `"${text}" may be ${values.unknown ? 'any function of its type' : `any of ${values.fns.map((fn) => `"${this.functionName(fn) ?? this.foreignText(fn)}"`).join(', ')}`}, ` +
