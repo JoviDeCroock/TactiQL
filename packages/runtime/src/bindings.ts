@@ -783,7 +783,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         busy = true;
         last = now();
         because({ reason: 'refetch', cause: { name: 'poll' } }, () => execute(request, 'network-only'))
-          .catch(() => {})
+          .catch(() => { /* The data on screen stays, and the next poll asks again */ })
           .finally(() => {
             busy = false;
             schedule(interval - (now() - last));
@@ -958,7 +958,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     } catch (thrown) {
       // urql's hook suspends on the request (React): the render that mounts once it is in reads it (see `waited`).
       if (thrown instanceof Promise) {
-        void thrown.then((result?: OperationResult) => result?.operation?.key === key && !result.error && result.data != null && waitedFor(client, key), () => {});
+        void thrown.then((result?: OperationResult) => result?.operation?.key === key && !result.error && result.data != null && waitedFor(client, key), () => { /* Nothing came: the render that reads it throws the error */ });
         // A first load on its way: what it answers may be older than a mutation that settles meanwhile (see `renew`).
         firstLoad(client, key);
       }
@@ -1288,7 +1288,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // Sent at once: the part's response ended, and an ask still on its way for the key is no answer
       // to wait for (Graphcache asks again by itself while its cache lacks a deferred field, and its
       // loop guard can drop that ask).
-      const retry = () => void because({ reason: 'refetch', cause: { name: 'retry' } }, () => execute(request, 'network-only', true)).catch(() => {});
+      const retry = () => void because({ reason: 'refetch', cause: { name: 'retry' } }, () => execute(request, 'network-only', true)).catch(() => { /* Nobody waits on it: the part's `<Later>` shows a failure */ });
       place(client, key, artifact, patched, retry, partial, result.operation?.key === key ? (result as OperationResult) : undefined, good);
     }
     const state = stale || refreshing || good.errors.length ? { errors: good.errors, stale, refreshing } : NOT_STALE;

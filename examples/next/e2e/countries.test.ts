@@ -87,7 +87,8 @@ function build(bundler: Bundler, distDir: string): Promise<string> {
     child.stderr.on('data', (chunk) => (output += chunk));
     child.on('close', (code) => {
       restoreTsconfig();
-      code === 0 ? resolve(output) : reject(new Error(`next build exited with ${code}:\n${output}`));
+      if (code === 0) resolve(output);
+      else reject(new Error(`next build exited with ${code}:\n${output}`));
     });
   });
 }

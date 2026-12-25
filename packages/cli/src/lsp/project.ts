@@ -382,7 +382,7 @@ export class Project {
     if (this.state !== 'ready' || this.schedule.busy || this.asking || !this.checker.running || this.checker.stopping) return;
     const next = (moduleOnly: boolean) => this.schedule.next(this.documents, () => this.published.fileScope(), (path) => this.generated.has(path), moduleOnly);
     const question = this.questions.find((each) => this.sent(each) && (!each.everyText || this.wholeChecked()));
-    let job = question ? next(true) : next(false);
+    const job = question ? next(true) : next(false);
     if (!job && question) {
       this.questions.splice(this.questions.indexOf(question), 1);
       this.asking = question;

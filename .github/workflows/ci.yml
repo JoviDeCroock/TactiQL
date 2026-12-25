@@ -86,6 +86,17 @@ jobs:
       - *unchanged
       - *timings
 
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - *checkout
+      - *node
+      - *pnpm
+      - *install
+      - run: pnpm lint --format=github
+      - run: pnpm fmt:check
+
   types:
     name: Types
     runs-on: ubuntu-24.04-arm

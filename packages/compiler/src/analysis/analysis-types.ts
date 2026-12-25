@@ -96,7 +96,7 @@ export interface AnalysisHost {
   /** Whether running a function declared anywhere in the project may call code out of sight (see `ModuleAnalysis.runsOpaque`). */
   opaqueFor(fn: FnNode, depth: number): OpaqueRun;
   /** Runs checker requests (their `.gen` forms) in one round trip. */
-  batch<T>(requests: readonly Generator<unknown, T, any>[]): T[];
+  batch<T>(requests: readonly Generator<unknown, T, never>[]): T[];
   /**
    * The functions project code passes for a function-typed parameter of `fn` (at
    * `index`, then `path` into it), followed through components that pass it on.

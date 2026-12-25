@@ -834,7 +834,9 @@ export function resolveTsconfig(from: string, base: string): string | undefined 
   for (const candidate of [base, `${base}.json`, `${base}/tsconfig.json`]) {
     try {
       return require.resolve(candidate);
-    } catch {}
+    } catch {
+      // Not under this name: the next one.
+    }
   }
   return undefined;
 }

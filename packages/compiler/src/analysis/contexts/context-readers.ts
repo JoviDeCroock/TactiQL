@@ -454,7 +454,7 @@ export abstract class ContextReaders extends ContextShapes {
    */
   protected memoized(expression: Ast.Node): Ast.Node {
     const k = this.kind;
-    let node = this.skipOuter(expression);
+    const node = this.skipOuter(expression);
     if (node.kind === k.Identifier) {
       const declaration = this.declarationOf(node);
       const variable = declaration?.kind === k.VariableDeclaration ? declaration as Ast.VariableDeclaration : undefined;

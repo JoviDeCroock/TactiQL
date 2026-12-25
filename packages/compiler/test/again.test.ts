@@ -7,9 +7,8 @@
  * say how often it is asked. TACTIQL1342's note names it as the way to fetch a part only where it
  * is shown.
  */
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dirname } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, diffSnapshots, formatDiff, parseSnapshot, renderSnapshot, resolveConfig, snapshotOf, type BackendName, type Diagnostic } from '../src/index.ts';

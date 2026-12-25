@@ -157,7 +157,7 @@ export abstract class Captures extends CompiledImports {
       }
       node.forEachChild(visit);
     };
-    callback.body && visit(callback.body);
+    if (callback.body) visit(callback.body);
     const out: Capture[] = [];
     const whole = new Map<string, Ast.Node>();
     for (const [name, root] of [...roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {

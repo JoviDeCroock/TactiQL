@@ -133,8 +133,10 @@ export abstract class ParameterTypes extends Comparators {
     if (index < 0) return undefined;
     let typed: boolean | undefined;
     // (A type that holds the data already is read as it is: asked only once the place gives it the data.)
-    const read = (given: Sync.Type) => (typed ??= this.facts.carried(own).length > 0 || this.recordSlots(own).length > 0 ||
-      this.heldTypenames(own).length > 0) ? undefined : given;
+    const read = (given: Sync.Type) => {
+      typed ??= this.facts.carried(own).length > 0 || this.recordSlots(own).length > 0 || this.heldTypenames(own).length > 0;
+      return typed ? undefined : given;
+    };
     for (const place of places) {
       if (!this.genericPlace(place.node, index, place.member)) continue;
       if (place.named && !this.refersTo(place.named.declared, place.named.use)) continue;

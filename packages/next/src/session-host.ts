@@ -48,7 +48,9 @@ export function currentOptions(given: LoaderOptions): { options: LoaderOptions; 
   if (value) {
     try {
       return { options: JSON.parse(value) as LoaderOptions, current: true };
-    } catch {}
+    } catch {
+      // Not JSON, so not ours: the options the loader was given.
+    }
   }
   return { options: given, current: false };
 }
@@ -126,7 +128,9 @@ export async function closeSessions(): Promise<void> {
   for (const { running } of all) {
     try {
       (await running).close(true);
-    } catch {}
+    } catch {
+      // One that failed to start or to close must not keep the others open.
+    }
   }
 }
 
@@ -150,7 +154,9 @@ async function runningFor({ options, current, production }: CompileRequest, depe
   const key = JSON.stringify(options);
   let entry = sessions.get(id);
   if (!entry || (current && entry.options !== key)) {
-    if (entry) void entry.running.then((replaced) => replaced.close(), () => {});
+    if (entry) void entry.running.then((replaced) => replaced.close(), () => {
+      // It never started: there is nothing to close.
+    });
     const session = new BuildSession({
       ...(options.config !== undefined ? { config: options.config } : {}),
       ...(options.verify !== undefined ? { verify: options.verify } : {}),
@@ -347,7 +353,9 @@ function ofProject(session: BuildSession, root: string, file: string): boolean {
   let base = resolve(root);
   try {
     base = realpathSync(base);
-  } catch {}
+  } catch {
+    // No such directory: compared as it is written.
+  }
   const path = relative(base, resolve(file));
   if (path && !path.startsWith('..') && !isAbsolute(path)) return true;
   return session.compiler?.sourceFiles().includes(file) ?? false;

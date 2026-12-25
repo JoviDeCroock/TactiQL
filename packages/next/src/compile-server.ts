@@ -80,7 +80,9 @@ async function end(code = 0): Promise<never> {
         // The build's own directory: empty once its last compiler process left (the markers of workers that compiled on their own go with it).
         for (const name of readdirSync(spec!.dir)) if (name.endsWith('.own')) rmSync(`${spec!.dir}/${name}`, { force: true });
         rmdirSync(spec!.dir);
-      } catch {}
+      } catch {
+        // Another compiler process still has its files there: the last one removes it.
+      }
     }
   }
   process.exit(code);
@@ -140,7 +142,9 @@ function listen(retry: boolean): void {
     probe.once('error', () => {
       try {
         unlinkSync(spec!.socket);
-      } catch {}
+      } catch {
+        // Another process removed it first.
+      }
       listen(false);
     });
   });
@@ -164,7 +168,9 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal
 process.on('uncaughtException', (error) => {
   try {
     process.stderr.write(`tactiql: the shared compiler failed: ${error.stack ?? error.message}\n`);
-  } catch {}
+  } catch {
+    // stderr is closed: the process ends all the same.
+  }
   void end(1);
 });
 process.stderr.on('error', () => {});

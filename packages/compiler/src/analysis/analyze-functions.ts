@@ -11,8 +11,7 @@ import type { Ast } from '../checker/backend.ts';
 import type { ArgValue, Argument, FeedOrigin, PassedValues, SelectionSet } from '../ir.ts';
 import { graphqlName } from '../project/module-names.ts';
 import { isRequiredInput } from '../schema/schema-defaults.ts';
-import type { CheckedRead, Target } from './analysis-types.ts';
-import type { Value } from './analysis-types.ts';
+import type { CheckedRead, Target, Value } from './analysis-types.ts';
 import { framed, type Lazy } from '../checker/text-reads.ts';
 
 /** The key of a read, renamed when the keys its site passes say so. */

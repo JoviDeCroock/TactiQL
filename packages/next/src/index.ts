@@ -112,7 +112,9 @@ function inputs(root: string, config: TactiqlNextOptions['config']): string {
     if (!path) continue;
     try {
       parts.push(readFileSync(path, 'utf8'));
-    } catch {}
+    } catch {
+      // A file that is not there adds nothing to the text.
+    }
   }
   return parts.join('\0');
 }

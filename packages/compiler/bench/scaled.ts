@@ -225,7 +225,7 @@ ${Array.from({ length: 6 }, (_, k) => `export function helper${i}_${k}(values: r
   return modules;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { features: { type: 'string', default: '60' } } });
   const root = resolve(positionals[0] ?? 'scaled-app');
   const modules = writeScaledApp(root, Number(values.features));

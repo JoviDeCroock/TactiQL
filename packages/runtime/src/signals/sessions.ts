@@ -152,7 +152,8 @@ export function sessionApi(clients: ReadonlySignal<Client | null>): SessionApi {
     },
     accept: (result, options) => {
       // Nothing is on screen without a client.
-      clients.peek() && connectCore(clients.peek()!).accept(result, options);
+      const client = clients.peek();
+      if (client) connectCore(client).accept(result, options);
     },
     setDirectives: (values) => {
       // The client now: one made later (another account) gets the values it is made with.

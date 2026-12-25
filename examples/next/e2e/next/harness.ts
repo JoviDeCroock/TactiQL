@@ -261,7 +261,8 @@ export function build(bundler: Bundler, distDir: string, extra: Record<string, s
     child.stderr.on('data', (chunk) => (output += chunk));
     child.on('close', (code) => {
       timings.push(`${testName()}next build (${bundler}, ${distDir}): ${Date.now() - started}ms`);
-      code === 0 ? resolve(output) : reject(new Error(`next build exited with ${code}:\n${output}`));
+      if (code === 0) resolve(output);
+      else reject(new Error(`next build exited with ${code}:\n${output}`));
     });
   });
 }

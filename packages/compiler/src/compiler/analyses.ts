@@ -365,7 +365,7 @@ export abstract class Analyses extends Dependents {
     return this.analysisOf(fn.getSourceFile().fileName)?.summaryOf(fn) ?? [];
   }
 
-  batch<T>(requests: readonly Generator<unknown, T, any>[]): T[] {
+  batch<T>(requests: readonly Generator<unknown, T, never>[]): T[] {
     if (!requests.length) return [];
     return this.api.batch(...(requests as unknown as Parameters<Sync.API['batch']>)) as T[];
   }

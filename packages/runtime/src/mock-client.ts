@@ -605,7 +605,9 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     const close = () => {
       if (finished) return;
       finished = true;
-      void Promise.resolve().then(() => iterator.return?.()).catch(() => {});
+      void Promise.resolve().then(() => iterator.return?.()).catch(() => {
+        // Nobody listens any more: a generator that throws as it is closed has no one to tell.
+      });
     };
     onEnd(close);
     while (live()) {

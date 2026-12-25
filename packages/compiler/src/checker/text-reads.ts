@@ -150,9 +150,7 @@ export function frameMethods(cls: abstract new (...args: never[]) => object, nam
 function inFrame(method: (...args: unknown[]) => unknown, frameOf: (self: object) => ReadFrame | undefined) {
   return function (this: object) {
     const frame = frameOf(this);
-    // eslint-disable-next-line prefer-rest-params
     if (!frame || frame === top) return method.apply(this, arguments as unknown as unknown[]);
-    // eslint-disable-next-line prefer-rest-params
     const args = arguments as unknown as unknown[];
     return within(frame, () => method.apply(this, args));
   };

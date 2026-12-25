@@ -66,7 +66,6 @@ const fixture = {
   mutation: { approveDraft: ({ draftId }: { draftId: string }) => ({ id: draftId, status: 'POSTED', reply: 'not selected' }) },
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const run = (client: Client, query: ReturnType<typeof gql>, variables: Record<string, unknown>) => client.query<any>(query, variables).toPromise();
 
 describe('mockClient', () => {

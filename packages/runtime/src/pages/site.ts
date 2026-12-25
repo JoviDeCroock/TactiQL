@@ -236,7 +236,9 @@ export const retry = (site: Site): Promise<void> => {
   if (during === 'refetch' || during === 'poll') {
     const done = because(again, () => refetchPages(site, 'network-only'));
     site.update();
-    return done.catch(() => {});
+    return done.catch(() => {
+      // It shows in `feed.error`.
+    });
   }
   const pending = feed.wanted ?? feed.pages.find((page) => page.more)?.more;
   if (pending) return pending.promise;
@@ -335,7 +337,9 @@ export const poll = (site: Site, feed: Feed, interval: number | undefined): (() 
           feed.error = NO_ERROR;
           site.update();
         }
-      }, () => {})
+      }, () => {
+        // It shows in `feed.error`, and the next poll asks again.
+      })
       .finally(() => {
         busy = false;
         schedule(interval - (now() - last));

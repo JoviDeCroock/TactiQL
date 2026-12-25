@@ -91,8 +91,14 @@ function listen(watcher: Watcher, state: State): void {
   rollupFiles.note = (line) => note(state, line);
   watcher.on('event', (event) => {
     if (event.code !== 'BUNDLE_END') note(state, event.code);
-    if (event.code === 'START') (state.idle = false), (state.started = state.changes);
-    if (event.code === 'END') (state.idle = true), state.builds.push({ started: state.started, code: state.code });
+    if (event.code === 'START') {
+      state.idle = false;
+      state.started = state.changes;
+    }
+    if (event.code === 'END') {
+      state.idle = true;
+      state.builds.push({ started: state.started, code: state.code });
+    }
     if (event.code === 'ERROR') state.failure = event.error;
     void event.result?.close();
   });

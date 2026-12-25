@@ -10,7 +10,6 @@ import { SharedPrice } from './SharedPrice.mjs';
 import { product } from './shared-price-definition.mjs';
 
 const scenario = process.argv[2];
-const different = scenario === 'different' || scenario === 'normalized';
 const countries = scenario === 'countries';
 const same = scenario.startsWith('same');
 const firstRead = gate();

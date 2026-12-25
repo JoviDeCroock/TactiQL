@@ -30,7 +30,8 @@ async function dev(run, option, paths) {
     stdio: 'ignore',
   });
   try {
-    for (let deadline = Date.now() + 60_000; ; ) {
+    const deadline = Date.now() + 60_000;
+    for (;;) {
       try {
         if ((await fetch(`http://localhost:${port}/`)).ok) break;
       } catch {}

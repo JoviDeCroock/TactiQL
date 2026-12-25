@@ -166,7 +166,10 @@ function bufferedTransform(pending: () => string): TransformStream<Uint8Array, U
       const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
       const all = new Uint8Array(length);
       let offset = 0;
-      for (const chunk of chunks) all.set(chunk, offset), (offset += chunk.length);
+      for (const chunk of chunks) {
+        all.set(chunk, offset);
+        offset += chunk.length;
+      }
       const at = indexOf(all, HEAD_END);
       first = false;
       if (at === -1) {

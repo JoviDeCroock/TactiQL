@@ -106,7 +106,7 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
     const feed = startPages<Connection>(
       feedQuery,
       (after = null) => [{ first: 2, after, prefix: props.prefix }, after],
-      (query, after) => (query as { todoPages: Connection }).todoPages,
+      (query, _after) => (query as { todoPages: Connection }).todoPages,
       (page) => (page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined,
       props.partial ? { partial: true } : undefined,
     );
@@ -132,7 +132,7 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
     const feed = startPages<Todo[]>(
       listQuery,
       (offset = 0) => [{ offset, limit: 2 }, offset],
-      (query, offset) => (query as { todoList: Todo[] }).todoList,
+      (query, _offset) => (query as { todoList: Todo[] }).todoList,
       (page, offset) => ((page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
     );
     seen.feed = feed as Pages<unknown>;

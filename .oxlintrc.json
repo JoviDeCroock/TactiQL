@@ -1,0 +1,205 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "react", "import", "promise", "node"],
+  "jsPlugins": [{ "name": "anti-slop", "specifier": "@aranlucas/oxlint-plugin-anti-slop" }],
+  "categories": { "correctness": "error" },
+  "options": { "reportUnusedDisableDirectives": "error" },
+  "ignorePatterns": [
+    "**/dist/**",
+    // What the compiler is tested on: code written to be unusual, and read by position.
+    "packages/*/test/**/fixtures/**",
+    "examples/todos/test/flows/src/**",
+    // Written by `tactiql codegen`.
+    "examples/**/src/graphql.ts",
+    "examples/**/src/graphql.*.ts"
+  ],
+  "rules": {
+    // Slop: code that hides a failure, invents a type or says nothing.
+    "anti-slop/no-chained-type-assertions": "error",
+    "anti-slop/no-module-mocking": "error",
+    "anti-slop/no-reduce-accumulator-copy": "error",
+    "anti-slop/no-reflect-apply": "error",
+    "anti-slop/no-reflect-get": "error",
+    "anti-slop/no-silent-promise-catch": "error",
+    "anti-slop/no-unknown-type-aliases": "error",
+    "anti-slop/no-widen-then-assert": "error",
+    "anti-slop/prefer-import-meta-main": "error",
+    "no-else-return": "error",
+    "no-empty": "error",
+    "no-unneeded-ternary": "error",
+    "no-useless-concat": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-explicit-any": "error",
+
+    // The plugin's other rules are off, because what they forbid is how this repository works:
+    // - no-runtime-typeof, no-unknown-parameters, no-unknown-returns, no-object-parameters,
+    //   no-unsafe-dictionary-type, no-known-value-widening: the runtime and the compiler take data
+    //   of any schema, so `unknown` and a `typeof` are the honest types there.
+    // - no-conditional-empty-object-spread: `...(x ? { x } : {})` leaves a key out of printed JSON.
+    // - no-shape-in-symbol-names: a shape is a thing here (the shape of a response).
+    // - no-array-filter-map: a matter of taste.
+    // - require-safety-comment-for-type-assertion, require-readable-spacing: thousands of places each.
+
+    "eqeqeq": ["error", "always", { "null": "ignore" }],
+    "no-duplicate-imports": ["error", { "allowSeparateTypeImports": true }],
+    "no-unused-vars": [
+      "error",
+      // `declare const process` is there for bundlers, which replace `process.env.NODE_ENV`.
+      { "argsIgnorePattern": "^_", "varsIgnorePattern": "^(_|process$)", "ignoreRestSiblings": true }
+    ],
+    "no-var": "error",
+    "prefer-const": ["error", { "ignoreReadBeforeAssign": true }],
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-this-alias": ["error", { "allowedNames": ["compiler", "owner"] }],
+    "unicorn/prefer-node-protocol": "error",
+
+    // On by default, and wrong here.
+    // A copy made because the loop's body changes the original: `for (const each of [...listeners])`.
+    "unicorn/no-useless-spread": "off",
+    // Results are thenables, as urql's are.
+    "unicorn/no-thenable": "off",
+    // It takes an argument passed on in another one's place for unused.
+    "oxc/only-used-in-recursion": "off",
+    "unicorn/no-new-array": "off",
+    "unicorn/prefer-string-starts-ends-with": "off",
+    "no-control-regex": "off",
+    "promise/no-callback-in-promise": "off",
+    // `createElement` takes children as a prop.
+    "react/no-children-prop": "off",
+    // Taken for React state: signals, and refs the runtime keeps by hand.
+    "react/immutability": "off"
+  },
+  "overrides": [
+    {
+      "files": ["packages/runtime/src/**"],
+      "rules": {
+        // The bindings choose what an effect depends on, one by one.
+        "react-hooks/exhaustive-deps": "off",
+        "react/no-did-update-set-state": "off",
+        // `let read; read = subscribe(() => read?.unsubscribe())` must stay a `let`: a source that
+        // answers at once calls back before a `const` has its value.
+        "prefer-const": "off"
+      }
+    },
+    {
+      // A proxy's `get` passes a read on with Reflect.get.
+      "files": [
+        "packages/runtime/src/client.ts",
+        "packages/runtime/src/guard.ts",
+        "packages/runtime/src/html-stream.ts",
+        "packages/runtime/src/testing.ts"
+      ],
+      "rules": { "anti-slop/no-reflect-get": "off" }
+    },
+    {
+      // Tests stand in for a DOM, a server or a compiled module, and clean up what may be gone.
+      "files": ["**/test/**", "**/e2e/**", "**/bench/**", "vitest.*.ts"],
+      "plugins": ["typescript", "unicorn", "oxc", "react", "import", "promise", "node", "vitest"],
+      "rules": {
+        "anti-slop/no-chained-type-assertions": "off",
+        "anti-slop/no-reflect-apply": "off",
+        "anti-slop/no-reflect-get": "off",
+        "anti-slop/no-silent-promise-catch": "off",
+        "no-empty": "off",
+        "no-sparse-arrays": "off",
+        "no-unsafe-optional-chaining": "off",
+        "typescript/no-explicit-any": "off",
+        "typescript/no-this-alias": "off",
+        "react-hooks/exhaustive-deps": "off",
+        "unicorn/no-useless-fallback-in-spread": "off",
+        "vitest/no-commented-out-tests": "error",
+        "vitest/no-focused-tests": "error",
+        "vitest/valid-expect": ["error", { "maxArgs": 2 }],
+        // Scenarios are shared: their `it` and `expect` stand in helpers, under names of their own.
+        "vitest/expect-expect": "off",
+        "vitest/no-conditional-expect": "off",
+        "vitest/no-conditional-tests": "off",
+        "vitest/no-standalone-expect": "off",
+        "vitest/require-mock-type-parameters": "off",
+        "vitest/require-to-throw-message": "off",
+        "vitest/valid-describe-callback": "off",
+        "vitest/valid-title": "off"
+      }
+    },
+    {
+      // The screens show a refetch's error from the query, so the button drops the promise's.
+      "files": ["examples/*/src/**"],
+      "rules": { "anti-slop/no-silent-promise-catch": "off" }
+    },
+    {
+      // Printed by `tactiql print`, and compared with it.
+      "files": ["examples/*/test/printed-fixture.test.tsx"],
+      "rules": { "no-unused-vars": "off" }
+    },
+    {
+      // These replaced modules before the rule: take a file out once it does not. Add none.
+      "files": [
+        "examples/next/test/actions.test.tsx",
+        "examples/next/test/back-forward.test.tsx",
+        "examples/next/test/hydrate.test.tsx",
+        "examples/next/test/prefetch-switch.test.tsx",
+        "examples/next/test/server.test.tsx",
+        "packages/compiler/test/checkLookup.test.ts",
+        "packages/runtime/test/again-server.test.ts",
+        "packages/runtime/test/hydrate-stream-two-providers.test.ts",
+        "packages/runtime/test/hydrate-stream.test.ts",
+        "packages/runtime/test/later-server.test.ts",
+        "packages/runtime/test/nested-flagged.test.ts",
+        "packages/runtime/test/previous-stream.test.ts",
+        "packages/runtime/test/qa13/hydrate-part-ended.test.ts",
+        "packages/runtime/test/qa13/server.test.ts",
+        "packages/runtime/test/qa13/shared-render.test.ts",
+        "packages/runtime/test/qa13/window.test.ts",
+        "packages/runtime/test/shared-hydrate-qa.test.ts",
+        "packages/runtime/test/shared-provider-html.test.ts",
+        "packages/runtime/test/visitor.test.ts"
+      ],
+      "rules": { "anti-slop/no-module-mocking": "off" }
+    },
+    {
+      // These chained assertions before the rule: take a file out once it does not. Add none.
+      "files": [
+        "packages/compiler/src/analysis/analysis-frames.ts",
+        "packages/compiler/src/analysis/fragment-arguments.ts",
+        "packages/compiler/src/analysis/module/compiled-imports.ts",
+        "packages/compiler/src/analysis/module/module-analysis.ts",
+        "packages/compiler/src/analysis/operations/mutation-calls.ts",
+        "packages/compiler/src/analysis/packages/child-elements.ts",
+        "packages/compiler/src/analysis/packages/generic-calls.ts",
+        "packages/compiler/src/analysis/packages/row-functions.ts",
+        "packages/compiler/src/analysis/places/called-classes.ts",
+        "packages/compiler/src/analysis/places/called-writes.ts",
+        "packages/compiler/src/analysis/positions/erased-types.ts",
+        "packages/compiler/src/analysis/resolution/kept-data.ts",
+        "packages/compiler/src/analysis/spreads/tag-spreads.ts",
+        "packages/compiler/src/analysis/writes/opaque-runs.ts",
+        "packages/compiler/src/checker/backend.ts",
+        "packages/compiler/src/checker/text-reads.ts",
+        "packages/compiler/src/compiler/analyses.ts",
+        "packages/compiler/src/compiler/compiler-state.ts",
+        "packages/compiler/src/link/list-asks.ts",
+        "packages/compiler/src/reports/why.ts",
+        "packages/next/src/index.ts",
+        "packages/runtime/src/bindings.ts",
+        "packages/runtime/src/client.ts",
+        "packages/runtime/src/client/first-answer.ts",
+        "packages/runtime/src/errors.ts",
+        "packages/runtime/src/index.ts",
+        "packages/runtime/src/ledger.ts",
+        "packages/runtime/src/mock-client.ts",
+        "packages/runtime/src/optimistic/operations.ts",
+        "packages/runtime/src/optimistic/patching.ts",
+        "packages/runtime/src/optimistic/staleness.ts",
+        "packages/runtime/src/pages/nested.ts",
+        "packages/runtime/src/react.ts",
+        "packages/runtime/src/reasons.ts",
+        "packages/runtime/src/reasons/after-cache.ts",
+        "packages/runtime/src/signals/feeds.ts",
+        "packages/runtime/src/snapshot.ts",
+        "packages/runtime/src/testing.ts",
+        "scripts/ci/reporter.ts"
+      ],
+      "rules": { "anti-slop/no-chained-type-assertions": "off" }
+    }
+  ]
+}

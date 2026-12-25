@@ -17,6 +17,7 @@ pnpm test:ci                               # before a merge: every check, on Git
 pnpm test                                  # the type check and the suite on this machine: slow, for when there is no GitHub
 pnpm exec vitest run <file> -t '<name>'    # one file or one test (after pnpm build)
 pnpm test:compiler                         # compiler only, no build needed
+pnpm lint && pnpm fmt                      # oxlint, then oxfmt writes the format: before a commit (CI checks both)
 pnpm --filter tactiql-example-next test:e2e  # Next e2e, not in `pnpm test`; see below
 ```
 
@@ -103,6 +104,18 @@ catches costs CPU on each run and gives no extra safety, so do not add it.
 - **Deleting a redundant test is a good change.** Name what still covers it in the commit
   message. Never delete the only test that catches an untracked read, and never delete a
   soundness fixture.
+
+## Lint and format
+
+- `.oxlintrc.json` holds the rules, among them those of `@aranlucas/oxlint-plugin-anti-slop`, and says why a rule is
+  off. Fix what a rule finds. Where the rule is wrong for one place, disable it there and say why:
+  `// oxlint-disable-next-line <rule> -- <reason>`.
+- A `catch` that drops an error has a comment in its block that says why nobody needs it.
+- The config lists the files that had `vi.mock` or `as unknown as` before the rules. Do not add a file; take one out
+  when it no longer needs to be there.
+- `oxfmt` formats the tests and benches of `packages/`, `scripts/` and the root. It leaves alone `packages/*/src`,
+  whose lines tests count (`structure.test.ts`, the tables of `SOUNDNESS.md`), the fixtures, and `examples/`, whose
+  lines the READMEs and the guide link to.
 
 ## Docs are tests
 

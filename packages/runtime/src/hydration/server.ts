@@ -119,7 +119,9 @@ export function trackDefinition(client: Client, key: number, settles?: Promise<u
   const keep = () => void record.own.set(key, hydration.fetched.get(key));
   if (!settles) return keep();
   // Chained on the call's own promise as it starts: kept before its caller goes on (a `<Hydrate>` right after `await api.preload()`).
-  const pending = settles.then(keep, () => {});
+  const pending = settles.then(keep, () => {
+    // Aborted: it brought nothing to keep.
+  });
   if (!waited) return;
   record.pending.add(pending);
   void pending.finally(() => record.pending.delete(pending));

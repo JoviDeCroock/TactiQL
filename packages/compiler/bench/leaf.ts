@@ -46,7 +46,10 @@ function count(compiler: Compiler): { requests: number; analyses: number } {
   const analyze = compiler.analyze.bind(compiler);
   compiler.analyze = (file: string) => {
     const analysis = analyze(file);
-    if (analysis && !analyses.has(analysis)) (analyses.add(analysis), counter.analyses++);
+    if (analysis && !analyses.has(analysis)) {
+      analyses.add(analysis);
+      counter.analyses++;
+    }
     return analysis;
   };
   return counter;

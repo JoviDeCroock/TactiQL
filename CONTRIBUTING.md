@@ -42,6 +42,17 @@ Vitest defaults to four workers or half the available cores, whichever is smalle
 
 Timeouts allow ten times a test's quiet run time, with a one-minute minimum. Scaling tests count checker requests or CPU time. On macOS, use `caffeinate -i -s pnpm test` to keep the machine awake.
 
+## Lint and format
+
+| Command | Runs |
+| --- | --- |
+| `pnpm lint` | [oxlint](https://oxc.rs/docs/guide/usage/linter) with the rules of `.oxlintrc.json`, a few seconds. Among them are rules against code that hides a failure or invents a type: an empty `catch`, a promise's error dropped without a reason, `as unknown as`, `any`, a mocked module |
+| `pnpm lint:fix` | the same, and writes the fixes that are safe |
+| `pnpm fmt` | [oxfmt](https://oxc.rs/docs/guide/usage/formatter), which writes the format of `.oxfmtrc.json` |
+| `pnpm fmt:check` | the same, and names the files it would change |
+
+CI runs `pnpm lint` and `pnpm fmt:check` on each pull request.
+
 ## Checking a release
 
 [CI](.github/workflows/ci.yml) runs everything below for each pull request and each

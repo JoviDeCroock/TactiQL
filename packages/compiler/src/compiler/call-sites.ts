@@ -4,11 +4,10 @@
  */
 import { basename } from 'node:path';
 import '../analysis/analysis-frames.ts';
-import { MAX_CALLBACK_HOPS } from '../analysis/analyze-tables.ts';
+import { CLONE, MAX_CALLBACK_HOPS } from '../analysis/analyze-tables.ts';
 import { type FnNode, type PropertyValues } from '../analysis/analysis-types.ts';
 import { type Binders, type Member, type Passed } from '../analysis/analysis-results.ts';
 import type { ClonedProps } from '../analysis/analysis-results.ts';
-import { CLONE } from '../analysis/analyze-tables.ts';
 import { CallerIndex } from '../project/callers.ts';
 import { type Ast } from '../checker/backend.ts';
 import type { Called, Effects } from '../analysis/generic-effects.ts';

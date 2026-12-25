@@ -220,11 +220,15 @@ function reprinted(span: string): string {
   try {
     const field = (parse(`{ f${span} }`).definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as GraphQLFieldNode;
     return `(${field.arguments!.map(printInline).join(', ')})`;
-  } catch {}
+  } catch {
+    // Not a field's arguments: an operation's variables, or neither.
+  }
   try {
     const operation = parse(`query Q${span} { f }`).definitions[0] as OperationDefinitionNode;
     return `(${operation.variableDefinitions!.map(printInline).join(', ')})`;
-  } catch {}
+  } catch {
+    // Neither: as it is written, on one line.
+  }
   return span.replace(/\n\s*/g, ' ');
 }
 

@@ -172,7 +172,9 @@ const mockedLives = new Set<object>();
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
 const vitest = 'vitest';
 const onTestFinished = env?.VITEST
-  ? ((await import(/* @vite-ignore */ vitest).catch(() => undefined)) as { onTestFinished?: (fn: () => void) => void } | undefined)?.onTestFinished
+  ? ((await import(/* @vite-ignore */ vitest).catch(() => {
+      // `VITEST` is set and the package is not found from here: `afterEach`, below.
+    })) as { onTestFinished?: (fn: () => void) => void } | undefined)?.onTestFinished
   : undefined;
 // Another runner with a global `afterEach` (Jest): `restoreLive` after each test, added once,
 // when the test file loads this module.

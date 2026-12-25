@@ -5,8 +5,7 @@
  * where it is not `ModuleAnalysis`.
  */
 import type { DataContext, Edit, Passed } from './analysis-results.ts';
-import type { CallLike, FnNode, ParamPath, PropertyValues, Value, Write } from './analysis-types.ts';
-import type { CalleeTarget } from './analysis-types.ts';
+import type { CalleeTarget, CallLike, FnNode, ParamPath, PropertyValues, Value, Write } from './analysis-types.ts';
 import type { Ast, Sync } from '../checker/backend.ts';
 import { CheckerAccess } from './checker-access.ts';
 

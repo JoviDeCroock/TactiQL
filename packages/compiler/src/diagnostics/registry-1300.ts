@@ -215,7 +215,7 @@ export const registry1300 = {
         title: 'Read it in a component inside <Later>: it is part of what comes later',
         before: '<Later pending={<p>Loading…</p>}>{todo.comments({ first: 20 }).length} comments</Later>',
         after: '<Later pending={<p>Loading…</p>}><CommentCount todo={todo} /></Later>',
-        setup: 'function CommentCount({ todo }: { todo: Todo }) {\n  return <>{todo.comments({ first: 20 }).length} comments</>;\n}\n' + 'export function Page({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  if (!todo) return null;\n  return <article><h1>{todo.text}</h1>\n    {{recipe}}\n  </article>;\n}',
+        setup: 'function CommentCount({ todo }: { todo: Todo }) {\n  return <>{todo.comments({ first: 20 }).length} comments</>;\n}\nexport function Page({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  if (!todo) return null;\n  return <article><h1>{todo.text}</h1>\n    {{recipe}}\n  </article>;\n}',
         reads: ['Todo.comments', 'Todo.text'],
       },
     ],

@@ -17,8 +17,9 @@ function load(artifact: object, variables: Readonly<Record<string, unknown>>): v
   if (!codes || typeof window === 'undefined') return;
   const left = codes.filter(([start, when]) => {
     if (when?.some((name) => variables[name] !== true)) return true;
-    // One that fails is not reported here: the component's own import fails when it renders, where a boundary shows it.
-    start()?.catch(() => {});
+    start()?.catch(() => {
+      // Not reported here: the component's own import fails when it renders, where a boundary shows it.
+    });
     return false;
   });
   if (left.length) waiting.set(artifact, left);

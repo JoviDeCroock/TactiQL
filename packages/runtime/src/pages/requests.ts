@@ -167,7 +167,9 @@ export const request = (feed: Feed, page: Page, requestPolicy: RequestPolicy, wh
     // The subscription gets the result too; urql shares a request that is in flight. A held page
     // hears of it as it reaches the runtime (`carried` tells `onAnswer`'s listeners).
     const sent = feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
-    if (page.held) void sent.then((result) => void carried(feed.client, result), () => {});
+    if (page.held) void sent.then((result) => void carried(feed.client, result), () => {
+      // The subscription gets the error too.
+    });
   });
 };
 

@@ -11,7 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
 import { play, type Live } from './served-play.ts';
-import { errorText, type Served } from './served-reference.ts';
+import { errorText } from './served-reference.ts';
 import { backendFor, scenarios } from './served-scenarios.ts';
 import { makeProject, replace, scratch, sources } from './served.ts';
 import { viteWatch, watched } from './watching.ts';

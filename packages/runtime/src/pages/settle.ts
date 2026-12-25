@@ -32,8 +32,9 @@ const checkOverlap = (feed: Feed) => {
   // The list is consistent as it is, each object once: it shows while the pages are asked for again.
   show(feed, now);
   const refresh: Refresh = { ...deferred(), stamp: ++feed.pager.clock, since: lastWrite(feed.client), policy: 'network-only', error: undefined, overlap: true };
-  // Nobody waits on it: a failure shows in `feed.error`.
-  refresh.promise.catch(() => {});
+  refresh.promise.catch(() => {
+    // Nobody waits on it: a failure shows in `feed.error`.
+  });
   feed.refresh = refresh;
   settleOutside(feed);
 };

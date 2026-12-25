@@ -178,7 +178,9 @@ export function live(clients: Clients, compiled: CompiledDefinition, argument: u
    * wait for (Graphcache asks again by itself while its cache lacks a deferred field, and urql
    * drops that ask, see `letGo` in ledger.ts).
    */
-  const retry = () => void because({ reason: 'refetch', cause: { name: 'retry' } }, () => refetch('network-only', true)).catch(() => {});
+  const retry = () => void because({ reason: 'refetch', cause: { name: 'retry' } }, () => refetch('network-only', true)).catch(() => {
+    // Nobody waits on it: the part's `<Later>` shows a failure.
+  });
   let active: Active | undefined;
   let observers = 0;
   let disposed = false;

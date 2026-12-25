@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "singleQuote": true,
+  // Code in a string is a test's input, a recipe's sample or generated output: it stays as written.
+  "embeddedLanguageFormatting": "off",
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    // TypeScript and JavaScript only.
+    "**/*.{md,json,jsonc,yml,yaml,html,css,graphql}",
+    // Tests hold these to a length and count their reads line by line (structure.test.ts,
+    // SOUNDNESS.md's tables): wrapped at any width, they break the limits and move the counts.
+    "packages/*/src/**",
+    // What the compiler is tested on, read by position.
+    "packages/*/test/**/fixtures/**",
+    "packages/*/test/*-fixture/**",
+    // The READMEs and the guide link to lines of the examples.
+    "examples/**",
+    "docs/**",
+    "skills/**"
+  ]
+}

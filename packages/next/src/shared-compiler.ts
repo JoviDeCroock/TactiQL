@@ -178,7 +178,9 @@ export function socketPathOf(dir: string, request: Pick<CompileRequest, 'options
   let root = request.options.root;
   try {
     root = realpathSync(root);
-  } catch {}
+  } catch {
+    // No such directory: named as it is written.
+  }
   const hash = createHash('sha256').update(JSON.stringify([root, request.options.next?.distDir ?? '.next', request.production, owner, stampOfServer()])).digest('hex').slice(0, 12);
   return join(dir, `${hash}.sock`);
 }
@@ -259,7 +261,9 @@ function startServer(spec: ServerSpec): { ended: Promise<string | undefined> } {
       let said = '';
       try {
         said = readFileSync(spec.log, 'utf8').trim().split('\n').slice(-3).join(' ');
-      } catch {}
+      } catch {
+        // It wrote no log: the exit code is all there is to say.
+      }
       resolve(`it exited with ${signal ?? code}${said ? `: ${said}` : ''}`);
     });
   });
@@ -341,7 +345,9 @@ function userDir(): string | undefined {
   const dir = join(tmpdir(), `tactiql-${process.getuid?.() ?? 'user'}`);
   try {
     mkdirSync(dir, { mode: 0o700 });
-  } catch {}
+  } catch {
+    // There already, or not to be made: the check below tells.
+  }
   return privateProblem(dir) ? undefined : dir;
 }
 

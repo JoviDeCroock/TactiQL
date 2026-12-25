@@ -78,7 +78,10 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
         const open = before === undefined && data != null && sentAlready !== true ? nullPlace(rule.result, view.places!, view.stableUnder ? shown.map(([, each]) => each).filter((each) => each != null) : [data], gone) : undefined;
         const found = before ?? open;
         if (open && sentAlready === undefined) detail ??= unseen;
-        if (found) (words ??= (own?.held.has(key) ? overlayRule(store, own, data) : undefined) ?? found, stale.push(key));
+        if (found) {
+          words ??= (own?.held.has(key) ? overlayRule(store, own, data) : undefined) ?? found;
+          stale.push(key);
+        }
       }
       if (!words) continue;
       // A feed's pages go together: each one it has loaded is asked, as the cache asks them.

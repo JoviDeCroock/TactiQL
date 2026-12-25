@@ -190,6 +190,7 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
       insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false }, at: 'end' },
     });
+    // oxlint-disable-next-line vitest/valid-expect -- awaited once the server may fail.
     const failed = expect(done).rejects.toThrow(/down/);
     await until(() => expect(text()).toBe(`${ALL} ${id}:o`));
     failure.release();

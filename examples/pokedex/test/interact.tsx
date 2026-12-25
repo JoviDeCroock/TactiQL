@@ -15,11 +15,6 @@ async function until(condition: () => boolean, what: string): Promise<void> {
   throw new Error(`Timed out waiting for ${what}. The page is:\n${document.body.innerHTML}`);
 }
 
-function type(input: HTMLInputElement, value: string) {
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-}
-
 const button = (container: Element, label: string) =>
   [...container.querySelectorAll('button')].find((element) => element.textContent?.includes(label))!;
 

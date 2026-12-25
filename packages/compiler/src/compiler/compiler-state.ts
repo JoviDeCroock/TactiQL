@@ -297,9 +297,12 @@ export abstract class CompilerState {
       this.checkRuntime();
       this.checkRefetch();
     } catch (error) {
-      // No caller gets this compiler to close. Keep the startup error even
-      // when the checker also fails to answer during shutdown.
-      try { this.close(); } catch {}
+      // No caller gets this compiler to close.
+      try {
+        this.close();
+      } catch {
+        // Keep the startup error even when the checker also fails to answer during shutdown.
+      }
       throw error;
     }
   }

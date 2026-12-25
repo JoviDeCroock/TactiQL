@@ -13,7 +13,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { BuildSession, type BackendName } from '@tactiql/compiler';
-import { build, createServer, type ViteDevServer } from 'vite';
+import { build, createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
@@ -191,7 +191,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     };
     watcher.on('change', (id) => void changed.add(id));
     watcher.on('event', (event) => {
-      if (event.code === 'START') (idle = false), builds++;
+      if (event.code === 'START') {
+      idle = false;
+      builds++;
+    }
       if (event.code === 'END') idle = true;
       if (event.code === 'ERROR') failure = event.error;
       void event.result?.close();

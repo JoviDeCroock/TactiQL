@@ -49,7 +49,7 @@ export interface OptimisticHost {
   readonly sync: typeof Sync;
   readonly checker: Sync.Checker;
   /** Runs checker requests (their `.gen` forms) in one round trip. */
-  batch<T>(requests: readonly Generator<unknown, T, any>[]): T[];
+  batch<T>(requests: readonly Generator<unknown, T, never>[]): T[];
   /** The types of nodes, asked in one round trip. */
   typesOf(nodes: readonly Ast.Node[]): Sync.Type[];
   skipOuter(node: Ast.Node): Ast.Node;

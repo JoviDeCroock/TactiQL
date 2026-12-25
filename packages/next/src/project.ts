@@ -75,7 +75,9 @@ export class ProjectFiles {
       let entries: import('node:fs').Dirent[] = [];
       try {
         entries = readdirSync(path, { withFileTypes: true });
-      } catch {}
+      } catch {
+        // Gone since it was listed, or not to be read: it adds no files.
+      }
       for (const entry of entries) {
         if (skipped(entry.name)) continue;
         if (entry.isDirectory()) directories.add(join(path, entry.name));

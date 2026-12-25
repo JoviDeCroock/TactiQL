@@ -7,8 +7,7 @@
  * One process plays server and browser: the page is rendered for Alice first (no DOM yet,
  * so <Hydrate> takes what her api fetched, as on a server), then the browser shows it.
  */
-import { Provider } from '@tactiql/runtime/react';
-import { Hydrate } from '@tactiql/runtime/react';
+import { Hydrate, Provider } from '@tactiql/runtime/react';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import TodoPage from '../src/app/todos/[id]/page';
@@ -28,7 +27,7 @@ const fixture = (account: string, name: string) => ({
   },
 }) satisfies ClientFixture;
 
-let api = connect(mockClient(fixture('alice', 'Alice')));
+const api = connect(mockClient(fixture('alice', 'Alice')));
 vi.mock('../src/api', () => ({ getApi: () => api }));
 
 /** The page's `<Hydrate>` as React Server Components resolve it: the boundary with the payload. */
