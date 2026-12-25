@@ -83,7 +83,7 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
     if (!COMMANDS[command]) throw unknownCommand(command, `\n\n${help()}`);
     context = new Context(resolve(values.cwd ?? process.cwd()), values.json ?? false);
     context.command = command;
-    process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], failOn: values['fail-on'], dryRun: values['dry-run'] });
+    process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], failOn: values['fail-on'], dryRun: values['dry-run'], noAgents: values['no-agents'] });
   } catch (error) {
     const usage = error instanceof UsageError || (error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS');
     // What the compiler says to the user starts with `tactiql:` (a config it cannot use); anything else is a bug in tactiql.
@@ -148,7 +148,7 @@ async function run(
     case 'agents':
       return agents(args, options, runner(context.cwd));
     case 'init':
-      return initProject(context, { agents: options.agents ?? false, dryRun: options.dryRun ?? false, schema: options.schema, headers: options.header ?? [] });
+      return initProject(context, { agents: !options.noAgents, dryRun: options.dryRun ?? false, schema: options.schema, headers: options.header ?? [] });
     case 'codegen':
       return codegenCommand(context, options);
     case 'check':

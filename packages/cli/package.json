@@ -37,7 +37,8 @@
     "src",
     "bin",
     "agents.md",
-    "topics"
+    "topics",
+    "skills"
   ],
   "engines": {
     "node": ">=22.18"

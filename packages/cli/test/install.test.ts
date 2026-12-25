@@ -1,7 +1,7 @@
 /**
  * The packages as they would be published (`pnpm pack`), installed with npm into an app on
  * TypeScript 5.9 that already uses urql: npm resolves them next to typescript 5.x, `tactiql init`
- * sets the app up, and the app's own tsc, CLI and Vite build run on the component init prints.
+ * sets the app up, and the app's own tsc, CLI and Vite build run on the component init writes.
  * The server renders it with production dependencies alone. The app's other packages need npm.
  * Offline runs skip this unless TACTIQL_REQUIRE_INSTALL=1, as in CI.
  */
@@ -65,6 +65,7 @@ describe('source installer', () => {
       'pnpm-workspace.yaml',
       'LICENSE',
       'scripts',
+      'skills',
       'packages/runtime',
       'packages/compiler',
       'packages/cli',
@@ -291,7 +292,10 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
     );
     expect(json.edited).toEqual(['vite.config.ts']);
     expect(readFileSync(join(app, 'vite.config.ts'), 'utf8')).toContain('plugins: [tactiql(), react()]');
-    writeFileSync(join(app, json.component.file), json.component.code);
+    // The first component, and what the CLI's package carries for agents.
+    expect(json.created).toEqual(
+      expect.arrayContaining([json.component.file, 'AGENTS.md', '.claude/skills/tactiql-query/SKILL.md']),
+    );
 
     const check = run(process.execPath, [join(app, 'node_modules/@tactiql/cli/bin/tactiql.js'), 'check']);
     expect(check.stdout, check.stderr).toContain('1 operation(s) OK');

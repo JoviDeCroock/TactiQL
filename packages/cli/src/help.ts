@@ -16,7 +16,7 @@ interface Command {
 
 export const COMMANDS: Record<string, Command> = {
   init: {
-    usage: 'tactiql init [--schema <file-or-url> [--header "Name: value"]...] [--dry-run] [--agents]',
+    usage: 'tactiql init [--schema <file-or-url> [--header "Name: value"]...] [--dry-run] [--no-agents]',
     summary: 'Set TactiQL up in a project, an existing urql app included: config, schema module, Vite plugin',
     details:
       'Finds the schema (schema.graphql or another *.graphql file, here or in src/, graphql/, schema/); --schema <file>\n' +
@@ -24,11 +24,13 @@ export const COMMANDS: Record<string, Command> = {
       'schema.graphql, sending each --header (write "Authorization: Bearer $TOKEN": the shell reads it from your\n' +
       'environment; tactiql writes it nowhere). Writes tactiql.config.ts (pointing at the tsconfig\n' +
       'that includes the generated module: a tsconfig.json that only references tsconfig.app.json is followed), the\n' +
-      'generated module and src/QueryRoot.tsx; adds tactiql() to the Vite config when the edit is unambiguous and prints\n' +
-      'the two lines otherwise; finds the app\'s urql Provider and client and adds no second one. Prints every decision\n' +
-      'and the first component to write, on the schema\'s first query field. Writes nothing the project already has:\n' +
-      'running it again changes nothing. --dry-run prints the same and writes nothing. With --agents, also writes the\n' +
-      'guide for coding agents into AGENTS.md, between markers, replacing the section when it is already there.',
+      'generated module, src/QueryRoot.tsx and, with the config, a first component on the schema\'s first query field;\n' +
+      'adds tactiql() to the Vite config when the edit is unambiguous and prints the two lines otherwise; finds the\n' +
+      'app\'s urql Provider and client and adds no second one. Prints every decision.\n' +
+      'Leaves your files alone: running it again updates only what it generated. --dry-run prints the same and writes\n' +
+      'nothing. For coding agents it adds a section to AGENTS.md (and to a CLAUDE.md here that does not import it),\n' +
+      'between markers, and the skills in .claude/skills and .agents/skills; a section or skill you changed is left\n' +
+      'alone. --no-agents writes neither (--agents, once needed for the section, is the default).',
     example: 'tactiql init --schema https://api.example.com/graphql --header "Authorization: Bearer $API_TOKEN"',
   },
   codegen: {
@@ -223,13 +225,12 @@ export const COMMANDS: Record<string, Command> = {
   },
   agents: {
     usage: 'tactiql agents [topic] [--topics | --all]',
-    summary: 'Print the guide for coding agents, to pipe into AGENTS.md or CLAUDE.md, or one of its topics',
+    summary: 'Print the guide for coding agents, or one of its topics',
     details:
       'Without arguments: the guide, with the list of topics at its top. A topic (or one of its other names, such as\n' +
       'sign-in for auth or load-more for pagination) prints that topic; --topics lists them, one line each; --all\n' +
-      'prints the guide and every topic. An unknown name prints the list (exit code 1). "tactiql init --agents" writes\n' +
-      'the guide into AGENTS.md instead, replacing the tactiql section when there is one; "tactiql check" notes when that\n' +
-      'section is another version\'s.',
+      'prints the guide and every topic. An unknown name prints the list (exit code 2). "tactiql init" writes a short\n' +
+      'section into AGENTS.md that points here; "tactiql check" notes when that section is another version\'s.',
     example: 'tactiql agents sign-in',
   },
   lsp: {
@@ -263,6 +264,7 @@ export const PARSED = {
   cwd: { type: 'string' },
   json: { type: 'boolean' },
   agents: { type: 'boolean' },
+  'no-agents': { type: 'boolean' },
   'dry-run': { type: 'boolean' },
   schema: { type: 'string' },
   header: { type: 'string', multiple: true },
@@ -333,6 +335,7 @@ export function unknownCommand(command: string, after: string): UsageError {
 export interface CommandOptions {
   config?: string | undefined;
   agents?: boolean | undefined;
+  noAgents?: boolean | undefined;
   dryRun?: boolean | undefined;
   schema?: string | undefined;
   header?: string[] | undefined;

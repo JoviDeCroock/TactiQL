@@ -1,7 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { registry, TOPIC_NAMES, TOPICS, type CodeInfo, type Topic } from '@tactiql/compiler';
-import { runnable, runner } from './runner.ts';
 
 const TEMPLATE = new URL('../agents.md', import.meta.url);
 /** One file per topic, next to agents.md. */
@@ -10,11 +9,14 @@ const TOPIC_DIR = new URL('../topics/', import.meta.url);
 /** The version of the CLI: the guide it prints is this version's. */
 export const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
+/** The markers of the section `init` writes into AGENTS.md (`agent-files.ts`). */
 export const END = '<!-- tactiql:end -->';
-/** The start marker as written, with the version of the guide between the markers. */
-const startMarker = (version: string) => `<!-- tactiql:start ${version} -->`;
-/** A start marker of any version (none: written before markers carried one). */
-const START_PATTERN = /<!-- tactiql:start(?: (\S+))? -->/;
+/**
+ * A whole section: a start marker (with the version that wrote it and a hash of its text; earlier ones had the
+ * version alone, or neither) and the first end marker after it, with no other start between. Each is a line of its
+ * own: a sentence that names one is not one, and what follows a start whose end was deleted is the user's.
+ */
+export const SECTION = /^<!-- tactiql:start(?: (\S+))?(?: ([0-9a-f]{16}))? -->[ \t]*\r?\n((?:(?!^<!-- tactiql:start)[^])*?)^<!-- tactiql:end -->[ \t]*(?=\r?$)/m;
 
 /** A table cell: one line, no pipes. */
 const cell = (text: string) => text.replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim();
@@ -72,28 +74,6 @@ export function fullGuide(form = NPM_FORM): string {
   return [agentGuide(form), ...TOPIC_NAMES.map(topicGuide)].map((part) => part.trimEnd()).join('\n\n') + '\n';
 }
 
-/**
- * Writes the guide into an AGENTS.md between markers, replacing an earlier copy, with every command in
- * the form of the project it is in (`runner`). Returns whether it existed.
- */
-export function writeAgentsFile(file: string): 'created' | 'updated' | 'appended' {
-  const form = runner(dirname(file));
-  const section = `${startMarker(VERSION)}\n${runnable(agentGuide(form), form).trimEnd()}\n${END}\n`;
-  if (!existsSync(file)) {
-    writeFileSync(file, section);
-    return 'created';
-  }
-  const current = readFileSync(file, 'utf8');
-  const match = START_PATTERN.exec(current);
-  const end = match ? current.indexOf(END, match.index) : -1;
-  if (match && end !== -1) {
-    writeFileSync(file, current.slice(0, match.index) + section + current.slice(end + END.length).replace(/^\n/, ''));
-    return 'updated';
-  }
-  writeFileSync(file, `${current.trimEnd()}\n\n${section}`);
-  return 'appended';
-}
-
 /** The files an agent reads its instructions from. */
 const GUIDE_FILES = ['AGENTS.md', 'CLAUDE.md'];
 
@@ -104,6 +84,7 @@ const GUIDE_FILES = ['AGENTS.md', 'CLAUDE.md'];
  */
 export function staleGuide(from: string): { file: string; version: string | undefined } | undefined {
   for (let directory = from; ; directory = dirname(directory)) {
+    let current = false;
     for (const name of GUIDE_FILES) {
       const file = join(directory, name);
       if (!existsSync(file)) continue;
@@ -113,10 +94,12 @@ export function staleGuide(from: string): { file: string; version: string | unde
       } catch {
         continue;
       }
-      const match = START_PATTERN.exec(text);
+      const match = SECTION.exec(text);
       if (!match) continue;
-      return match[1] === VERSION ? undefined : { file, version: match[1] };
+      if (match[1] !== VERSION) return { file, version: match[1] };
+      current = true;
     }
+    if (current) return undefined;
     if (existsSync(join(directory, '.git')) || dirname(directory) === directory) return undefined;
   }
 }

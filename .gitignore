@@ -22,3 +22,5 @@ packages/compiler/test/.scratch
 packages/cli/test/.scratch
 packages/library-oracle/test/fixtures/*/src/graphql.ts
 packages/library-oracle/test/fixtures/*/src/graphql.*.ts
+# There while the CLI is packed (scripts/cli-skills.mjs).
+packages/cli/skills/

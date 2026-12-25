@@ -101,12 +101,12 @@ describe('tactiql init', () => {
   it('writes a config for the schema it finds and generates the schema module', async () => {
     const dir = mkdtempSync(join(scratch, 'init-'));
     writeFileSync(join(dir, 'api.graphql'), 'type Query { hello: String }');
-    const result = await tactiqlIn(dir, 'init', '--json');
+    const result = await tactiqlIn(dir, 'init', '--no-agents', '--json');
     expect(result.status).toBe(0);
     expect(result.json).toMatchObject({
       version: 1,
       ok: true,
-      created: ['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx'],
+      created: ['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx', 'src/Hello.tsx'],
     });
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain("schema: 'api.graphql'");
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export type Query = {');
@@ -115,7 +115,7 @@ describe('tactiql init', () => {
       "import { QueryBoundary } from './graphql';",
     );
     writeFileSync(join(dir, 'src', 'QueryRoot.tsx'), '// mine\n');
-    const again = await tactiqlIn(dir, 'init', '--json');
+    const again = await tactiqlIn(dir, 'init', '--no-agents', '--json');
     expect(again.json.created).toEqual([]);
     expect(readFileSync(join(dir, 'src', 'QueryRoot.tsx'), 'utf8')).toBe('// mine\n');
   });
@@ -207,13 +207,14 @@ describe('graphql.cache.ts', () => {
 
   it('init keeps to the document cache, says so where Graphcache is installed, and writes nothing for it', async () => {
     const dir = graphcacheProject('9.0.3');
-    const { status, json } = await tactiqlIn(dir, 'init', '--json');
+    const { status, json } = await tactiqlIn(dir, 'init', '--no-agents', '--json');
     expect(status).toBe(0);
     expect(json.created).toEqual([
       'tactiql.config.ts',
       'src/graphql.ts',
       'src/graphql.testing.ts',
       'src/QueryRoot.tsx',
+      'src/AView.tsx',
     ]);
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).not.toContain('graphcache');
     expect(json.decisions).toContainEqual(
@@ -226,7 +227,7 @@ describe('graphql.cache.ts', () => {
   it('init writes it with graphcache: true in the config, and a client module with the generated options spread in', async () => {
     const dir = graphcacheProject('9.0.3');
     writeFileSync(join(dir, 'tactiql.config.ts'), "export default { schema: 'schema.graphql', graphcache: true };\n");
-    const result = await tactiqlIn(dir, 'init', '--json');
+    const result = await tactiqlIn(dir, 'init', '--no-agents', '--json');
     expect(result.status).toBe(0);
     const json = result.json;
     expect(json.created).toEqual([

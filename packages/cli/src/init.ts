@@ -15,7 +15,7 @@ import {
   type ResolvedConfig,
 } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
-import { writeAgentsFile } from './guide.ts';
+import { writeAgentFiles } from './agent-files.ts';
 import { installer, runner } from './runner.ts';
 import type { Context } from './index.ts';
 
@@ -27,6 +27,7 @@ const SOURCE_DIRS = ['src', 'app'];
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 
 export interface InitOptions {
+  /** Write the files for coding agents (`agent-files.ts`): unless `--no-agents`. */
   agents: boolean;
   dryRun: boolean;
   /** `--schema`: a file (SDL, or an introspection result in .json), or an endpoint (http, https) to introspect into schema.graphql. */
@@ -255,6 +256,15 @@ function sourceFiles(root: string): string[] {
   return files;
 }
 
+/** The first module of the app that starts a query, to copy from: not a test, nor a generated file. */
+function moduleWithQuery(root: string, config: ResolvedConfig): string | undefined {
+  const generated = [config.output, companionPath(config.output, 'testing'), companionPath(config.output, 'cache')];
+  return sourceFiles(root)
+    .filter((file) => !generated.includes(file) && !/\.(test|spec|stories)\.[cm]?[jt]sx?$|[\\/](?:__tests__|tests?)[\\/]/.test(relative(root, file)))
+    .sort()
+    .find((file) => /^import\s[^;]*\bstartQuery\b/m.test(readFileSync(file, 'utf8')));
+}
+
 interface UrqlSetup {
   /** Modules that render urql's `Provider`. */
   provider: string[];
@@ -425,7 +435,7 @@ export function singular(name: string): string {
  * is the server's own (federation's `_entities`, `_service`), and one with a required argument the
  * component cannot take as a plain prop (an input object, a custom scalar) is skipped.
  */
-export function firstComponent(model: SchemaModel, generated: string): { name: string; code: string } | undefined {
+export function firstComponent(model: SchemaModel, generated: string, client = false): { name: string; code: string } | undefined {
   const query = model.queryType ? (model.schema.getType(model.queryType) as SchemaType | undefined) : undefined;
   const plain = (type: SchemaField['type']) => {
     const named = model.schema.getType(shape(type).name) as SchemaType | undefined;
@@ -448,7 +458,8 @@ export function firstComponent(model: SchemaModel, generated: string): { name: s
   const target = model.schema.getType(result.name) as SchemaType | undefined;
   const types = new Set(Object.keys(model.schema.getTypeMap()));
   let name = pascal(field.name);
-  if (types.has(name)) name = `${name}View`;
+  // Not the name of a type, nor of the boundary next to it.
+  if (types.has(name) || name === 'QueryRoot') name = `${name}View`;
 
   const args: Arg[] = field.args
     .filter(needed)
@@ -495,8 +506,9 @@ export function firstComponent(model: SchemaModel, generated: string): { name: s
   }
   const imports = [...new Set(args.flatMap((arg) => arg.imports))];
   const props = args.length ? `{ ${args.map((arg) => arg.prop).join(', ')} }: { ${args.map((arg) => `${arg.prop}: ${arg.type}`).join('; ')} }` : '';
+  // In Next.js a component runs on the server unless it says otherwise, where startQuery() is an error.
   const code =
-    `import { startQuery${imports.length ? `, type ${imports.join(', type ')}` : ''} } from './${generated}';\n\n` +
+    `${client ? "'use client';\n\n" : ''}import { startQuery${imports.length ? `, type ${imports.join(', type ')}` : ''} } from './${generated}';\n\n` +
     `export function ${name}(${props}) {\n  const query = startQuery();\n  const ${variable} = ${call};\n${body}\n}\n`;
   return { name, code };
 }
@@ -691,36 +703,47 @@ export async function initProject(context: Context, options: InitOptions): Promi
     decisions.push(`ESLint: ${eslint.file} not edited (${eslint.why}). Add ${lintIgnored.join(' and ')} to its ignores (generated).`);
   }
 
-  if (options.agents) {
-    if (dryRun) created.push('AGENTS.md');
-    else {
-      const outcome = writeAgentsFile(join(cwd, 'AGENTS.md'));
-      created.push(outcome === 'created' ? 'AGENTS.md' : `AGENTS.md (${outcome})`);
-    }
-  }
-
   // Graphcache keeps an object without a key inside the one that holds it: the types that may be one.
   const keyless = graphcache ? keylessInSchema(model, config) : [];
-  const component = views ? firstComponent(model, generated) : undefined;
-  const componentFile = component && relative(cwd, join(dirname(config.output), `${component.name}.tsx`));
+  const component = views ? firstComponent(model, generated, !!deps.next) : undefined;
+  const componentPath = component && join(dirname(config.output), `${component.name}.tsx`);
+  const componentFile = componentPath && relative(cwd, componentPath).split(sep).join('/');
   // The project's own tactiql, in a form that never downloads the unrelated npm package named tactiql.
   const run = runner(cwd);
+
+  // The first component, once: with the config, unless the app has a module to copy from or a file of that name.
+  let example = moduleWithQuery(cwd, config);
+  const scaffolded = !existing && !example && !!component && !existsSync(componentPath!);
+  if (scaffolded) {
+    write(componentPath!, component.code);
+    example = componentPath;
+    decisions.push(`Example: ${dryRun ? 'would write' : 'wrote'} ${componentFile}, a component that reads the schema's first query field. Nothing renders it yet.`);
+  }
+
+  if (options.agents) {
+    const agents = writeAgentFiles(cwd, { form: run, schema: config.schema, generated: config.output, example }, dryRun);
+    created.push(...agents.created);
+    edited.push(...agents.edited);
+    decisions.push(...agents.decisions);
+  }
+
   const next = [
     // The generated module imports its types from the runtime: until it is installed, "check" says TACTIQL1353 where a query starts.
     ...(deps['@tactiql/runtime'] ? [] : [`Install the runtime the generated module imports: "${installer(cwd, '@tactiql/runtime')}" (the version of tactiql).`]),
     ...(scalars ? [scalars] : []),
+    // Nothing to write where a module starts a query already.
     ...(component
-      ? [`Write a component, ${componentFile}, and render it under your urql Provider, inside <QueryRoot>:\n\n${component.code.replace(/^/gm, '      ').replace(/^\s+$/gm, '')}`]
+      ? scaffolded
+        ? [`Render ${componentFile} under your urql Provider, inside <QueryRoot>.`]
+        : example ? [] : [`Write a component, ${componentFile}, and render it under your urql Provider, inside <QueryRoot>:\n\n${component.code.replace(/^/gm, '      ').replace(/^\s+$/gm, '')}`]
       : ['Read data: const query = startQuery(); query.<field> — imported from the generated module.']),
     ...(views && !component ? [`Render the app inside <QueryRoot> (${relative(cwd, root)}).`] : []),
     ...(snapshot ? [`${kept ? 'Commit' : `Once a screen reads data: "${run} codegen --snapshot", and commit`} ${relative(cwd, snapshot.file)} with each change: ` +
       `the pull request's diff shows what the change costs on the network, and "${run} diff" says it in words.`] : []),
     ...(deps.next ? [NEXT_SESSION_STEP] : []),
     ...(keyless.length ? [keylessStep(keyless, run)] : []),
-    options.agents
-      ? `Run "${run} check" after every change, in this package (the one that depends on @tactiql/cli).`
-      : `Run "${run} check" after every change, in this package (the one that depends on @tactiql/cli); "${run} init --agents" adds the guide for coding agents to AGENTS.md.`,
-    'To go back: delete the component and the files listed above; nothing else of the app was changed' +
+    `Run "${run} check" after every change, in this package (the one that depends on @tactiql/cli).`,
+    'To go back: delete the files listed above; nothing else of the app was changed' +
       (edited.length ? ` but ${edited.join(', ')}` : '') + '.',
   ];
   if (context.json) {

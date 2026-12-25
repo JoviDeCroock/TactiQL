@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 import { runCli } from './in-process.ts';
 import { LIST_ITEM_COST } from '@tactiql/compiler';
 
@@ -528,6 +529,7 @@ describe('tactiql init', () => {
         include: ['src'],
       }),
     );
+    linkRuntime(root);
     const init = await tactiql(root, 'init');
     expect(init.status).toBe(0);
     // Not asked for in the config: a check passes before the first "tactiql codegen --snapshot".

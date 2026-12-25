@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { withCliSkills } from './cli-skills.mjs';
 import { verifyPackage } from './verify-package.mjs';
 
 const repo = dirname(import.meta.dirname);
@@ -54,7 +55,9 @@ try {
   const before = cleanCommit();
   const args = ['--silent', '--filter', '@tactiql/*', 'pack', '--out', join(staging, '%s.tgz')];
   const js = /\.[cm]?js$/.test(pnpm);
-  execFileSync(js ? process.execPath : pnpm, js ? [pnpm, ...args] : args, { cwd: repo, stdio: 'inherit' });
+  withCliSkills(() =>
+    execFileSync(js ? process.execPath : pnpm, js ? [pnpm, ...args] : args, { cwd: repo, stdio: 'inherit' }),
+  );
   const sums = [];
   for (const name of [...packages.keys()].sort()) {
     const stem = name.slice(1).replace('/', '-');

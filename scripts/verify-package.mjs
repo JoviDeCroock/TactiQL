@@ -19,6 +19,8 @@ export function verifyPackage(archive, { name, version, packages }) {
   if (pkg.bin) exported(pkg.bin);
   requireFile('README.md');
   requireFile('LICENSE');
+  // What `tactiql init` writes into an app: without it, init fails there.
+  if (name === '@tactiql/cli') requireFile('skills/tactiql-query/SKILL.md');
   for (const [dependency, range] of Object.entries({ ...pkg.dependencies, ...pkg.optionalDependencies })) {
     assert(!/^(workspace|link|file):/.test(range), `${name} has a local dependency on ${dependency}`);
     if (dependency.startsWith('@tactiql/')) {

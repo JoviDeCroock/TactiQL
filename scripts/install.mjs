@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
+import { withCliSkills } from './cli-skills.mjs';
 import { verifyPackage } from './verify-package.mjs';
 
 const repo = dirname(import.meta.dirname);
@@ -94,8 +95,7 @@ function install(args) {
       '--out',
       join(scratch, '%s.tgz'),
     ];
-    if (built) run('pnpm', pack, repo);
-    else run('npx', ['--yes', packageManager, ...pack], repo);
+    withCliSkills(() => (built ? run('pnpm', pack, repo) : run('npx', ['--yes', packageManager, ...pack], repo)));
     // Validate the entire set before changing the app. A forced build can
     // still leave declarations and JavaScript from a module that was removed.
     const { version } = JSON.parse(readFileSync(join(repo, 'packages/compiler/package.json'), 'utf8'));

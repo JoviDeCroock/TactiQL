@@ -133,7 +133,7 @@ function snapshot(dir: string): Record<string, string> {
 }
 
 describe('tactiql init in an app that uses urql', () => {
-  it('finds the schema, the tsconfig, the Vite config and the Provider; writes what is missing; prints the first component', async () => {
+  it('finds the schema, the tsconfig, the Vite config and the Provider; writes what is missing, a first component included', async () => {
     const dir = urqlApp('app');
     const { status, stdout, stderr } = await init(dir);
     expect(stderr).toBe('');
@@ -156,25 +156,21 @@ describe('tactiql init in an app that uses urql', () => {
     expect(readFileSync(join(dir, 'src/client.ts'), 'utf8')).toContain('new Client(');
     expect(readFileSync(join(dir, 'tsconfig.json'), 'utf8')).toContain('"files": []');
     expect(stdout).toContain(
-      'Wrote tactiql.config.ts\nWrote src/graphql.ts\nWrote src/graphql.testing.ts\nWrote src/QueryRoot.tsx\nEdited vite.config.ts\n',
+      'Wrote tactiql.config.ts\nWrote src/graphql.ts\nWrote src/graphql.testing.ts\nWrote src/QueryRoot.tsx\nWrote src/Books.tsx\nWrote AGENTS.md\n',
     );
 
     // The first component, on the schema's first query field: it compiles as it is.
-    expect(stdout).toContain(
-      'Write a component, src/Books.tsx, and render it under your urql Provider, inside <QueryRoot>:',
-    );
-    const json = (await init(dir, '--json', '--dry-run')).json;
-    expect(json.component.code).toBe(
+    expect(stdout).toContain('  - Render src/Books.tsx under your urql Provider, inside <QueryRoot>.');
+    expect(readFileSync(join(dir, 'src/Books.tsx'), 'utf8')).toBe(
       "import { startQuery } from './graphql';\n\nexport function Books() {\n  const query = startQuery();\n  const books = query.books;\n" +
         '  return (\n    <ul>\n      {books.map((book) => (\n        <li key={book.id}>{book.title}</li>\n      ))}\n    </ul>\n  );\n}\n',
     );
-    writeFileSync(join(dir, 'src/Books.tsx'), json.component.code);
     const check = await runCli(dir, ['check']);
     expect(check.stdout).toContain('1 operation(s) OK');
     expect(check.status).toBe(0);
   });
 
-  it("prints a component with the first field's required arguments as props", async () => {
+  it("writes a component with the first field's required arguments as props", async () => {
     const dir = urqlApp('args', {
       'schema.graphql':
         'type Query { book(id: ID!, lang: String = "en"): Book }\ntype Book { id: ID! title: String! }\n',
@@ -184,7 +180,6 @@ describe('tactiql init in an app that uses urql', () => {
       "import { startQuery } from './graphql';\n\nexport function BookView({ id }: { id: string }) {\n  const query = startQuery();\n  const book = query.book({ id });\n" +
         '  if (book == null) return <p>Not found</p>;\n  return <p>{book.title}</p>;\n}\n',
     );
-    writeFileSync(join(dir, 'src/BookView.tsx'), json.component.code);
     expect((await runCli(dir, ['check'])).status).toBe(0);
   });
 
@@ -220,7 +215,6 @@ describe('tactiql init in an app that uses urql', () => {
       "import { startQuery } from './graphql';\n\nexport function Entities() {\n  const query = startQuery();\n  const entities = query.entities;\n" +
         '  return (\n    <ul>\n      {entities.map((entity) => (\n        <li key={entity.id}>{entity.name}</li>\n      ))}\n    </ul>\n  );\n}\n',
     );
-    writeFileSync(join(dir, 'src/Entities.tsx'), json.component.code);
     expect((await runCli(dir, ['check'])).status).toBe(0);
   });
 
@@ -262,6 +256,8 @@ describe('tactiql init in an app that uses urql', () => {
     expect(status).toBe(0);
     expect(stdout).toContain("connect({ url, fetchOptions, session: (await cookies()).get('session-id')?.value })");
     expect(stdout).toContain("connect({ url: '/graphql', session })");
+    // A component is a server one there unless it says otherwise, and startQuery() is an error in it.
+    expect((await init(dir, '--dry-run', '--json')).json.component.code).toMatch(/^'use client';\n\nimport /);
     expect((await init(urqlApp('not-next'), '--dry-run')).stdout).not.toContain('session-id');
     // No Graphcache: nothing about keys.
     expect((await init(urqlApp('no-graphcache'), '--dry-run')).stdout).not.toContain('Graphcache keeps');
@@ -303,6 +299,26 @@ describe('tactiql init in an app that uses urql', () => {
     expect(again.stdout).toContain('- QueryRoot: src/QueryRoot.tsx exists; left as it is.');
     expect(again.stdout).toContain('Nothing to write: the project already has everything init writes.');
     expect(snapshot(dir)).toEqual(before);
+  });
+
+  it('writes the first component once, never over a file, and not where a module already starts a query', async () => {
+    const dir = urqlApp('example-once');
+    await init(dir);
+    rmSync(join(dir, 'src/Books.tsx'));
+    const again = await init(dir);
+    expect(again.stdout).toContain('Write a component, src/Books.tsx, and render it');
+    expect(Object.keys(snapshot(dir))).not.toContain('src/Books.tsx');
+    // A file of that name is the app's.
+    const own = urqlApp('example-own', { 'src/Books.tsx': '// mine\n' });
+    await init(own);
+    expect(readFileSync(join(own, 'src/Books.tsx'), 'utf8')).toBe('// mine\n');
+    // Another module to copy from: that one is what agents are pointed at, not its test.
+    const query =
+      "import { startQuery } from './graphql';\nexport const Shelf = () => <p>{startQuery().books.length}</p>;\n";
+    const has = urqlApp('example-has', { 'src/Shelf.tsx': query, 'src/A.test.tsx': query });
+    await init(has);
+    expect(Object.keys(snapshot(has))).not.toContain('src/Books.tsx');
+    expect(readFileSync(join(has, 'AGENTS.md'), 'utf8')).toContain('- **Copy** `src/Shelf.tsx` or another');
   });
 
   // ESLint (9 and 10, default settings) reports the generated module's /* eslint-disable */ as
@@ -514,7 +530,7 @@ describe('tactiql init --schema <url>', () => {
     expect(status).toBe(0);
     expect(stdout).toContain('would write its SDL to schema.graphql');
     expect(stdout).toContain('Would write schema.graphql\n');
-    expect(stdout).toContain('Write a component, src/Books.tsx');
+    expect(stdout).toContain('Would write src/Books.tsx\n');
     expect(snapshot(dir)).toEqual(before);
   });
 });
