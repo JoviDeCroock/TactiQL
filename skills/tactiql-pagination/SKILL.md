@@ -12,7 +12,7 @@ For a cursor connection, the two inline functions describe how to fetch a page a
 ```tsx
 const feed = startPages(
   (query, after: string | null = null) => query.todos({ first: 20, after }),
-  page => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null,
+  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
 );
 ```
 
