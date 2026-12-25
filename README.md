@@ -74,7 +74,7 @@ npx --no -- tactiql init
 ```
 
 `tactiql init` generates types and helpers from your schema, adds the Vite plugin or tells you
-where to put it, and prints a first component. Then
+where to put it, and writes a first component. Then
 [connect it to your API](docs/guide/setup.md#render-your-first-query).
 
 Keep the `--no --`: the npm package named plain `tactiql` is an unrelated project. For Preact,
@@ -163,9 +163,9 @@ New to TactiQL? [Build a small app](docs/guide/tutorial.md), or add it to yours 
 
 ### For coding agents
 
-Building an app with TactiQL: install the [skills](skills/) with
-`npx skills add JoviDeCroock/TactiQL`, and run `tactiql agents` for the guide that matches the
-installed version. Working on this repository: read [AGENTS.md](AGENTS.md).
+`tactiql init` adds a short section to your app's `AGENTS.md` and [skills](skills/), so an agent there knows
+when to use TactiQL and how to check its work ([details](docs/guide/cli.md#working-with-coding-agents)).
+`tactiql agents` prints the full guide for the installed version. Working on this repository: read [AGENTS.md](AGENTS.md).
 
 ## Not built yet
 

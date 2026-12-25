@@ -39,10 +39,10 @@ The exit code is 0 without errors, 1 with errors, and 2 for a usage or config pr
 
 | Command | What it does |
 | --- | --- |
-| `tactiql init` | Writes the config, `src/graphql.ts`, `src/graphql.testing.ts` and `src/QueryRoot.tsx`, adds the Vite plugin and prints a first component. Leaves files you already have alone |
+| `tactiql init` | Writes the config, `src/graphql.ts`, `src/graphql.testing.ts` and `src/QueryRoot.tsx`, adds the Vite plugin and writes a first component. Also sets the app up [for coding agents](#working-with-coding-agents). Leaves files you already have alone |
 | `init --schema <file or url>` | Reads the schema from a file, or introspects an endpoint. `--header "Name: value"` sends a header |
 | `init --dry-run` | Shows the same and writes nothing |
-| `init --agents` | Also writes the [agent guide](#working-with-coding-agents) into `AGENTS.md` |
+| `init --no-agents` | The same without the files for coding agents |
 | `tactiql codegen` | Writes the schema module, `graphql.cache.ts` with Graphcache, and the [operations snapshot](costs.md#keep-the-snapshot-current) if you keep one |
 | `codegen --snapshot` | Writes the snapshot for the first time |
 | `codegen --check` | Writes nothing. Exits 1 when a generated file is out of date |
@@ -268,22 +268,33 @@ Without the source, it reports only the requests that fail and the fields they f
 
 An agent can use TactiQL the way you do: edit, run a command, fix what it says.
 
-1. Install the [TactiQL skills](../../skills/) from your app's directory with
-   `npx skills add JoviDeCroock/TactiQL`. There is one each for
-   [setup](../../skills/tactiql-setup/SKILL.md), [queries](../../skills/tactiql-query/SKILL.md),
-   [mutations](../../skills/tactiql-mutation/SKILL.md),
-   [pagination](../../skills/tactiql-pagination/SKILL.md),
-   [server rendering](../../skills/tactiql-server/SKILL.md),
-   [testing](../../skills/tactiql-test/SKILL.md) and
-   [diagnostics](../../skills/tactiql-diagnose/SKILL.md).
-2. Run `npx --no -- tactiql init --agents` to write the guide into `AGENTS.md`. `tactiql check`
-   notes when it is from another version.
+`tactiql init` tells the agents in your app that TactiQL is there. Commit what it writes:
 
-The guide comes from the installed version, so it matches your code:
+- **A section in `AGENTS.md`** of at most 15 lines: when to use TactiQL and when not to, the file to
+  copy, and the command that checks the work. Your own text in the file stays as it is. If the app has a
+  `CLAUDE.md` that does not import `AGENTS.md`, the section goes there too, because Claude Code then
+  skips `AGENTS.md`.
+- **Skills** in `.claude/skills` and `.agents/skills`, one each for
+  [queries](../../skills/tactiql-query/SKILL.md),
+  [mutations](../../skills/tactiql-mutation/SKILL.md),
+  [pagination](../../skills/tactiql-pagination/SKILL.md),
+  [server rendering](../../skills/tactiql-server/SKILL.md),
+  [testing](../../skills/tactiql-test/SKILL.md) and
+  [diagnostics](../../skills/tactiql-diagnose/SKILL.md).
+
+In an app that already has TactiQL, run `npx --no -- tactiql init` again to add them. Do the same after an
+update: `tactiql check` notes when the section is from another version. `init` replaces its own
+section and skills, and leaves one you changed alone and says so: keep your rules outside the section's
+markers. `--no-agents` writes none of this.
+
+For an agent that sets TactiQL up in the first place, install the
+[setup skill](../../skills/tactiql-setup/SKILL.md) with `npx skills add JoviDeCroock/TactiQL`.
+
+The section points to a longer guide in the CLI, which always matches the installed version:
 
 | Command | What it prints |
 | --- | --- |
-| `tactiql agents` | The guide: the mental model, the argument rules, the [patterns](patterns.md#patterns), the workflow and every diagnostic |
+| `tactiql agents` | The guide: when to use TactiQL, the mental model, the argument rules, the [patterns](patterns.md#patterns), the workflow and every diagnostic |
 | `tactiql agents <topic>` | One topic: `server-components`, `auth`, `pagination`, `mutations`, `client-state`, `testing`, `later-parts`, `again`, `costs` or `commands`. A task's name works too, such as `sign-in` |
 | `tactiql agents --topics` | The list of topics |
 | `tactiql agents --all` | The guide and every topic |

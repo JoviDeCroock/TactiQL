@@ -1,6 +1,6 @@
 # tactiql: guide for coding agents
 
-This project fetches GraphQL data with tactiql: a compiler writes the queries from what the code reads. <!-- tactiql:run -->
+This project fetches GraphQL data with tactiql: a compiler writes the queries from what the code reads. **Use it** for every read or write of the schema's data in a component: a new field on a screen, a list, a detail view, two types on one screen, a mutation. **Don't use it** for data the schema does not have (one call to another endpoint is less work with `fetch` or RPC; data many screens show belongs in the schema), to implement an API endpoint, or for state only the browser has. <!-- tactiql:run -->
 
 ## Topics: `tactiql agents <topic>` prints one, from the installed version (so always current); read it before the task
 

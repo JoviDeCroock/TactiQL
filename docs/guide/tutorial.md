@@ -94,7 +94,8 @@ npx --no -- tactiql init
 ```
 
 `init` reads `schema.graphql` and writes `src/graphql.ts`, which your components import from. It also
-writes `src/QueryRoot.tsx`, which shows a loading message and an error with a Retry button.
+writes `src/QueryRoot.tsx`, which shows a loading message and an error with a Retry button, and a first
+component, `src/Todos.tsx`, which this guide does not use. Delete it once you have your own.
 
 ## Show the list
 

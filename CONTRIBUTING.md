@@ -179,6 +179,7 @@ changes to call resolution and recursive analysis.
 - [`packages/cli/agents.md`](packages/cli/agents.md) and
   [`packages/cli/topics/`](packages/cli/topics/): the guide `tactiql agents` prints for coding agents
   in an app, shipped with the CLI.
-- [`skills/`](skills/): the installable skills for agents building apps.
+- [`skills/`](skills/): the skills for agents building apps. `tactiql init` writes them into an app, so the
+  CLI's package carries a copy (`scripts/cli-skills.mjs`).
 - [`docs/`](docs/): the Pracht documentation site. From the repository root, run `pnpm docs:dev`
   to read it locally or `pnpm docs:build` to export it to `docs/dist/client/`.

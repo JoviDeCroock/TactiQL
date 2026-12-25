@@ -22,9 +22,12 @@ npx --no -- tactiql init
   to it, `src/graphql.testing.ts` has a mock client for tests.
 - `src/QueryRoot.tsx`, a [`QueryBoundary`](loading.md#loading-and-errors) that shows a loading message
   while a query loads, and an error with a Retry button when it fails.
+- A first component on your schema's first query field, such as `src/Todos.tsx`.
+- A section in `AGENTS.md` and skills that tell [coding agents](cli.md#working-with-coding-agents) how to
+  use TactiQL. Add `--no-agents` to leave them out.
 
 It also adds `tactiql()` to your Vite plugins, before React's plugin. If it can't edit the config, it
-prints the change to make. Last, it prints a first component for your schema.
+prints the change to make.
 
 No schema file at hand? `npx --no -- tactiql init --schema <url>` reads it from an endpoint. The
 option also takes an SDL file or an introspection result (`.json`). If the endpoint needs a token, add
@@ -33,7 +36,7 @@ changes without writing them.
 
 ### Render your first query
 
-Save the component that `tactiql init` prints. Its fields depend on your schema. With the
+Start from the component that `tactiql init` wrote. Its fields depend on your schema. With the
 [Todos schema](../../examples/todos/schema.graphql), a list of the first five todos looks like this:
 
 ```tsx
