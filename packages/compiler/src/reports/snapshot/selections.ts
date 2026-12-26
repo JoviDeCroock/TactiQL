@@ -1,5 +1,5 @@
 /** The field lines of an operation's section in the snapshot: its document with the fragments flattened, and the notes of each field. */
-import { type DocumentNode, type FieldNode as GraphQLFieldNode, type FragmentDefinitionNode, getNullableType, isListType, Kind, type OperationDefinitionNode, parse, type SelectionSetNode } from 'graphql';
+import { type DocumentNode, type FragmentDefinitionNode, getNullableType, isListType, Kind, type OperationDefinitionNode, parse, type SelectionSetNode } from 'graphql';
 import type { LinkedOperation } from '../../compiler/compiler-types.ts';
 import type { Compiler } from '../../compiler/compiler.ts';
 import { printInline } from '../../shared/print.ts';
@@ -81,24 +81,23 @@ export function fieldsOf(
         else merge(inlineOf(into, type, on, path).children, selection.selectionSet, type, path, spreads);
         continue;
       }
-      const field = selection as GraphQLFieldNode;
-      if (field.name.value === '__typename') continue;
-      const args = field.arguments?.length ? `(${field.arguments.map(printInline).join(', ')})` : '';
-      const key = `${field.name.value}${args}`;
-      const responseKey = field.alias?.value ?? field.name.value;
+      if (selection.name.value === '__typename') continue;
+      const args = selection.arguments?.length ? `(${selection.arguments.map(printInline).join(', ')})` : '';
+      const key = `${selection.name.value}${args}`;
+      const responseKey = selection.alias?.value ?? selection.name.value;
       const at = path ? `${path}.${responseKey}` : responseKey;
       let node = into.find((each) => !each.inline && each.key === key);
-      const type = schema.field(on, field.name.value)?.type;
+      const type = schema.field(on, selection.name.value)?.type;
       if (!node) {
         node = {
-          key, name: field.name.value, args, directives: new Set(), on, path: at,
-          list: !!type && isListType(getNullableType(type)), limit: listLimit(schema, on, field), children: [],
-          ...(field.alias ? { alias: field.alias.value } : {}),
+          key, name: selection.name.value, args, directives: new Set(), on, path: at,
+          list: !!type && isListType(getNullableType(type)), limit: listLimit(schema, on, selection), children: [],
+          ...(selection.alias ? { alias: selection.alias.value } : {}),
         };
         into.push(node);
       }
-      node.directives.add((field.directives ?? []).map(printInline).join(' '));
-      if (field.selectionSet) merge(node.children, field.selectionSet, namedType(type) ?? on, at, spreads);
+      node.directives.add((selection.directives ?? []).map(printInline).join(' '));
+      if (selection.selectionSet) merge(node.children, selection.selectionSet, namedType(type) ?? on, at, spreads);
     }
   };
   const inlineOf = (into: Node[], type: string, on: string, path: string): Node => {

@@ -325,7 +325,7 @@ export function mayNameOperation(compiler: Compiler, file: string, names: readon
   if (!fields) {
     fields = [compiler.schema.mutationType, compiler.schema.subscriptionType].flatMap((type) => {
       const found = type ? compiler.schema.schema.getType(type) : undefined;
-      return found && 'getFields' in found ? Object.keys((found as { getFields(): Record<string, unknown> }).getFields()).map(graphqlName) : [];
+      return found && 'getFields' in found ? Object.keys(found.getFields()).map(graphqlName) : [];
     });
     executorFields.set(compiler, fields);
   }
