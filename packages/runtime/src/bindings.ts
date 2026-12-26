@@ -1,7 +1,7 @@
 
 import { type AnyVariables, type Client, CombinedError, createRequest, type DocumentInput, type Operation, type OperationContext, type OperationResult, stringifyVariables } from '@urql/core';
 import { type MutationOptions, notCompiled, type OperationArtifact, type Pages, type PagesOptions, type QueryErrorEntry, type QueryOptions, type RefetchOptions, type SubscriptionOptions, toDocument } from './index.ts';
-import { addRenderCheck, answerOf, cachelessFrom, cachePartial, callsFor, carried, checkSessionClient, type CompiledDefinition, type CompiledFeedDefinition, completeResult, consumePreload, feedMisuse, firstPart, fromNetwork, guardUncompiled, isDefinition, isFeedDefinition, missedElsewhere, mutationExecutor, networkAnswer, onAnswer, preloaded, readCache, requestPolicyOf, sameShape, skippedBy, targetOf, warnPreloadMismatch } from './client.ts';
+import { addRenderCheck, answerOf, cachelessFrom, cachePartial, callsFor, carried, checkSessionClient, type CompiledDefinition, type CompiledFeedDefinition, completeResult, consumePreload, emptyRoot, feedMisuse, firstPart, fromNetwork, guardUncompiled, isDefinition, isFeedDefinition, missedElsewhere, mutationExecutor, networkAnswer, NO_VARIABLES, onAnswer, preloaded, readCache, requestPolicyOf, sameShape, skippedBy, targetOf, warnPreloadMismatch } from './client.ts';
 import { sharedRender } from './hydration.ts';
 import { isRestored, streams } from './hydration-reads.ts';
 import { answeredSince, lastWrite, now as tickNow, shownAgain } from './ledger.ts';
@@ -182,7 +182,6 @@ export interface Bindings {
  */
 const committed = new WeakSet<Client>();
 
-const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 const IDLE = Object.freeze({ pending: false, error: undefined });
 const NOT_STALE: Handed = Object.freeze({ errors: NO_ERRORS, stale: false, refreshing: false });
 
@@ -1043,7 +1042,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // Every root field is excluded: nothing is sent, and the root holds nothing. What
       // the call site had is let go, so asking again later is a first load.
       site.good = undefined;
-      const empty = (site.empty ??= Object.freeze({ __typename: artifact.skip!.root }));
+      const empty = (site.empty ??= emptyRoot(artifact));
       // As many dependencies as the effect of a call site that is sent (`[site, good, stale]`, below).
       useLayoutEffect(() => {
         site.shown = undefined;

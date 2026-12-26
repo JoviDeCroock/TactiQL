@@ -131,15 +131,16 @@ export function mirrorPage(inserted: Inserted, target: FeedTarget, key: number):
   return theirs && theirs.id === mine!.id ? { page: key, within: undefined, list: theirs.name } : undefined;
 }
 
+/** The response keys of an object's lists (a connection is one): `list` alone where it is given. */
+export const listNamesIn = (object: Record<string, unknown>, list: string | undefined): string[] =>
+  list !== undefined ? [list].filter((name) => name in object) : Object.entries(object).flatMap(([name, value]) => (Array.isArray(value) || (isObject(value) && (Array.isArray(value.edges) || Array.isArray(value.nodes))) ? [name] : []));
+
 /** A root feed's page: the response key of its list, its field, and the list as the server knows it (its field and argument values). */
 export function pageListOf(store: Store, key: number, list: string | undefined): { name: string; field: string; id: string } | undefined {
   let data: unknown;
   for (const view of store.views) for (const [shown, value] of view.shown()) if (shown === key) data = value;
   if (!isObject(data)) return undefined;
-  const names = list !== undefined ? [list].filter((name) => name in data) : Object.keys(data).filter((name) => {
-    const value = data[name];
-    return Array.isArray(value) || (isObject(value) && (Array.isArray(value.edges) || Array.isArray(value.nodes)));
-  });
+  const names = listNamesIn(data, list);
   if (names.length !== 1) return undefined;
   const asked = store.variables.get(key);
   const field = asked?.document && fieldsOf(asked.document).get(names[0]!)?.[0];

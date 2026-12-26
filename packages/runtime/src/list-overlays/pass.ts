@@ -4,7 +4,7 @@
  */
 import { byMember, entityKey, entityOf, type FeedTarget, type Inserted, isObject, memberOf, type Merged, type Scoped, type Shapes, valueAt } from '../optimistic.ts';
 import type { Asked } from '../views.ts';
-import { feedTargetOf, mirrorPage, pageOf, scopedTargetsOf } from './feeds.ts';
+import { feedTargetOf, listNamesIn, mirrorPage, pageOf, scopedTargetsOf } from './feeds.ts';
 import { namesOf, sameTrail } from './read-lists.ts';
 
 /** What an application of the overlays (optimistic.ts `apply`) hands the lists: its pass over the data. */
@@ -273,15 +273,12 @@ export function pass(given: Pass) {
     if ('page' in target) {
       if (path !== (target.within ?? '') || key === undefined || target.page !== key) return undefined;
       // A feed's page: the one list of its root, or for a nested feed the list it names in the entity.
-      const lists = target.list !== undefined ? [target.list].filter((field) => field in object) : Object.keys(object).filter((field) => {
-        const value = object[field];
-        return Array.isArray(value) || (isObject(value) && (Array.isArray(value.edges) || Array.isArray(value.nodes)));
-      });
+      const lists = listNamesIn(object, target.list);
       return lists.length === 1 ? lists[0] : undefined;
     }
     if ('place' in target) {
       // Page one of a nested feed whose parent has no key fields: the list at its place in the parent's query.
-      if (key !== target.place.key || !trail || trail.length !== target.place.path.length || trail.some((step, index) => step !== target.place.path[index])) return undefined;
+      if (key !== target.place.key || !trail || !sameTrail(trail, target.place.path)) return undefined;
       return target.key;
     }
     // Page one of a nested feed: the list of its parent's object, where the parent's query shows it.

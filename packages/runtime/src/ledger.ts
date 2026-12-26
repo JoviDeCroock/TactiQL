@@ -269,11 +269,7 @@ export interface LedgerOptions {
 export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false, restComing = () => false, refetches = () => false, owes = () => {} }: LedgerOptions = {}): LedgerOf {
   const view: LedgerOf = {
     onItsWay: (key) => !!ledgers.get(client)?.onItsWay.has(key),
-    onItsWaySinceWrite: (key) => {
-      const ledger = ledgers.get(client);
-      const newest = ledger && newestOnItsWay(ledger, key);
-      return newest !== undefined && newest > ledger!.wrote;
-    },
+    onItsWaySinceWrite: (key) => onItsWaySince(client, key),
     askedAt: (tag) => {
       const ledger = ledgers.get(client);
       return ledger?.sent.get(tag) ?? ledger?.tick ?? 0;
@@ -387,9 +383,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
   ledger.ask = (operation: Operation) => {
     if (leans(ledger, operation, refetches)) return;
     // urql holds the key, nothing of it on its way, and would drop this ask: let go first (see `heldWhen`).
-    if (operation.kind === 'query' && operation.context.requestPolicy !== 'network-only' && held(client, operation.key)) {
-      ledger.reexecute(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
-    }
+    if (operation.kind === 'query' && operation.context.requestPolicy !== 'network-only' && held(client, operation.key)) release(ledger, operation);
     ledger.reexecute(operation);
     if (operation.kind !== 'query') return;
     // urql dispatches what it queued a microtask later (queued first, so it runs before this);

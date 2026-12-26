@@ -101,9 +101,7 @@ export function sessionApi(clients: ReadonlySignal<Client | null>): SessionApi {
     pages: (definition, ...rest) => {
       // The pages of the client current at the call, all of them (as api.fetch() finishes on the client it started on).
       const core = current('api.pages()');
-      if (core instanceof Error) {
-        return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(core) }) };
-      }
+      if (core instanceof Error) return failing(core);
       return core.pages(definition, ...rest);
     },
     query: (artifact, variables, read, options) => {
