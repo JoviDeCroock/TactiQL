@@ -7,7 +7,6 @@ import { buildSchema, getOperationAST, graphql, parse, type DocumentNode } from 
 const schema = buildSchema(readFileSync(join(process.cwd(), 'schema.graphql'), 'utf8'));
 
 export interface Logged {
-  operation: string;
   variables: Record<string, unknown>;
   /** The country the operation was sent for, as the server read it. */
   country: string | undefined;
@@ -31,12 +30,11 @@ const rootValue = {
   }),
 };
 
-export async function execute(body: { query: string; variables?: Record<string, unknown>; operationName?: string }): Promise<unknown> {
+export async function execute(body: { query: string; variables?: Record<string, unknown> }): Promise<unknown> {
   const variables = body.variables ?? {};
   const document = parse(body.query);
   const country = countryOf(document, variables);
-  const operation = body.operationName ?? getOperationAST(document)?.name?.value ?? '';
-  state.log.push({ operation, variables, country });
+  state.log.push({ variables, country });
   // A little while: two visitors' requests overlap.
   await new Promise((resolve) => setTimeout(resolve, 50));
   return graphql({ schema, source: body.query, rootValue, variableValues: variables, contextValue: { country } });
