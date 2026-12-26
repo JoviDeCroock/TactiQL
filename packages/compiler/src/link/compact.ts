@@ -279,7 +279,7 @@ export function writeArtifact(artifact: Record<string, unknown>, lists: TypeList
   const rest = compact ? Object.fromEntries(Object.entries(artifact).filter(([name]) => !Object.hasOwn(compact, name))) : artifact;
   let code = JSON.stringify(rest);
   if (routes && pages?.some((each) => each.compact)) {
-    // `routes` and a route's `pages` are written last (see `artifact` in compiler.ts): the order of keys stays.
+    // `routes` and a route's `pages` are written last (see `artifact` in linking.ts): the order of keys stays.
     const route = (each: Record<string, unknown>, index: number) => {
       const { pages: _, ...others } = each;
       return `${JSON.stringify(others).slice(0, -1)},"pages":${pages[index]!.code}}`;

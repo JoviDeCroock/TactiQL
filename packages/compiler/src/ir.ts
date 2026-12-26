@@ -119,7 +119,7 @@ export interface SpreadNode {
   loads?: LoadedCode | undefined;
   /**
    * Spread where a callback is called with the data: the compiler's own bookkeeping of
-   * what the callback reads, merged into the set when it can be (see `isMerged` in operation-link.ts).
+   * what the callback reads, merged into the set when it can be (see `isMerged` in inlined-fragments.ts).
    */
   merge?: true | undefined;
   /**
@@ -136,7 +136,7 @@ export interface SpreadNode {
   /**
    * Writes to module-level values the root's function does while it renders, after its
    * query starts and before the site renders: an ambient value of the fragment that reads
-   * one was computed before it (see `checkWrites` in operation-link.ts).
+   * one was computed before it (see `checkWrites` in ambient-values.ts).
    */
   writes?: readonly AmbientWrite[] | undefined;
 }
@@ -489,7 +489,7 @@ export interface OperationIR {
   optimisticWrites?: Readonly<Record<string, readonly string[]>> | undefined;
   /** An optimistic value or `patch` the compiler refused (an error says why), by its range: it may write any type's fields. */
   writesNotKnown?: { option: 'optimistic' | 'patch'; start: number; end: number }[] | undefined;
-  /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`), and whether it inserts into a list. */
+  /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`). */
   refetch?: RefetchOption | undefined;
   /**
    * A query's `stableUnder`, as its definition writes it (`startQuery({ stableUnder })`,
@@ -499,6 +499,7 @@ export interface OperationIR {
   stableUnder?: { readonly fields: readonly string[]; readonly start: number; readonly end: number } | undefined;
   /** A subscription's `refetch` (the types whose queries refetch on each event): whether its events ask a list whose count a page reads (TACTIQL1364). */
   eventRefetch?: RefetchOption | undefined;
+  /** Whether a mutation call inserts into a list. */
   insertCall?: boolean | undefined;
   /** A mutation or subscription call with `insert` or `remove`: its module installs the runtime's lists (`installLists()`). */
   changesLists?: true | undefined;
@@ -556,7 +557,7 @@ export interface OperationIR {
  * A field an optimistic value writes whole under an object with key fields (`reactionGroups`, a list
  * of a type without key fields; `reactors(first: 0)`, a field with arguments): what it writes has to
  * have every field the project's queries read there, on each type the object can be, or a query
- * cannot show it (see `Compiler.valueDiagnostics`).
+ * cannot show it (see `insertDiagnostics` in insert-plans.ts).
  */
 export interface ValueCheck {
   /** `addReaction()`, for messages. */
