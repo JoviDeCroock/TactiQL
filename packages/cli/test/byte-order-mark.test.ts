@@ -40,7 +40,9 @@ interface JsonDiagnostic {
   fix?: { edits: { file: string; range: Range; text: string }[] };
 }
 
-describe.each(['typescript', 'tsrs'])('the commands on files with a byte order mark, on %s', (backend) => {
+// One backend: the commands print positions the compiler gives; its byte-order-mark.test.ts holds those on both.
+const backend = 'tsrs';
+describe('the commands on files with a byte order mark, on tsrs', () => {
   const roots: string[] = [];
   afterAll(() => {
     for (const root of roots) rmSync(root, { recursive: true, force: true });
