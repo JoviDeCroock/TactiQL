@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Browser, type BrowserPage } from 'happy-dom';
 import HistoryItemList from 'happy-dom/lib/history/HistoryItemList.js';
+import { $ } from '../helpers';
 import { clear, log, root, type Server, streaming, until } from './harness';
 
 // happy-dom (20.14.6) drops the entries after the current one on replaceState, as on pushState;
@@ -19,6 +20,8 @@ HistoryItemList.prototype.replace = function (this: HistoryItemList, item: Histo
   this.currentItem = item;
   this.items[index] = item;
 };
+
+export { $, click, isHydrated, text } from '../helpers';
 
 /** GraphQL requests the browser (happy-dom) sent, by operation name. */
 export const browserRequests: string[] = [];
@@ -100,20 +103,12 @@ export async function open(browser: Browser, url: string, hydrated: (page: Brows
   return page;
 }
 
-/** React attaches its fiber to elements it hydrated. */
-export function isHydrated(element: object | null): boolean {
-  return !!element && Object.keys(element).some((key) => key.startsWith('__reactFiber'));
-}
-
-export const $ = (page: BrowserPage, selector: string) => page.mainFrame.document.querySelector(selector);
-export const text = (page: BrowserPage, selector: string) => $(page, selector)?.textContent ?? null;
 /** The text a visitor sees: the body's, without the scripts' (inline data a framework streams is not on screen). */
 export const visibleText = (page: BrowserPage) => {
   const body = page.mainFrame.document.body.cloneNode(true) as unknown as { querySelectorAll(selector: string): { remove(): void }[]; textContent: string | null };
   for (const element of body.querySelectorAll('script, style, template')) element.remove();
   return body.textContent ?? '';
 };
-export const click = (page: BrowserPage, selector: string) => ($(page, selector) as unknown as { click(): void }).click();
 
 /** Appends HTML a server streamed after the document to a tab's body, running its scripts as a parser does. */
 function appendStreamed(page: BrowserPage, html: string): void {

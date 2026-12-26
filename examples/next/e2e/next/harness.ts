@@ -9,14 +9,15 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isCall, type Traced } from '@tactiql/next/loader';
 import { expect } from 'vitest';
-import { lookUntil } from '../../../../vitest.shared';
 import { GENERATED } from '../generated';
+import { alive, freePort, treeOf, until } from '../helpers';
+
+export { alive, treeOf, until, untilAnswered } from '../helpers';
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -89,18 +90,6 @@ export function unjournal(file: string): void {
   unlinkSync(kept);
 }
 
-/** A process and everything it started, deepest first (Next.js's server and its workers run under `next`). */
-export function treeOf(pid: number): number[] {
-  const children = new Map<number, number[]>();
-  for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')) {
-    const [child, parent] = line.trim().split(/\s+/).map(Number);
-    children.set(parent!, [...(children.get(parent!) ?? []), child!]);
-  }
-  const all = [pid];
-  for (let index = 0; index < all.length; index++) all.push(...(children.get(all[index]!) ?? []));
-  return all.reverse();
-}
-
 /** The parent of a process, as `ps` says it; undefined once it ended. */
 export function parentOf(pid: number): number | undefined {
   try {
@@ -109,15 +98,6 @@ export function parentOf(pid: number): number | undefined {
     return undefined;
   }
 }
-
-export const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 function killTree(pid: number): void {
   for (const each of treeOf(pid)) {
@@ -214,22 +194,6 @@ export async function toggle(server: Server, id: string): Promise<void> {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ query: `mutation e2e_toggle { toggleTodo(id: "${id}") { id status } }` }),
-  });
-}
-
-/**
- * A port the system has free now (an ephemeral one, as \`listen(0)\` picks): not a fixed range,
- * which the e2e runs of other checkouts on the same machine use too. Taken between the check
- * and the server's start, \`serve\` starts again on another.
- */
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
-    });
   });
 }
 
@@ -402,39 +366,6 @@ function nextSaid(output: string): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => /Ready in|Compiled|compile:/.test(line) && /\d(\.\d+)?m?s\b/.test(line));
-}
-
-/**
- * Waits for a check of what this process holds (the page happy-dom runs here, a child's output or
- * exit, a file): `lookUntil`'s rule, a look every 100 ms, given up only after `timeout` ms and
- * `timeout / 100` looks, so a stall of this process does not use up the wait of the page's work.
- */
-export async function until(check: () => boolean, timeout: number, describe: () => string = () => ''): Promise<void> {
-  const passed = (): boolean => {
-    try {
-      return check();
-    } catch {
-      return false;
-    }
-  };
-  if (!(await lookUntil(passed, (seen) => seen, { timeout, every: 100 }))) throw new Error(`Timed out. ${describe()}`);
-}
-
-/**
- * Waits for an answer of the server, on the clock: each look is a request the server answers, which
- * can take seconds while it compiles, so a count of looks would stretch the wait as much; and the
- * work waited for is the server's, in its own process, while a look still comes after any stall of
- * this one before the wait ends.
- */
-export async function untilAnswered(check: () => Promise<boolean>, timeout: number, describe: () => string = () => ''): Promise<void> {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    try {
-      if (await check()) return;
-    } catch {}
-    if (Date.now() > deadline) throw new Error(`Timed out. ${describe()}`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
 }
 
 /**
