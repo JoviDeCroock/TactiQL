@@ -3,6 +3,9 @@
  * `pnpm test:ci`: every check of CI, for the commit checked out here, without a pull request. It pushes the
  * commit to a branch `ci/<commit>`, says how each job ends as it does, and removes the branch.
  * `pnpm test:matrix:ci` does the same with a branch `matrix/<commit>`, on which the edit matrix runs (matrix.yml).
+ *
+ * The matrix takes over three hours of runners, so it stops when nothing the matrix is for changed since the last commit
+ * it passed on; `pnpm test:matrix:ci --anyway` runs it.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -25,8 +28,21 @@ interface Job {
 if (run('git', 'status', '--porcelain', '--untracked-files=no'))
   throw new Error('CI tests a commit, and files here have changes that are not in one. Commit them first.');
 const commit = run('git', 'rev-parse', 'HEAD');
-const branch = `${process.argv[2] ?? 'ci'}/${commit.slice(0, 12)}`;
+const flags = process.argv.slice(2);
+const checks = flags.find((flag) => !flag.startsWith('--')) ?? 'ci';
+const branch = `${checks}/${commit.slice(0, 12)}`;
 const runs = () => JSON.parse(run('gh', 'run', 'list', '--branch', branch, '--json', 'databaseId,url')) as Run[];
+
+if (checks === 'matrix' && !flags.includes('--anyway')) {
+  const { unchangedSince } = await import('./matrix.ts');
+  const green = unchangedSince();
+  if (green) {
+    console.log(`The edit matrix passed on ${green.headSha.slice(0, 12)}, and nothing it is for changed since:
+  ${green.url}
+pnpm test:matrix:ci --anyway runs it all the same.`);
+    process.exit();
+  }
+}
 
 /** The part of a job's log that says why it failed: Vitest's report of its failures, else how the log ends. */
 function reasonOf(log: string): string {
