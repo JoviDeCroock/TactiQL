@@ -467,7 +467,7 @@ export function checkAnyTyped(mod: ModuleAnalysis, casts: readonly Ast.Node[]): 
  * A built-in that reads every field of the object it is given, handed by value where it is called with schema data
  * (`todos.map(JSON.stringify)`, also by another name: `const { keys } = Object; todos.map(keys)`, see `wholeReaderOf`; a
  * generic helper of the project given it so, see `helperCalls`): TACTIQL1351, as for
- * `todos.map((todo) => JSON.stringify(todo))`. (Was: nothing said, and only what other code read was fetched.)
+ * `todos.map((todo) => JSON.stringify(todo))`.
  */
 export function checkWholeReadersHanded(mod: ModuleAnalysis, calls: readonly CallLike[]): void {
   const k = mod.kind;

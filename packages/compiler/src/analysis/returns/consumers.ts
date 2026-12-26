@@ -46,8 +46,7 @@ export function directCallee(mod: ModuleAnalysis, call: Ast.CallExpression | Ast
   return target;
 }
 
-/** On the second lookup, index the possible targets once. A module with
- * many queries used to resolve every call again for every function. */
+/** On the second lookup, index the possible targets once: else every function would resolve every call again. */
 function consumerCallsFor(mod: ModuleAnalysis, fn: FnNode): readonly (Ast.CallExpression | Ast.TaggedTemplateExpression)[] {
   if (mod.callsByTarget) return mod.callsByTarget.get(keyOf(fn)) ?? [];
   const calls = consumerCalls(mod);

@@ -63,7 +63,7 @@ export abstract class ServerSyntax {
     return symbol.declarations?.[0]?.resolve();
   }
 
-  /** What `use` reaches the server through, after the parentheses and assertions around it. */
+  /** An expression without the parentheses, casts, `!`, `satisfies` and `await` around it. */
   protected unwrap(node: Ast.Node): Ast.Node {
     const k = this.kind;
     let at = node;
