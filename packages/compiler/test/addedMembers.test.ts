@@ -325,21 +325,27 @@ export function Page({ id: key }: { id: string }) {
   afterAll(() => rmSync(root, { recursive: true, force: true }));
   const found = (file: string) => checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/${file}`));
   const errors = (name: string) => found(fileOf(name)).map((diagnostic) => diagnostic.code);
+  /** The documents of a case, on one line. */
+  const documentOf = (name: string) =>
+    checked.operations
+      .filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`))
+      .map((operation) => operation.document)
+      .join(' ')
+      .replace(/\s+/g, ' ');
+  /** What a case selects of `first`, its `todo`, and of `list`, its `todos`. */
+  const sides = (name: string) => {
+    const document = documentOf(name);
+    const at = [document.indexOf('todo('), document.indexOf('todos(')] as const;
+    return at[0] < at[1]
+      ? ([document.slice(at[0], at[1]), document.slice(at[1])] as const)
+      : ([document.slice(at[0]), document.slice(at[1], at[0])] as const);
+  };
 
   it.each([...Object.keys(ADDED), ...Object.keys(BY_PATH).map((name) => `by path: ${name}`)])(
     'selects what is read of a member added to a copy where its value comes from: %s',
     (name) => {
       expect(errors(name)).toEqual([]);
-      const document = checked.operations
-        .filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`))
-        .map((operation) => operation.document)
-        .join(' ')
-        .replace(/\s+/g, ' ');
-      const at = [document.indexOf('todo('), document.indexOf('todos(')] as const;
-      const [first, list] =
-        at[0] < at[1]
-          ? [document.slice(at[0], at[1]), document.slice(at[1])]
-          : [document.slice(at[0]), document.slice(at[1], at[0])];
+      const [first, list] = sides(name);
       expect(first).toMatch(/author (@include\(if: \$key\) )?\{ __typename (id )?name/);
       expect(list).not.toMatch(/\bauthor\b/);
     },
@@ -349,12 +355,7 @@ export function Page({ id: key }: { id: string }) {
     'selects what a call names of the data and says nothing of what stands beside its keys: %s',
     (name) => {
       expect(found(fileOf(`step: ${name}`)).map((diagnostic) => diagnostic.message)).toEqual([]);
-      const document = checked.operations
-        .filter((operation) => operation.file?.endsWith(`/${fileOf(`step: ${name}`)}`))
-        .map((operation) => operation.document)
-        .join(' ')
-        .replace(/\s+/g, ' ');
-      expect(document).toMatch(STEPS[name]![1]);
+      expect(documentOf(`step: ${name}`)).toMatch(STEPS[name]![1]);
     },
   );
 
@@ -376,17 +377,7 @@ export function Page({ id: key }: { id: string }) {
     'follows data a call puts into a copy of other data, as the object it makes: %s',
     (name) => {
       expect(found(fileOf(name)).map((diagnostic) => diagnostic.message)).toEqual([]);
-      const document = checked.operations
-        .filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`))
-        .map((operation) => operation.document)
-        .join(' ')
-        .replace(/\s+/g, ' ');
-      const at = [document.indexOf('todo('), document.indexOf('todos(')] as const;
-      const parts =
-        at[0] < at[1]
-          ? [document.slice(at[0], at[1]), document.slice(at[1])]
-          : [document.slice(at[0]), document.slice(at[1], at[0])];
-      expect(parts.map((part) => (part.match(/\b(author|name|text|owner)\b/g) ?? []).join(' '))).toEqual(
+      expect(sides(name).map((part) => (part.match(/\b(author|name|text|owner)\b/g) ?? []).join(' '))).toEqual(
         PUT[name]!.slice(1),
       );
     },
@@ -422,11 +413,7 @@ export function Page({ id: key }: { id: string }) {
     "takes a plain value added to a copy for the project's own, whatever other type has a field of that name: %s",
     (name) => {
       expect(errors(name)).toEqual([]);
-      const document = checked.operations
-        .filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`))
-        .map((operation) => operation.document)
-        .join(' ');
-      expect(document).toMatch(/\bdone\b/);
+      expect(documentOf(name)).toMatch(/\bdone\b/);
     },
   );
 
