@@ -321,23 +321,20 @@ export function screenOf(mod: ModuleAnalysis, name: string): { operations: Opera
     if (declaration.kind === k.PropertyAssignment) return aliased((declaration as Ast.PropertyAssignment).initializer);
     if (declaration.kind === k.ShorthandPropertyAssignment) return aliased((declaration as Ast.ShorthandPropertyAssignment).name);
     const file = declaration.getSourceFile().fileName;
-    let target: Ast.Node | undefined = declaration;
     if (declaration.kind === k.VariableDeclaration) {
       let init = (declaration as Ast.VariableDeclaration).initializer;
       while (init && isWrapper(mod, init)) init = (init as Ast.ParenthesizedExpression).expression;
       const variable = nameOfProperty(mod, (declaration as Ast.VariableDeclaration).name);
       if (!init || !variable) return;
+      let component = isFnNode(mod, init);
       if (init.kind === k.CallExpression) {
         const callee = skipOuter(mod, (init as Ast.CallExpression).expression);
         const calleeName = callee.kind === k.Identifier ? (callee as Ast.Identifier).text : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : '';
         // A definition: its operation. A wrapper (`memo(() => ...)`): the component it wraps.
         if (calleeName === DEFINE_QUERY || calleeName === DEFINE_PAGES) return void references.set(`${file}#${variable}#d`, { file, name: variable, definition: true });
-        target = (init as Ast.CallExpression).arguments.find((argument) => isFnNode(mod, skipOuter(mod, argument)));
-        if (target) return void references.set(`${file}#${variable}`, { file, name: variable, definition: false });
-        return;
+        component = (init as Ast.CallExpression).arguments.some((argument) => isFnNode(mod, skipOuter(mod, argument)));
       }
-      target = isFnNode(mod, init) ? init : undefined;
-      if (!target) return aliased(init);
+      if (!component) return aliased(init);
       references.set(`${file}#${variable}`, { file, name: variable, definition: false });
       return;
     }

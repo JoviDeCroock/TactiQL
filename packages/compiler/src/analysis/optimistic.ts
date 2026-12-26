@@ -142,7 +142,7 @@ export function optimisticShape(
     return undefined;
   }
   const type = host.schema.compositeFieldType(field);
-  if (!type || !set) return typedShape(host, field, value, writes);
+  if (!type || !set) return typedPatch(host, field, value, 'optimistic', writes);
   // A mutation that takes no key of what it returns, as an argument or a field of an input
   // object it takes (`updateTodo(input: { id, ... })`), makes the object: it has no id yet.
   const keys = host.keyFieldsOf(type);
@@ -154,33 +154,20 @@ export function optimisticShape(
 }
 
 /**
- * The optimistic value of a mutation that returns a scalar (`toggleWebhooks(id): Boolean`):
+ * `optimistic`: the optimistic value of a mutation that returns a scalar (`toggleWebhooks(id): Boolean`):
  * there is no result to shape it after, so it is one object, or an array of them, each
  * saying which type it is: `{ __typename: 'Repository', id, webhooksEnabled: true }`.
  * Nothing is selected for it; the queries it changed are asked again once the mutation
  * succeeds. The shape has one entry per type in `typed`; the fields it writes go in `writes`, as a patch's do.
- */
-function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>, value: Ast.Node, writes?: Record<string, string[]>): OptimisticShape | undefined {
-  return typedPatch(host, field, value, 'optimistic', writes);
-}
-
-/**
- * The `patch` option of any mutation call: objects the result does not return, written as a
+ *
+ * `patch`: that option of any mutation call: objects the result does not return, written as a
  * scalar mutation's optimistic value is (one object literal with `__typename` and key fields,
  * or a list of them), checked the same way. `{ __typename: 'Query', openCount: n }` writes
  * fields of the root. Nothing is selected for it.
+ *
+ * `writes` gets the fields each type's objects are written with, key fields left out (for `tactiql print`).
  */
-export function patchShape(
-  host: OptimisticHost,
-  field: GraphQLField<unknown, unknown>,
-  value: Ast.Node,
-  writes?: Record<string, string[]>,
-): OptimisticShape | undefined {
-  return typedPatch(host, field, value, 'patch', writes);
-}
-
-/** `writes` gets the fields each type's objects are written with, key fields left out (for `tactiql print`). */
-function typedPatch(
+export function typedPatch(
   host: OptimisticHost,
   field: GraphQLField<unknown, unknown>,
   value: Ast.Node,
@@ -703,9 +690,8 @@ function fromList(host: OptimisticHost, value: Ast.Node, name: string): Ast.Node
     const receiver = host.skipOuter((callee as Ast.PropertyAccessExpression).expression);
     if (method === 'sort' || method === 'reverse') {
       // In place: only of a copy made in the same expression.
-      const inner = receiver;
-      const copied = inner.kind === k.ArrayLiteralExpression || (inner.kind === k.CallExpression &&
-        ['filter', 'slice', 'toSorted', 'toReversed'].includes((host.skipOuter((inner as Ast.CallExpression).expression) as Ast.PropertyAccessExpression).name?.text ?? ''));
+      const copied = receiver.kind === k.ArrayLiteralExpression || (receiver.kind === k.CallExpression &&
+        ['filter', 'slice', 'toSorted', 'toReversed'].includes((host.skipOuter((receiver as Ast.CallExpression).expression) as Ast.PropertyAccessExpression).name?.text ?? ''));
       if (!copied) return undefined;
     } else if (!['filter', 'slice', 'toSorted', 'toReversed'].includes(method)) return undefined;
     node = receiver;

@@ -207,7 +207,7 @@ function bodyMayThrow(mod: ModuleAnalysis, body: Ast.Node): Throwing {
   const walking = mod.throwingWalk.indexOf(key);
   if (walking >= 0) return { throws: false, low: walking };
   const index = mod.throwingWalk.push(key) - 1;
-  const mark = [...mod.throwingWaiting.keys()].length;
+  const mark = mod.throwingWaiting.size;
   // Its parameters' patterns run as its code does, when it is called (QA12 #3); their defaults where a call leaves the
   // argument undefined, as that call is walked (`defaultsMayThrow`, QA13 #5).
   const fn = body.parent;
@@ -574,7 +574,7 @@ function throwsByType(mod: ModuleAnalysis, w: ThrowWalk): boolean {
       return !proved;
     });
   })) return true;
-  const thrown = checks.some(({ node, flags, objects: converts, list, present, declared }) => {
+  return checks.some(({ node, flags, objects: converts, list, present, declared }) => {
     const types = declared ? declaredTypes(mod, node) : [typeAt(mod, node)];
     if (!types) return true;
     return membersOf(types).some((member) => {
@@ -584,8 +584,6 @@ function throwsByType(mod: ModuleAnalysis, w: ThrowWalk): boolean {
       return !!(member.flags & flags) || (!!converts && object(member));
     });
   });
-  if (thrown) return true;
-  return false;
 }
 
 /** For `codeMayThrow`: a library's iterable whose iterator does not throw (`Set`, `Map`, what their methods return). */

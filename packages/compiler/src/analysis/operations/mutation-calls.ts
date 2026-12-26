@@ -11,12 +11,13 @@ import { graphqlName } from '../../project/module-names.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { nearestNames } from '../../shared/nearest-names.ts';
 import { listed, MUTATION_OPTIONS, readOptions, refetchOption } from '../mutation-options.ts';
-import { alternatives, optimisticShape, patchShape, type ListOptionsHost, type OptimisticHost } from '../optimistic.ts';
+import { alternatives, optimisticShape, typedPatch, type ListOptionsHost, type OptimisticHost } from '../optimistic.ts';
 import { listOptions } from '../optimistic-lists.ts';
 import { printArguments } from '../../shared/print.ts';
 import { framed } from '../../checker/text-reads.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import { checkPromiseMember, createOperation } from './operation-starts.ts';
+import { createOperation } from './operation-starts.ts';
+import { followPromise } from './promises.ts';
 import { isFnNode, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { findReducer, isArgumentsLiteral, passthroughArguments } from './reducer-calls.ts';
 import { fieldArguments } from '../contexts/argument-values.ts';
@@ -51,7 +52,7 @@ export function executorOperation(mod: ModuleAnalysis, call: Ast.CallExpression,
   };
   const operation = createOperation(mod, call, kind, suffix, rootType, executor);
   operation.outsideRender = `a ${kind} is sent where it is called, which may be outside rendering (an event handler)`;
-  if (kind === 'mutation') checkPromiseMember(mod, call);
+  if (kind === 'mutation') followPromise(mod, call, call, undefined, 0, new Set());
   const spread = call.arguments.find((arg) => arg.kind === mod.kind.SpreadElement);
   if (spread) {
     // The compiled call puts the artifact first and the variables in their own
@@ -132,7 +133,7 @@ export function executorOperation(mod: ModuleAnalysis, call: Ast.CallExpression,
     }
     if (read.patch) {
       const writes: Record<string, string[]> = {};
-      operation.patch = patchShape(host, field, read.patch, writes);
+      operation.patch = typedPatch(host, field, read.patch, 'patch', writes);
       if (operation.patch) operation.patchWrites = writes;
     }
     // An optimistic value or patch it refused (an error says why): what it writes is not known (`tactiql impact`).

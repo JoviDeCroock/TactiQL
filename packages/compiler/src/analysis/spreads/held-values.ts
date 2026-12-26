@@ -788,11 +788,10 @@ export function patternValues(mod: ModuleAnalysis, declaration: Ast.Node | undef
     } else out.values.push(value);
   };
   add((made as Ast.CallExpression).arguments[0], made, false);
-  const setter = (pattern as Ast.ArrayBindingPattern).elements[1];
-  if (setter?.kind !== k.BindingElement) return out;
-  const name = (setter as Ast.BindingElement).name;
+  if (setterElement?.kind !== k.BindingElement) return out;
+  const name = (setterElement as Ast.BindingElement).name;
   const symbol = name?.kind === k.Identifier ? symbolAt(mod, name) : undefined;
-  if (!symbol) return { ...none, unknown: setter };
+  if (!symbol) return { ...none, unknown: setterElement };
   for (const handle of symbolReferences(mod, symbol)) {
     const reference = handle.resolve();
     if (!reference || same(reference, name)) continue;
