@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName, CheckResult } from '../src/index.ts';
-import { checkProject } from './small-project.ts';
+import { checkEdits, checkProject } from './small-project.ts';
 
 const SDL = `
 type Query { account: Account! }
@@ -109,5 +109,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])(
       expect(query('App_HasUnread')).toMatch(/name/);
       expect(query('App_HasUnread')).not.toContain('imageUrl');
     });
+
+    it(
+      'follows an edit of what reads it, in a module the hook does not import',
+      async () => {
+        const image = (field: string) => `export type Pictured = { slug?: string | null; ${field}?: string | null };
+export function image(account: Pictured) { return account.${field}; }`;
+        const results = await checkEdits(
+          SDL,
+          {
+            'hook.ts': `import { startQuery } from './graphql';
+export function useKnown(): { slug?: string | null; name?: string | null } { return startQuery().account; }`,
+            'image.ts': image('imageUrl'),
+            'A.tsx': `import { useKnown } from './hook'; export function A() { return <i>{useKnown().name}</i>; }`,
+          },
+          [
+            {
+              'B.tsx': `import { useKnown } from './hook'; import { image } from './image'; export function B() { return <i>{image(useKnown())}</i>; }`,
+            },
+            { 'image.ts': image('name') },
+            { 'image.ts': image('imageUrl') },
+            { 'B.tsx': undefined },
+          ],
+          backend,
+        );
+        const asked = results.map((each) => each.operations[0]!.document.includes('imageUrl'));
+        expect(asked).toEqual([false, true, false, true, false]);
+      },
+      compileLimit(5),
+    );
   },
 );

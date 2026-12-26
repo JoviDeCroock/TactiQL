@@ -1,5 +1,14 @@
 /** A project of a schema and a few modules in a directory of its own, compiled once. */
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +23,16 @@ export async function checkProject(
   modules: Readonly<Record<string, string>>,
   backend: BackendName,
 ): Promise<CheckResult> {
+  return (await checkEdits(schema, modules, [], backend))[0]!;
+}
+
+/** The same, then after each edit of the modules (`undefined` deletes one), by the same compiler. */
+export async function checkEdits(
+  schema: string,
+  modules: Readonly<Record<string, string>>,
+  edits: readonly Readonly<Record<string, string | undefined>>[],
+  backend: BackendName,
+): Promise<CheckResult[]> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-small-')));
   try {
     writeFileSync(join(root, 'schema.graphql'), schema);
@@ -33,7 +52,19 @@ export async function checkProject(
     try {
       compiler.writeSchemaModule();
       compiler.update({ created: [config.output] });
-      return compiler.check();
+      const results = [compiler.check()];
+      for (const edit of edits) {
+        const files = { created: [] as string[], changed: [] as string[], deleted: [] as string[] };
+        for (const [name, code] of Object.entries(edit)) {
+          const file = join(root, 'src', name);
+          files[code === undefined ? 'deleted' : existsSync(file) ? 'changed' : 'created'].push(file);
+          if (code === undefined) rmSync(file);
+          else writeFileSync(file, code);
+        }
+        compiler.update(files);
+        results.push(compiler.check());
+      }
+      return results;
     } finally {
       compiler.close();
     }
