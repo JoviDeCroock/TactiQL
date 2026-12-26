@@ -444,8 +444,6 @@ export class ModuleAnalysis {
   readonly copies = new Map<string, readonly string[] | 'unrelated' | undefined>();
   /** Fragment spreads inside `<Later>` (see `LaterSite`). */
   readonly laterSites: LaterSite[] = [];
-  /** The `<Later>` elements of the module, by the start of their opening tag. */
-  laterElements = new Map<number, Ast.JsxElement>();
   /** What sites inside `<Later>` that are refused (TACTIQL1346) are given: no read of a part either. */
   laterWays: { start: number; end: number; later: number }[] = [];
   /** Labels of the sites inside `<Later>`, by element start and fragment (see `laterLabel`). */
