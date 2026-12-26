@@ -94,12 +94,6 @@ export class XUpgradedElsewhere {
     return todo.text;
   }
 }
-export class XUnknown {
-  readonly kind = 'Unknown' as const;
-  render(todo: Todo): unknown {
-    return todo.text;
-  }
-}
 export class XDone {
   readonly kind = 'done' as const;
   render(todo: Todo): unknown {
