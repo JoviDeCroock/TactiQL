@@ -245,10 +245,12 @@ function occurrences(document: DocumentNode, root: string, schema: Compiler['sch
   return out;
 }
 
+/** The line a field is printed on, where its note stands. */
+const lineOf = (node: FieldNode) => (node.selectionSet?.loc!.startToken ?? node.loc!.endToken).line;
+
 /** The note printed after a field of an annotated document (`  # selected for the cache`). */
 function noteOf(lines: readonly string[], node: FieldNode): string | undefined {
-  const line = node.selectionSet ? node.selectionSet.loc!.startToken.line : node.loc!.endToken.line;
-  return /  # (.+)$/.exec(lines[line - 1] ?? '')?.[1];
+  return /  # (.+)$/.exec(lines[lineOf(node) - 1] ?? '')?.[1];
 }
 
 /** The kind of a note linking or analysis put on a field (see `BECAUSE_NOTES`). */
@@ -435,6 +437,7 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
   }
   // Comments on what no read selected, on the lines they are printed on.
   const comments = new Map<number, Set<string>>();
+  const comment = (node: FieldNode, label: string) => comments.set(lineOf(node), (comments.get(lineOf(node)) ?? new Set()).add(label));
   // A field of a part that comes with the first part (read outside <Later> too, not a key field): where.
   for (const [id, occurrences] of inParts) {
     const row = rows.get(id)?.row;
@@ -443,10 +446,7 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
       const base = part!.fragment.replace(/_[0-9a-f]{8}$/, '');
       const outside = row.because.find((entry): entry is ReadBecause =>
         (entry.kind === 'read' || entry.kind === 'structural') && !entry.via.some((name) => name === base || name === part!.fragment));
-      const line = node.selectionSet ? node.selectionSet.loc!.startToken.line : node.loc!.endToken.line;
-      const labels = comments.get(line) ?? new Set<string>();
-      labels.add(`with the first part: also read ${outside ? `at ${relative(compiler.config.root, outside.file)}:${outside.line}` : 'outside <Later>'}`);
-      comments.set(line, labels);
+      comment(node, `with the first part: also read ${outside ? `at ${relative(compiler.config.root, outside.file)}:${outside.line}` : 'outside <Later>'}`);
     }
   }
   const readBy = new Set<FieldNode>();
@@ -456,13 +456,10 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
   for (const { row, nodes } of rows.values()) {
     for (const node of nodes) {
       if (readBy.has(node) || row.field === '__typename') continue;
-      const line = node.selectionSet ? node.selectionSet.loc!.startToken.line : node.loc!.endToken.line;
-      const labels = comments.get(line) ?? new Set<string>();
       for (const entry of row.because) {
         const label = labelOf(entry);
-        if (label) labels.add(label);
+        if (label) comment(node, label);
       }
-      comments.set(line, labels);
     }
   }
   const annotated = operation.document
