@@ -14,7 +14,7 @@ import { isFunctionBoundary, literalKey, reportAt, skipOuter, textOf } from '../
 import { prefetchTypes, symbolAt, typeAt } from '../checker-access.ts';
 import { assignedNames } from '../bindings/assignments.ts';
 import { isGlobalObject } from '../spreads/held-values.ts';
-import { declaredType, mayBeNullish, testedReferences, totalText } from '../places/passed-arguments.ts';
+import { declaredType, mayBeNullish, nullishReads, testedReferences, totalText } from '../places/passed-arguments.ts';
 import { codeMayThrow, throwingCallIn } from './quiet-code.ts';
 import { referenceText } from '../fragment-arguments.ts';
 import { isInPlace } from './hoisted-arguments.ts';
@@ -299,25 +299,10 @@ export function exitsOf(mod: ModuleAnalysis, statement: Ast.Node): boolean {
 /**
  * Whether evaluating an expression early can throw: it reads a property of
  * something whose declared type admits null or undefined (`p.opts.limit`), which the
- * code where it is written may only do because a guard ruled that out.
+ * code where it is written may only do because a guard around the expression ruled that out.
  */
 function mayThrow(mod: ModuleAnalysis, expression: Ast.Node): boolean {
-  const k = mod.kind;
-  let found = false;
-  const visit = (node: Ast.Node) => {
-    if (found) return;
-    if (
-      (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) &&
-      !(node as Ast.PropertyAccessExpression).questionDotToken &&
-      mayBeNullish(mod, (node as Ast.PropertyAccessExpression).expression)
-    ) {
-      found = true;
-      return;
-    }
-    node.forEachChild(visit);
-  };
-  visit(expression);
-  return found;
+  return nullishReads(mod, expression)?.length !== 0;
 }
 
 /**
@@ -445,7 +430,9 @@ export function hoistedText(mod: ModuleAnalysis, expression: Ast.Node, operation
     return undefined;
   }
   if (!guards) return { text: safe, guarded: true };
-  const blocked = guards.blocked ?? guards.hoisted.find(({ expression: guard }) => guardText(mod, guard) === undefined)?.expression;
+  const untold = guards.blocked ? undefined : guards.hoisted.find(({ expression: guard }) => guardText(mod, guard) === undefined);
+  const blocked = guards.blocked ?? untold?.expression;
+  const when = !untold ? guards.blockedWhen : untold.nullish ? 'is null or undefined' : untold.positive ? 'holds' : 'does not hold';
   if (blocked) {
     if (report) {
       // Its reads made safe (`route.params!.id` as `route.params?.id`), kept in a const before that point, then guard the read
@@ -459,7 +446,7 @@ export function hoistedText(mod: ModuleAnalysis, expression: Ast.Node, operation
           `that const as well (${name} !== undefined && ...), or pass the value in from a parent.`
         : 'Guard it with values declared before that point, or pass the value in from a parent.';
       reportAt(mod, 'error', codes.guardNotHoistable, expression,
-        `"${text}" is only safe to evaluate when "${textOf(mod, blocked)}" holds, but that is not known when the ` +
+        `"${text}" is only safe to evaluate when "${textOf(mod, blocked)}" ${when}, but that is not known when the ` +
         `${where}, where the value is needed. ${instead}`, { recipe: 'guard-known-values' });
     }
     return undefined;

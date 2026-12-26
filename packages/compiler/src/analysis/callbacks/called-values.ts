@@ -202,7 +202,7 @@ function spreadTagged(mod: ModuleAnalysis, node: Ast.JsxSelfClosingElement | Ast
     if (carriedAt(mod, expression).length) return true;
     if (provider && attribute.kind === k.JsxAttribute && nameOfProperty(mod, (attribute as Ast.JsxAttribute).name) === 'value' &&
       plainSettings(mod, expression, provider)) return false;
-    return mayHoldSchema(mod, expression) && !plainPropLiteral(mod, expression);
+    return mayHoldSchema(mod, expression);
   })) return undefined;
   const found = functionsRun(mod, tag);
   const fns = [...found.fns];
@@ -375,6 +375,17 @@ function plainSettings(mod: ModuleAnalysis, expression: Ast.Node, expected: Sync
   });
 }
 
+/** The operators whose value is one of their sides. */
+const EITHER = ['AmpersandAmpersandToken', 'BarBarToken', 'QuestionQuestionToken'] as const;
+
+/** Whether a function takes and gives back only primitives (`(text: string) => Promise<void>`): the data goes neither way through it. */
+function plainFunction(mod: ModuleAnalysis, fn: Ast.Node): boolean {
+  const signature = mod.facts.declaredSignature(fn);
+  const returned = mod.checker.getReturnTypeOfSignature(signature);
+  const given = returned.getSymbol()?.name === 'Promise' ? mod.facts.typeArguments(returned) : [returned];
+  return [...signature.parameters.map((_, index) => mod.facts.parameterType(signature, index)), ...given].every((type) => primitiveType(mod, type));
+}
+
 /** A tree of literals can pass plain UI options to an unknown component without passing query objects. */
 export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, depth = 0): boolean {
   const k = mod.kind;
@@ -383,8 +394,9 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
   if (node.kind === k.ObjectLiteralExpression) {
     return (node as Ast.ObjectLiteralExpression).properties.every((property) => {
       const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
-        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
-      return !!value && plainPropLiteral(mod, value, depth + 1);
+        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+        : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
+      return value ? plainPropLiteral(mod, value, depth + 1) : property.kind === k.MethodDeclaration && plainFunction(mod, property);
     });
   }
   if (!depth) return false;
@@ -410,13 +422,24 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
   });
   if (node.kind === k.ArrayLiteralExpression) return (node as Ast.ArrayLiteralExpression).elements.every(
     (element) => element.kind !== k.SpreadElement && plainPropLiteral(mod, element, depth + 1));
-  if (node.kind === k.ArrowFunction) {
+  // `{ ...(wide ? { width: 100 } : {}) }`, `{ ...(wide && { width: 100 }) }`: whichever it is.
+  if (node.kind === k.ConditionalExpression) {
+    const { whenTrue, whenFalse } = node as Ast.ConditionalExpression;
+    return plainPropLiteral(mod, whenTrue, depth + 1) && plainPropLiteral(mod, whenFalse, depth + 1);
+  }
+  if (node.kind === k.BinaryExpression && EITHER.some((operator) => (node as Ast.BinaryExpression).operatorToken.kind === k[operator])) {
+    const { left, right } = node as Ast.BinaryExpression;
+    return plainPropLiteral(mod, left, depth + 1) && plainPropLiteral(mod, right, depth + 1);
+  }
+  if (node.kind === k.ArrowFunction || node.kind === k.FunctionExpression) {
     // A placeholder callback such as setLocale: () => undefined cannot hand out the data.
     const fn = node as Ast.ArrowFunction;
-    if (fn.parameters.length) return false;
-    if (fn.body.kind === k.Block) return (fn.body as Ast.Block).statements.length === 0;
-    const body = skipOuter(mod, fn.body);
-    return primitiveOnly(mod, body) || isGlobalObject(mod, body, 'undefined');
+    if (!fn.parameters.length && fn.body.kind === k.Block && (fn.body as Ast.Block).statements.length === 0) return true;
+    if (!fn.parameters.length && fn.body.kind !== k.Block) {
+      const body = skipOuter(mod, fn.body);
+      if (primitiveOnly(mod, body) || isGlobalObject(mod, body, 'undefined')) return true;
+    }
+    return plainFunction(mod, fn);
   }
   if (primitiveOnly(mod, node) || primitiveType(mod, typeAt(mod, node))) return true;
   if (node.kind !== k.Identifier) return false;

@@ -29,6 +29,7 @@ import { isLoose } from '../packages/selected-types.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { listItemTypes, madeColumns } from '../packages/row-types.ts';
 import { anyParameter } from '../positions/erased-types.ts';
+import { plainPropLiteral } from './called-values.ts';
 import { slotTarget } from '../owners/owner-guards.ts';
 import { memberOf } from '../resolution/member-types.ts';
 import { sinkValue } from '../packages/sinks.ts';
@@ -132,7 +133,7 @@ function sayAlsoHolds(mod: ModuleAnalysis, expression: Ast.Node, other: string, 
 /** Whether an expression that is not schema data may be an object holding some. */
 export function mayHoldSchema(mod: ModuleAnalysis, expression: Ast.Node): boolean {
   const node = skipOuter(mod, expression);
-  if (node.kind === mod.kind.ObjectLiteralExpression) return true;
+  if (node.kind === mod.kind.ObjectLiteralExpression) return !plainPropLiteral(mod, node);
   // Any other expression may evaluate to such an object: a variable, a property, what a
   // helper returns (`box(todo)`, `await box(todo)`), either branch of a conditional.
   if (isFunctionLiteral(mod, node) || primitiveOnly(mod, node)) return false;

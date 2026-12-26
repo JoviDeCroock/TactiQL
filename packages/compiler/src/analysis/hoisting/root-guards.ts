@@ -158,18 +158,6 @@ export function movableGuardFix(mod: ModuleAnalysis, operation: OperationIR, sta
 }
 
 /**
- * The guards on the way from an access up to the function that starts the query,
- * outermost first: branches of `if`, `?:`, `&&`, `||` and `??`, and early exits
- * before it (`if (!user) return null;`). `hoisted` are those that can be evaluated
- * where the query starts; `blocked` is the first that cannot. `unmodeled` is the
- * outermost statement that decides whether the access runs in a way that is not a
- * guard: a loop, `try`, a `switch` case, an exit after the query starts that is not
- * an `if` of its own. A guard is only as good as the moment it runs, and code in a
- * nested function may run long after the query started, so unless
- * `throughFunctions` is set only array callbacks are seen through; undefined when
- * the walk cannot reach that function.
- */
-/**
  * Whether a node holds the call that starts the query (`meta.callStart`): a branch that does
  * was taken when the query started, so what guards it is no condition of the query.
  */
@@ -177,15 +165,32 @@ export function heldAtStart(mod: ModuleAnalysis, meta: OperationMeta): (node: As
   return (node) => node.getStart(mod.sourceFile) <= meta.callStart && meta.callStart < node.end;
 }
 
+/**
+ * The guards on the way from an access up to the function that starts the query,
+ * outermost first: branches of `if`, `?:`, `&&`, `||` and `??`, and early exits
+ * before it (`if (!user) return null;`). `hoisted` are those that can be evaluated
+ * where the query starts; `blocked` is the first that cannot, and `blockedWhen` says when the access runs (it "holds").
+ * `unmodeled` is the outermost statement that decides whether the access runs in a way that is not a
+ * guard: a loop, `try`, a `switch` case, an exit after the query starts that is not
+ * an `if` of its own. A guard is only as good as the moment it runs, and code in a
+ * nested function may run long after the query started, so unless
+ * `throughFunctions` is set only array callbacks are seen through; undefined when
+ * the walk cannot reach that function.
+ */
 export function guardsOnPath(mod: ModuleAnalysis, 
   access: Ast.Node,
   operation: OperationIR,
   throughFunctions: boolean,
-): { hoisted: HoistedGuard[]; blocked: Ast.Node | undefined; unmodeled: Ast.Node | undefined; before: Ast.Node[] } | undefined {
+): { hoisted: HoistedGuard[]; blocked: Ast.Node | undefined; blockedWhen: string; unmodeled: Ast.Node | undefined; before: Ast.Node[] } | undefined {
   const meta = mod.operationMeta.get(operation)!;
   const k = mod.kind;
   const hoisted: HoistedGuard[] = [];
   let blocked: Ast.Node | undefined;
+  let blockedWhen = 'holds';
+  const block = (expression: Ast.Node, positive: boolean, nullish?: true) => {
+    blocked = expression;
+    blockedWhen = nullish ? 'is null or undefined' : positive ? 'holds' : 'does not hold';
+  };
   let unmodeled: Ast.Node | undefined;
   const before: Ast.Node[] = [];
   const guard = (expression: Ast.Node, positive: boolean, nullish?: true) => {
@@ -204,13 +209,13 @@ export function guardsOnPath(mod: ModuleAnalysis,
       if (parts.length > 1 && lost.some((part) => !existenceTest(mod, part))) {
         for (const part of parts.reverse()) {
           if (canHoist(mod, skipOuter(mod, part), operation, 'guard')) guard(part, positive);
-          else blocked = expression; // (said as written: "ready && p.opts")
+          else block(expression, positive); // (said as written: "ready && p.opts")
         }
         return;
       }
     }
     if (canHoist(mod, expression, operation, 'guard')) hoisted.push(nullish ? { expression, positive, nullish } : { expression, positive });
-    else blocked = expression; // the outermost one, since the walk goes outwards
+    else block(expression, positive, nullish); // the outermost one, since the walk goes outwards
   };
 
   let child = access;
@@ -258,6 +263,6 @@ export function guardsOnPath(mod: ModuleAnalysis,
   }
   // Reads outside the function that starts the query cannot be tied to its guards.
   if (meta.boundary && !node) return undefined;
-  return { hoisted: hoisted.reverse(), blocked, unmodeled, before };
+  return { hoisted: hoisted.reverse(), blocked, blockedWhen, unmodeled, before };
 }
 

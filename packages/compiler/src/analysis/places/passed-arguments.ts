@@ -32,21 +32,42 @@ import { nameOfProperty } from '../module-syntax.ts';
  * `otherwise` says the caller keeps it from running where it would.
  */
 export function totalText(mod: ModuleAnalysis, expression: Ast.Node, tested: ReadonlySet<string> = new Set(), otherwise = false): string | undefined {
-  const k = mod.kind;
   if (!otherwise && throwsOtherwise(mod, expression)) return undefined;
+  const edits = nullishReads(mod, expression, tested);
+  return edits && textWithEdits(mod, expression.getStart(mod.sourceFile), expression.end, [...edits, ...pageParamEdits(mod, expression)]);
+}
+
+/**
+ * The reads in an expression of something that may be null or undefined by its declared type, and that no test in the
+ * expression rules out (`a && a.b`, `a ? a.b : 5`): each as the edit that makes it optional. Undefined where one has no such
+ * edit.
+ */
+export function nullishReads(mod: ModuleAnalysis, expression: Ast.Node, tested: ReadonlySet<string> = new Set()): Edit[] | undefined {
+  const k = mod.kind;
   const edits: Edit[] = [];
   const known = new Set(tested);
   let throws = false;
+  /** Visits what only runs once a test held, or did not. */
+  const visitAfter = (node: Ast.Node, test: Ast.Node, held: boolean) => {
+    const added = [...presentReferences(mod, test, held)].filter((ref) => !known.has(ref));
+    for (const ref of added) known.add(ref);
+    visit(node);
+    for (const ref of added) known.delete(ref);
+  };
   const visit = (node: Ast.Node) => {
     if (node.kind === k.BinaryExpression) {
       const binary = node as Ast.BinaryExpression;
       const operator = binary.operatorToken.kind;
       visit(binary.left);
-      // `a && a.b`: the right operand only runs once the left one held.
-      const added = operator === k.AmpersandAmpersandToken ? [...testedReferences(mod, binary.left)].filter((ref) => !known.has(ref)) : [];
-      for (const ref of added) known.add(ref);
-      visit(binary.right);
-      for (const ref of added) known.delete(ref);
+      if (operator === k.AmpersandAmpersandToken || operator === k.BarBarToken) visitAfter(binary.right, binary.left, operator === k.AmpersandAmpersandToken);
+      else visit(binary.right);
+      return;
+    }
+    if (node.kind === k.ConditionalExpression) {
+      const { condition, whenTrue, whenFalse } = node as Ast.ConditionalExpression;
+      visit(condition);
+      visitAfter(whenTrue, condition, true);
+      visitAfter(whenFalse, condition, false);
       return;
     }
     node.forEachChild(visit);
@@ -64,8 +85,54 @@ export function totalText(mod: ModuleAnalysis, expression: Ast.Node, tested: Rea
     edits.push(node.kind === k.PropertyAccessExpression ? { start: at, end: at, text: '?' } : { start: at, end: at, text: '?.' });
   };
   visit(expression);
-  if (throws) return undefined;
-  return textWithEdits(mod, expression.getStart(mod.sourceFile), expression.end, [...edits, ...pageParamEdits(mod, expression)]);
+  return throws ? undefined : edits;
+}
+
+/**
+ * References a test proves to be neither null nor undefined where it held (`a`, `a.b != null`, `a && b`) or did not (`!a`,
+ * `a == null || b == null`). Against one of the two with `===`, where the declared type admits no other.
+ */
+function presentReferences(mod: ModuleAnalysis, test: Ast.Node, held: boolean, out = new Set<string>()): Set<string> {
+  const k = mod.kind;
+  const node = skipOuter(mod, test);
+  /** Each object read on the way is there too: `a` of `a?.b`. */
+  const present = (reference: Ast.Node) => {
+    let at = skipOuter(mod, reference);
+    while (at.kind === k.PropertyAccessExpression) {
+      out.add(referenceText(mod, at));
+      at = skipOuter(mod, (at as Ast.PropertyAccessExpression).expression);
+    }
+    if (at.kind === k.Identifier) out.add(referenceText(mod, at));
+  };
+  if (node.kind === k.PrefixUnaryExpression && (node as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
+    return presentReferences(mod, (node as Ast.PrefixUnaryExpression).operand, !held, out);
+  }
+  if (node.kind !== k.BinaryExpression) {
+    if (held) present(node);
+    return out;
+  }
+  const { left, right, operatorToken } = node as Ast.BinaryExpression;
+  const operator = operatorToken.kind;
+  if (operator === (held ? k.AmpersandAmpersandToken : k.BarBarToken)) {
+    presentReferences(mod, left, held, out);
+    return presentReferences(mod, right, held, out);
+  }
+  const loose = operator === (held ? k.ExclamationEqualsToken : k.EqualsEqualsToken);
+  if (!loose && operator !== (held ? k.ExclamationEqualsEqualsToken : k.EqualsEqualsEqualsToken)) return out;
+  for (const [value, other] of [[left, right], [right, left]] as const) {
+    const against = nullishLiteral(mod, other);
+    if (!against) continue;
+    const type = loose ? undefined : declaredType(mod, value);
+    if (loose || (type && nullishPart(mod, type) === against)) present(value);
+  }
+  return out;
+}
+
+/** `null` or `undefined` as it is written. */
+function nullishLiteral(mod: ModuleAnalysis, expression: Ast.Node): 'null' | 'undefined' | undefined {
+  const node = skipOuter(mod, expression);
+  if (node.kind === mod.kind.NullKeyword) return 'null';
+  return node.kind === mod.kind.Identifier && (node as Ast.Identifier).text === 'undefined' ? 'undefined' : undefined;
 }
 
 /** References an expression being truthy proves present: `a` and `a.b` in `a && a.b`. */
