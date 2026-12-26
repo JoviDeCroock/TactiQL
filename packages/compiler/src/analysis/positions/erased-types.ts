@@ -214,6 +214,7 @@ export function erasedDataPath(mod: ModuleAnalysis,
   }
   if (!members.length) return undefined;
   const fields = mod.facts.typesOfSymbols(members);
+  if (!erased) mod.facts.prefetchPropertyTypes(members.filter(({ name }, i) => !overwritten?.has(name) && !(fields[i]!.flags & TypeFlags.Any) && !primitiveType(mod, fields[i]!)), undefined, target);
   for (const [i, member] of members.entries()) {
     if (overwritten?.has(member.name)) continue;
     const field = fields[i]!;

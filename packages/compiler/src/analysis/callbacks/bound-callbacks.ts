@@ -406,8 +406,11 @@ export function bindCallbacks(mod: ModuleAnalysis, node: CallLike, inputs: reado
       if (!(given.flags & TypeFlags.Object)) continue;
       // Properties written after the spread override what it passes.
       const later = new Set(inputs.slice(inputs.indexOf(input) + 1).filter((other) => other.index === input.index).map((other) => other.name));
-      for (const property of mod.checker.getPropertiesOfType(given)) {
-        if (later.has(property.name)) continue;
+      const passed = mod.checker.getPropertiesOfType(given).filter(({ name }) => !later.has(name));
+      const taken = passed.length > 1 ? expectedAt(mod, { node, fn: target, entry: undefined }, input.index, undefined, input.expression) : undefined;
+      const members = taken && withoutNullish(mod, constraintOf(mod, taken));
+      if (members && members.flags & (TypeFlags.Object | TypeFlags.Intersection)) mod.facts.prefetchPropertyTypes(passed, undefined, members);
+      for (const property of passed) {
         const declared = expectedAt(mod, { node, fn: target, entry: undefined }, input.index, property.name, input.expression);
         if (!declared || !fixedDataParameters(mod, declared).length) continue;
         reportAt(mod, 'error', codes.callbackUnbound, input.expression,
