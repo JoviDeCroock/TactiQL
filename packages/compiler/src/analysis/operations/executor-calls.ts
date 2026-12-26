@@ -18,10 +18,6 @@ const API_CALLS: ReadonlySet<string> = new Set(['preload', 'pages', 'watch', 'se
 /** The api's members a module installs a part of the runtime for: `accept`, and its calls. */
 const API_MEMBERS: readonly string[] = ['accept', ...API_CALLS];
 
-// ---------------------------------------------------------------------------
-// Operations
-// ---------------------------------------------------------------------------
-
 /** Which entry point of the generated module a call calls (`startQuery`, `refetch`, ...), if any. */
 export function generatedEntry(mod: ModuleAnalysis, call: Ast.CallExpression): string | undefined {
   const callee = skipOuter(mod, call.expression);
