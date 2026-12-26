@@ -21,7 +21,7 @@ export interface FillNames {
   readonly takenOut: Set<string>;
   /** Names a collection is made of (`new Map(groups)`). */
   readonly copied: Set<string>;
-  /** A member that is named again (`const out = acc.open`), as `acc` and `open` with a `\0` between them. */
+  /** A member that is named again (`const out = acc.open`), as `acc` and `open` with a `\0` between them; by a key, `acc` and nothing. */
   readonly members: Set<string>;
   /** Names kept in an object or a list (`{ open }`, `[rows]`). */
   readonly kept: Set<string>;
@@ -51,7 +51,8 @@ export function fillNames(mod: ModuleAnalysis): FillNames {
         names.again.set(text, (names.again.get(text) ?? new Set()).add((target as Ast.Identifier).text));
       }
       const member = calleeMember(mod, each);
-      if (member?.name !== undefined && member.receiver.kind === k.Identifier) names.members.add(`${(member.receiver as Ast.Identifier).text}\0${member.name}`);
+      // (`const into = (by[key] ??= [])`: under a key that names none, any of them.)
+      if (member && member.receiver.kind === k.Identifier) names.members.add(`${(member.receiver as Ast.Identifier).text}\0${member.name ?? ''}`);
     }
   };
   const visit = (node: Ast.Node): void => {

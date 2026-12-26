@@ -403,7 +403,7 @@ function namesGiven(mod: ModuleAnalysis): ReadonlySet<string> {
  */
 function fillSearch(mod: ModuleAnalysis, name: string, member: string | undefined): 'none' | 'local' | 'references' {
   const { filled, fillers, again, takenOut, copied, members, kept } = fillNames(mod);
-  if (member ? members.has(`${name}\0${member}`) : copied.has(name)) return 'references';
+  if (member ? members.has(`${name}\0${member}`) || members.has(`${name}\0`) : copied.has(name)) return 'references';
   // (Only where something else is filled: a list taken out, or a function given it. Also something else of the same name:
   // `function add(items, todo) { items.push(todo); }`, given another `items`.)
   if (!member && takenOut.has(name) && (fillers.size > (fillers.has(name) ? 1 : 0) || (fillers.has(name) && namesGiven(mod).has(name)))) return 'references';
@@ -548,13 +548,28 @@ function fillScan(mod: ModuleAnalysis, f: FillSearch, binding: Ast.Node, owner: 
       } else if (access?.kind === k.ElementAccessExpression && same((access as Ast.ElementAccessExpression).expression, node)) {
         // `groups[todo.done ? 'a' : 'b']` is this member's list when the key may name it, another's when it cannot;
         // written whole (`groups[key] = list`), it may be any.
-        if (writtenAt(mod, access)) f.escape ??= node;
+        const made = madeAt(mod, access);
+        if (made) fillUse(mod, f, made, depth);
+        else if (writtenAt(mod, access)) f.escape ??= node;
         else if (mayBeKey(mod, (access as Ast.ElementAccessExpression).argumentExpression, member)) fillUse(mod, f, outermost(mod, access), depth);
         continue;
       }
     }
     fillUse(mod, f, node, depth, shared);
   }
+}
+
+/**
+ * A new list written where none was, `groups[key] ??= []`, `groups[key] = []`: what the whole gives, `(groups[key] ??=
+ * []).push(todo)`, is the list under that key, the one there or the new one. (Under any key: the member read may be it.)
+ */
+function madeAt(mod: ModuleAnalysis, access: Ast.Node): Ast.Node | undefined {
+  const k = mod.kind;
+  const written = outermost(mod, access);
+  const binary = written.parent as Ast.BinaryExpression | undefined;
+  if (binary?.kind !== k.BinaryExpression || !same(binary.left, written) || !isEmptyContainer(mod, skipOuter(mod, binary.right))) return undefined;
+  const operator = binary.operatorToken.kind;
+  return operator === k.EqualsToken || operator === k.QuestionQuestionEqualsToken || operator === k.BarBarEqualsToken ? outermost(mod, binary) : undefined;
 }
 
 // A list in it, or taken out of it, is the container's own: what is put into it is put into the container.

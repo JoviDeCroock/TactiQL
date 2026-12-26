@@ -424,13 +424,13 @@ function fillsFollowed(mod: ModuleAnalysis, node: Ast.Node, within?: FnNode, dep
     }
     case k.ElementAccessExpression: {
       const { expression } = inner as Ast.ElementAccessExpression;
-      return heldInHook(mod, inner) || madeMember(mod, expression) || (ownLists(mod, expression) && on(expression));
+      return heldInHook(mod, inner) || madeMember(mod, expression, undefined, within) || (ownLists(mod, expression) && on(expression));
     }
     case k.PropertyAccessExpression: {
       const { expression, name } = inner as Ast.PropertyAccessExpression;
       const holder = skipOuter(mod, expression);
       // (A ref's, a state's or a reducer's: said where it is read, TACTIQL1001. An object of a class: so too.)
-      return holder.kind === k.ThisKeyword || heldInHook(mod, holder) || madeMember(mod, holder, name.text) ||
+      return holder.kind === k.ThisKeyword || heldInHook(mod, holder) || madeMember(mod, holder, name.text, within) ||
         // `(byKind.open ??= []).push(todo)` of a record.
         (isRecordType(mod, typeAt(mod, holder)) && on(holder));
     }
@@ -458,12 +458,14 @@ function fillsFollowed(mod: ModuleAnalysis, node: Ast.Node, within?: FnNode, dep
 /**
  * Whether a member of an object is a list made where the object is: `acc.open`, `acc[done ? 'done' : 'open']` of
  * `const acc = { open: [], done: [] }`, or of the object a `reduce` starts from. Without a name, each list of it.
+ * `within`: only of an object made in that function (`const at = (key) => by[key]` gives out a list of another's).
  */
-function madeMember(mod: ModuleAnalysis, holder: Ast.Node, name?: string): boolean {
+function madeMember(mod: ModuleAnalysis, holder: Ast.Node, name?: string, within?: FnNode): boolean {
   const k = mod.kind;
   const inner = skipOuter(mod, holder);
   const declaration = inner.kind === k.Identifier ? declarationOf(mod, inner) : undefined;
   if (declaration?.getSourceFile() !== mod.sourceFile) return false;
+  if (within && !(declaration.pos >= within.pos && declaration.end <= within.end)) return false;
   const start = declaration.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer
     : declaration.kind === k.Parameter && isReduceAccumulator(mod, declaration as Ast.ParameterDeclaration, true)
       ? (skipOuterUp(mod, declaration.parent!.parent) as Ast.CallExpression).arguments[1] : undefined;
