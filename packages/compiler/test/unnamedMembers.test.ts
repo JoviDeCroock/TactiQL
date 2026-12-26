@@ -98,6 +98,8 @@ export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; r
 export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
   keyRead: `const at = (loc: Loc) => (loc['state'] as { slug?: string } | undefined)?.slug;
 export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
+  castKeyRead: `const at = (loc: Loc) => (loc['state' as 'state'] as { slug?: string } | undefined)?.slug;
+export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
   nested: `const at = (loc: Loc) => (loc.state as { of?: { slug?: string } }).of?.slug;
 export function G() { GIVEN const loc: Loc = { pathname: '/', state: { of: artist } }; return <b>{at(loc)}</b>; }`,
   nestedList: `const at = (loc: Loc) => (loc.state as { slug?: string }[])[0]?.slug;
@@ -114,6 +116,8 @@ export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; r
 export function G() { GIVEN return <Row options={{ todo: artist }} />; }`,
   setElement: `SLUG
 export function G() { GIVEN const loc: Loc = { pathname: '/' }; loc['state'] = artist; return <b>{slug(loc)}</b>; }`,
+  setCastElement: `SLUG
+export function G() { GIVEN const loc: Loc = { pathname: '/' }; loc['state' as const] = artist; return <b>{slug(loc)}</b>; }`,
   setMember: `SLUG
 export function G() { GIVEN const loc: Loc = { pathname: '/' }; loc.state = artist; return <b>{slug(loc)}</b>; }`,
   spreadIn: `SLUG

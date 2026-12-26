@@ -20,7 +20,7 @@ import { diagnosticAt, isCallLike, skipOuter } from '../syntax-helpers.ts';
 import { heldTypenames } from '../resolution/loose-values.ts';
 import { looseData, looselyTyped } from './loose-places.ts';
 import { resolve } from '../resolution/traced-values.ts';
-import { shortText } from '../provenance.ts';
+import { shortText, stringKey } from '../provenance.ts';
 import type { Effects } from '../generic-effects.ts';
 import type { FnNode } from '../analysis-types.ts';
 import { usesOf } from '../argument-sites.ts';
@@ -175,9 +175,7 @@ const PLAIN_TYPES = ['StringKeyword', 'NumberKeyword', 'BooleanKeyword', 'NeverK
 function memberRead(mod: ModuleAnalysis, node: Ast.Node): string | undefined {
   const k = mod.kind;
   if (node.kind === k.PropertyAccessExpression) return (node as Ast.PropertyAccessExpression).name.text;
-  if (node.kind !== k.ElementAccessExpression) return undefined;
-  const key = (node as Ast.ElementAccessExpression).argumentExpression;
-  return key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral ? (key as Ast.StringLiteral).text : undefined;
+  return node.kind === k.ElementAccessExpression ? stringKey(mod, (node as Ast.ElementAccessExpression).argumentExpression) : undefined;
 }
 
 /**
