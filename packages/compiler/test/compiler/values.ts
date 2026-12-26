@@ -97,7 +97,7 @@ export function values(suite: Suite): void {
     );
     expect(key).toContain('the key "props.key as any" is not a string literal');
     expect(guard).toContain('"p.opts.limit" is only safe to evaluate when "ready && p.opts" holds');
-    // a/Row.ts and b/Row.ts used to both make Row_t (TACTIQL2001); their directories now name them.
+    // a/Row.ts and b/Row.ts: their directories name them.
     const both = operations.find((operation) => operation.name === 'reviewErrors_BothRowsQuery')!;
     expect(both.fragments.map((fragment) => fragment.name).sort()).toEqual(['a_Row_t', 'b_Row_t']);
   });

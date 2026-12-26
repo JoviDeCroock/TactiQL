@@ -1,6 +1,6 @@
 /**
- * The guards a QA pass found said wrongly or not at all (fixtures/guards-qa, one module per
- * finding and its neighbours), on every surface a guard is said on: the rows of
+ * Dropped guards (fixtures/guards-qa, one module per
+ * case and its neighbours), on every surface a guard is said on: the rows of
  * `print --fields` (`ignoredGuard`), the summary of `print` (`guards`), `why` on the read
  * and on the guard, the note of `tactiql check` and what a dev server prints on a save.
  */

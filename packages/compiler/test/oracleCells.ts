@@ -719,7 +719,7 @@ export function againCells(): Cell[] {
 }
 
 /**
- * The data copied on its way (AP-b's silent miss: `<Show todo={{ ...todo, extra: 1 }} />` selected only `id`). How the
+ * The data copied on its way (`<Show todo={{ ...todo, extra: 1 }} />` must not select only `id`). How the
  * copy is made (`copyTransforms`: none, a spread, with a member added or written over, the rest of a destructuring, copies
  * made by `map`, after `filter`, a spread list, `Object.assign`, `structuredClone`), written inline or held in a const, ×
  * where it is handed on (`handings`: a JSX prop, of a `memo()` component too, spread props, children, a context, a call,
@@ -728,7 +728,7 @@ export function againCells(): Cell[] {
  */
 export const copies: Kind = { name: 'copies', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
 /**
- * The same cells where the copy is read for a field of an object it holds (`author?.name`), as in AP-b's probe. (`name`
+ * The same cells where the copy is read for a field of an object it holds (`author?.name`). (`name`
  * may be selected in a fragment on User; Todo has no `name` of its own.)
  */
 export const nestedCopies: Kind = { ...copies, expect: [/\btext\b/, /\bname\b/] };
