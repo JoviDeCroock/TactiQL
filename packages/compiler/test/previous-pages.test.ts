@@ -352,13 +352,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
   });
 
   it("reports an insert into a { previous } feed that does not name its end (TACTIQL1296); at: 'end' and a forward feed's insert compile", () => {
-    const { code, diagnostics } = compiler.transform(src('Send.tsx'))!;
+    const { diagnostics } = compiler.transform(src('Send.tsx'))!;
     expect(show(diagnostics)).toEqual(['Send.tsx:14:63 TACTIQL1296']);
     expect(diagnostics[0]!.message).toMatch(
       /^"feed" is a feed read from its end \(\{ previous \}\), so the insert of .* names the end it goes to: at: 'end' for a new item/,
     );
     expect(diagnostics[0]!.help ?? '').toContain("at: 'end'");
-    void code;
   });
 
   it.runIf(backend === 'typescript')(

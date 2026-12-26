@@ -19,7 +19,6 @@ import {
   resolveConfig,
   why,
   type BackendName,
-  type FieldRow,
 } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'guards-qa');
@@ -65,7 +64,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     const summary: string[] = [];
     for (const operation of result.operations) {
       const found = operationFields(compiler, operation, readIndex(compiler, fieldModules([operation])));
-      for (const row of found.rows as FieldRow[]) {
+      for (const row of found.rows) {
         for (const entry of row.because) {
           if ('ignoredGuard' in entry && entry.ignoredGuard)
             fields.push(
