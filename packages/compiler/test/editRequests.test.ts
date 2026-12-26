@@ -68,10 +68,9 @@ async function requestsOf(row: Row, backend: BackendName) {
     const file = join(config.root, row.module);
     const text = readFileSync(file, 'utf8');
     expect(text).toContain(row.body[0]);
-    const edits = {
-      body: text.replace(row.body[0], row.body[1]),
-      declaration: `${text}\nexport const extraDeclaration = 1;\n`,
-    };
+    // The second edit is made on top of the first: undoing one costs a whole check that nothing reads.
+    const body = text.replace(row.body[0], row.body[1]);
+    const edits = { body, declaration: `${body}\nexport const extraDeclaration = 1;\n` };
     for (const [kind, edited] of Object.entries(edits)) {
       const before = total(counted);
       compiler.update({ overlay: { [file]: edited } });
@@ -79,8 +78,6 @@ async function requestsOf(row: Row, backend: BackendName) {
       made[kind] = total(counted) - before;
       // The edit is the kind it is named: the body edit leaves the declarations alone, the other changes them.
       expect(compiler.lastEdit()?.declarations.length, kind).toBe(kind === 'body' ? 0 : 1);
-      compiler.update({ overlay: { [file]: text } });
-      compiler.check();
     }
     const share = (kind: string) =>
       `${kind}: ${made[kind]} requests, ${Math.round((100 * made[kind]!) / made.cold!)}% of a cold check`;

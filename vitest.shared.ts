@@ -121,7 +121,7 @@ export const MEASURES = {
   editMatrixCutSoundness: { cpu: 112, modules: 534 },
   readsSoundness: { cpu: 12, requests: 10 },
   textReadsSoundness: { cpu: 36, requests: 101_247 },
-  editRequestsSoundness: { cpu: 121, requests: 494_671 },
+  editRequestsSoundness: { cpu: 73, requests: 340_397 },
   editSequenceSeeded: { cpu: 455, modules: 495 },
   oracleGenerated: { cpu: 12, requests: 49_062 },
 } as const satisfies Record<string, { cpu: number; requests: number } | { cpu: number; modules: number }>;
