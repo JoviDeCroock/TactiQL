@@ -5,6 +5,9 @@
  * A run of this commit that is going or has ended is shown in place of a new one, and so is the run of a pull request
  * opened meanwhile; `pnpm test:ci --again` runs it again.
  * `pnpm test:matrix:ci` does the same with a branch `matrix/<commit>`, on which the edit matrix runs (matrix.yml).
+ *
+ * The matrix takes over three hours of runners, so it stops when nothing the matrix is for changed since the last commit
+ * it passed on; `pnpm test:matrix:ci --anyway` runs it.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -32,6 +35,17 @@ const flags = process.argv.slice(2);
 const checks = flags.find((flag) => !flag.startsWith('--')) ?? 'ci';
 const branch = `${checks}/${commit.slice(0, 12)}`;
 const runs = () => JSON.parse(run('gh', 'run', 'list', '--branch', branch, '--json', 'databaseId,url')) as Run[];
+
+if (checks === 'matrix' && !flags.includes('--anyway')) {
+  const { unchangedSince } = await import('./matrix.ts');
+  const green = unchangedSince();
+  if (green) {
+    console.log(`The edit matrix passed on ${green.headSha.slice(0, 12)}, and nothing it is for changed since:
+  ${green.url}
+pnpm test:matrix:ci --anyway runs it all the same.`);
+    process.exit();
+  }
+}
 
 /** The part of a job's log that says why it failed: Vitest's report of its failures, else how the log ends. */
 function reasonOf(log: string): string {

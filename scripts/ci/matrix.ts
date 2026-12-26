@@ -1,0 +1,38 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export interface MatrixRun {
+  headSha: string;
+  url: string;
+}
+
+const isBelow = (commit: string) =>
+  spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { stdio: 'ignore' }).status === 0;
+
+/** What the edit matrix has to run for since `commit`: `matrixReason` of test-changed.mjs, one per line. */
+const reasonsSince = (commit: string) =>
+  execFileSync('node', [fileURLToPath(new URL('../test-changed.mjs', import.meta.url)), '--matrix', commit], {
+    encoding: 'utf8',
+  }).trim();
+
+const greenRuns = (): MatrixRun[] =>
+  JSON.parse(
+    execFileSync(
+      'gh',
+      ['run', 'list', '--workflow', 'matrix.yml', '--status', 'success', '--limit', '50', '--json', 'headSha,url'],
+      { encoding: 'utf8' },
+    ),
+  ) as MatrixRun[];
+
+/**
+ * The run in which the matrix passed on the commit here or one below it, when no change since then is one the matrix
+ * is for. The newest such run alone is asked about: an older one has at least the same changes above it.
+ */
+export function unchangedSince(
+  runs: readonly MatrixRun[] = greenRuns(),
+  below: (commit: string) => boolean = isBelow,
+  reasons: (commit: string) => string = reasonsSince,
+): MatrixRun | undefined {
+  const green = runs.find(({ headSha }) => below(headSha));
+  return green && !reasons(green.headSha) ? green : undefined;
+}

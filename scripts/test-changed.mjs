@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -408,6 +408,12 @@ function matrixReason(file) {
   return undefined;
 }
 const matrixReasons = changed.map(matrixReason).filter(Boolean);
+// `--matrix`: these alone, one per line. `pnpm test:matrix:ci` asks it.
+if (args.includes('--matrix')) {
+  // Not console.log: process.exit() drops what the reader of a pipe has not taken yet.
+  writeSync(1, matrixReasons.map((reason) => `${reason}\n`).join(''));
+  process.exit();
+}
 
 const reasons = new Map();
 const add = (test, why) => {
