@@ -6,10 +6,11 @@
  * and the document changes when only that file does. And modules that appear in the
  * project or leave it, which only the tsconfig says are part of it.
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lookUntil } from '../../../vitest.shared.ts';
+import { linkReact } from './link-react.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Inside the package, so the project resolves the runtime, `@urql/core` and `graphql`. */
@@ -23,12 +24,7 @@ export function depsProject(name: string): string {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(scratch, { recursive: true });
   cpSync(join(here, 'deps-fixture'), root, { recursive: true });
-  const runtime = join(here, '..', '..', 'runtime', 'node_modules');
-  mkdirSync(join(root, 'node_modules', '@types'), { recursive: true });
-  for (const dependency of ['react', 'react-dom', '@types/react']) {
-    if (existsSync(join(runtime, dependency)))
-      symlinkSync(join(runtime, dependency), join(root, 'node_modules', dependency), 'dir');
-  }
+  linkReact(root);
   return root;
 }
 

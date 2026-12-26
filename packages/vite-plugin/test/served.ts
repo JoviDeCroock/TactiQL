@@ -5,18 +5,10 @@
  * cold build a tool is held to in `served-reference.ts`, and `play` in `served-play.ts`.
  */
 import type { BackendName } from '@tactiql/compiler';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { linkReact } from './link-react.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Inside the package, so the projects resolve the runtime, `@urql/core` and `graphql`. */
@@ -60,18 +52,8 @@ export function makeProject(name: string, backend: BackendName): string {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(root, { recursive: true });
   generate(root, backend);
-  linkModules(root);
+  linkReact(root);
   return realpathSync(root);
-}
-
-function linkModules(root: string): void {
-  const runtime = join(here, '..', '..', 'runtime', 'node_modules');
-  mkdirSync(join(root, 'node_modules', '@types'), { recursive: true });
-  for (const dependency of ['react', 'react-dom', '@types/react', '@types/react-dom']) {
-    if (existsSync(join(runtime, dependency)) && !existsSync(join(root, 'node_modules', dependency))) {
-      symlinkSync(realpathSync(join(runtime, dependency)), join(root, 'node_modules', dependency), 'dir');
-    }
-  }
 }
 
 const SCHEMA = `type Query {
