@@ -162,7 +162,7 @@ export type ToWorker = Job | QuestionAsk | { type: 'close' };
  * mark (see the compiler's `sourceText`); where the text the editor and the disk have starts with
  * one (`marked`, or the disk's text read here), they are moved into the text with it.
  */
-export function placesOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean = () => false) {
+export function placesOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean) {
   const texts = new Map<string, { index: LineIndex; hash: string | undefined; text: string; shift: number }>();
   const read = (file: string) => {
     let found = texts.get(file);
@@ -198,7 +198,7 @@ export function placesOf(textOf: (file: string) => string | undefined, marked: (
 }
 
 /** The worker's side: ranges for one result's diagnostics, in the text the editor has (`placesOf`). */
-export function wireOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean = () => false) {
+export function wireOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean) {
   const { at, index, hash } = placesOf(textOf, marked);
   return (found: Diagnostic, kind: Kind): WireDiagnostic => {
     // Offsets in the text the editor has.
