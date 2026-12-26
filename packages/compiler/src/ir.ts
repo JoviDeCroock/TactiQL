@@ -34,7 +34,7 @@ export interface Argument {
 
 export const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 
-export const variableIn = (value: ArgValue): boolean =>
+const variableIn = (value: ArgValue): boolean =>
   value.kind === 'variable' ||
   (value.kind === 'list' && value.items.some(variableIn)) ||
   (value.kind === 'object' && value.fields.some(dependsOnVariable));

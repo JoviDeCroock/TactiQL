@@ -15,7 +15,7 @@ import { handedOn, NONE_OVER, type HandedOn } from './handed-on.ts';
 export const DEPTH = 4;
 
 /** As `DEPTH`, for the members of an object that is itself data of the schema. */
-export const DATA_DEPTH = 2;
+const DATA_DEPTH = 2;
 
 /** The types held, none at first, with what adds one (`hold`) and what asks. */
 export function heldTypes(mod: ModuleAnalysis) {

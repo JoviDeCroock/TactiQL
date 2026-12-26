@@ -254,7 +254,7 @@ export interface FeedOrigin {
   readonly given: GivenTarget | undefined;
 }
 
-export type GivenTarget =
+type GivenTarget =
   | { readonly parent: string | null; readonly key: string; readonly except: (key: number) => boolean }
   | { readonly place: Place; readonly key: string; readonly except: (key: number) => boolean };
 

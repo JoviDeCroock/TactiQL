@@ -55,7 +55,7 @@ export interface VerifyInfo {
 const PRIMITIVE = /^(?:string|number|boolean|bigint)$/;
 
 /** The schema and the config's types of its custom scalars. */
-export interface ScalarTypes {
+interface ScalarTypes {
   readonly schema: GraphQLSchema;
   readonly scalars: Readonly<Record<string, string>>;
 }

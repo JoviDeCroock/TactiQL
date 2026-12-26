@@ -177,7 +177,7 @@ export function placedData(mod: ModuleAnalysis, fn: FnNode, index: number, argum
  * The data a function written or named beside a structure is called with (`row` of `group(connection, (node) => ...)`
  * with `row: (node: T) => R`), for each of `sources` that is the structure in a call of a generic function of the project.
  */
-export function placedAlongside(mod: ModuleAnalysis, sources: readonly Ast.Node[]): readonly Target[] {
+function placedAlongside(mod: ModuleAnalysis, sources: readonly Ast.Node[]): readonly Target[] {
   const out: Target[] = [];
   for (const source of sources) {
     let argument = source;

@@ -29,7 +29,7 @@ import { DEPTH, heldTypes } from './held-types.ts';
 import { primitiveType } from '../module/captures.ts';
 
 /** A type values are handed on to, and the names of it that are written there over what they hold (see `HandedOn.over`). */
-export interface WiderType {
+interface WiderType {
   readonly type: Sync.Type;
   readonly over: ReadonlySet<string>;
 }
