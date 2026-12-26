@@ -407,12 +407,8 @@ export abstract class InlinedFragments extends BoundValues {
    */
   protected mergeTarget(out: SelectionSet, child: FragmentIR): SelectionSet {
     if (child.on === out.type || !this.mayBe(out.type, child.on)) return out;
-    const possible = (name: string) => {
-      const type = this.host.schema.getType(name);
-      return isAbstractType(type) ? this.host.schema.getPossibleTypes(type).map((object) => object.name) : [name];
-    };
-    const covered = new Set(possible(child.on));
-    if (possible(out.type).every((name) => covered.has(name))) return out;
+    const covered = new Set(this.possibleNames(child.on));
+    if (this.possibleNames(out.type).every((name) => covered.has(name))) return out;
     let inline = out.inline.get(child.on);
     if (!inline) out.inline.set(child.on, (inline = createSelectionSet(child.on)));
     return inline;
@@ -426,12 +422,13 @@ export abstract class InlinedFragments extends BoundValues {
    */
   protected mayBe(a: string, b: string): boolean {
     if (a === b) return true;
-    const possible = (name: string) => {
-      const type = this.host.schema.getType(name);
-      return isAbstractType(type) ? this.host.schema.getPossibleTypes(type).map((object) => object.name) : [name];
-    };
-    const of = new Set(possible(a));
-    return possible(b).some((name) => of.has(name));
+    const of = new Set(this.possibleNames(a));
+    return this.possibleNames(b).some((name) => of.has(name));
+  }
+
+  private possibleNames(name: string): string[] {
+    const type = this.host.schema.getType(name);
+    return isAbstractType(type) ? this.host.schema.getPossibleTypes(type).map((object) => object.name) : [name];
   }
 
   /** Two object types never describe the same object. */
