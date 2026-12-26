@@ -174,9 +174,6 @@ describe('a change at the end of a file', () => {
             cold.close();
           }
         }
-        console.log(
-          `${backend}: ${STEPS} steps, ${atEnd.quiet} edits at the end of a file reported nothing, ${atEnd.reported} were compiled as other edits, ${noCode} edits of no code reported nothing`,
-        );
         // The sequence reaches the cutoff: most edits at the end of a file are taken as such (one after an unclosed
         // comment, or at the end of a file whose end was glued to its last token, is not).
         expect(atEnd.quiet, JSON.stringify(atEnd)).toBeGreaterThan(0);
