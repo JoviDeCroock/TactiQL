@@ -103,13 +103,7 @@ export interface RequestTag {
 }
 
 type Why = Omit<RequestTag, 'id'>;
-export interface Tag extends Omit<RequestTag, 'id'> {
-  id: number;
-  reason: RequestReason;
-  cause?: RequestCause | undefined;
-  after?: number | undefined;
-  detail?: string | undefined;
-}
+export type Tag = { -readonly [K in keyof RequestTag]: RequestTag[K] };
 
 let ambient: Why | undefined;
 
@@ -523,7 +517,7 @@ export const fetchOf = ({ context: { fetch } }: Operation): typeof globalThis.fe
 export function tag(state: Tagging, operation: Operation, why: Why): Operation {
   const tagged: Tag = { id: ++state.next, ...why };
   if (operation.context.requestPolicy === 'cache-and-network') state.cacheAndNetwork.add(tagged);
-  if (tagged.page === undefined) delete (tagged as { page?: boolean }).page;
+  if (tagged.page === undefined) delete tagged.page;
   const context: Operation['context'] = { ...operation.context, tactiql: tagged };
   const read = context.meta?.cacheOutcome;
   if (read === 'hit' || read === 'partial') context.meta = { ...context.meta, cacheOutcome: undefined } as typeof context.meta;
@@ -548,7 +542,7 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
     own.cause = { name: 'restored' };
     own.detail = 'restored';
     if (prior) own.after = prior.id;
-    if (prior?.page) (own as { page?: boolean }).page = true;
+    if (prior?.page) own.page = true;
     // Its reader left already (a render that suspended and started over): urql lets go of it,
     // and the next reader asks (see `Tagging.owed`).
     if (state.reading.get(operation.key)) state.refreshing.add(operation.key);

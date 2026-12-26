@@ -240,9 +240,5 @@ function subscriptionHook(hooks: UrqlHooks): SubscriptionExecutor {
   return subscribe;
 }
 
-export interface Calls {
-  mutationExecutor(client: Client): Mutate;
-  subscriptionHook(hooks: UrqlHooks): SubscriptionExecutor;
-}
-
-export const calls: Calls = { mutationExecutor, subscriptionHook };
+export const calls = { mutationExecutor, subscriptionHook };
+export type Calls = typeof calls;

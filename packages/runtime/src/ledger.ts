@@ -51,7 +51,7 @@ interface Waiting {
   readonly resolve: (result: OperationResult | undefined) => void;
 }
 
-interface Ledger {
+interface Ledger extends Omit<LedgerOptions, 'refetches'> {
   tick: number;
   /** The tick each operation the client forwarded was sent at: by its tag (`context.tactiql`), else its context. */
   readonly sent: WeakMap<object, number>;
@@ -98,8 +98,6 @@ interface Ledger {
    */
   readonly inFirst: WeakSet<object>;
   readonly readFirst: Map<number, number>;
-  /** Tells `tagRequests` of an ask again that leaned on a request whose answer did not come: owed to the key's next reader. */
-  readonly owes: (operation: Operation) => void;
   /** Per key, the latest `network-only` ask of it: urql's queue keeps only the latest of a key, and so does `ensure`. */
   readonly asked: Map<number, Operation>;
   /** How many times each operation (by tag) was forwarded, and how many network answers came out with it (see `arrived`). */
@@ -107,8 +105,6 @@ interface Ledger {
   readonly answered: WeakMap<object, number>;
   /** The answers counted: every reader of the key gets the same object. */
   readonly counted: WeakSet<OperationResult>;
-  /** Whether `afterCacheExchange()` is on the client (it tells which request each answer answers). */
-  readonly observes: () => boolean;
   /** Development: the cache handed an answer out under another request's operation (said once). */
   told: boolean;
   /** What waits for an answer of a key to a request sent after its `since` (see `answerSince`). */
@@ -125,17 +121,6 @@ interface Ledger {
   readonly reexecute: (operation: Operation) => void;
   /** A superseded answer was dropped: the request log marks its entry. */
   readonly superseded: Set<(operation: Operation, by: number) => void>;
-  /**
-   * Whether the key's response in parts ended on the network while its results still say
-   * `hasNext` (Graphcache, while its cache lacks a deferred field): its latest result answers.
-   */
-  readonly partsEnded: (key: number) => boolean;
-  /**
-   * Whether an ask is the app's own (not a cache's) of a key whose rest a server sends (a first
-   * part a server that streams sent): the server read that response before anything this tab
-   * asked (see `ensure`).
-   */
-  readonly restComing: (operation: Operation) => boolean;
   /** Whether urql holds the ask's key though its response ended (see `heldWhen`), and the ask is the app's refetch (`refetch()`, a poll, a `retry`). */
   readonly holds: (operation: Operation) => boolean;
   /** Per key, the ask again kept back while every holder of the key is off the screen (see `holdOnScreen`). */
@@ -251,22 +236,26 @@ export function withPromise(source: Source<OperationResult>): ReturnType<Client[
 /** What `keepLedger` is told of the client by `tagRequests`. */
 export interface LedgerOptions {
   /** Whether `afterCacheExchange()` is on the client (it tells which request each answer answers). */
-  readonly observes?: () => boolean;
-  /** Whether the key's response in parts ended on the network while its results still say `hasNext`. */
-  readonly partsEnded?: (key: number) => boolean;
+  readonly observes: () => boolean;
+  /**
+   * Whether the key's response in parts ended on the network while its results still say
+   * `hasNext` (Graphcache, while its cache lacks a deferred field): its latest result answers.
+   */
+  readonly partsEnded: (key: number) => boolean;
   /**
    * Whether the rest of a first part a server sent is on its way for the ask's key, and the ask
-   * is the app's own (see `restComing` in reasons.ts; a cache's own ask of the part waits for it).
+   * is the app's own (see `restComing` in reasons.ts; a cache's own ask of the part waits for it):
+   * the server read that response before anything this tab asked (see `ensure`).
    */
-  readonly restComing?: (operation: Operation) => boolean;
+  readonly restComing: (operation: Operation) => boolean;
   /** Whether an ask is the app's refetch (`refetch()`, a poll, a `<Later>`'s `retry`), not a read or a cache's own ask. */
-  readonly refetches?: (operation: Operation) => boolean;
+  readonly refetches: (operation: Operation) => boolean;
   /** An ask again that leaned on a request whose answer brought no data, or which was let go of: sent again, and owed if nothing reads the key (see `leans`). */
-  readonly owes?: (operation: Operation) => void;
+  readonly owes: (operation: Operation) => void;
 }
 
 /** Keeps the client's ledger (see the module comment). Once per client, before any other wrapper. */
-export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false, restComing = () => false, refetches = () => false, owes = () => {} }: LedgerOptions = {}): LedgerOf {
+export function keepLedger(client: Client, { observes, partsEnded, restComing, refetches, owes }: LedgerOptions): LedgerOf {
   const view: LedgerOf = {
     onItsWay: (key) => !!ledgers.get(client)?.onItsWay.has(key),
     onItsWaySinceWrite: (key) => onItsWaySince(client, key),
