@@ -35,11 +35,14 @@ it('releases abandoned sessions and signed-out clients while still recognizing a
   }
   const old = signOut();
   const abandoned = request();
-  // WeakRef keeps its target alive until the end of the current job.
   setFlagsFromString('--expose-gc');
   const gc = runInNewContext('gc') as () => void;
-  await new Promise<void>((done) => setImmediate(done));
-  gc();
+  // WeakRef keeps its target alive until the end of the current job, and a collection that was under way keeps
+  // what it already marked: a later one frees it. What is held stays through every one of them.
+  for (let round = 0; round < 5 && (abandoned.deref() || old.deref()); round++) {
+    await new Promise<void>((done) => setImmediate(done));
+    gc();
+  }
   expect({ session: !!abandoned.deref(), client: !!old.deref() }).toEqual({ session: false, client: false });
   session.value = client();
   expect(replacedInSession(api.client!)).toBe(true);
