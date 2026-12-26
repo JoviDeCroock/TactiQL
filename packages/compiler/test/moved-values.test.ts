@@ -32,6 +32,10 @@ export function useField(n: bigint) { const q = startQuery(); new Parsed(1); ret
 export function useBase(n: bigint) { const q = startQuery(); new Sub(); return q.todos({ limit: 1n / n > 0n ? 1 : 2 }).length; }
 export function useImplicit(n: bigint) { const q = startQuery(); new Implicit(); return q.todos({ limit: 1n / n > 0n ? 1 : 2 }).length; }
 export function useQuiet(n: bigint) { const q = startQuery(); new Quiet(1); return q.todos({ limit: 1n / n > 0n ? 1 : 2 }).length; }
+const quietTag = (parts: TemplateStringsArray) => parts.length;
+const loudTag = (parts: TemplateStringsArray) => JSON.parse(parts[0]!) as number;
+export function useQuietTag(n: bigint) { const q = startQuery(); quietTag\`a\`; return q.todos({ limit: 1n / n > 0n ? 1 : 2 }).length; }
+export function useLoudTag(n: bigint) { const q = startQuery(); loudTag\`a\`; return q.todos({ limit: 1n / n > 0n ? 1 : 2 }).length; }
 export function useZero(n: bigint) { const q = startQuery(); for (let i = 0; i < 1; i++) return q.todos({ limit: n / 0n > 0n ? 1 : 2 }).length; return 0; }
 export function useHexZero(n: bigint) { const q = startQuery(); for (let i = 0; i < 1; i++) return q.todos({ limit: n / 0x0n > 0n ? 1 : 2 }).length; return 0; }
 export function useBinaryZero(n: bigint) { const q = startQuery(); for (let i = 0; i < 1; i++) return q.todos({ limit: n % (0b0_0n) > 0n ? 1 : 2 }).length; return 0; }
@@ -48,9 +52,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a value moved to where the q
         .filter((each) => each.severity === 'error')
         .map((each) => `${/function (\w+)/.exec(lines[each.line - 1]!)?.[1]} ${each.code}`);
       expect(refused).toEqual(
-        ['useNamed', 'useKey', 'useField', 'useBase', 'useImplicit', 'useZero', 'useHexZero', 'useBinaryZero'].map(
-          (name) => `${name} TACTIQL1015`,
-        ),
+        [
+          'useNamed',
+          'useKey',
+          'useField',
+          'useBase',
+          'useImplicit',
+          'useLoudTag',
+          'useZero',
+          'useHexZero',
+          'useBinaryZero',
+        ].map((name) => `${name} TACTIQL1015`),
       );
     },
     compileLimit(3),

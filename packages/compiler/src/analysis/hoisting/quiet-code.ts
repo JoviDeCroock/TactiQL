@@ -603,11 +603,13 @@ function callMayThrow(mod: ModuleAnalysis, call: Ast.CallExpression): Throwing {
   const signature = signatureOf(mod, call);
   const handle = mod.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
   const declaration = handle?.resolve() as Ast.SignatureDeclaration | undefined;
+  // (A tagged template comes here too: it has a `tag`, not an `expression`.)
+  const superCall = call.kind === k.CallExpression && skipOuter(mod, call.expression).kind === k.SuperKeyword;
   let out: Throwing = QUIET;
   // `asserts x`, `asserts x is T`: it throws where `x` does not hold.
   const predicate = declaration?.type;
   if (predicate?.kind === k.TypePredicate && (predicate as Ast.TypePredicateNode).assertsModifier) out = THROWS;
-  else if (!declaration || !handle) out = skipOuter(mod, call.expression).kind !== k.SuperKeyword ? THROWS : QUIET;
+  else if (!declaration || !handle) out = superCall ? QUIET : THROWS;
   else if (handle.path === mod.host.generatedPath) out = QUIET;
   else if (call.kind === k.CallExpression && libraryHook(mod, call)) out = hookMayThrow(mod, call, libraryHook(mod, call)!);
   else if (isExternalPath(handle.path)) out = quietLibraryCall(mod, call, declaration) ? QUIET : THROWS;
@@ -637,7 +639,7 @@ function callMayThrow(mod: ModuleAnalysis, call: Ast.CallExpression): Throwing {
   }
   // `new X()` and `super()` run the initializers of the fields as well.
   if (!out.throws && (call.kind as Ast.SyntaxKind) === k.NewExpression) out = lower(out, fieldsMayThrow(mod, classesOf(mod, call.expression)));
-  else if (!out.throws && skipOuter(mod, call.expression).kind === k.SuperKeyword) out = lower(out, fieldsMayThrow(mod, baseClassesOf(mod, call)));
+  else if (!out.throws && superCall) out = lower(out, fieldsMayThrow(mod, baseClassesOf(mod, call)));
   // (Not kept while it waits on a walk that has not ended.)
   if (out.low === Infinity) mod.throwingCalls.set(key, out.throws);
   return out;

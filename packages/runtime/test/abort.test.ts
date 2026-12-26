@@ -65,7 +65,7 @@ const outcomeOf = (promise: Promise<unknown>) =>
 
 /** Ends the running request of the definition, as an exchange may. */
 function tearDown(client: Client) {
-  const { key, query } = createRequest(definition.artifact.document, {});
+  const { key, query } = createRequest(definition.artifact.document!, {});
   client.reexecuteOperation(
     makeOperation(
       'teardown',
