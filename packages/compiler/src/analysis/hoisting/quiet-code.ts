@@ -13,7 +13,9 @@ import { mayBeNullish, testedReferences } from '../places/passed-arguments.ts';
 import { isAssignment } from '../bindings/assignments.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { declaredTypes, exitsOf, pureCall, quietLibraryCall, typeofObjectReferences } from './pure-calls.ts';
+import { classesOf } from '../places/called-classes.ts';
 import { signalRead } from '../returns/settled-bindings.ts';
+import { baseClassesOf } from '../writes/opaque-runs.ts';
 import { implementationOf, referenceText } from '../fragment-arguments.ts';
 import { isGlobalObject } from '../spreads/held-values.ts';
 import { libraryType } from '../writes/opaque-calls.ts';
@@ -306,7 +308,7 @@ function throwVisit(mod: ModuleAnalysis, w: ThrowWalk, node: Ast.Node): void {
       if (calls && readOfMissing(mod, node)) w.throws = true;
       break;
     case k.ElementAccessExpression: {
-      if (calls) throwFollow(mod, w, accessorMayThrow(mod, node as Ast.ElementAccessExpression));
+      throwFollow(mod, w, accessorMayThrow(mod, node as Ast.ElementAccessExpression));
       if (calls && readOfMissing(mod, node)) w.throws = true;
       const index = (node as Ast.ElementAccessExpression).argumentExpression;
       // A key is converted to a string (a symbol is a key as it is).
@@ -500,8 +502,11 @@ function throwBinary(mod: ModuleAnalysis, w: ThrowWalk, binary: Ast.BinaryExpres
     case k.PercentEqualsToken:
     case k.AsteriskAsteriskEqualsToken: {
       // A bigint literal divisor (`n / 2n`) is not zero, and one as exponent not negative.
-      const literal = skipOuter(mod, binary.right).kind === k.BigIntLiteral;
-      throwCoerce(mod, w, binary.left, literal && !/^0+n$/.test(textOf(mod, binary.right).replace(/[\s()_]/g, '')) ? symbol : bigint | symbol);
+      const right = skipOuter(mod, binary.right);
+      const literal = right.kind === k.BigIntLiteral;
+      // (Zero in any notation: `0n`, `0x0n`, `0b0n`.)
+      const zero = literal && BigInt(textOf(mod, right).replaceAll('_', '').slice(0, -1)) === 0n;
+      throwCoerce(mod, w, binary.left, literal && !zero ? symbol : bigint | symbol);
       if (!literal) throwCoerce(mod, w, binary.right, bigint | symbol);
       break;
     }
@@ -630,8 +635,28 @@ function callMayThrow(mod: ModuleAnalysis, call: Ast.CallExpression): Throwing {
       if (!out.throws) out = low === Infinity ? QUIET : { throws: false, low };
     }
   }
+  // `new X()` and `super()` run the initializers of the fields as well.
+  if (!out.throws && (call.kind as Ast.SyntaxKind) === k.NewExpression) out = lower(out, fieldsMayThrow(mod, classesOf(mod, call.expression)));
+  else if (!out.throws && skipOuter(mod, call.expression).kind === k.SuperKeyword) out = lower(out, fieldsMayThrow(mod, baseClassesOf(mod, call)));
   // (Not kept while it waits on a walk that has not ended.)
   if (out.low === Infinity) mod.throwingCalls.set(key, out.throws);
+  return out;
+}
+
+/** Both answers in one: it throws where one does, and waits on the lowest walk either waits on. */
+const lower = (one: Throwing, other: Throwing): Throwing => (one.throws || other.throws ? THROWS : { throws: false, low: Math.min(one.low, other.low) });
+
+/** For `callMayThrow`: whether a field initializer of these classes (one and those it extends, `classesOf`) may throw. */
+function fieldsMayThrow(mod: ModuleAnalysis, classes: readonly Ast.ClassLikeDeclaration[]): Throwing {
+  const k = mod.kind;
+  let out: Throwing = QUIET;
+  for (const member of classes.flatMap((made) => [...made.members])) {
+    const field = member as Ast.PropertyDeclaration;
+    // A static field runs once, where the class is declared.
+    if (member.kind !== k.PropertyDeclaration || !field.initializer || field.modifiers?.some((modifier) => modifier.kind === k.StaticKeyword)) continue;
+    out = lower(out, bodyMayThrow(mod, field.initializer));
+    if (out.throws) break;
+  }
   return out;
 }
 
