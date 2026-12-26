@@ -1,8 +1,8 @@
 import { Bar, plot } from 'chart-rows';
 import { startQuery } from '../graphql';
 
-// A dataset's `parsing` names the keys the chart reads each item by: those fields are selected. Was: TACTIQL1352 at the
-// chart, and nothing selected.
+// A dataset's `parsing` names the keys the chart reads each item by:
+// those fields are selected.
 export function Parsed() {
   const todos = startQuery().todos();
   return <Bar data={{ datasets: [{ label: 'Todos', data: todos, parsing: { xAxisKey: 'text', yAxisKey: 'done' } }] }} />;
@@ -27,7 +27,7 @@ export function Later({ field }: { field: string }) {
   const todos = startQuery().todos();
   return <Bar data={{ datasets: [{ data: todos, parsing: { xAxisKey: field, yAxisKey: 'done' } }] }} />;
 }
-// Said as before: `parsing: false`, no `parsing`, and the chart's own `options.parsing` (the chart reads the items by keys
+// Said: `parsing: false`, no `parsing`, and the chart's own `options.parsing` (the chart reads the items by keys
 // the compiler does not see beside them).
 export function Unparsed() {
   const todos = startQuery().todos();
@@ -41,7 +41,7 @@ export function ChartWide() {
   const todos = startQuery().todos();
   return <Bar data={{ datasets: [{ data: todos }] }} options={{ parsing: { xAxisKey: 'text' } }} />;
 }
-// Neither: a string record beside the rows whose values are no field and near none is not where keys go. Said as before,
+// Neither: a string record beside the rows whose values are no field and near none is not where keys go. Said,
 // nothing selected.
 export function Classes() {
   const todos = startQuery().todos();

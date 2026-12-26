@@ -1,8 +1,6 @@
 import { startQuery } from '../graphql';
 
-// Compiles; the development check catches it. The programs of the review that sent a
-// stale value without the check, and those its write rule caught only because a
-// property of the same name was written: each changes `p.n` (or `items.length`)
+// Compiles; the development check catches it: each changes `p.n` (or `items.length`)
 // between the start of the query and the read in a way the compiler does not follow
 // with certainty (a proxy, a reviver, a tagged template, a method
 // override, getters and setters reached through brackets, destructuring, `++` or

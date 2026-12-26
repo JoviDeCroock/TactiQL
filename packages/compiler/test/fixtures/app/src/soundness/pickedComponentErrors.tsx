@@ -2,7 +2,7 @@ import { startQuery } from '../graphql';
 import { lazy } from './hooks';
 import { DoneWidget, TextWidget } from './pickedWidgets';
 
-// A computed key in a pattern picks what the key may name (was: TACTIQL1055 at the tag).
+// A computed key in a pattern picks what the key may name.
 export function FromComputedPattern({ kind }: { kind: 'text' | 'done' }) {
   const { [kind]: Widget } = { text: TextWidget, done: DoneWidget };
   return startQuery().todos({ limit: 1 }).map((todo) => <Widget key={todo.id} todo={todo} />);

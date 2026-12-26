@@ -1,8 +1,8 @@
 import { startQuery } from '../graphql';
 
 // A method of an object literal handed to a function of the project is followed as `{ get: (t) => ... }` is: with the
-// data handed alongside it for the type parameter it is called with. Each returns 'todo 2' (was: refused, TACTIQL1020,
-// or for a parameter typed by the plain values it reads, nothing read and nothing said).
+// data handed alongside it for the type parameter it is called with. Each returns 'todo 2',
+// also for a parameter typed by the plain values it reads.
 
 function mcRun<V>(config: { get(value: V): string }, value: V) {
   return config.get(value);

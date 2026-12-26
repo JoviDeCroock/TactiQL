@@ -4,8 +4,8 @@ import fp from 'lodash/fp';
 import { startQuery, type Todo } from '../graphql';
 
 // A function lodash makes from a path or a pattern, handed where the data meets it: what it reads is in its arguments,
-// which its type does not say, so the compiler cannot select it (TACTIQL1055), wherever the function is held. Each was
-// silent but the one handed to a component of the project (MadeAsProp).
+// which its type does not say, so the compiler cannot select it (TACTIQL1055), wherever the function is held: also one
+// handed to a component of the project (MadeAsProp).
 const moduleDone = matchesProperty('done', true);
 const moduleName = property<Todo, string>('author.name');
 

@@ -2,9 +2,9 @@ import { startQuery } from '../graphql';
 
 // Rings that hand a deeper object each round (`walkB(p)` -> `walkA(box)` -> `walkB(box.child)`): what a ring's
 // function writes is found in rounds, its recursive calls writing what the round before found, until a round finds
-// no more; four steps below a parameter it writes anything (a ring may go deeper than any read). Each read is
-// TACTIQL1004. Was: what the ring writes one step down was the assumption made for a function in progress, which the
-// write rule does not count, and `$n` was hoisted (the head's summary named one step more, the next was missed).
+// no more; four steps below a parameter it writes anything
+// (a ring may go deeper than any read).
+// Each read is TACTIQL1004.
 // Not a write of what is read: fieldWritesRingDeepFine.ts.
 
 type Box = { n: number; child: Box; other: Box };

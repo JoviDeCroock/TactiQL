@@ -3,7 +3,7 @@ import { FunctionGrid, Grid, type ColDef, type GridProps } from 'class-grid';
 import { startQuery, type Todo } from '../graphql';
 
 // A spread the compiler cannot read (a parameter of the whole props, or of a call's arguments) holding schema data: a
-// diagnostic at the spread's value, never rows left unselected. Was: nothing said, and nothing of the columns selected.
+// diagnostic at the spread's value, never rows left unselected.
 function Whole(props: GridProps<Todo>) {
   return <Grid<Todo> {...props} />;
 }

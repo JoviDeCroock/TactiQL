@@ -4,8 +4,7 @@ import { startQuery, type Todo } from '../graphql';
 // A prop typed with some of a schema type's fields, an object field among them, handed on by the component that gets it
 // (pickedProps.tsx has the component that reads it itself). What the next one reads of the object field is the first one's
 // fragment there, wherever the next one is: a const naming a wrapped component, a helper typed by the same fields and more,
-// a component called as a function, props spread on. Found by the oracle's generated programs: each was TACTIQL1001 and
-// TACTIQL1007 before the prop's object field got a fragment, then compiled with `author { __typename }` and nothing said.
+// a component called as a function, props spread on.
 type Picked = Pick<Todo, 'text' | 'author'>;
 type Props = { todo: Picked };
 
@@ -64,8 +63,7 @@ export function Spread() {
   return <PassSpread todo={todo} />;
 }
 
-// The whole schema type, its props spread on to a const that names a wrapped component: what that reads was not selected
-// at all (only `id`, nothing said), as on main before the fields' fragment.
+// The whole schema type, its props spread on to a const that names a wrapped component.
 type Whole = { todo: Todo };
 const ShowWholeWrapped = memo(({ todo }: Whole) => <span>{todo.text}{todo.author?.name}</span>);
 const ShowWhole = ShowWholeWrapped;
