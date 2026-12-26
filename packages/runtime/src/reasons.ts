@@ -301,7 +301,6 @@ export function onScreen(client: Client, screen: Screen): void {
 }
 
 export interface Listener {
-  tagged?(operation: Operation): void;
   result?(result: OperationResult): void;
   /** A reader of the operation's results let go of them, or they ended (a mutation's, after its result). */
   ended?(operation: Operation): void;
@@ -521,7 +520,6 @@ export function tag(state: Tagging, operation: Operation, why: Why): Operation {
     context.fetch = inParts((input, init) => (own ?? globalThis.fetch)(input, init), (payload) => told(state, result, payload));
   }
   const result = makeOperation(operation.kind, operation, context);
-  for (const listener of state.listeners) listener.tagged?.(result);
   return result;
 }
 

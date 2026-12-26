@@ -248,14 +248,13 @@ export function sweep(store: Store): void {
 }
 
 /** Drops confirmed overlays that no key holds any more. */
-function prune(store: Store): boolean {
+function prune(store: Store): void {
   const kept = store.overlays.filter((overlay) => !overlay.confirmed || overlay.held.size);
-  if (kept.length === store.overlays.length) return false;
+  if (kept.length === store.overlays.length) return;
   store.overlays = kept;
   forget(store);
   rebuildTypenames(store);
   if (!kept.length) deactivate(store);
-  return true;
 }
 
 /** Aliases of inserts whose overlay is gone. */

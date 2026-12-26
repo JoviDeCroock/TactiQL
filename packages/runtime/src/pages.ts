@@ -107,8 +107,6 @@ export interface PagesView {
   readonly values: readonly unknown[] | undefined;
   /** The chain goes on: a page after the last one loaded (`hasMore`), or for a `{ previous }` feed before the first one shown (`hasPrevious`). */
   readonly hasMore: boolean;
-  /** `{ previous }`: `values` are in list order, and `hasMore` is `hasPrevious`. */
-  readonly backward: boolean;
   /** A page `loadMore()` asked for is on its way, or the first page is. */
   readonly loading: boolean;
   readonly error: FeedError | undefined;
@@ -122,8 +120,6 @@ export interface PagesView {
 
 /** A feed run outside rendering: `api.live()` of a feed definition (see `runPages`). */
 export interface PagesRun {
-  /** The key of its first page's request. */
-  readonly key: number;
   read(): PagesView;
   loadMore(): Promise<void>;
   retry(): Promise<void>;
