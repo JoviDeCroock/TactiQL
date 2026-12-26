@@ -867,6 +867,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       owner.byClient.set(client, created);
     }
     const site = created;
+    // urql's hook tells requests apart by the variables object, and holds the one of the render it ran last, also of one
+    // that is not committed: while a transition to other variables waited, each render of what is on screen was a new
+    // request to it, which `cache-and-network` asked again for each answer. The committed render's object is the same one.
+    if (site.request?.key === key) variables = site.request.variables;
     // api.setDirectives(): rendered again, the call site asks in the new values.
     const seen = directivesSeen(client);
     hooks.useEffect(() => onDirectivesChange(client, site.update, seen), [client, site]);
@@ -954,7 +958,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     } catch (thrown) {
       // urql's hook suspends on the request (React): the render that mounts once it is in reads it (see `waited`).
       if (thrown instanceof Promise) {
-        void thrown.then((result?: OperationResult) => result?.operation?.key === key && !result.error && result.data != null && waitedFor(client, key), () => { /* Nothing came: the render that reads it throws the error */ });
+        void thrown.then((result?: OperationResult) => result?.operation?.key === key && result.data != null && !fails(result) && waitedFor(client, key), () => { /* Nothing came: the render that reads it throws the error */ });
         // A first load on its way: what it answers may be older than a mutation that settles meanwhile (see `renew`).
         firstLoad(client, key);
       }

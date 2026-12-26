@@ -3,13 +3,13 @@
   "query": 29800,
   "connect": 35200,
   "mutation": 47400,
-  "optimistic": 49700,
+  "optimistic": 49800,
   "lists": 55500,
   "later": 34000,
   "names": 30300,
   "feed": 40500,
   "normalized": 57000,
   "hydrate": 41200,
-  "preact": 28800,
+  "preact": 28900,
   "live": 33600
 }
