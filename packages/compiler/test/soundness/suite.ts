@@ -1,6 +1,7 @@
 /** What the parts of `soundness.test.ts` share: compiling a fixture, and running what it compiled to against the server. */
 import { existsSync, readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
+import { join } from 'node:path';
 import { executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { isTemporaryKey } from '../../../runtime/src/again.ts';
@@ -66,7 +67,12 @@ export function createSuite(backend: BackendName) {
       resolveConfig({ root: own, schema: 'schema.graphql', backend, keyFields: false }),
     );
     suite.unknownCompiler = await Compiler.create(
-      resolveConfig({ root: unknownPrototype, schema: 'schema.graphql', backend, keyFields: false }),
+      resolveConfig({
+        root: unknownPrototype,
+        schema: join(unknownPrototype, '..', 'guards', 'schema.graphql'),
+        backend,
+        keyFields: false,
+      }),
     );
   });
   afterAll(() => {
