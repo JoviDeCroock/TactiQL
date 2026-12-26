@@ -1,9 +1,9 @@
 /**
  * Which files are TactiQL's own packages, by the package.json nearest to them.
  */
-import { readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { TACTIQL_PACKAGES } from '../project/config.ts';
+import { readText } from './files-on-disk.ts';
 
 /**
  * TactiQL's own packages (`TACTIQL_PACKAGES`) reached as files: through `paths` to the runtime's `src`, as a monorepo
@@ -47,19 +47,14 @@ export class PackageManifests {
   nearest(dir: string): Manifest | null {
     let found = this.byDir.get(dir);
     if (found !== undefined) return found;
-    let text: string | undefined;
-    try {
-      text = readFileSync(join(dir, 'package.json'), 'utf8');
-    } catch {
-      text = undefined;
-    }
+    const text = readText(join(dir, 'package.json'));
     if (text === undefined) found = dirname(dir) === dir ? null : this.nearest(dirname(dir));
     else {
       let parsed: { name?: unknown; files?: unknown } = {};
       try {
         parsed = (JSON.parse(text) as typeof parsed | null) ?? {};
       } catch {
-        parsed = {};
+        // No JSON: a package without a name.
       }
       // A pattern in `files` (a glob, a negation) is read as publishing every file: the package's code is never taken for the project's.
       const files = Array.isArray(parsed.files) && parsed.files.every((entry) => typeof entry === 'string' && !/[*?[\]{}!]/.test(entry))

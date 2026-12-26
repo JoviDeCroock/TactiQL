@@ -67,13 +67,7 @@ export interface CompactPlaces {
 export const sorted = (values: Iterable<string>): string[] => [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
 /** Whether a field's type has a list anywhere (`[Ticket]`, `[Ticket!]!`). */
-function isList(type: GraphQLOutputType): boolean {
-  let current: GraphQLOutputType = type;
-  while (true) {
-    if (isNonNullType(current)) current = current.ofType;
-    else return isListType(current);
-  }
-}
+const isList = (type: GraphQLOutputType): boolean => isListType(getNullableType(type));
 
 /** An entry of `reads` the patch never writes: a field with arguments, a list of objects, an object without key fields. */
 export const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
@@ -235,12 +229,12 @@ export function carriedTypes(schema: SchemaModel, document: string, entities: Re
   const keyed = (type: string) => !!entities[type]?.keys.length;
   for (const nodes of collect([operation.selectionSet], schema.mutationType).values()) {
     const field = schema.field(schema.mutationType, nodes[0]!.name.value);
-    if (!field || isListType(getNullableType(field.type))) continue;
+    if (!field || isList(field.type)) continue;
     for (const type of schema.possibleTypes(getNamedType(field.type).name)) {
       if (keyed(type)) types.add(type);
       for (const children of collect(nodes.map((node) => node.selectionSet), type).values()) {
         const child = schema.field(type, children[0]!.name.value);
-        if (!child || isListType(getNullableType(child.type))) continue;
+        if (!child || isList(child.type)) continue;
         for (const each of schema.possibleTypes(getNamedType(child.type).name)) if (keyed(each)) types.add(each);
       }
     }
@@ -339,13 +333,12 @@ export function queryPlaces(
 ): QueryPlaces {
   const open = new Map<string, OpenPlace>();
   const reads = new Map<string, Set<string>>();
-  const links = new Map<string, Map<string, string[]>>();
+  const links = new Map<string, Map<string, readonly string[]>>();
   const { operation, collect } = selectionsOf(schema, document);
   const root = schema.schema.getQueryType();
   if (!operation || operation.operation !== 'query' || !root) return { open, reads, links };
 
   const keyed = (type: string) => keyFieldsOf(type).length > 0;
-  const concrete = (type: string): string[] => (schema.isAbstract(type) ? [...schema.possibleTypes(type)] : [type]);
   /**
    * Whether a root field names the object of `type` by the query's own arguments: it
    * returns one object and takes the type's key fields and nothing else (an argument named
@@ -390,7 +383,7 @@ export function queryPlaces(
       const list = isList(definition.type);
       const args = sorted(new Set(nodes.flatMap((node) => node.arguments?.map((argument) => argument.name.value) ?? [])));
       if (own && !(keyFieldsOf(type).includes(name) && !args.length)) {
-        const children = composite ? concrete(named.name) : [];
+        const children = composite ? schema.possibleTypes(named.name) : [];
         const entry = args.length ? `${name}(${args.map((arg) => `${arg}:`).join('')})`
           : composite && list ? `${name}[]`
             : composite && !children.every(keyed) ? `${name}{}`
@@ -403,7 +396,7 @@ export function queryPlaces(
         }
       }
       if (!composite) continue;
-      for (const child of concrete(named.name)) {
+      for (const child of schema.possibleTypes(named.name)) {
         const childSets = nodes.map((node) => node.selectionSet);
         if (!keyed(child)) {
           walk(child, childSets, false, depth + 1, list || (listed && !keyed(type)), keyed(type) && !atRoot ? `${type}.${name}` : via);
@@ -553,7 +546,7 @@ export function selectionsOn(schema: SchemaModel, document: string, type: string
       const field = schema.field(owner, name);
       if (!field || name.startsWith('__')) continue;
       const named = getNamedType(field.type).name;
-      const composite = !!schema.type(named) && !isScalarLike(schema, named);
+      const composite = schema.isComposite(named);
       if (owner === type && !keyFieldsOf(type).includes(name)) {
         const args = sorted(new Set(nodes.flatMap((node) => node.arguments?.map((argument) => argument.name.value) ?? [])));
         // An alias is the compiler's, for a field read with arguments: the run time sees the alias.
@@ -589,8 +582,3 @@ export function selectedOn(schema: SchemaModel, document: string, type: string, 
   const all = selectionsOn(schema, document, type, keyFieldsOf);
   return all?.some(unpatched) ? undefined : all;
 }
-
-const isScalarLike = (schema: SchemaModel, name: string): boolean => {
-  const type = schema.type(name);
-  return !!type && !isObjectType(type) && !isAbstractType(type);
-};

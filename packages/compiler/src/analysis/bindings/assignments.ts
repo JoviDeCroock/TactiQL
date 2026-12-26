@@ -323,11 +323,7 @@ export function classifyWrite(mod: ModuleAnalysis, reference: Ast.Node, out: Wri
     // (`[x = fallback] = list`: the default is one value, the element another.)
     if (operator === k.EqualsToken) return destructuredWrite(mod, reference, out);
     // Arithmetic and concatenation (`+=`) cannot produce schema objects.
-    if (
-      operator === k.QuestionQuestionEqualsToken ||
-      operator === k.BarBarEqualsToken ||
-      operator === k.AmpersandAmpersandEqualsToken
-    ) {
+    if (keepsWhatIsSet(mod, parent)) {
       out.push({ kind: 'value', node: parent.right });
     } else {
       out.push({ kind: 'other', node: parent });

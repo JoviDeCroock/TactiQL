@@ -21,19 +21,8 @@ export function isWrapperOf(k: ModuleAnalysis['kind'], node: Ast.Node): boolean 
 }
 
 export function skipOuter(mod: ModuleAnalysis, node: Ast.Node): Ast.Node {
-  const k = mod.kind;
-  for (;;) {
-    switch (node.kind) {
-      case k.ParenthesizedExpression:
-      case k.NonNullExpression:
-      case k.AsExpression:
-      case k.SatisfiesExpression:
-      case k.TypeAssertionExpression:
-        node = (node as Ast.ParenthesizedExpression).expression;
-        continue;
-    }
-    return node;
-  }
+  while (isWrapper(mod, node)) node = (node as Ast.ParenthesizedExpression).expression;
+  return node;
 }
 
 export function isFunctionLiteral(mod: ModuleAnalysis, node: Ast.Node): node is Ast.ArrowFunction | Ast.FunctionExpression {
