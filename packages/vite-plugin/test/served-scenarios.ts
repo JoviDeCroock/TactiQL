@@ -189,7 +189,7 @@ export const scenarios: Scenario[] = [
     steps: [
       ['TodoRow imports ./Prio, which is Prio.tsx', withPrio],
       [
-        'Prio.tsx exists; then Prio.ts appears and reads todo.due',
+        'Prio.tsx is created',
         (root) => {
           write(root, 'src/todos/Prio.tsx', PRIO);
         },
@@ -604,7 +604,7 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
-    // A class only test files make is no candidate for a call by type (see `ModuleAnalysis.implementationsOf`) until a
+    // A class only test files make is no candidate for a call by type (see `Compiler.implementationsByType`) until a
     // module of the app imports it: that module imports neither the view nor the class's module.
     name: 'a module of the app starts importing a test module whose class a view calls by type',
     steps: [
@@ -1091,7 +1091,6 @@ export const scenarios: Scenario[] = [
       ],
     ],
   },
-  // V-3: the config.
   {
     name: 'the config changes while it runs',
     steps: [
@@ -1144,7 +1143,6 @@ export const scenarios: Scenario[] = [
       ['fixed, with keyFields back', (root) => replace(root, 'tactiql.config.ts', '  keyFields: false,,,\n', '')],
     ],
   },
-  // V-5: the tsconfig it extends.
   {
     name: 'paths in the tsconfig the project extends',
     tools: ['vite', 'esbuild', 'webpack'],
@@ -1234,7 +1232,6 @@ export const scenarios: Scenario[] = [
       ],
     ],
   },
-  // V-1: a package that appears.
   {
     name: 'a package that appears in node_modules',
     steps: [
@@ -1278,7 +1275,7 @@ export const scenarios: Scenario[] = [
       ],
     ],
   },
-  // V-4: an import in other case (on a case-insensitive volume) is TACTIQL1260 in the module
+  // An import in other case (on a case-insensitive volume) is TACTIQL1260 in the module
   // that writes it. Elsewhere a cold build names TodoRow's fragment after the spelling the
   // program met first (todorow_TodoRow_todo), so only DetailPage is compared until it is fixed.
   {
@@ -1299,8 +1296,8 @@ export const scenarios: Scenario[] = [
         (root) => replace(root, 'src/pages/DetailPage.tsx', "'../todos/todorow'", "'../todos/TodoRow'"),
       ],
     ],
-  }, // AH-3: what a session keeps across edits (what each module's queries select, for what
-  // mutation results select with \`mutationResults: 'shared'\`), and what it keys on.
+  },
+  // What a session keeps across edits, and what it keys on.
   {
     name: 'a mutation result follows what a query in another module selects',
     bodies: true,
