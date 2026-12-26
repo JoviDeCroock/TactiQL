@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { countRequests } from './app.ts';
 import { writeScaledApp } from './scaled.ts';
 
 const { values } = parseArgs({
@@ -34,16 +35,8 @@ const cpu = () => {
 };
 
 /** Counts checker requests and module analyses from here on. */
-function count(compiler: Compiler): { requests: number; analyses: number } {
-  const counter = { requests: 0, analyses: 0 };
-  const transport = (
-    compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }
-  ).api?.client?.transport;
-  for (const name of ['requestSync', 'requestBinarySync']) {
-    if (!transport?.[name]) continue;
-    const send = transport[name]!.bind(transport);
-    transport[name] = (method: unknown, payload: unknown) => (counter.requests++, send(method, payload));
-  }
+function count(compiler: Compiler): { requests: Map<string, number>; analyses: number } {
+  const counter = { requests: countRequests(compiler), analyses: 0 };
   const analyses = new Set<unknown>();
   const analyze = compiler.analyze.bind(compiler);
   compiler.analyze = (file: string) => {
@@ -70,7 +63,7 @@ function recompile(compiler: Compiler, file: string, run: number): Row {
   const used = cpu();
   const result = compiler.transform(file);
   const row = {
-    requests: counter.requests,
+    requests: [...counter.requests.values()].reduce((sum, count) => sum + count, 0),
     analyses: counter.analyses,
     cpuMs: Math.round(cpu() - used),
     wallMs: Math.round(performance.now() - wall),
