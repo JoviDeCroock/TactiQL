@@ -157,7 +157,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)
     expect(sent.map(lineOf)[0]).toBe('mutation setStatus (call)');
     // Asked again, by name, with the rule that asked.
     expect(Object.fromEntries(sent.slice(1).map((entry) => [entry.operation, entry.cause?.rule]))).toEqual({
-      // `tactiql print`'s words (decision F of QA9): the entry as the compiler wrote it, a link with where it is from.
+      // `tactiql print`'s words: the entry as the compiler wrote it, a link with where it is from.
       TimelineQuery: 'reads Ticket.timeline(first:)',
       BellMenuQuery: 'link to Ticket from Notification',
     });

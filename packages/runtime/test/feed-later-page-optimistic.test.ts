@@ -91,7 +91,6 @@ export { assigns, seen } from './Row';
 export { calls } from './Todos';
 `;
 
-/** The three feeds, by how their later pages are asked. */
 const feeds = {
   root: {
     'Todos.tsx': list('', '(query, after: string | null = null) => query.todos({ first: 1, after })'),

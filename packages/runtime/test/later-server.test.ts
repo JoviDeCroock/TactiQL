@@ -1329,7 +1329,6 @@ describe('in the browser, between the first part and the rest of a server that s
     Object.defineProperty(document, 'readyState', { configurable: true, get: () => state });
   });
 
-  /** Hydrates the first flush with an api of its own (its requests counted), the rest's flush left for the test. */
   /** The last page's unmount: a test that failed midway leaves nothing mounted for the next. */
   let leave: (() => Promise<void>) | undefined;
   afterEach(async () => {
@@ -1378,8 +1377,8 @@ describe('in the browser, between the first part and the rest of a server that s
    * The page between its first part and the rest, with an api of its own (its requests counted).
    * `script`: the first flush hydrated, the rest's flush left for the test (the page's scripts).
    * `payload`: a soft navigation's payload rendered, the rest a promise the test resolves.
+   * `logFirst`: the request log is made before the page's first render (an app's `requestLog(client, console.log)`), not once it hydrated.
    */
-  /** `logFirst`: the request log is made before the page's first render (an app's `requestLog(client, console.log)`), not once it hydrated. */
   async function hydrateShell(
     exchanges: Exchange[] = [cacheExchange],
     via: 'script' | 'payload' = 'script',

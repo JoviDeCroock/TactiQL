@@ -212,7 +212,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
 
   describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
     it(
-      'A1 the same object in two mounted components: one request for both (README: "One request per object shown")',
+      'the same object in two mounted components: one request for both',
       async () => {
         const server = createServer();
         const client = server.client(cache);
@@ -235,7 +235,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     );
 
     it(
-      'A2 a list: one request per row, each row its own author, and every sent line is a request',
+      'a list: one request per row, each row its own author, and every sent line is a request',
       async () => {
         const server = createServer();
         const client = server.client(cache);
@@ -261,7 +261,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     // Preact: a subtree suspended under a Suspense is not rendered again with new props until it resolves (the page stays on
     // `loading;`, nothing is asked for the second object until the first one's answer comes): Preact's own, not startQuery(todo)'s.
     it.skipIf(framework === 'preact')(
-      "A3 the component is handed another object while the first one's answer is on its way: the late answer never shows under the later object",
+      "the component is handed another object while the first one's answer is on its way: the late answer never shows under the later object",
       async () => {
         const server = createServer();
         const first = gate();
@@ -292,7 +292,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     );
 
     it(
-      "A4 startQuery(todo, { keepPrevious: true }) handed another object: pending while it loads, never the earlier object's data under it",
+      "startQuery(todo, { keepPrevious: true }) handed another object: pending while it loads, never the earlier object's data under it",
       async () => {
         const server = createServer();
         const second = gate();
@@ -323,7 +323,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     );
 
     it(
-      'A5 the object is deleted on the server, then refetch(more): the boundary of that row says it is gone, the other rows stay',
+      'the object is deleted on the server, then refetch(more): the boundary of that row says it is gone, the other rows stay',
       async () => {
         const server = createServer();
         const view = await mount(server.client(cache), 'List');
@@ -349,9 +349,9 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
       compileLimit(1),
     );
 
-    // A8 checks the same on Graphcache, and more.
+    // The rows that mount again (below) check the same on Graphcache, and more.
     it.skipIf(cache === 'Graphcache')(
-      'A6 a mutation changes what a row\'s own query shows: both queries update (README: "A mutation whose result is this todo updates both queries")',
+      "a mutation changes what a row's own query shows: both queries update",
       async () => {
         const server = createServer();
         const client = server.client(cache);
@@ -369,7 +369,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     );
 
     it(
-      "A9 startQuery(todo, { partial: true }): errorsOf(more) lists a field's error in field names, isStale(more) is false, a refetch replaces both",
+      "startQuery(todo, { partial: true }): errorsOf(more) lists a field's error in field names, isStale(more) is false, a refetch replaces both",
       async () => {
         const server = createServer();
         server.notesFail.add('t2');
@@ -389,7 +389,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     );
 
     it(
-      'A10 startQuery(todo, { requestPolicy }) takes the query options: a remount follows network-only, cache-first reads the cache',
+      'startQuery(todo, { requestPolicy }) takes the query options: a remount follows network-only, cache-first reads the cache',
       async () => {
         const server = createServer();
         const sent = (name: string) => server.requests.filter((request) => request.operation === name).length;
@@ -422,7 +422,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
 
     // urql's document cache lets go of every result of the mutation's types: a row that mounts again asks for it there.
     it.skipIf(cache === 'document cache')(
-      'A8 rows that mount again after a mutation the refetch rule leaves them alone for: nothing is asked (no `stale: patch`)',
+      'rows that mount again after a mutation the refetch rule leaves them alone for: nothing is asked (no `stale: patch`)',
       async () => {
         const server = createServer();
         const client = server.client(cache);
@@ -510,7 +510,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         compileLimit(1),
       );
       it(
-        'A7 two optimistic inserts, the second settles first, with an empty Graphcache updater for addTodo: each new row is asked once, by the key the server gave it, and nothing waits (README: "an updater for the mutation, even an empty one")',
+        'A7 two optimistic inserts, the second settles first, with an empty Graphcache updater for addTodo: each new row is asked once, by the key the server gave it, and nothing waits',
         async () => {
           server = createServer();
           await twoInserts(server.client(cache, { updates: { Mutation: { addTodo: () => {} } } }));

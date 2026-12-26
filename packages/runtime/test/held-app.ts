@@ -2,7 +2,7 @@
  * A compiled todos app over graphql-js whose answers the test lets go of: every mutation waits until the test answers
  * it (`answer`), queries whose name matches `holdQueries` wait too (`answerQuery`), and subscriptions are streams the
  * test feeds (`emit`). Each request the server saw is in `requests`, with its variables in `sent`. Mounted on React or
- * Preact, with urql's document cache or `normalizedCache()`: `mount(cache, screens)`.
+ * Preact, with urql's document cache or `normalizedCache()`: `mount(framework, cache, screens)`.
  */
 import { cacheExchange as documentCache, Client, fetchExchange, subscriptionExchange } from '@urql/core';
 import { buildSchema, graphql } from 'graphql';

@@ -85,7 +85,7 @@ describe('on the server', () => {
     },
   );
 
-  it("the tab's client for the config (no Provider) streams as before", async () => {
+  it("the tab's client for the config (no Provider) streams", async () => {
     const server = createServer();
     const fetchBefore = globalThis.fetch;
     globalThis.fetch = server.fetch as typeof fetch;
@@ -225,7 +225,7 @@ describe('in the browser', () => {
     },
   );
 
-  it("the tab's client reads what was streamed for it, as before", async () => {
+  it("the tab's client reads what was streamed for it", async () => {
     for (const script of streamed.tab!) new Function(script)();
     const server = createServer();
     const fetchBefore = globalThis.fetch;

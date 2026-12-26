@@ -21,7 +21,7 @@ export function firstLoads(
 ): void {
   const { view, bindings, lazy, h, renders, reset, Pending, Comments, page, click } = suite;
   describe('a first load in parts', () => {
-    it('a persisted operation whose document was stripped (only its id is sent): its parts show as they come, one request (README: "The label is in the document, so in the persisted id")', async () => {
+    it('a persisted operation whose document was stripped (only its id is sent): its parts show as they come, one request', async () => {
       reset();
       const server = createDeferServer();
       const comments = gate();
@@ -62,7 +62,7 @@ export function firstLoads(
       }
     });
 
-    it('a lazy component inside <Later>: its code loads once the part came, and pending shows until both are in (README: "its code loads when it renders, once the part came")', async () => {
+    it('a lazy component inside <Later>: its code loads once the part came, and pending shows until both are in', async () => {
       reset();
       const server = createDeferServer();
       const comments = gate();
@@ -123,7 +123,7 @@ export function firstLoads(
     });
 
     it.runIf(!!view.StrictMode)(
-      'StrictMode: a first load in parts is one request, and shows pending, then the part (QA11 L9)',
+      'StrictMode: a first load in parts is one request, and shows pending, then the part',
       async () => {
         reset();
         const server = createDeferServer();
@@ -283,7 +283,7 @@ export function firstLoads(
     );
   });
 
-  it("a <Later> showing a part's failure, then the Provider's client changes: the other client's data and part show; back, the first client's failure (QA11 #13)", async () => {
+  it("a <Later> showing a part's failure, then the Provider's client changes: the other client's data and part show; back, the first client's failure", async () => {
     reset();
     const serverA = createDeferServer();
     serverA.failComments = () => true;
