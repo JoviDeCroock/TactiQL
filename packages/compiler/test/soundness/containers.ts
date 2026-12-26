@@ -81,6 +81,7 @@ export function containers(suite: Suite): void {
     ['Predicate', 'narrowed-any'],
     ['PredicateObject', 'narrowed-any'],
     ['Asserted', 'narrowed-any'],
+    ['AssertedAnswer', 'narrowed-any'],
     ['IsArray', 'narrowed-any'],
     ['IsArrayUnknown', 'narrowed-any'],
     ['BoxItems', 'remove-any'],

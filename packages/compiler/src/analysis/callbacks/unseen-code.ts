@@ -18,6 +18,9 @@ import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
 import { pickHint, shortText } from '../provenance.ts';
 import { pickedFromWritten } from './parameter-paths.ts';
 
+/** Of a function or component of the project whose parameter is a type of its own (`unseenAt`): what the type names is selected. */
+export const TAKES_INSIDE = "does not get a fragment for it: it takes the data inside a type of the project's own";
+
 /** Why the reads at a call cannot be seen, for errors. */
 export function unseenAt(mod: ModuleAnalysis, context: SinkContext, prop?: { index: number; name: string | undefined }): string {
   const { node, fn } = context;
@@ -58,7 +61,7 @@ export function unseenAt(mod: ModuleAnalysis, context: SinkContext, prop?: { ind
         `and the compiler makes a fragment for a parameter that is a schema type or a list of one, not for the values of a record. Take a list ` +
         `(${shortText(mod, parameter!.name)}: readonly ${values.join(' | ')}[]) and pass Object.values(...) here.`;
     }
-    return `"${callee}" does not get a fragment for it: it takes the data inside a type of the project's own, and only a parameter typed ` +
+    return `"${callee}" ${TAKES_INSIDE}, and only a parameter typed ` +
       'by a schema type or by some of its fields (Pick<>, Omit<>), or a prop typed so, gets one';
   }
   if (fn) return `"${callee}" does not get a fragment for it (only named functions do)`;

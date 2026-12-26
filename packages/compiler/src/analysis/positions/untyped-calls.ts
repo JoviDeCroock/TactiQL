@@ -7,6 +7,8 @@ import { codes } from '../../diagnostics/diagnostics.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
+import { usesOf } from '../argument-sites.ts';
+import { isConstName } from '../bindings/assignments.ts';
 import { isCallLike, isFunctionBoundary, isFunctionLiteral, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { declarationOf, prefetchSignatures, prefetchTypes, primitiveOnly, rootOf, signatureOf, symbolAt, typeAt } from '../checker-access.ts';
 import { anyByName, anyInside, anyStands } from '../packages/any-places.ts';
@@ -108,7 +110,7 @@ export function checkAnyCalls(mod: ModuleAnalysis, calls: readonly CallLike[]): 
     const predicate = mod.checker.getTypePredicateOfSignature(signature) as { parameterIndex?: number; type?: Sync.Type } | undefined;
     if (!predicate?.type || predicate.parameterIndex === undefined || !anyStands(mod, predicate.type)) continue;
     const argument = args[predicate.parameterIndex];
-    if (!argument || argument.kind === k.SpreadElement || !narrowsAfter(mod, call, signature)) continue;
+    if (!argument || argument.kind === k.SpreadElement || !narrowsAfter(mod, call, signature, argument)) continue;
     const declared = typeAt(mod, argument);
     const carried = carriedAt(mod, argument).length > 0;
     if (!carried && !resolve(mod, argument).targets.length) continue;
@@ -127,26 +129,51 @@ export function checkAnyCalls(mod: ModuleAnalysis, calls: readonly CallLike[]): 
 }
 
 /**
- * Whether a call of a type predicate narrows what comes after it: a condition (`if`, `? :`, a loop's, the left of `&&` or
- * `||`, through `!` and parentheses), or, for `asserts`, a statement of its own. As a value (`[Array.isArray(todos)]`) it
- * narrows nothing.
+ * Whether a call of a type predicate narrows what comes after it: a condition (`if`, `? :`, a loop's, a case of `switch
+ * (true)`, the left of `&&` or `||`, through `!`, parentheses and a comparison with `true` or `false`), a const such a
+ * condition tests (`const isList = Array.isArray(todos)`), what an assertion is given (`assert(Array.isArray(todos))`), or,
+ * for `asserts`, a statement of its own. As a value (`[Array.isArray(todos)]`) it narrows nothing.
  */
-function narrowsAfter(mod: ModuleAnalysis, call: Ast.CallExpression, signature: Sync.Signature): boolean {
+function narrowsAfter(mod: ModuleAnalysis, call: Ast.CallExpression, signature: Sync.Signature, narrowed: Ast.Node): boolean {
   const k = mod.kind;
   if (call.parent?.kind === k.ExpressionStatement) {
     return !!(mod.checker.getReturnTypeOfSignature(signature).flags & mod.host.backend.sync.TypeFlags.Void);
   }
-  let at: Ast.Node = call;
+  return narrowsAs(mod, call, narrowed, 0);
+}
+
+/** Whether a use of what a condition narrowed (`todos`, `props.todos`) has a type with any in it. */
+function usedNarrowed(mod: ModuleAnalysis, narrowed: Ast.Node): boolean {
+  const root = rootOf(mod, narrowed);
+  const text = textOf(mod, skipOuter(mod, narrowed));
+  return root.kind === mod.kind.Identifier && usesOf(mod, root as Ast.Identifier).some((use) => {
+    let at: Ast.Node = use;
+    while (at.parent && textOf(mod, at) !== text && textOf(mod, at.parent).length <= text.length) at = at.parent;
+    return textOf(mod, at) === text && anyStands(mod, typeAt(mod, at));
+  });
+}
+
+/** `narrowsAfter` for a value that is the predicate's answer: the call, or a const that holds it (where a use of it is narrowed). */
+function narrowsAs(mod: ModuleAnalysis, value: Ast.Node, narrowed: Ast.Node, depth: number): boolean {
+  const k = mod.kind;
+  let at = value;
   for (;;) {
     const parent = at.parent;
     if (!parent) return false;
-    if (parent.kind === k.ParenthesizedExpression || (parent.kind === k.PrefixUnaryExpression && (parent as Ast.PrefixUnaryExpression).operator === k.ExclamationToken)) {
+    if (parent.kind === k.ParenthesizedExpression || parent.kind === k.NonNullExpression || (parent.kind === k.PrefixUnaryExpression && (parent as Ast.PrefixUnaryExpression).operator === k.ExclamationToken)) {
       at = parent;
       continue;
     }
     if (parent.kind === k.BinaryExpression) {
       const binary = parent as Ast.BinaryExpression;
       const operator = binary.operatorToken.kind;
+      const other = skipOuter(mod, same(binary.left, at) ? binary.right : binary.left).kind;
+      const compared = (operator === k.EqualsEqualsEqualsToken || operator === k.ExclamationEqualsEqualsToken || operator === k.EqualsEqualsToken ||
+        operator === k.ExclamationEqualsToken) && (other === k.TrueKeyword || other === k.FalseKeyword);
+      if (compared || (operator === k.CommaToken && same(binary.right, at))) {
+        at = parent;
+        continue;
+      }
       if (operator !== k.AmpersandAmpersandToken && operator !== k.BarBarToken) return false;
       if (same(binary.left, at)) return true;
       at = parent;
@@ -155,6 +182,20 @@ function narrowsAfter(mod: ModuleAnalysis, call: Ast.CallExpression, signature: 
     if (parent.kind === k.IfStatement || parent.kind === k.WhileStatement || parent.kind === k.DoStatement) return same((parent as Ast.IfStatement).expression, at);
     if (parent.kind === k.ConditionalExpression) return same((parent as Ast.ConditionalExpression).condition, at);
     if (parent.kind === k.ForStatement) return same((parent as Ast.ForStatement).condition, at);
+    if (parent.kind === k.CaseClause) return same((parent as Ast.CaseClause).expression, at);
+    // (TypeScript follows a condition through five consts.)
+    if (parent.kind === k.VariableDeclaration) {
+      const { name, type } = parent as Ast.VariableDeclaration;
+      return depth < 5 && !type && name.kind === k.Identifier && isConstName(mod, name) && usesOf(mod, name as Ast.Identifier).some((use) => narrowsAs(mod, use, narrowed, depth + 1)) &&
+        (depth > 0 || usedNarrowed(mod, narrowed));
+    }
+    if (parent.kind === k.CallExpression && parent.parent?.kind === k.ExpressionStatement) {
+      const index = (parent as Ast.CallExpression).arguments.findIndex((argument) => same(argument, at));
+      const signature = index < 0 ? undefined : signatureOf(mod, parent as Ast.CallExpression);
+      if (!signature || mod.checker.isUnknownSignature(signature)) return false;
+      const predicate = mod.checker.getTypePredicateOfSignature(signature) as { parameterIndex?: number } | undefined;
+      return predicate?.parameterIndex === index && !!(mod.checker.getReturnTypeOfSignature(signature).flags & mod.host.backend.sync.TypeFlags.Void);
+    }
     return false;
   }
 }

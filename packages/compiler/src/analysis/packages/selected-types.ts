@@ -18,7 +18,7 @@ import { listItemTypes } from './row-types.ts';
 import { keptIn, widenedTypes, type Widened } from '../positions/widened-types.ts';
 import { sayLoose } from './loose-uses.ts';
 import { pickHint, shortText } from '../provenance.ts';
-import { unseenRecipe } from '../callbacks/unseen-code.ts';
+import { TAKES_INSIDE, unseenRecipe } from '../callbacks/unseen-code.ts';
 import { holdsObjects } from '../resolution/loose-values.ts';
 import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
 import { selectField } from '../selections.ts';
@@ -109,8 +109,9 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
   if (depth > 8) return nestsTooDeep(mod, site);
   // Not `getNonNullableType`: that turns a type parameter into `T & {}`.
   const type = constraintOf(mod, expected);
-  // `any` below the type of the place (`Promise<any>`, `{ labels: any }`): the data there is read untyped (TACTIQL1160).
-  if (depth > 0 && unseen === undefined && type.flags & TypeFlags.Any && targets.length && !anyQuietPlace(mod, site)) {
+  // `any` below the type of the place (`Promise<any>`, `{ labels: any }`), also of a parameter of the project's: the data
+  // there is read untyped (TACTIQL1160).
+  if (depth > 0 && (unseen === undefined || unseen.includes(TAKES_INSIDE)) && type.flags & TypeFlags.Any && targets.length && !anyQuietPlace(mod, site)) {
     anyInside(mod, site);
     return;
   }

@@ -326,9 +326,9 @@ export function state(suite: Suite): void {
         .map((diagnostic) => diagnostic.line)
         .sort((a, b) => a - b);
     // Map any/unknown/object, Set, WeakMap value, push/unshift/splice, new Map stored, member typed object/unknown, parameter object/unknown, global.
-    expect(at('TACTIQL1096')).toEqual([5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23]);
+    expect(at('TACTIQL1096')).toEqual([6, 7, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23]);
     expect(at('TACTIQL1013')).toEqual([8]);
-    expect(at('TACTIQL1160')).toEqual([17, 18]);
+    expect(at('TACTIQL1160')).toEqual([5, 17, 18]);
     expect(diagnostics.find((diagnostic) => diagnostic.line === 17)!.message).toContain('types value as unknown');
     expect(diagnostics.find((diagnostic) => diagnostic.line === 15)!.message).toContain('{ <field>: t.<field> }');
   });

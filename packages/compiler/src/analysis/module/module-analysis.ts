@@ -401,6 +401,8 @@ export class ModuleAnalysis {
   fillers: ReadonlySet<string> | undefined;
   elementReads?: readonly ElementPropRead[];
   propsOfData?: ReadonlySet<string>;
+  /** See `wholeReaderOf`. */
+  readerNames?: ReadonlySet<string>;
   /** See `looseNames`. */
   namesOfLoose?: ReadonlyMap<string, readonly Ast.Node[]>;
   /** Data handed to a place typed loosely that `followLoose` followed, and what the walk saw put into an object there. */

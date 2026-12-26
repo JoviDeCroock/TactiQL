@@ -112,6 +112,7 @@ The **Takes** column says which of three things a place uses:
 | `checkAnyCalls` | 1 | type | The type predicate of the resolved signature (`x is any[]`, `asserts x is any[]`, `Array.isArray`), which is what the checker narrows with: for a value, the signature it resolves is the one whose predicate narrows the code's type, so a read after it is typed by that answer. A predicate with `any` in it where the argument holds schema data or is typed `unknown` is TACTIQL1160 (`narrowed-any`). | `soundness/src/soundness/anyInsideErrors.ts` |
 | `checkUntypedTags` | 1 | code | Only whether the compiler finds a function for a tag typed `any` given schema data: one of the project's (`const Row: any = (props: { todo: Todo }) => ...`) is followed as before, and a tag already refused as TACTIQL1055 (what a function typed `any` returns) is passed over. Any other is TACTIQL1160 (`type-component`), as the call of it is. | `soundness/src/soundness/untypedTags.tsx` |
 | `checkUndeclaredProps` | 1 | type | The parameter type the checker's one declares, for each prop or object property that holds schema data: a type with properties and no index signature that lacks it is TACTIQL1160 (`declare-prop`). For a value of several functions the checker's one is a union's common parameter; a function that does not declare the prop cannot read it typed, and a cast to read it is judged by the checks of casts. Not probed for a value. | `soundness/src/soundness/untypedTags.tsx` |
+| `narrowsAs` | 1 | type | The type predicate of a call that is a statement of its own and is given the answer of another predicate (`assert(Array.isArray(todos))`): one that asserts that argument narrows what the answer is of, as the checker does with the same signature. For a value, the signature it resolves is the one that narrows. | `soundness/src/soundness/anyInsideErrors.ts` |
 
 ### `analysis/positions/erased-types.ts`
 
@@ -1006,6 +1007,7 @@ analysis.
 | `itemMember` | 1 | identity |  |
 | `curriedSource` | 1 | path | whether the name a curried function is called by is declared in another module (then refused by name), else its const's initializer in this module |
 | `sealedHelper` | 2 | mixed | the helper's own declaration, checked to be in M (own), and whether a name is that declaration (identity) |
+| `wholeReaderOf` | 2 | mixed | whether a member handed on by another name is declared in the language's library (path), and the initializer of a property of an object written in this module (`{ list: Object.values }`) (own) |
 | `handsData` | 1 | path | whether a name a function in an argument closes over is declared in M, and only then where in M: inside that function or not |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
 | `consumedWhole` | 3 | path | whether the callee's file is the language's, the runtime or the generated module, and the package it is declared in (the directory under node_modules of its file, or the module a `declare module` names), for a test's assertion package; whether every declaration of a type the result holds is in the language's library (`lib.*.d.ts`), for its own containers |
@@ -1272,9 +1274,9 @@ analysis.
 | `typedByFlow` | 1 | own |  |
 | `clonesInto` | 1 | identity |  |
 | `givenTo` | 1 | nodes | the file a tag is declared in, and whether it is a context: a const's initializer (`createContext`) |
+| `makesContext` | 1 | path | whether the `createContext` that made it is React's or Preact's, by the package it is declared in |
 | `hiddenByAny` | 1 | identity |  |
 | `fillsFollowed` | 1 | own |  |
-| `makesContext` | 1 | path | whether the `createContext` that made it is React's or Preact's, by the package it is declared in |
 | `madeMember` | 1 | own |  |
 | `ownLists` | 1 | own |  |
 | `heldInHook` | 1 | own |  |

@@ -11,6 +11,11 @@ import { dataProps, elementPropReads, type ElementPropRead } from '../element-pr
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
+import { anyStands } from './any-places.ts';
+import { usesOf } from '../argument-sites.ts';
+import { isAssignment, isConstName, writesOf } from '../bindings/assignments.ts';
+import { resultUnused } from '../places/defaults.ts';
+import { importNote } from '../spreads/handed-functions.ts';
 import { assignOnto, isLoose, isReduceAccumulator, lodashCall, mergesOnto } from './selected-types.ts';
 import { declarationOf, symbolReferences, typeAt, withoutNullishType } from '../checker-access.ts';
 import { shortText } from '../provenance.ts';
@@ -24,7 +29,6 @@ import { heldTypenames } from '../resolution/loose-values.ts';
 import { functionName, nameOfProperty } from '../module-syntax.ts';
 import { isFillableType } from '../bindings/list-fills.ts';
 import { isListValue } from '../resolution/member-types.ts';
-import { isAssignment, writesOf } from '../bindings/assignments.ts';
 import { hookName, stateHook } from '../returns/settled-bindings.ts';
 import { returnsOf } from '../resolution/lost-reads.ts';
 import { isNullish } from '../contexts/context-readers.ts';
@@ -149,6 +153,8 @@ export function putIntoContainer(mod: ModuleAnalysis, call: Ast.CallExpression |
   const slot = list && method !== 'set' && method !== 'add' ? held[0]
     : /^(Weak)?Map$/.test(name) && method === 'set' ? held[1]
     : name === 'Set' && method === 'add' ? held[0] : undefined;
+  if (slot && putAsAny(mod, member.receiver, slot, puts.map((each) => spreadOperand(mod, each)), (own) => list ? `${/\W/.test(own) ? `(${own})` : own}[]`
+    : name === 'Set' ? `Set<${own}>` : `${name}<${mod.checker.typeToString(held[0]!)}, ${own}>`)) return;
   if (!slot || !saysNothing(mod, slot)) {
     // (A Map of records of unknown, `Map<string, Record<string, unknown>>`: said as data handed to a type that reads any key.)
     if (!slot || mod.facts.carried(slot).length || heldTypenames(mod, slot).length) putElsewhere(mod, call as Ast.CallExpression, member.receiver, puts);
@@ -165,6 +171,31 @@ export function putIntoContainer(mod: ModuleAnalysis, call: Ast.CallExpression |
   }
 }
 
+/**
+ * TACTIQL1160 for data put into a container whose values are typed `any`, or with `any` in place of data inside them
+ * (`rows: any[]`, `Map<string, any[]>`), as for the same data written in it (`const rows: any[] = [todo]`): what is read of
+ * it there is read untyped. True where the type is so, also where nothing reads a value out of the container.
+ */
+function putAsAny(mod: ModuleAnalysis, receiver: Ast.Node, slot: Sync.Type, puts: readonly Ast.Node[], typed: (own: string) => string, keys = false): boolean {
+  const own = (put: Ast.Node) => mod.facts.isList(withoutNull(mod, typeAt(mod, put))) && put.parent?.kind === mod.kind.SpreadElement
+    ? mod.checker.getIndexTypeOfType(withoutNull(mod, typeAt(mod, put)), mod.host.backend.sync.IndexKind.Number) ?? typeAt(mod, put) : typeAt(mod, put);
+  const held = puts.filter((put) => holdsData(mod, put) && anyStands(mod, slot, own(put)));
+  if (!held.length) return false;
+  if (onlyFilledHere(mod, receiver, keys)) return true;
+  const { TypeFlags } = mod.host.backend.sync;
+  for (const put of held) {
+    const data = mod.checker.typeToString(own(put));
+    const list = shortText(mod, skipOuter(mod, receiver));
+    const whole = !!(slot.flags & TypeFlags.Any);
+    reportAt(mod, 'error', codes.typedAny, put,
+      `"${shortText(mod, put)}" is schema data (${data}) put into "${list}", which holds ${keys ? 'keys' : 'values'} typed ${mod.checker.typeToString(slot)}, ` +
+        `${whole ? '' : 'where any stands for data inside it, '}so the fields read from "${list}" cannot be followed back to the query and are not fetched. ` +
+        `${whole ? `Type "${list}" by the data: ${typed(data)}` : `Write the data's type where any stands in the type of "${list}"`}${importNote(mod, data, mod.file)}.`,
+      { recipe: 'remove-any' });
+  }
+  return true;
+}
+
 /** `putIntoContainer` for the key of `set` on a Map (not a WeakMap) whose keys are typed loosely (`Map<object, boolean>`). */
 function putKey(mod: ModuleAnalysis, call: Ast.CallExpression, receiver: Ast.Node): void {
   const map = withoutNull(mod, typeAt(mod, receiver));
@@ -172,6 +203,7 @@ function putKey(mod: ModuleAnalysis, call: Ast.CallExpression, receiver: Ast.Nod
   // (Only asked by key here, `cache.get(todo) ?? cache.set(todo, ...)`: no key of it is listed anywhere.)
   if (!slot || !saysNothing(mod, slot) || onlyFilledHere(mod, receiver, true)) return;
   const key = call.arguments[0]!;
+  if (putAsAny(mod, receiver, slot, [key], (own) => `Map<${own}, ${mod.checker.typeToString(mod.facts.typeArguments(map)[1]!)}>`, true)) return;
   mod.putLoosely.add(keyOf(key));
   sink(mod, key, slot, `"${textOf(mod, receiver)}" holds keys typed ${mod.checker.typeToString(slot)}`);
 }
@@ -720,6 +752,12 @@ function onlyFilledHere(mod: ModuleAnalysis, receiver: Ast.Node, keys = false): 
   const k = mod.kind;
   const path: string[] = [];
   let root = skipOuter(mod, receiver);
+  // (`seen.add(a).add(b)`: the same container.)
+  for (;;) {
+    const callee: Ast.Node | undefined = root.kind === k.CallExpression ? (root as Ast.CallExpression).expression : undefined;
+    if (callee?.kind !== k.PropertyAccessExpression || !['set', 'add', 'fill'].includes((callee as Ast.PropertyAccessExpression).name.text)) break;
+    root = skipOuter(mod, (callee as Ast.PropertyAccessExpression).expression);
+  }
   while (root.kind === k.PropertyAccessExpression) {
     path.unshift((root as Ast.PropertyAccessExpression).name.text);
     root = skipOuter(mod, (root as Ast.PropertyAccessExpression).expression);
@@ -753,7 +791,56 @@ function onlyFilledHere(mod: ModuleAnalysis, receiver: Ast.Node, keys = false): 
     if (name === 'size' || name === 'length') continue;
     const call = access.parent;
     if (!asks.has(name) || call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).expression, access)) return false;
+    if (GIVES_BACK.has(name) && !givenToNothing(mod, call, asks)) return false;
   }
   return true;
+}
+
+/** The methods that put a value in and give back the container or what they take out of it (`kept.splice(0)`, `[...seen.add(todo)]`). */
+const GIVES_BACK = new Set(['splice', 'fill', 'set', 'add']);
+
+/**
+ * Whether nothing reads what such a call gives back: a statement of its own, also behind a condition (`ok && seen.add(x)`),
+ * the receiver of a call that only puts in or asks (`seen.add(a).add(b)`), or what a function returns that its caller
+ * takes to return nothing (`todos.forEach((todo) => seen.add(todo))`), or whose calls here all drop it (`const put = (todo)
+ * => seen.add(todo)`, `put(todo);`).
+ */
+function givenToNothing(mod: ModuleAnalysis, call: Ast.Node, asks: ReadonlySet<string>, depth = 0): boolean {
+  const k = mod.kind;
+  let at = call;
+  for (;;) {
+    const parent = at.parent;
+    if (isWrapper(mod, parent)) at = parent;
+    else if (resultUnused(mod, at)) return true;
+    else if (parent.kind === k.PropertyAccessExpression) {
+      const name = (parent as Ast.PropertyAccessExpression).name.text;
+      if (name === 'size' || name === 'length') return true;
+      const next = parent.parent;
+      if (!asks.has(name) || next?.kind !== k.CallExpression || !same((next as Ast.CallExpression).expression, parent)) return false;
+      if (!GIVES_BACK.has(name)) return true;
+      at = next;
+    } else if (parent.kind === k.BinaryExpression) {
+      const { left, operatorToken: { kind: operator } } = parent as Ast.BinaryExpression;
+      if (operator !== k.CommaToken && operator !== k.AmpersandAmpersandToken && operator !== k.BarBarToken && operator !== k.QuestionQuestionToken) return false;
+      if (operator === k.CommaToken && same(left, at)) return true;
+      at = parent;
+    } else if (parent.kind === k.ConditionalExpression) {
+      if (same((parent as Ast.ConditionalExpression).condition, at)) return true;
+      at = parent;
+    } else if (parent.kind === k.IfStatement || parent.kind === k.ForStatement) return true;
+    else if (parent.kind === k.ArrowFunction) {
+      const holder = parent.parent;
+      if (holder.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).name.kind === k.Identifier) {
+        const { name } = holder as Ast.VariableDeclaration;
+        const statement = holder.parent?.parent;
+        if (depth > 2 || !isConstName(mod, name) || (statement as Ast.VariableStatement | undefined)?.modifiers?.length) return false;
+        return usesOf(mod, name as Ast.Identifier).every((use) => use.parent.kind === k.CallExpression && same((use.parent as Ast.CallExpression).expression, use) &&
+          givenToNothing(mod, use.parent, new Set(), depth + 1));
+      }
+      const expected = mod.checker.getContextualType(parent as Ast.Expression);
+      const signatures = expected ? mod.facts.callSignaturesOf(withoutNull(mod, expected)) : [];
+      return signatures.length > 0 && signatures.every((signature) => !!(mod.checker.getReturnTypeOfSignature(signature).flags & mod.host.backend.sync.TypeFlags.Void));
+    } else return false;
+  }
 }
 

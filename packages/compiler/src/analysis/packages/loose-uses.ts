@@ -2,6 +2,7 @@
  * What the body of a function does with a parameter typed loosely, and the diagnostic when it cannot be followed.
  */
 import type { FnNode, Input, SinkContext, Target } from '../analysis-types.ts';
+import { readableWithout } from '../analyze-functions.ts';
 import { HOOKS_THAT_DO_NOT_THROW, QUIET_ANY_CALLEES } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
@@ -245,11 +246,22 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
     let ok = fields.length > 0;
     for (const [at, field] of fields.entries()) {
       const found = types.map((type) => mod.schema.field(type, field));
-      if (found.some((each) => !each || each.args.length > 0)) {
+      const given = found.find((each) => !!each);
+      // (No type of the data has it: nothing to fetch.)
+      if (!given) {
         ok = false;
         break;
       }
-      const composite = mod.schema.compositeFieldType(found[0]!);
+      if (found.some((each) => !!each?.args.length && !readableWithout(each))) {
+        reportAt(mod, 'error', codes.structuralArguments, expression,
+          `${lead}, and ${name} reads "${fields.slice(0, at + 1).join('.')}" of it as a plain property ("${shortText(mod, read.at)}", ${where(read.at)}), but ${field} ` +
+            `takes arguments. Call ${field}({ ... }) where the data is and pass the result instead.`,
+          { recipe: 'call-and-pass' });
+        said = true;
+        ok = false;
+        break;
+      }
+      const composite = mod.schema.compositeFieldType(given);
       if (!composite) break;
       if (at === fields.length - 1) {
         reportAt(mod, 'error', codes.slotNotTraceable, expression,

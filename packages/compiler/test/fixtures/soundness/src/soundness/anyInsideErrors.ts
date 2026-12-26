@@ -140,3 +140,13 @@ export function IndexArgument() {
   const record = identity<{ [key: string]: any }>(first!);
   return [String(record.text)];
 }
+
+// The answer of a predicate given to an assertion narrows what the predicate was asked of.
+function assertThat(value: unknown): asserts value {
+  if (!value) throw new Error('not so');
+}
+export function AssertedAnswer() {
+  const todos: unknown = startQuery().todos({ limit: 2 });
+  assertThat(Array.isArray(todos));
+  return todos.map((todo) => String(todo.text));
+}

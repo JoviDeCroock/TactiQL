@@ -281,14 +281,17 @@ export function anyStateCall(mod: ModuleAnalysis, node: Ast.Node): boolean {
 
 /**
  * The schema data a value given to a state puts in it: the value itself, or a member or item of an object or list
- * written there (`{ todo }`, `[...todos]`), either branch of a condition or a default. Not what is cast (a cast to
- * `any` is `checkAnyTyped`'s) and not a key (`[todo.id]: true`).
+ * written there (`{ todo }`, `[...todos]`), either branch of a condition or a default, also cast to another type (`todo as
+ * Todo`, `todo satisfies Todo`). Not what is cast to `any` (`checkAnyTyped`'s) and not a key (`[todo.id]: true`).
  */
 function placedData(mod: ModuleAnalysis, value: Ast.Node): Ast.Node | undefined {
   const k = mod.kind;
   let node = value;
   while (node.kind === k.ParenthesizedExpression) node = (node as Ast.ParenthesizedExpression).expression;
-  if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression || node.kind === k.SatisfiesExpression) return undefined;
+  if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression || node.kind === k.SatisfiesExpression) {
+    const { expression, type } = node as Ast.AsExpression | Ast.SatisfiesExpression;
+    return type.kind === k.AnyKeyword ? undefined : placedData(mod, expression);
+  }
   if (node.kind === k.ObjectLiteralExpression) {
     for (const property of (node as Ast.ObjectLiteralExpression).properties) {
       const inside = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
@@ -314,13 +317,15 @@ function placedData(mod: ModuleAnalysis, value: Ast.Node): Ast.Node | undefined 
     if (operator === k.QuestionQuestionToken || operator === k.BarBarToken || operator === k.AmpersandAmpersandToken) {
       return placedData(mod, (node as Ast.BinaryExpression).left) ?? placedData(mod, (node as Ast.BinaryExpression).right);
     }
+    // (`setPicked((log(), todo))`, `setPicked(last = todo)`.)
+    if (operator === k.CommaToken || operator === k.EqualsToken) return placedData(mod, (node as Ast.BinaryExpression).right);
     return undefined;
   }
   return carriedAt(mod, node).length ? node : undefined;
 }
 
 /** Whether a type, or a member of it as a union, reads by an index typed any (`Record<string, any>`, `{ [id: string]: any }`). */
-function anyIndexed(mod: ModuleAnalysis, type: Sync.Type): boolean {
+export function anyIndexed(mod: ModuleAnalysis, type: Sync.Type): boolean {
   const { TypeFlags } = mod.host.backend.sync;
   const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
   return members.some((member) => !!(member.flags & TypeFlags.Object) &&

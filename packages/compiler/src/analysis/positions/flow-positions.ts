@@ -16,13 +16,15 @@ import { isAssignment } from '../bindings/assignments.ts';
 import { carriedAt, helperCalls } from '../owners/parameter-types.ts';
 import { mayHoldSchema } from '../callbacks/passed-through.ts';
 import { typeHolds } from '../returns/summaries.ts';
-import { anyByName, anyInside } from '../packages/any-places.ts';
+import { anyByName, anyIndexed, anyInside, anyStands } from '../packages/any-places.ts';
 import { sink } from '../packages/sinks.ts';
 import { primitiveType } from '../module/captures.ts';
+import { nameOfProperty } from '../module-syntax.ts';
 import { calleeMember, isFunctionBoundary, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { heldTypenames } from '../resolution/loose-values.ts';
 import { dataContext, providerNamed } from '../contexts/context-shapes.ts';
 import { isGlobalObject } from '../spreads/held-values.ts';
+import { wholeReaderOf } from '../callbacks/whole-readers.ts';
 import { shortText } from '../provenance.ts';
 import { importNote } from '../spreads/handed-functions.ts';
 import { argumentsUse } from './inferred-any.ts';
@@ -402,14 +404,30 @@ export function checkAnyTyped(mod: ModuleAnalysis, casts: readonly Ast.Node[]): 
     node.forEachChild(visit);
   };
   mod.sourceFile.forEachChild(visit);
-  // A callback's parameter typed any where it is called with schema data: `todos.map((todo: any) => ...)`.
-  // A rest list of them typed any (`(...todo: any[]) => ...`) too, and `arguments` past the parameters a function names
-  // (`function () { return arguments[0].text; }`), which the checker types any.
-  const anyList = (type: Ast.Node | undefined) => !!type && ((type.kind === k.ArrayType && isAny((type as Ast.ArrayTypeNode).elementType)) ||
-    (type.kind === k.TypeReference && textOf(mod, (type as Ast.TypeReferenceNode).typeName) === 'Array' && isAny((type as Ast.TypeReferenceNode).typeArguments?.[0])));
+  // A callback's parameter typed any, or with any in place of data inside it, where it is called with schema data:
+  // `todos.map((todo: any) => ...)`, `({ author }: { author: any }) => ...`, a rest list or tuple of them
+  // (`(...todo: readonly any[]) => ...`), an index (`Record<string, any>`); and `arguments` past the parameters a function
+  // names (`function () { return arguments[0].text; }`), which the checker types any.
+  const plain = new Set<Ast.SyntaxKind>([k.StringKeyword, k.NumberKeyword, k.BooleanKeyword, k.BigIntKeyword, k.UnknownKeyword, k.ObjectKeyword, k.VoidKeyword,
+    k.UndefinedKeyword, k.NeverKeyword, k.SymbolKeyword, k.FunctionType, k.LiteralType]);
+  const written = (fn: Ast.Node) => fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression ? []
+    : (fn as Ast.ArrowFunction).parameters.filter((parameter) => !!parameter.type && !plain.has(parameter.type.kind));
+  prefetchTypes(mod, mod.functions.flatMap((fn) => written(fn)));
+  const holdsAny = (type: Sync.Type, source?: Sync.Type) => anyStands(mod, type, source) || anyIndexed(mod, type);
+  // (`({ id }: { id: string; author: any }) => id`: only what the pattern names is read.)
+  const reads = (name: Ast.Node, type: Sync.Type, given: Sync.Type): boolean => {
+    const elements = name.kind === k.ObjectBindingPattern && !(type.flags & TypeFlags.Any) ? (name as Ast.ObjectBindingPattern).elements : undefined;
+    if (!elements || elements.some((element) => !!element.dotDotDotToken || element.propertyName?.kind === k.ComputedPropertyName)) return holdsAny(type, given);
+    return elements.some((element) => {
+      const property = nameOfProperty(mod, (element.propertyName ?? element.name) as Ast.PropertyName);
+      const own = property === undefined ? undefined : mod.facts.propertyType(withoutNullish(mod, type), property);
+      const from = property === undefined ? undefined : mod.facts.propertyType(withoutNullish(mod, given), property);
+      return property === undefined || !!own && !!from && mod.facts.carried(from).length > 0 && reads(element.name!, own, from);
+    });
+  };
   for (const fn of mod.functions) {
     if (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression) continue;
-    const annotated = fn.parameters.filter((parameter) => parameter.dotDotDotToken ? anyList(parameter.type) : isAny(parameter.type));
+    const annotated = written(fn).filter((parameter) => isAny(parameter.type) || holdsAny(typeAt(mod, parameter)));
     const args = fn.kind === k.FunctionExpression ? argumentsUse(mod, fn) : undefined;
     if (!annotated.length && !args) continue;
     const contextual = mod.checker.getContextualType(fn as Ast.Expression);
@@ -429,11 +447,19 @@ export function checkAnyTyped(mod: ModuleAnalysis, casts: readonly Ast.Node[]): 
       }
     }
     for (const parameter of annotated) {
-      const index = fn.parameters.indexOf(parameter);
-      const expected = mod.facts.parameterType(signature, index);
-      if (!mod.facts.carried(expected).length) continue;
+      const own = typeAt(mod, parameter);
+      const parts = parameter.dotDotDotToken ? mod.facts.typeArguments(own) : [own];
+      const first = fn.parameters.indexOf(parameter);
+      const index = parts.findIndex((part, at) => {
+        const given = mod.facts.parameterType(signature, first + at);
+        return mod.facts.carried(given).length > 0 && (parameter.dotDotDotToken ? holdsAny(part, given) : reads(parameter.name, part, given));
+      });
+      if (index < 0) continue;
+      const expected = mod.facts.parameterType(signature, first + index);
+      const whole = !!(parts[index]!.flags & TypeFlags.Any);
       reportAt(mod, 'error', codes.typedAny, parameter.type!,
-        `"${textOf(mod, parameter.name)}" gets schema data (${shown(expected)}) and is typed any here, so the fields read from it cannot be ` +
+        `"${textOf(mod, parameter.name)}" gets schema data (${shown(expected)}) and is typed ${whole ? 'any' : textOf(mod, parameter.type!)} here, ` +
+          `${whole ? '' : 'where any stands for data inside it, '}so the fields read from it cannot be ` +
           `followed back to the query and are not fetched. Remove the annotation, or type it as ${shown(expected)}${importNote(mod, shown(expected), mod.file)}.`,
         { recipe: 'type-parameter', fix: { description: 'Remove the annotation', edits: [{ file: mod.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
     }
@@ -442,7 +468,8 @@ export function checkAnyTyped(mod: ModuleAnalysis, casts: readonly Ast.Node[]): 
 
 /**
  * A built-in that reads every field of the object it is given, handed by value where it is called with schema data
- * (`todos.map(JSON.stringify)`, a generic helper of the project given it so, see `helperCalls`): TACTIQL1351, as for
+ * (`todos.map(JSON.stringify)`, also by another name: `const { keys } = Object; todos.map(keys)`, see `wholeReaderOf`; a
+ * generic helper of the project given it so, see `helperCalls`): TACTIQL1351, as for
  * `todos.map((todo) => JSON.stringify(todo))`. (Was: nothing said, and only what other code read was fetched.)
  */
 export function checkWholeReadersHanded(mod: ModuleAnalysis, calls: readonly CallLike[]): void {
@@ -451,13 +478,7 @@ export function checkWholeReadersHanded(mod: ModuleAnalysis, calls: readonly Cal
     if (node.kind !== k.CallExpression) continue;
     const call = node as Ast.CallExpression;
     call.arguments.forEach((argument, index) => {
-      const bare = skipOuter(mod, argument);
-      if (bare.kind !== k.PropertyAccessExpression) return;
-      const owner = (bare as Ast.PropertyAccessExpression).expression;
-      const member = (bare as Ast.PropertyAccessExpression).name.text;
-      const reader = isGlobalObject(mod, owner, 'JSON') && member === 'stringify' ? 'JSON.stringify'
-        : isGlobalObject(mod, owner, 'Object') && ['keys', 'values', 'entries', 'getOwnPropertyNames', 'getOwnPropertyDescriptors'].includes(member) ? `Object.${member}`
-        : isGlobalObject(mod, owner, 'Reflect') && member === 'ownKeys' ? 'Reflect.ownKeys' : undefined;
+      const reader = wholeReaderOf(mod, argument);
       if (!reader || (!isExternalCallLike(mod, call) && !helperCalls(mod, call, { index, name: undefined }))) return;
       const signature = signatureOf(mod, call);
       if (mod.checker.isUnknownSignature(signature) || index >= signature.parameters.length) return;
