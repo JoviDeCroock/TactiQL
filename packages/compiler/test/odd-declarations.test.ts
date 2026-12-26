@@ -182,10 +182,10 @@ const noop = () => {};
 const quiet = () => {};
 const hooks = { run: noop };
 hooks.run = quiet;
-export function useSeen(on: boolean) {
+export function Seen(p: { on: boolean }) {
   const query = startQuery();
   hooks.run();
-  return on ? query.viewer?.name : null;
+  return p.on ? query.viewer?.name : null;
 }
 `,
         },
