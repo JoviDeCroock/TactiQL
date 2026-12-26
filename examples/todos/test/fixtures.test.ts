@@ -170,7 +170,6 @@ beforeAll(async () => {
     writeFileSync(join(project.dir, 'entry.tsx'), entryOf(project));
     writeFileSync(
       join(project.dir, 'tsconfig.json'),
-      // Some apps exclude the scratch directory from their own build. Check this file explicitly.
       JSON.stringify({ extends: '../../tsconfig.json', compilerOptions: { noEmit: true, noUnusedLocals: false }, files: ['entry.tsx'], include: [] }),
     );
   }
