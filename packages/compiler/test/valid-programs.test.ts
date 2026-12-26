@@ -84,6 +84,7 @@ declare function made(tag: string): (parts: TemplateStringsArray) => React.FC<an
 const Box = made('div')\`padding: 0;\`;
 type Named = { text: string };
 export function Structural() { const row: Named = startQuery().todos({ limit: 1 })[0]!; return <Box options={{ row }} />; }
+export function Inside() { const [first] = startQuery().todos({ limit: 1 }); const held: { row: Named } = { row: first! }; return <Box options={{ ...held }} />; }
 export function Cast() { const first: unknown = startQuery().todos({ limit: 1 })[0]; return <Box options={{ first: first as string }} />; }
 export function Reader() { const read = (todo: Todo) => todo.text; return <Box options={{ read }} />; }
 export function Hidden({ row }: { row: { held?: unknown; style?: React.CSSProperties } }) { return <Box options={{ ...row }} />; }
@@ -159,13 +160,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('valid programs on %s', (back
       '13 TACTIQL1007',
       // Handed to a component a library made: typed by some fields, cast to a string, taken by a function, below a type that says nothing.
       '17 TACTIQL1055',
-      '18 TACTIQL1001',
       '18 TACTIQL1055',
+      '19 TACTIQL1001',
       '19 TACTIQL1055',
       '20 TACTIQL1055',
       '21 TACTIQL1055',
-      '22 TACTIQL1007',
-      '22 TACTIQL1096',
+      '22 TACTIQL1055',
+      '23 TACTIQL1007',
+      '23 TACTIQL1096',
       '4 TACTIQL1160',
       '5 TACTIQL1160',
       '6 TACTIQL1160',

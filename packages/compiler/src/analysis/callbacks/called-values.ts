@@ -399,9 +399,10 @@ function plainCast(mod: ModuleAnalysis, expression: Ast.Node): boolean {
 
 /**
  * Whether a value holds no data by its type (`{ ...to }`, `{...messages.title}`, `style: props.style`, `onBlur`): no member of
- * it, at any depth, is data or may hide some, and no data is known to be typed so (`const row: { text: string } = todo`).
+ * it, at any depth, is data or may hide some, and no data is known to be typed so (`const row: { text: string } = todo`,
+ * also in a member of an object written out).
  */
-function holdsNone(mod: ModuleAnalysis, value: Ast.Node): boolean {
+function holdsNone(mod: ModuleAnalysis, value: Ast.Node, depth: number): boolean {
   const { TypeFlags } = mod.host.backend.sync;
   const type = typeAt(mod, value);
   if (type.flags & (TypeFlags.Any | TypeFlags.Unknown) || dataReach(mod, type) !== 'nothing') return false;
@@ -411,7 +412,7 @@ function holdsNone(mod: ModuleAnalysis, value: Ast.Node): boolean {
     if (signature.parameters.some((_, index) => dataReach(mod, mod.facts.parameterType(signature, index)) === 'data')) return false;
   }
   const found = resolve(mod, value);
-  return !found.targets.length && !found.why && !found.members;
+  return !found.targets.length && !found.why && [...found.members?.values() ?? []].flat().every((member) => plainPropLiteral(mod, member, depth + 1));
 }
 
 /**
@@ -474,7 +475,7 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
       const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
         : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
         : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
-      if (value && property.kind === k.SpreadAssignment && holdsNone(mod, skipOuter(mod, value))) return true;
+      if (value && property.kind === k.SpreadAssignment && holdsNone(mod, skipOuter(mod, value), depth)) return true;
       return value ? plainPropLiteral(mod, value, depth + 1) : property.kind === k.MethodDeclaration && plainFunction(mod, property);
     });
   }
@@ -491,7 +492,7 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
     }
     const spread = skipOuter(mod, (attribute as Ast.JsxSpreadAttribute).expression);
     if (spread.kind === k.ObjectLiteralExpression) return plainPropLiteral(mod, spread, depth + 1);
-    return holdsNone(mod, spread);
+    return holdsNone(mod, spread, depth);
   });
   if (node.kind === k.ArrayLiteralExpression) return (node as Ast.ArrayLiteralExpression).elements.every(
     (element) => element.kind !== k.SpreadElement && plainPropLiteral(mod, element, depth + 1));
@@ -514,7 +515,7 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
     }
     return plainFunction(mod, fn);
   }
-  if (primitiveOnly(mod, node) || primitiveType(mod, typeAt(mod, node)) || madeOutside(mod, node) || holdsNone(mod, node)) return true;
+  if (primitiveOnly(mod, node) || primitiveType(mod, typeAt(mod, node)) || madeOutside(mod, node) || holdsNone(mod, node, depth)) return true;
   if (node.kind !== k.Identifier) return false;
   const declaration = declarationOf(mod, node);
   if (!declaration || declaration.getSourceFile().fileName !== mod.file || declaration.kind !== k.VariableDeclaration) return false;
