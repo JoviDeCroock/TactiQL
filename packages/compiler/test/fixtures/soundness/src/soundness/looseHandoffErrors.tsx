@@ -3,10 +3,10 @@ import { Bar, BarChart } from 'recharts';
 import { plot, sortRows, store, track } from 'any-chart';
 import { startQuery, type Todo } from '../graphql';
 
-// Schema data handed to a function or component of the project at a place typed loosely, whose body hands it where
-// the compiler cannot see what is read: to a package that takes any value (TACTIQL1352, at the hand-off), or to a
-// reader of every field (TACTIQL1351). Each was a warning that fell quiet once anything else was read (TACTIQL1096),
-// or nothing at all.
+// Schema data handed to a function or component of the project at a place typed loosely,
+// whose body hands it where the compiler cannot see what is read:
+// to a package that takes any value (TACTIQL1352, at the hand-off),
+// or to a reader of every field (TACTIQL1351).
 
 function send(x: unknown) {
   return track(x);

@@ -3,8 +3,8 @@ import { chain } from 'lodash-es';
 import { startQuery } from '../graphql';
 
 // Data handed whole to a call that gives back a wrapper of it (`_(todo)`, `_.chain(todo)`), whose methods the compiler
-// does not all follow: TACTIQL1352 at the data. Was (QA20a, from the first lodash following on): no diagnostic, and the
-// query left out what the wrapper's methods read. A chain whose every method is followed stays quiet (lodashForms.ts's
+// does not all follow: TACTIQL1352 at the data.
+// A chain whose every method is followed stays quiet (lodashForms.ts's
 // Wrapped and Chained).
 
 // A method typed by a type parameter of its own (`get<TPath extends string>(path: TPath)`): the path is not followed.

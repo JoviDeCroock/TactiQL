@@ -4,8 +4,7 @@ import { FunctionGrid, Grid, type ColDef } from 'class-grid';
 import { startQuery, type Todo } from '../graphql';
 
 // Rows and columns handed to a library's element in a spread (`{...props}`) are walked as if written as props, for a
-// class component (`Grid`, as AG Grid's) and a function component (`...Fn`) alike. Was: nothing selected and nothing
-// said; a spread attribute was left to the callee, and a library's callee is not followed.
+// class component (`Grid`, as AG Grid's) and a function component (`...Fn`) alike.
 
 // A const of this module holding the rows.
 export function Held() {

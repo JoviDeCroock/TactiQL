@@ -8,7 +8,7 @@ import { startQuery, type Todo } from '../graphql';
 
 // A path handed to a library into an object or list the code made around the data (`{ row: todo }`, `[todo]`,
 // `todos.map((todo) => ({ row: todo }))`): the path past the members on the way, and past the indexes, names the fields
-// the library reads. Each was left out of the query, with nothing said.
+// the library reads.
 export function PathInBox() {
   const todo = startQuery().todo({ id: '1' })!;
   return <>{String(get({ row: todo }, 'row.author.name'))}</>;
@@ -185,7 +185,6 @@ export function PathPickedToData() {
 }
 
 // A path into a member the code added to a copy of the data: the fields it names are read where the member comes from.
-// Each was left out of the query, with nothing said.
 export function PathToAdded() {
   const { viewer } = startQuery();
   const row = { ...startQuery().todo({ id: '1' })!, owner: viewer! };

@@ -1,8 +1,7 @@
 import { startQuery, type Todo } from '../graphql';
 
 // A generic helper of the project that calls the function it is given with the data it is given: the function is
-// judged where it is passed, as `todos.map(f)` judges it. (Was: every one of these said "followed at the call" and
-// selected nothing for any function but one written there or named with a parameter of a schema type.)
+// judged where it is passed, as `todos.map(f)` judges it.
 function hhEach<T, R>(items: readonly T[], show: (item: T) => R) { return items.map((item) => show(item)); }
 function hhWhole<T>(items: readonly T[], show: (items: readonly T[]) => unknown) { return show(items); }
 declare function hhOpaque(todo: Todo): string;
@@ -37,7 +36,7 @@ export function hhListBound() { return hhWhole(startQuery().todos({ limit: 2 }),
 export function hhListStructural() { return hhWhole(startQuery().todos({ limit: 2 }), (todos: readonly { text: string }[]) => todos[0]?.text); }
 export function hhListNamed() { return hhWhole(startQuery().todos({ limit: 2 }), hhNamedList); }
 
-// A library's list method: the forms it missed too.
+// A library's list method: Object.keys, `arguments` and a rest list typed any too.
 export function hhMapKeys() { return startQuery().todos({ limit: 2 }).map(Object.keys).join(); }
 export function hhMapArguments() { return startQuery().todos({ limit: 2 }).map(function () { return arguments[0].text; }).join(); }
 export function hhMapRestAny() { return startQuery().todos({ limit: 2 }).map((...todo: any[]) => todo[0].text).join(); }

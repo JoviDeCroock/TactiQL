@@ -2,7 +2,7 @@ import { EmptyGrid, MaskGrid, PartialGrid, PickGrid, ReadonlyGrid, SimplifyGrid 
 import { startQuery } from '../graphql';
 
 // A cell function whose row a library types with a type over the row's (`Readonly<R>`, `Partial<R>`, `R & {}`, a
-// `Simplify<R>` that maps each field to itself): what it reads of the row is selected. Was: nothing, for each mapped one.
+// `Simplify<R>` that maps each field to itself): what it reads of the row is selected.
 export function Readonly() {
   const todos = startQuery().todos({ limit: 3 });
   return <ReadonlyGrid rows={todos} cell={(row) => row.text} />;

@@ -7,8 +7,7 @@ function label(todo: Todo) {
 
 const labelColumns: ColumnDef<Todo>[] = [{ id: 'label', accessorFn: (todo) => label(todo) }];
 
-// A column's function that hands the row on whole: not followed from here, so TACTIQL1001 at the row, with plain rows
-// (was: nothing selected, nothing said).
+// A column's function that hands the row on whole: not followed from here, so TACTIQL1001 at the row, with plain rows.
 export function RowHandedOn() {
   const todos = startQuery().todos({ limit: 3 });
   const table = useReactTable({ data: [...todos], columns: labelColumns, getCoreRowModel: getCoreRowModel() });

@@ -1,6 +1,6 @@
 import { startPages, startQuery, type Todo } from '../graphql'; import { createContext, useContext } from 'react';
 
-// Followed on main as well, kept as proof: a feed, a hook's own query and a context, each of either of two hooks.
+// Followed: a feed, a hook's own query and a context, each of either of two hooks.
 function useQaOpen() {
   return startPages((root, after: string | null = null) => root.todoPages({ first: 2, after }), (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null));
 }

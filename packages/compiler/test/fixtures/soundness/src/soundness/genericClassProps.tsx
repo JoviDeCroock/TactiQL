@@ -3,7 +3,7 @@ import { Component, forwardRef, type FC } from 'react';
 
 // A class component's this.props handed to a function of the project generic in it (`<T>`): the class's props are not
 // followed, so what the function reads of them is said in the class (TACTIQL1001), as where the function takes `Todo`.
-// (The first is the oracle's generated program of seed 50, which compiled clean without its fields.)
+// (The first is the oracle's generated program of seed 50.)
 type ClassHelpedRow = Todo & { extra?: number };
 type ClassHelpedProps = { todo: ClassHelpedRow; flag: boolean };
 function classHelpedView<T>(make: () => T) {

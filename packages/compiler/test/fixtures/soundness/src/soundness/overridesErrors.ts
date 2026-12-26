@@ -9,7 +9,7 @@ export function Unimplemented(lonely: Lonely) {
   return lonely.sketch(startQuery().todos({ limit: 1 })[0]!);
 }
 
-// An override that writes what a query's argument was computed from (was: caught only at the read).
+// An override that writes what a query's argument was computed from.
 interface Item {
   n: number;
 }

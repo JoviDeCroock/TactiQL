@@ -4,7 +4,7 @@ import { startQuery, type Todo, type User } from '../graphql';
 
 // A prop typed with some of a schema type's fields, an object field among them: the type states its other fields (`text`,
 // fetched where the data is passed), and what the component reads of the object field is followed, as for a parameter typed
-// so itself. Was: TACTIQL1001 at `todo.author` and TACTIQL1007 at the element, `author` selected empty.
+// so itself.
 type Picked = Pick<Todo, 'text' | 'author'>;
 
 function Row({ todo }: { todo: Picked }) {

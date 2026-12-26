@@ -1,12 +1,12 @@
 import { Exporter, Gotten, Holder, Maybe, Optional, Picker, Printer, exportRows, feedOf } from 'row-classes';
 import { startQuery } from '../graphql';
 
-// Said: a class that keeps nothing of the rows it is given and reads them in its methods. Was: silent.
+// Said: a class that keeps nothing of the rows it is given and reads them in its methods.
 export function Exported() {
   const todos = startQuery().todos();
   return <a href={new Exporter(todos).toCsv()}>csv</a>;
 }
-// Said: the same class under another name, and a function that hands it back. Was: silent.
+// Said: the same class under another name, and a function that hands it back.
 const Export = Exporter;
 export function Renamed() {
   const todos = startQuery().todos();
@@ -16,7 +16,7 @@ export function Returned() {
   const todos = startQuery().todos();
   return <a href={exportRows(todos).toCsv()}>csv</a>;
 }
-// Said: a method that returns a string built from the row. Was: silent.
+// Said: a method that returns a string built from the row.
 export function Printed() {
   const todo = startQuery().todos()[0]!;
   return <p>{new Printer(todo).line()}</p>;

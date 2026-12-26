@@ -17,7 +17,7 @@ function Show({ todo, formatter }: { todo: Todo; formatter: Formatter<Todo> }) {
   return formatter.format(todo);
 }
 
-/** `Formatter<Todo>` takes a todo and holds none: what a call returns is not data (was TACTIQL1001). */
+/** `Formatter<Todo>` takes a todo and holds none: what a call returns is not data. */
 export function Called() {
   const todo = startQuery().todo({ id: '2' })!;
   return <Show todo={todo} formatter={makeFormatter()} />;

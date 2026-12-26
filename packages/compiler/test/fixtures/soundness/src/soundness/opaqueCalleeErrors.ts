@@ -2,7 +2,7 @@ import { startQuery } from '../graphql';
 
 // Schema data handed to a callee whose type says nothing of the function that runs: `Function`, `unknown` narrowed
 // to it, `(...args: any[]) => any`. What it reads cannot be fetched, whatever else the program reads of the data:
-// TACTIQL1007. Was (QA12 #8): reading `todo.id` first left only a warning out, and the callee's reads were not fetched.
+// TACTIQL1007.
 
 declare const broad: Function;
 declare const explicit: (...args: any[]) => any;

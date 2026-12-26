@@ -4,7 +4,7 @@ import { startQuery } from '../graphql';
 import { reduceImported } from './inferredAnyReducer';
 
 // Schema data handed to a generic call beside a function whose parameter is typed any: the call infers any for the data, and
-// what comes back is read untyped (TACTIQL1160). Each was silent: the query selected only the todo's key.
+// what comes back is read untyped (TACTIQL1160).
 
 function reduceLoosely(state: any, action: 'keep') {
   return action === 'keep' ? state : null;

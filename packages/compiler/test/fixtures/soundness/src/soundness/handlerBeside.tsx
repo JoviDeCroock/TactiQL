@@ -1,8 +1,8 @@
 import { Field, Form } from 'form-shell';
 import { startQuery } from '../graphql';
 
-// Said: a handler beside the values is not how the package reads them, and nothing else names a field. Was: silent, with
-// only what the handler reads selected.
+// Said: a handler beside the values is not how the package reads them,
+// and nothing else names a field.
 export function Handler() {
   const todo = startQuery().todos()[0]!;
   return <Form initialValues={todo} onSubmit={(values) => console.log(values.done)} />;

@@ -3,7 +3,7 @@ import { Column, pick, subscribe, Table } from 'getter-table';
 import { startQuery, type Todo } from '../graphql';
 
 // Rows a table gets back from a getter typed any (react-virtualized's rowGetter): the fields its columns read by
-// `dataKey`, or in a `cellRenderer` typed any, are not tied to the query. Was: silent, nothing selected.
+// `dataKey`, or in a `cellRenderer` typed any, are not tied to the query.
 const rowAt = (list: readonly Todo[], index: number) => list[index];
 
 export function Indexed() {

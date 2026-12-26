@@ -34,7 +34,7 @@ export function PastedGrouped({ todos }: { todos: readonly Todo[] }) {
   );
 }
 
-// An empty list as the prop: its methods are no callbacks it holds (was TACTIQL1055 naming "concat").
+// An empty list as the prop: its methods are no callbacks it holds.
 export function PastedPlain({ todos }: { todos: readonly Todo[] }) {
   return <ul>{todos.map((todo) => <li>{todo.text}</li>)}</ul>;
 }

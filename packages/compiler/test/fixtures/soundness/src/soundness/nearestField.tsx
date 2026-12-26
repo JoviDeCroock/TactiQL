@@ -20,7 +20,7 @@ export function CaseOnly() {
 export function TwoEdits() {
   return <p>{sortBy(startQuery().todos({ limit: 4 }), 'aothr').length}</p>;
 }
-// A path whose second name is misspelt (TACTIQL1013 before): `author.name`, the rest of the path kept.
+// A path whose second name is misspelt: `author.name`, the rest of the path kept.
 export function PathSegment() {
   return <p>{map(startQuery().todos({ limit: 5 }), 'author.nmae').join(', ')}</p>;
 }

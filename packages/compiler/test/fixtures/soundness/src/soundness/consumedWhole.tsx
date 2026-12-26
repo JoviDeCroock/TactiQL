@@ -2,12 +2,12 @@ import { columnOf, contains, doneAndMore, doneOnly, hold, keep, run, unparse, us
 import { startQuery, type Todo } from '../graphql';
 
 // Said: the rows go where the package's type takes any item, nothing in the call names a field, and what it returns is a
-// string, so whatever it reads of them is not seen. Was: silent.
+// string, so whatever it reads of them is not seen.
 export function Csv() {
   const todos = startQuery().todos();
   return <a href={unparse(todos)}>csv</a>;
 }
-// Said: given in an options object at the type parameter, with a result that holds no item. Was: silent.
+// Said: given in an options object at the type parameter, with a result that holds no item.
 export function Editor() {
   const todo = startQuery().todos()[0]!;
   const { register } = useEditor({ values: todo, mode: 'onBlur' });
@@ -37,7 +37,7 @@ export function ConstrainedOpen() {
   return <p>{doneAndMore(todos)}</p>;
 }
 // Quiet: columns given beside the rows in the same object hold a function that takes a row, so the rows go to it, followed
-// or said where it is written (TACTIQL1001 at 44). Was: also TACTIQL1352 at 45. Said: the rows given with only a handler
+// or said where it is written (TACTIQL1001 at 44). Said: the rows given with only a handler
 // beside them; a member the call leaves out (`resolver`, as react-hook-form's) does not count either.
 export function Columned() {
   const todos = startQuery().todos();
