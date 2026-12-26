@@ -199,7 +199,7 @@ export abstract class AddedFields extends LinkState {
         const fields = type.getFields();
         const names = new Set(readsOf(set.type));
         // What queries select on an interface the object implements is selected on it too.
-        if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of readsOf(parent.name)) names.add(name);
+        for (const parent of type.getInterfaces()) for (const name of readsOf(parent.name)) names.add(name);
         // A read with arguments (`avatar(size: 32)`), which these names leave out: no event can carry
         // it for every query, unless it selects the read itself with the same literal arguments.
         if (event) {
