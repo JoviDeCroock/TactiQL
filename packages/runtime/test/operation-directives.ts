@@ -56,11 +56,6 @@ export const products = definePages(
   (page) => (page.more ? page.end : null),
 );
 
-export async function rename(api: Api, id: string, title: string) {
-  const renamed = await api.mutation.rename({ id, title });
-  return renamed && { title: renamed.title, price: renamed.price };
-}
-
 /** The first price a subscription tells of. */
 export async function firstPrice(api: Api, id: string) {
   for await (const changed of api.subscription.priceChanged({ id })) return changed?.price;
@@ -297,6 +292,5 @@ export type Exports = {
   connect: (options: object, given?: { directives?: object }) => any;
   product: unknown;
   products: unknown;
-  rename: (api: unknown, id: string, title: string) => Promise<unknown>;
   firstPrice: (api: unknown, id: string) => Promise<string | undefined>;
 };
