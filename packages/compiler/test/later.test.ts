@@ -40,6 +40,7 @@ import { JSX_RUNTIME } from './soundness/stand-ins.ts';
 import { asSent } from '../src/link/link-functions.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'later');
+const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
 const module = (name: string) => join(root, 'src', 'later', `${name}.tsx`);
 const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
 
@@ -113,7 +114,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     );
     expect(result.diagnostics).toEqual([]);
     // Each document is valid against the schema, @defer and its label rules included.
-    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
     for (const operation of result.operations)
       expect(validate(schema, parse(operation.document)).map(String)).toEqual([]);
   });
@@ -300,7 +300,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
       'firstPart_Nested_Title',
     ]);
     expect(operation('Aliased').parts?.map((part) => part.label)).toEqual(['firstPart_Aliased_Title']);
-    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
     for (const each of result.operations) expect(validate(schema, parse(each.document)).map(String)).toEqual([]);
   });
 
@@ -368,7 +367,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(member).toContain(
       'result { __typename ... on Todo { __typename id } ... on User { __typename id } ...union_TodoText_todo @defer(label: "union_Member_TodoText") }',
     );
-    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
     for (const operation of result.operations)
       expect(validate(schema, parse(operation.document)).map(String)).toEqual([]);
   });
@@ -532,7 +530,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])("a <Later>'s retry of one par
     compiler.close();
     plain.close();
   });
-  const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
 
   it("with the config's refetch field for its type, the part alone by its object's key: an operation of its own, persisted with the query", () => {
     const result = compiler.transform(module('page'))!;
