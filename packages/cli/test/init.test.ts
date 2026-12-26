@@ -2,7 +2,7 @@
  * `tactiql init` in an existing app that uses urql: what it finds, what it writes, what it
  * leaves to the app, and that running it again or with --dry-run writes nothing.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -26,7 +26,6 @@ import { firstComponent, importsGraphcache, singular } from '../src/init.ts';
 import { runCli } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'bin', 'tactiql.js');
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-init-')));
 
 const SCHEMA = `type Query {
@@ -558,40 +557,16 @@ describe('tactiql init --schema <url>', () => {
   });
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-  /** Async: the endpoint is served by this process. */
-  function initAsync(
-    dir: string,
-    ...args: string[]
-  ): Promise<{ status: number | null; stdout: string; stderr: string }> {
-    return new Promise((resolve) => {
-      const child = spawn(process.execPath, [bin, 'init', ...args], {
-        cwd: dir,
-        env: { ...process.env, NO_COLOR: '1' },
-      });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (data) => (stdout += data));
-      child.stderr.on('data', (data) => (stderr += data));
-      child.on('close', (status) => resolve({ status, stdout, stderr }));
-    });
-  }
-
   it('introspects the endpoint into schema.graphql, with a header that is written nowhere', async () => {
     const dir = urqlApp('endpoint');
     spawnSync('rm', [join(dir, 'schema.graphql')]);
-    const refused = await initAsync(dir, '--schema', url);
+    const refused = await init(dir, '--schema', url);
     expect(refused.status).toBe(2);
     expect(refused.stderr).toContain(
       `tactiql: introspecting ${url} failed: Unauthorized. If the endpoint needs a header, pass it: --header "Authorization: Bearer $TOKEN"`,
     );
 
-    const { status, stdout, stderr } = await initAsync(
-      dir,
-      '--schema',
-      url,
-      '--header',
-      `Authorization: Bearer ${TOKEN}`,
-    );
+    const { status, stdout, stderr } = await init(dir, '--schema', url, '--header', `Authorization: Bearer ${TOKEN}`);
     expect(stderr).toBe('');
     expect(status).toBe(0);
     expect(stdout).toContain(
@@ -604,7 +579,7 @@ describe('tactiql init --schema <url>', () => {
     for (const [file, text] of Object.entries(snapshot(dir))) expect(text, file).not.toContain(TOKEN);
 
     // Again: the SDL is the same, nothing is written.
-    const again = await initAsync(dir, '--schema', url, '--header', `Authorization: Bearer ${TOKEN}`);
+    const again = await init(dir, '--schema', url, '--header', `Authorization: Bearer ${TOKEN}`);
     expect(again.stdout).toContain('schema.graphql is up to date.');
     expect(again.stdout).toContain('Nothing to write');
   });
@@ -613,7 +588,7 @@ describe('tactiql init --schema <url>', () => {
     const dir = urqlApp('endpoint-dry');
     spawnSync('rm', [join(dir, 'schema.graphql')]);
     const before = snapshot(dir);
-    const { status, stdout } = await initAsync(
+    const { status, stdout } = await init(
       dir,
       '--schema',
       url,
