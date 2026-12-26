@@ -493,7 +493,7 @@ describe('printed fixtures of the soundness fixtures', () => {
 
   printedChecks(own, backend, 100, () => compiler);
 
-  it('print a union startQuery(item) asks again as one member with the key, --type the other (QA12: the union question)', () => {
+  it('print a union startQuery(item) asks again as one member with the key, --type the other', () => {
     const printed = (type?: string) => fixturesOf(compiler, 'useLabel', { type }).map((fixture) => fixture.code);
     expect(printed()).toEqual(["mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, id: '1' })"]);
     expect(printed('User')).toEqual(["mock<SearchResult>({ __typename: 'User' /* or Todo: --type Todo */, id: '1' })"]);

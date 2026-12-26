@@ -122,7 +122,7 @@ export function callbacks(suite: Suite): void {
     expect(errors[3]!.message).toContain('"ownColumns" is changed at extend.ts:11:1 (`ownColumns.unshift(');
   });
 
-  it('follows registry cells written as methods, picked by index, or re-mapped (was TACTIQL2001, TACTIQL1007, TACTIQL1055)', () => {
+  it('follows registry cells written as methods, picked by index, or re-mapped', () => {
     const picked = compiler.transform(file('registry/picked.tsx'))!;
     expect(picked.diagnostics).toEqual([]);
     const document = (name: string) =>

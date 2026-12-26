@@ -35,7 +35,7 @@ export function components(suite: Suite): void {
     const fixtures = compiler.transform(file('testing/fixtures.tsx'))!;
     expect(fixtures.diagnostics).toEqual([]);
     expect(fixtures.operations).toEqual([]);
-    // Printed list fixtures pasted as the prop (`[mock<Todo>({ ... })]`), and the forms a test builds fixtures in (review F14).
+    // Printed list fixtures pasted as the prop (`[mock<Todo>({ ... })]`), and the forms a test builds fixtures in.
     const pasted = compiler.transform(file('testing/pastedFixtures.tsx'))!;
     expect(pasted.diagnostics).toEqual([]);
     expect(pasted.operations).toEqual([]);

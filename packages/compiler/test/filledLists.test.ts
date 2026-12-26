@@ -1,8 +1,6 @@
 /**
  * Data put into a list, Map, Set or record after it is made (`rows.push(todo)`): what reads the container is selected on
- * what is put in too. It was followed only into one written out (`[...todos]`, `new Map()`): `todos.filter(...)`, a list
- * a helper or `useMemo` gave back, one filled through `rows?.push(todo)` or by a function whose parameter has the list's
- * name selected nothing on the todo put in, and nothing was said. Where something else may read it (a cast readonly list,
+ * what is put in too. Where something else may read it (a cast readonly list,
  * a list inside an object of another list, an immer draft) it is an error at the data.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -316,7 +314,7 @@ const TAKEN_OUT_UNSEEN: typeof TAKEN_OUT = {
 const takenOut = Object.entries({ ...TAKEN_OUT, ...TAKEN_OUT_UNSEEN });
 const fillerOf = (name: string) => `fill${takenOut.findIndex(([each]) => each === name)}`;
 const DETAIL = 'function Detail({ todo }: { todo: Todo }) { return <p>{todo.text}</p>; }\n';
-/** Right code around lists a component fills itself, and copies it keeps in state: it was refused. */
+/** Right code around lists a component fills itself, and copies it keeps in state: nothing is reported. */
 const CLEAN: Record<string, string> = {
   'an item of a Map handed to a child': `${DETAIL}export function Page({ id }: { id: string }) { const todos = startQuery().todos(); const byId = new Map<string, Todo>(); for (const todo of todos) byId.set(todo.id, todo); const selected = byId.get(id); return <div>{selected ? <Detail todo={selected} /> : null}</div>; }`,
   'an item of a record handed to a child': `${DETAIL}export function Page({ id }: { id: string }) { const todos = startQuery().todos(); const byId: Record<string, Todo> = {}; for (const todo of todos) byId[todo.id] = todo; const selected = byId[id]; return <div>{selected && <Detail todo={selected} />}</div>; }`,

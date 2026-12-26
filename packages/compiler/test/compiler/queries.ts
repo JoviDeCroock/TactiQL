@@ -397,7 +397,7 @@ export function queries(suite: Suite): void {
   it('reads off the structure of a generic type of the project whether it holds data of its type argument', () => {
     // `Formatter<Todo>` takes a todo in `format` and holds none; `Getter<Todo>` returns one from `get()`.
     const generics = compiler.transform(file('registry/generics.ts'))!;
-    // `holderText({ value: todo })`: the holder's fragment is spread on what it holds (was TACTIQL1007 "only named functions do").
+    // `holderText({ value: todo })`: the holder's fragment is spread on what it holds.
     expect(generics.diagnostics).toEqual([]);
     expect(generics.operations.find((operation) => operation.name === 'generics_FormattedQuery')!.document).toContain(
       'text',
@@ -405,14 +405,14 @@ export function queries(suite: Suite): void {
     expect(generics.operations.find((operation) => operation.name === 'generics_HeldQuery')!.document).toContain(
       '...generics_holderText_holder',
     );
-    // What a method of a generic interface returns is what the object was made with, not what the call passes (was: nothing fetched, no error).
+    // What a method of a generic interface returns is what the object was made with, not what the call passes.
     const got = compiler.transform(file('registry/genericsErrors.ts'))!;
     expect(got.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['10 TACTIQL1001']);
     expect(got.diagnostics[0]!.message).toContain(
       '"getter.get" is a method of a type of the project (get(): Row;), and the compiler does not follow which object\'s method runs to what it returns. Pass the data itself',
     );
     const formatters = compiler.transform(file('registry/formatters.tsx'))!;
-    // A formatter a call makes is no data (was TACTIQL1001); one kept in state holds a function the compiler cannot see (was: nothing fetched, no error).
+    // A formatter a call makes is no data; one kept in state holds a function the compiler cannot see.
     expect(
       formatters.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`),
     ).toEqual(['30:39 TACTIQL1055']);
