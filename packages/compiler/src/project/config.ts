@@ -589,7 +589,7 @@ export function findConfigFile(cwd: string, file?: string): string | undefined {
 }
 
 export function configFileOf(config: ResolvedConfig): string | undefined {
-  return config.configFile ?? CONFIG_FILES.map((name) => resolve(config.root, name)).find((candidate) => existsSync(candidate));
+  return config.configFile ?? findConfigFile(config.root);
 }
 
 /**

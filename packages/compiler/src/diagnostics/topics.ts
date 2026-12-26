@@ -225,7 +225,8 @@ function topicsOf(host: TopicHost, sourceFile: Ast.SourceFile): Set<Topic> {
   return found;
 }
 
-function directiveOf(k: typeof Ast.SyntaxKind, sourceFile: Ast.SourceFile): string | undefined {
+/** A module's directive: a `'use client'` or `'use server'` string at the top. */
+export function directiveOf(k: typeof Ast.SyntaxKind, sourceFile: Ast.SourceFile): 'use client' | 'use server' | undefined {
   for (const statement of sourceFile.statements) {
     const expression = (statement as Ast.ExpressionStatement).expression;
     if (statement.kind !== k.ExpressionStatement || expression.kind !== k.StringLiteral) break;
