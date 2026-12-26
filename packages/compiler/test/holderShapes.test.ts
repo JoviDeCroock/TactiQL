@@ -135,14 +135,14 @@ for (const [name, text] of Object.entries(same)) shapes[`same-${name}`] = { 'R.t
 /** What R gets: `secret` selected, the codes said in R, or `quiet`. */
 const EXPECTED: Record<string, string> = {
   // (`context-*` hands the provider `todo as never`: the cast is said, TACTIQL1160 remove-never-cast, whatever the context's type.)
-  // Typed any: TACTIQL1160 where it is handed, TACTIQL1352 into a package-like place, TACTIQL1096 for a Map of any.
+  // Typed any: TACTIQL1160 where it is handed, TACTIQL1352 into a package-like place.
   'registry-any': 'TACTIQL1352',
   'on-any': 'TACTIQL1160',
   'context-any': 'TACTIQL1160',
   'context2-any': 'TACTIQL1160',
   'object-any': 'TACTIQL1160',
   'setter-any': 'TACTIQL1160',
-  'map-any': 'TACTIQL1096',
+  'map-any': 'TACTIQL1160',
   'proto-any': 'TACTIQL1160',
   'iface-any': 'TACTIQL1352',
   'global-any': 'TACTIQL1160',
@@ -201,18 +201,18 @@ const EXPECTED: Record<string, string> = {
   'context2-gen': 'TACTIQL1160',
   'object-gen': 'TACTIQL1160',
   'setter-gen': 'TACTIQL1160',
-  'map-gen': 'TACTIQL1096',
+  'map-gen': 'TACTIQL1160',
   'proto-gen': 'TACTIQL1160',
   'iface-gen': 'TACTIQL1352',
   'global-gen': 'TACTIQL1160',
   'member-gen': 'TACTIQL1160',
   // A container of R's module that is read, handed out or exported: what is read of it is not followed.
-  'same-map': 'TACTIQL1096',
+  'same-map': 'TACTIQL1160',
   'same-mapUnknown': 'TACTIQL1001',
-  'same-mapHanded': 'TACTIQL1096',
-  'same-mapObject': 'TACTIQL1096',
-  'same-listAny': 'TACTIQL1096',
-  'same-exportLater': 'TACTIQL1096',
+  'same-mapHanded': 'TACTIQL1160',
+  'same-mapObject': 'TACTIQL1160',
+  'same-listAny': 'TACTIQL1160',
+  'same-exportLater': 'TACTIQL1160',
   'same-analytics': 'quiet',
   'same-setSame': 'quiet',
 };

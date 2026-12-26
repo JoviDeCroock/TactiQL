@@ -223,6 +223,11 @@ export function ConstOfConsts() {
   const five = four;
   return <p>{watch(five)}</p>;
 }
+export function FiveConditions() {
+  const { watch } = useForm({ defaultValues: startQuery().todos({ limit: 1 })[0]! });
+  const kind = window.location.hash.length;
+  return <p>{watch(kind === 1 ? 'done' : kind === 2 ? 'done' : kind === 3 ? 'done' : kind === 4 ? 'done' : kind === 5 ? 'author.name' : 'text')}</p>;
+}
 export function TooManyConsts() {
   const { watch } = useForm({ defaultValues: startQuery().todos({ limit: 1 })[0]! });
   const one = 'text' as const;
