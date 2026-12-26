@@ -32,6 +32,10 @@ const reducer = (declared: string, comes: string): Program =>
 const REDUCE = '(state: State, action: { todo: Todo }): State => ({ picked: action.todo, label: action.todo.text })';
 
 const PROGRAMS: Record<string, Program> = {
+  'a list a flatMap callback writes out with a spread': body(
+    'const more = list.map((todo) => ({ todo })); const rows = [first].flatMap((todo) => [{ todo }, ...more]); return <p>{rows.map((row) => row.todo.text)}</p>;',
+  ),
+
   'an argument after a spread of two': middle('last(...pair, first)', 'first{text}'),
   'an argument in a spread of two': middle('mid(...pair, first)'),
   'an argument in a spread after one': middle('mid(first, ...pair)'),

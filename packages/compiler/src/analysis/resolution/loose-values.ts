@@ -13,11 +13,13 @@ import { handsData, sealedHelper } from './resolved-calls.ts';
 import { mayBeProjectFunction } from '../callbacks/function-values.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { usesOf } from '../argument-sites.ts';
-import { calleeMember, isFnNode, isFunctionLiteral, literalKey, skipOuter } from '../syntax-helpers.ts';
+import { calleeMember, isFnNode, isFunctionLiteral, literalKey, skipOuter, textOf } from '../syntax-helpers.ts';
 import { primitiveOnly, typeAt } from '../checker-access.ts';
 import { libraryCopy } from '../callbacks/whole-reads.ts';
 import { returnSources } from '../owners/record-slots.ts';
-import { mergeValues, resolve, union } from './traced-values.ts';
+import { isEmptyLiteral, mergeValues, resolve, saysNothingYet, union } from './traced-values.ts';
+import { madeHere } from './written-objects.ts';
+import { typeHolds } from '../returns/summaries.ts';
 import { compatible, returnsOf } from './lost-reads.ts';
 import { isExternalCall } from '../spreads/actions.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
@@ -447,6 +449,12 @@ function collectHeld(mod: ModuleAnalysis, type: Sync.Type, names: Set<string>, d
   return hidden;
 }
 
+/** Whether a list holds schema data that comes from nowhere the compiler can tell (`JSON.parse(text) as { item: Todo }[]`). */
+function lostItems(mod: ModuleAnalysis, list: Ast.Node): boolean {
+  const value = resolve(mod, list);
+  return value !== CYCLE && !value.targets.length && (!!value.why || (saysNothingYet(mod, value) && !isEmptyLiteral(mod, list) && typeHolds(mod, typeAt(mod, list)) && !madeHere(mod, list, 0, true)));
+}
+
 /** Whether an expression is a list of objects the code makes (see `listOfObjects`), whose type says nothing of schema data. */
 export function madeList(mod: ModuleAnalysis, node: Ast.Node): boolean {
   return mod.facts.isList(withoutNullish(mod, typeAt(mod, node))) && !!resolve(mod, node).page;
@@ -466,9 +474,12 @@ export function listOfObjects(mod: ModuleAnalysis, call: Ast.CallExpression, rec
     if (!callback || !isFunctionLiteral(mod, callback)) return undefined;
     const returned = returnsOf(mod, callback as FnNode).flatMap((node) => {
       const inner = skipOuter(mod, node);
-      return flat && inner.kind === mod.kind.ArrayLiteralExpression ? (inner as Ast.ArrayLiteralExpression).elements.filter((element) => element.kind !== mod.kind.SpreadElement) : [node];
+      return flat && inner.kind === mod.kind.ArrayLiteralExpression ? (inner as Ast.ArrayLiteralExpression).elements : [node];
     });
     const value = union(mod, returned);
+    // (Items spread beside the objects that cannot be traced, `[{ item: todo }, ...lost]`: neither can the list.)
+    const lost = returned.find((node) => node.kind === mod.kind.SpreadElement && lostItems(mod, (node as Ast.SpreadElement).expression));
+    if (lost) return { targets: EMPTY.targets, why: value.why ?? `"${textOf(mod, lost)}" cannot be traced` };
     return value.members || value.lazy ? { ...value, page: true } : undefined;
   };
   // `Array.from(list, (item) => ({ item }))` is `list.map(...)`.
