@@ -32,7 +32,8 @@ export function runCli(cwd: string, args: string[]): Promise<Run> {
   return oneAtATime(() => runAlone(cwd, args));
 }
 
-async function runAlone(cwd: string, args: string[]): Promise<Run> {
+/** `runCli` for a caller that holds the turn itself (`oneAtATime`). */
+export async function runAlone(cwd: string, args: string[]): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
   const saved = {
