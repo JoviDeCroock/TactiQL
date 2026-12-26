@@ -5,7 +5,7 @@
  * and an answer that arrives anyway reaches nothing of the call. urql's document cache and
  * Graphcache. The signals entry's `connect` hands out the same three functions.
  */
-import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
+import { Client, cacheExchange, createRequest, fetchExchange, makeOperation, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
@@ -63,6 +63,18 @@ const outcomeOf = (promise: Promise<unknown>) =>
     (error: unknown) => ({ error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) }),
   );
 
+/** Ends the running request of the definition, as an exchange may. */
+function tearDown(client: Client) {
+  const { key, query } = createRequest(definition.artifact.document, {});
+  client.reexecuteOperation(
+    makeOperation(
+      'teardown',
+      { key, query, variables: {} },
+      client.createRequestOperation('query', { key, query, variables: {} }).context,
+    ),
+  );
+}
+
 const run = {
   fetch: (api: ReturnType<typeof connectCore>, options: object) => api.fetch(definition, options),
   query: (api: ReturnType<typeof connectCore>, options: object) =>
@@ -101,6 +113,37 @@ describe.each([
       },
     );
   });
+
+  it.each([
+    ['fetch', 'plain'],
+    ['fetch', 'with a signal'],
+    ['query', 'plain'],
+    ['query', 'with a signal'],
+  ] as const)('api.%s, %s, rejects when something else ends its request', async (method, form) => {
+    const { client, sent } = controlled(cache);
+    const signal = new AbortController().signal;
+    const outcome = outcomeOf(run[method](connectCore(client), form === 'plain' ? {} : { signal }));
+    await until(() => expect(sent).toHaveLength(1));
+    tearDown(client);
+    expect(await outcome).toEqual({ error: expect.stringMatching(/^Error: tactiql: the request was ended before/) });
+  });
+
+  it.each(['plain', 'with a signal'] as const)(
+    'api.preload, %s, settles when something else ends its request, and the next one asks again',
+    async (form) => {
+      const { client, sent } = controlled(cache);
+      const api = connectCore(client);
+      const signal = new AbortController().signal;
+      const outcome = outcomeOf(run.preload(api, form === 'plain' ? {} : { signal }));
+      await until(() => expect(sent).toHaveLength(1));
+      tearDown(client);
+      expect(await outcome).toEqual({ value: undefined });
+      const again = api.preload(definition);
+      await until(() => expect(sent).toHaveLength(2));
+      sent[1]!.finish();
+      await again;
+    },
+  );
 
   it.each(['fetch', 'query'] as const)("api.%s takes urql's context.fetchOptions.signal too", async (method) => {
     const { client, sent } = controlled(cache);

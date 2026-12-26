@@ -175,37 +175,18 @@ export function firstPart(
   };
 }
 
+/** An answer, or a rejection that says there is none: something else (an exchange, another reader) ended the request. */
+function answered(result: OperationResult | undefined): OperationResult {
+  if (result) return result;
+  throw new Error('tactiql: the request was ended before its answer came. Something tore it down (an exchange, or client.reexecuteOperation() with a teardown): ask again.');
+}
+
 /**
- * The first final answer of a query (see `completeResult`). With a signal that aborts first it
- * rejects with the signal's reason and lets go of the request: urql tears it down when nothing
- * else reads it, which aborts the fetch. A result after that reaches nothing of this call.
+ * The first final answer of a query (see `completeResult`); it rejects when the request ends without one. With a
+ * signal that aborts first it rejects with the signal's reason and lets go of the request (see `abortableResult`).
  */
 export function firstResult(source: ResultSource, signal: AbortSignal | undefined, accept: (result: OperationResult) => boolean = () => true): Promise<OperationResult> {
-  if (!signal) return completeResult(source, undefined, accept) as Promise<OperationResult>;
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(abortReason(signal));
-    let done = false;
-    let subscription: { unsubscribe(): void } | undefined;
-    const finish = () => {
-      done = true;
-      signal.removeEventListener('abort', abort);
-      subscription?.unsubscribe();
-    };
-    const abort = () => {
-      if (done) return;
-      finish();
-      reject(abortReason(signal));
-    };
-    signal.addEventListener('abort', abort, { once: true });
-    const own = operationOf(source);
-    subscription = source.subscribe((result) => {
-      if (done || !finalAnswer(result) || othersCacheHit(result, own) || !accept(result)) return;
-      finish();
-      resolve(answerOf(result));
-    });
-    // Answered while subscribing (the cache had it): let go of it now.
-    if (done) subscription.unsubscribe();
-  });
+  return (signal ? abortableResult(source, signal, accept) : completeResult(source, undefined, accept)).then(answered);
 }
 
 /**
@@ -218,7 +199,7 @@ export function firstResult(source: ResultSource, signal: AbortSignal | undefine
 export function firstPartResult(source: ResultSource, signal: AbortSignal | undefined, accept: (result: OperationResult) => boolean): Promise<OperationResult> {
   if (signal?.aborted) return Promise.reject(abortReason(signal));
   const { promise, stop } = firstPart(source, undefined, undefined, accept);
-  if (!signal) return promise as Promise<OperationResult>;
+  if (!signal) return promise.then(answered);
   return new Promise((resolve, reject) => {
     // Aborted, before the first part or after it: the rest is let go of (urql tears the request
     // down when nothing else reads it), and a call still waiting rejects.
@@ -226,14 +207,15 @@ export function firstPartResult(source: ResultSource, signal: AbortSignal | unde
       stop();
       reject(abortReason(signal));
     }, { once: true });
-    void promise.then((result) => resolve(result as OperationResult));
+    promise.then(answered).then(resolve, reject);
   });
 }
 
 /**
  * The first final answer of a query (see `completeResult`), or undefined when its source ends
  * without one (another reader tore the request down). When `signal` aborts first it rejects
- * with the signal's reason and lets go of the request, as `firstResult` does.
+ * with the signal's reason and lets go of the request: urql tears it down when nothing else
+ * reads it, which aborts the fetch. A result after that reaches nothing of this call.
  */
 export function abortableResult(source: ResultSource, signal: AbortSignal, accept: (result: OperationResult) => boolean = () => true): Promise<OperationResult | undefined> {
   return new Promise((resolve, reject) => {
@@ -262,5 +244,7 @@ export function abortableResult(source: ResultSource, signal: AbortSignal, accep
       onEnd(() => settle(undefined)),
       wonkaSubscribe(settle),
     );
+    // Aborted while subscribing: let go of it now.
+    if (done) subscription.unsubscribe();
   });
 }
