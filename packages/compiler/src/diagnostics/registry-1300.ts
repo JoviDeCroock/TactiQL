@@ -4,11 +4,6 @@
 import type { CodeInfo } from './diagnostics.ts';
 import { RECIPE } from './registry-setups.ts';
 
-/**
- * The registry's entries for TACTIQL1320 to TACTIQL1373 except TACTIQL1360 to TACTIQL1364 (in
- * registry-1100.ts), in the registry's order (19 codes): what each code means and how to fix it.
- * `entries` in diagnostics.ts joins this file with the other registry-*.ts files.
- */
 /** A delete button in a list, whose mutation returns `Boolean!`. */
 const SCALAR_CALL = "export function Page() {\n  const mutation = startMutation();\n" +
   '  return <ul>{startQuery().todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text} <button onClick={() => void {{recipe}}}>x</button></li>)}</ul>;\n}';
