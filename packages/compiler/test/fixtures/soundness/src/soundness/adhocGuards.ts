@@ -114,6 +114,19 @@ export function handedOnByLet(client: Client) {
   return promise;
 }
 
+// The same where the object is handed on in place, with no name of its own.
+export function handedOnInPlace(client: Client) {
+  const api = connect(client);
+  const flags = make();
+  const seen: object[] = [];
+  const promise = api.query((query) => {
+    seen.push(flags.inner);
+    return query.todos({ limit: 1 }).map((todo) => (flags.inner.wide ? todo.text : todo.id));
+  });
+  change(flags);
+  return promise;
+}
+
 // A variable around the call that the callback assigns, in each way there is: the assignment reaches it.
 export function assignsAround(client: Client) {
   const api = connect(client);

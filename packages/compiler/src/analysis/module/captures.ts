@@ -218,6 +218,8 @@ export function adhocCaptures(mod: ModuleAnalysis, callback: FnNode): Capture[] 
           } else {
             for (const each of read) (each.tested ? root.tests : root.paths).push(each.names);
             const objects = read.filter((each) => each.live).map(({ names }) => names);
+            // `JSON.stringify(settings.nested)`: an object the copy has as it is, too.
+            if (!read.some((each) => each.names.length > path.length) && !isPrimitiveValue(mod, top)) objects.push(path);
             if (objects.length) live.set(keyOf(declaration), [...(live.get(keyOf(declaration)) ?? []), ...objects]);
           }
         }

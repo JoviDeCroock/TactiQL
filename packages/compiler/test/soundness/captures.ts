@@ -92,6 +92,7 @@ export function captures(suite: Suite): void {
     expect(await call('usedWhole')).toEqual([['todo 1', 3]]);
     expect(await call('passedWhole')).toEqual([['todo 1', 3]]);
     expect(await call('handedOnByLet')).toEqual(['todo 1']);
+    expect(await call('handedOnInPlace')).toEqual(['todo 1']);
     expect(await call('assignsAround')).toEqual([3, 3, 3, 3, 3]);
     const documents = Object.fromEntries(
       compile('adhocGuards.ts').operations.map((operation) => [operation.name, operation.document]),
