@@ -156,6 +156,10 @@ There is no option to pause a query. [Put a condition around its reads](queries.
 the page is visible. A page that becomes visible after more than an interval refetches at once. A
 poll that fails keeps the data on screen.
 
+Polling also goes on after a first load that failed. The `QueryBoundary` above keeps its `fallback` on
+screen, asks again on each tick, and shows the component once an answer is in. An error boundary of
+your own doesn't: it unmounted the component, so nothing asks until you reset it.
+
 `startPages(page, next, { pollInterval })` asks for every loaded page again on each tick, and shows
 them once all are in. It skips a tick while another request of the feed is running. A poll that
 fails keeps the list and sets `feed.error`. The next tick tries again, or call `feed.retry()`.

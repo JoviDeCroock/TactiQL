@@ -10,7 +10,7 @@ import { markStale, unguarded } from '../guard.ts';
 import { shownAgain } from '../ledger.ts';
 import { type OperationResult, stringifyVariables } from '@urql/core';
 import { pageError } from '../parts.ts';
-import { errorEntries, type FeedError, NO_ERRORS, queryError } from '../errors.ts';
+import { errorEntries, type FeedError, NO_ERRORS } from '../errors.ts';
 import { directionOf, type PageCallback, type PagesSource, type PagesThen, type PageVariables } from '../pages.ts';
 import { type Callbacks, type Feed, NO_ERROR, type Pager, type Shown, type Site } from './feed.ts';
 import { asServer, repatched, shownNow } from './values.ts';
@@ -234,8 +234,9 @@ export const startPages = (
       }
       throw thrown;
     }
-    const error = feed.parts ? pageError(result.error) : result.error;
-    if (error && (result.data == null || !partial)) throw queryError(artifact, query, error);
+    const errorOf = (answer: OperationResult) => (feed.parts ? pageError(answer.error) : answer.error);
+    const fails = (answer: OperationResult) => !!errorOf(answer) && (answer.data == null || !partial);
+    if (fails(result)) throw host.failedLoad({ artifact, client, query, variables: first.variables, key: first.key, context: feed.context }, errorOf(result)!, interval, fails);
     if (result.data == null) throw new Error(`tactiql: ${artifact.name} returned no data.`);
     first.good = result;
     // Sent when the feed started: a `refetch(feed)` started since does not take it for its answer.

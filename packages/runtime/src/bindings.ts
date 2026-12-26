@@ -18,6 +18,7 @@ import type { createPages, PageCallback, PagesHost, PagesThen, PageVariables } f
 import { features, notInstalled } from './features.ts';
 import { type ActionSite, type Awaited, clientOf, type Fetch, type Handed, holderOf, letGoOfKey, queryContext, type QueryOwner, type QuerySite, type Root, type Snapshot } from './bindings/call-sites.ts';
 import { asError, failedNow, listenForInput, type Moment, released } from './bindings/failures.ts';
+import { every, polled } from './bindings/polling.ts';
 
 export { holdFailures, failureHoldsStarted, boundaryRetried } from './bindings/failures.ts';
 
@@ -646,6 +647,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         throw waiting instanceof Promise ? orDirectivesChange(client, waiting, feedBoundary) : waiting;
       }
     },
+    failedLoad: (...failure) => failedLoad(...failure),
     release,
     held: (client, key, listener) => {
       const latest = awaited.get(client)?.get(key)?.result;
@@ -698,7 +700,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   };
 
   /** Refetches running, by client and request key: with the client's tick at the call (see ledger.ts). */
-  const running = new WeakMap<Client, Map<number, { readonly promise: Promise<void>; readonly at: number }>>();
+  const running = new WeakMap<Client, Map<number, { readonly promise: Promise<OperationResult>; readonly at: number }>>();
 
   /**
    * Runs a request again; resolves once the fresh (not stale) result from the network is
@@ -713,7 +715,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * everyone waiting for it, so a cache read that another render starts meanwhile reaches
    * this one too: it is not the answer.
    */
-  const execute = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>, now = false): Promise<void> => {
+  const execute = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>, now = false): Promise<void> =>
+    fetchAgain(request, requestPolicy, now).then((result) => {
+      if (result.error) throw queryError(request.artifact, request.query, result.error);
+    });
+  /** The same, resolving with the answer, a failure too. */
+  const fetchAgain = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>, now = false): Promise<OperationResult> => {
     let byKey = running.get(request.client);
     if (!byKey) running.set(request.client, (byKey = new Map()));
     const since = lastWrite(request.client);
@@ -726,11 +733,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const answer = onItsWay
       ? onItsWay.then((shared) => (shared ? carried(request.client, shared) : why ? because(why, () => ask(request, requestPolicy, since)) : ask(request, requestPolicy, since)))
       : ask(request, requestPolicy, since);
-    const promise: Promise<void> = answer
+    const promise: Promise<OperationResult> = answer
       .then((result) => {
         // The hook that shows it may not be subscribed yet; the overlays learn it was answered.
         optimism.answered(request.client, request.key, result);
-        if (result.error) throw queryError(request.artifact, request.query, result.error);
+        return result;
       })
       .finally(() => {
         if (byKey.get(request.key)?.promise === promise) byKey.delete(request.key);
@@ -761,49 +768,33 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * an interval passed, it refetches at once. Starts over when `deps` change.
    */
   const poll = (site: QuerySite, interval: number | undefined, deps: readonly unknown[]) => {
-    hooks.useEffect(() => {
-      if (!interval || interval <= 0 || !Number.isFinite(interval)) return () => {};
-      const doc = typeof document === 'undefined' ? undefined : (document as { visibilityState?: string; addEventListener?: Function; removeEventListener?: Function });
-      const visible = () => doc?.visibilityState !== 'hidden';
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let busy = false;
-      let stopped = false;
-      let last = now();
-      const schedule = (delay: number) => {
-        if (stopped || busy || timer !== undefined) return;
-        timer = setTimeout(tick, Math.max(0, delay));
-      };
-      const tick = () => {
-        timer = undefined;
-        // A hidden page waits; becoming visible resumes it.
-        if (stopped || !visible()) return;
-        const request = site.request;
-        // Off the screen (a commit removed or hid it): no poll until it shows again.
-        if (!request || !site.live) return schedule(interval);
-        busy = true;
-        last = now();
-        because({ reason: 'refetch', cause: { name: 'poll' } }, () => execute(request, 'network-only'))
-          .catch(() => { /* The data on screen stays, and the next poll asks again */ })
-          .finally(() => {
-            busy = false;
-            schedule(interval - (now() - last));
-          });
-      };
-      const onVisibility = () => {
-        if (!visible() || busy) return;
-        if (timer !== undefined) clearTimeout(timer);
-        timer = undefined;
-        schedule(interval - (now() - last));
-      };
-      doc?.addEventListener?.('visibilitychange', onVisibility);
-      schedule(interval);
-      return () => {
-        stopped = true;
-        if (timer !== undefined) clearTimeout(timer);
-        doc?.removeEventListener?.('visibilitychange', onVisibility);
-      };
-    }, [site, interval, ...deps]);
+    hooks.useEffect(() => every(interval, () => {
+      const request = site.request;
+      // Off the screen (a commit removed or hid it): no poll until it shows again.
+      if (!request || !site.live) return undefined;
+      // One that fails keeps the data on screen, and the next poll asks again.
+      return because({ reason: 'refetch', cause: { name: 'poll' } }, () => execute(request, 'network-only'));
+    }), [site, interval, ...deps]);
   };
+
+  /**
+   * The error of a call site's failed first load. With a `pollInterval` the `QueryBoundary` that shows it goes on polling
+   * (see polling.ts): its answer is held as a first load's is, and the call site mounts with it, asking nothing.
+   */
+  const failedLoad = (request: Fetch, error: CombinedError, interval: number | undefined, fails: (result: OperationResult) => boolean): Error =>
+    polled(queryError(request.artifact, request.query, error), interval, () =>
+      because({ reason: 'refetch', cause: { name: 'poll' } }, () => fetchAgain(request, 'network-only')).then((result) => {
+        if (fails(result)) return undefined;
+        return () => {
+          const { client, key } = request;
+          let requests = awaited.get(client);
+          if (!requests) awaited.set(client, (requests = new Map()));
+          requests.set(key, { result, promise: Promise.resolve() });
+          thrownFor.get(client)?.delete(key);
+          optimism.fetched(client, key, result);
+          waitedFor(client, key);
+        };
+      }));
 
   /**
    * The runtime of a `startQuery()` call site: the request, the result of these variables
@@ -936,6 +927,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // subscribed. The call site suspends on its own reader (`firstPart`), which lets go once the
     // hook reads: the response ends with the call site's last reader.
     const context = queryContext(client, artifact, policy, keep || parts ? false : (hooks.suspense ?? true));
+    // A first load that fails throws to the error boundary; with `partial`, one with data shows it.
+    // An operation with parts: the errors its parts brought are their `<Later>`'s, not the page's (parts.ts).
+    const own = (failed: { error?: CombinedError | undefined }) => (partsOwnErrors ? pageError(failed.error) : failed.error);
+    const fails = (failed: { error?: CombinedError | undefined; data?: unknown }) => !!own(failed) && (failed.data == null || !partial);
+    const failure = (error: CombinedError) => failedLoad({ artifact, client, query, variables, key, context }, error, options?.pollInterval, fails);
     useLayoutEffect(() => {
       if (preload) consumePreload(client, key);
       if (fresh) mountedWith(client, key);
@@ -964,7 +960,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       }
       throw thrown;
     }
-    if (holds) throw queryError(artifact, query, holding.error);
+    if (holds) throw failure(holding.error);
     // urql's hook carries what it held over to a new client, the result of the previous one
     // merged in (its data, its operation) until the new client answers: not this client's.
     const hookedOwn = hooked.operation && (clientOf(hooked.operation) ?? client) !== client ? PAUSED : hooked;
@@ -1073,10 +1069,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // What this call site received for these variables: the last render's, or what is on
     // screen when a render for other variables (a pending transition) came in between.
     const had = site.good?.key === key ? site.good : site.shown?.key === key ? site.shown : undefined;
-    // A first load that fails throws to the error boundary; with `partial`, one with data shows it.
-    // An operation with parts: the errors its parts brought are their `<Later>`'s, not the page's (parts.ts).
-    const own = (failed: { error?: CombinedError | undefined }) => (partsOwnErrors ? pageError(failed.error) : failed.error);
-    const fails = (failed: { error?: CombinedError | undefined; data?: unknown }) => !!own(failed) && (failed.data == null || !partial);
     /** Errors under a part: its `<Later>`'s on a first load, a failure of any later answer (see below). */
     const partsFailed = (failed: { error?: CombinedError | undefined }) => !!failed.error?.graphQLErrors.some(isPartError);
     let good: Snapshot;
@@ -1151,7 +1143,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         const data = dataOf(awaitedResult);
         if (fails(awaitedResult) || !data) {
           thrown(client, key, awaitedResult);
-          throw queryError(artifact, query, own(awaitedResult) ?? awaitedResult.error!);
+          throw failure(own(awaitedResult) ?? awaitedResult.error!);
         }
         good = snapshot(awaitedResult, data);
       }
@@ -1167,7 +1159,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     } else if (fails(result)) {
       // A first load that failed goes to the error boundary, also with partial data.
       thrown(client, key, result);
-      throw queryError(artifact, query, own(result) ?? result.error!);
+      throw failure(own(result) ?? result.error!);
     } else if (!had && renewing(client, key, result as OperationResult, context, artifact)) {
       // A first load answered with data from before a mutation that settled meanwhile.
       // With `keepPrevious`, the previous variables' data stays on screen while it is asked
@@ -1188,7 +1180,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         const data = dataOf(newer);
         if (fails(newer) || !data) {
           thrown(client, key, newer);
-          throw queryError(artifact, query, own(newer) ?? newer.error!);
+          throw failure(own(newer) ?? newer.error!);
         }
         good = snapshot(newer, data);
       }

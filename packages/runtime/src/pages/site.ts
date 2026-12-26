@@ -10,7 +10,7 @@ import { followParts } from '../parts-slot.ts';
 import { because, currentReason, requestOnItsWay } from '../reasons.ts';
 import { feedError } from '../errors.ts';
 import { lastWrite } from '../ledger.ts';
-import { now } from '../clock.ts';
+import { every } from '../bindings/polling.ts';
 import type { PagesSource, RequestPolicy } from '../pages.ts';
 import { type Callbacks, deferred, type Deferred, type Feed, NO_ERROR, type Page, type Pager, type Refresh, type Site } from './feed.ts';
 import { sameParam } from './lists.ts';
@@ -307,57 +307,21 @@ export const refetchPages = (site: Site, policy: RequestPolicy): Promise<void> =
  * again; a poll that succeeds clears it. When the page becomes visible again after an
  * interval passed, it refreshes at once.
  */
-export const poll = (site: Site, feed: Feed, interval: number | undefined): (() => void) => {
-  if (!interval || interval <= 0 || !Number.isFinite(interval)) return () => {};
-  const doc = typeof document === 'undefined' ? undefined : (document as { visibilityState?: string; addEventListener?: Function; removeEventListener?: Function });
-  const visible = () => doc?.visibilityState !== 'hidden';
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let busy = false;
-  let stopped = false;
-  let last = now();
-  const schedule = (delay: number) => {
-    if (stopped || busy || timer !== undefined) return;
-    timer = setTimeout(tick, Math.max(0, delay));
-  };
-  const tick = () => {
-    timer = undefined;
-    // A hidden page waits; becoming visible resumes it.
-    if (stopped || !visible()) return;
-    last = now();
+export const poll = (site: Site, feed: Feed, interval: number | undefined): (() => void) =>
+  every(interval, () => {
     const running = feed.refresh || feed.wanted || feed.pages.some((page) => page.more || page.running !== undefined);
-    if (site.feed !== feed || !feed.active || feed.skipped || feed.lost || feed.thrown || running) return schedule(interval);
+    if (site.feed !== feed || !feed.active || feed.skipped || feed.lost || feed.thrown || running) return undefined;
     const refresh: Refresh = { ...deferred(), stamp: ++feed.pager.clock, since: lastWrite(feed.client), policy: 'network-only', error: undefined, poll: true };
     feed.refresh = refresh;
     for (const page of feed.pages) page.failed = undefined;
-    busy = true;
-    refresh.promise
-      .then(() => {
-        // In again: what failed before does not any more.
-        if (feed.error !== NO_ERROR && !feed.pages.some((page) => page.failed)) {
-          feed.error = NO_ERROR;
-          site.update();
-        }
-      }, () => {
-        // It shows in `feed.error`, and the next poll asks again.
-      })
-      .finally(() => {
-        busy = false;
-        schedule(interval - (now() - last));
-      });
     // From a timer, so no caller's reason: every page it asks for, the first included, is the poll's.
     because({ reason: 'refetch', cause: { name: 'poll' } }, () => settleOutside(feed));
-  };
-  const onVisibility = () => {
-    if (!visible() || busy) return;
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-    schedule(interval - (now() - last));
-  };
-  doc?.addEventListener?.('visibilitychange', onVisibility);
-  schedule(interval);
-  return () => {
-    stopped = true;
-    if (timer !== undefined) clearTimeout(timer);
-    doc?.removeEventListener?.('visibilitychange', onVisibility);
-  };
-};
+    return refresh.promise.then(() => {
+      // In again: what failed before does not any more.
+      if (feed.error !== NO_ERROR && !feed.pages.some((page) => page.failed)) {
+        feed.error = NO_ERROR;
+        site.update();
+      }
+    });
+    // A failure shows in `feed.error`, and the next poll asks again.
+  });

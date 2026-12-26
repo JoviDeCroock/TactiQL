@@ -86,6 +86,7 @@ function outsidePages(): ReturnType<typeof createPages> {
     useEffect: rendering,
     useLayoutEffect: rendering,
     awaitResult: rendering,
+    failedLoad: rendering,
     release: () => {},
     // Nothing rendered it: what is held of page one (a preload's, without a cache) is what its later answers bring.
     held: (client, key, listener) => ({ latest: undefined, stop: onAnswer(client, key, listener) }),

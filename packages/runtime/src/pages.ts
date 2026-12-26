@@ -71,6 +71,8 @@ export interface PagesHost {
    * artifact of an operation with parts (in the browser), its first payload is one.
    */
   awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>, parts?: OperationArtifact): OperationResult;
+  /** The error of a first page that failed, which goes on polling with a `pollInterval` (see bindings/polling.ts). */
+  failedLoad(request: { artifact: OperationArtifact; client: Client; query: DocumentInput; variables: Record<string, unknown>; key: number; context: Partial<OperationContext> }, error: CombinedError, interval: number | undefined, fails: (result: OperationResult) => boolean): Error;
   /** A mounted call site received a result of the request itself: what `awaitResult` holds for it is let go. */
   release(client: Client, key: number): void;
   /**

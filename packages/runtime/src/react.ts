@@ -3,6 +3,7 @@ import { Component, Suspense, createElement, useEffect, useLayoutEffect, useStat
 import type { Client } from '@urql/core';
 import { Context, useQuery } from 'urql';
 import { boundaryRetried, createBindings } from './bindings.ts';
+import { followFailures } from './bindings/polling.ts';
 import { noClient } from './index.ts';
 import { laterStatus, onPartsChange, partsSettled, retryParts, type LaterPart } from './parts.ts';
 // `@tactiql/next` puts Next.js's `useServerInsertedHTML` here (see `insert-html.ts`).
@@ -144,7 +145,16 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
     if (this.shown?.error !== error) this.shown = { error, client: this.context };
     return this.shown.client !== this.context;
   }
+  /** Goes on polling for a first load that failed with a `pollInterval`, and retries once it answers. */
+  private follow = followFailures(() => this.retry());
+  override componentDidMount() {
+    this.follow(this.state.error);
+  }
+  override componentWillUnmount() {
+    this.follow(undefined);
+  }
   override componentDidUpdate() {
+    this.follow(this.state.error);
     // Under another client the tree starts over (it rendered anew already, see `render`): the old client's error goes.
     if (this.otherClients(this.state.error)) this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
   }
