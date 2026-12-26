@@ -151,7 +151,7 @@ function readersOf(file) {
     return [
       ...new Set([
         ...all.filter((test) => test.startsWith(`examples/${example[1]}/test/`)),
-        ...named([`examples', '${example[1]}'`, `examples/${example[1]}`, 'readdirSync(examples']),
+        ...named([`examples', '${example[1]}'`, `examples/${example[1]}`, 'readdirSync(examples', "inside('examples'"]),
       ]),
     ];
   const inTest = /^(packages\/([^/]+)\/test)\/(.+)$/.exec(file);
