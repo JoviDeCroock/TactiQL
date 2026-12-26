@@ -25,10 +25,6 @@ import { makesFunction, passesThrough } from '../callbacks/returned-functions.ts
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { returnedExpressions } from './returned-items.ts';
 
-// ---------------------------------------------------------------------------
-// Fragment spreads: passing data into another function
-// ---------------------------------------------------------------------------
-
 export function functionFromDeclaration(mod: ModuleAnalysis, node: Ast.Node | undefined, depth = 0): FnNode | undefined {
   if (!node || depth > 4) return undefined;
   const k = mod.kind;

@@ -19,10 +19,6 @@ import { calleeTarget } from '../returns/settled-bindings.ts';
 import { isCollection } from './called-classes.ts';
 import { returnedExpressions } from '../spreads/returned-items.ts';
 
-// ---------------------------------------------------------------------------
-// Places: which object an expression reaches, where the compiler can tell for certain
-// ---------------------------------------------------------------------------
-
 /**
  * The place of the value at `path` below an expression (see `Place`), following only
  * names that cannot hold another object: a binding never assigned again, through what

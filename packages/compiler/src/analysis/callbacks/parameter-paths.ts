@@ -31,10 +31,6 @@ import { computedNames } from '../places/passed-arguments.ts';
 import { thisOwner } from '../module/captures.ts';
 import { isGlobalObject, objectValues, propertyValues } from '../spreads/held-values.ts';
 
-// ---------------------------------------------------------------------------
-// Callbacks: functions handed to project code that calls them with schema data
-// ---------------------------------------------------------------------------
-
 /**
  * The parameter of the function around an expression that it is, as a path: a
  * parameter, `props.onSelect`, `onSelect` destructured from props, or a `const` holding

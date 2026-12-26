@@ -134,10 +134,6 @@ export function plainFields(mod: ModuleAnalysis, typenames: readonly string[], o
   return build(typenames, '', paths);
 }
 
-// ---------------------------------------------------------------------------
-// Resolution: where does the data in an expression come from?
-// ---------------------------------------------------------------------------
-
 export function resolve(mod: ModuleAnalysis, node: Ast.Node): Value {
   const key = keyOf(node);
   const known = mod.values.get(key);
