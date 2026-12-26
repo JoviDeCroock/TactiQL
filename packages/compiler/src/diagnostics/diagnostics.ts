@@ -350,8 +350,10 @@ export function useColor(stream: { isTTY?: boolean } = process.stderr): boolean 
 const paint = (on: boolean, code: string, text: string) => (on ? `\x1b[${code}m${text}\x1b[0m` : text);
 
 function relativeTo(file: string, cwd: string | undefined): string {
-  if (cwd && file.startsWith(cwd)) return file.slice(cwd.length).replace(/^[\\/]/, '');
-  return file;
+  if (!cwd || !file.startsWith(cwd)) return file;
+  const rest = file.slice(cwd.length);
+  // (`/repo/app-ui/Row.tsx` is not in `/repo/app`.)
+  return /^[\\/]/.test(rest) || /[\\/]$/.test(cwd) ? rest.replace(/^[\\/]/, '') : file;
 }
 
 /** The lines a range covers, with a caret line under the exact columns. */

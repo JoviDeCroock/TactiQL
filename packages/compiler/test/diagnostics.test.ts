@@ -145,6 +145,9 @@ describe('diagnostics', () => {
     expect(text).toContain('help: Receive the data as a parameter');
     expect(text).not.toContain('\x1b[');
     expect(formatDiagnostic(diagnostic!, { cwd: root, color: true })).toContain('\x1b[31m^^^^\x1b[0m');
+    // A directory beside the root whose name starts with the root's is not in it.
+    const beside = { ...diagnostic!, file: `${root}-ui/src/Row.tsx` };
+    expect(formatDiagnostic(beside, { cwd: root, color: false })).toMatch(`${root}-ui/src/Row.tsx:7:10 - `);
   });
 });
 
