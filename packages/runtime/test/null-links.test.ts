@@ -10,7 +10,7 @@
  * the place that shows no order, in print's words. Without `afterCacheExchange()` tactiql cannot see
  * the cache's ask and asks too, and the request log says the cache may ask it as well.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cacheExchange, Client, fetchExchange, type Exchange } from '@urql/core';
