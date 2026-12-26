@@ -242,6 +242,7 @@ describe('tactiql at', () => {
       const past = await at('src/List.tsx:99');
       expect(past.status).toBe(2);
       expect(past.stderr).toContain('src/List.tsx has 16 lines: line 99 is past its end.');
+      expect((await at('src/List.tsx:0')).stderr).toContain('src/List.tsx has 16 lines: the first is line 1.');
     },
   );
 

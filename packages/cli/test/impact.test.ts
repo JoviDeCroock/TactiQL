@@ -463,6 +463,10 @@ describe.each(['typescript'])('tactiql impact on %s', (backend) => {
         '--json',
       ]);
       expect(differ.json.schemasDiffer).toEqual(['web', 'admin']);
+      // What is not known names its project too, as each change does.
+      expect(new Set(differ.json.notKnown.map((site: { project: string }) => site.project))).toEqual(
+        new Set(['web', 'admin']),
+      );
       const audit = differ.json.changes.find((change: { coordinate: string }) => change.coordinate === 'Todo.audit');
       expect(audit).toMatchObject({ kind: 'field-removed', severity: 'safe' });
       const text = await tactiql(parent, [

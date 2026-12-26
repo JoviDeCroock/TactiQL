@@ -69,6 +69,8 @@ interface Source {
   report: ImpactReport;
   /** Request names the source projects send: a manifest's other requests are deployed only. */
   names?: ReadonlySet<string>;
+  /** The report's `notKnown` for --json, as `addSource` writes them. */
+  notKnown?: unknown[];
 }
 
 function readManifest(context: Context, file: string): Record<string, string> {
@@ -104,6 +106,7 @@ function schemaOf(files: readonly string[], cwd: string, later?: 'defer'): Schem
 function addSource(context: Context, entries: Map<string, Entry>, source: Source, several: boolean): void {
   const prefix = several ? `${source.label}: ` : '';
   const at = (where: { file: string; line: number; column: number } | undefined) => (where ? `${context.display(where.file)}:${where.line}:${where.column}` : '');
+  source.notKnown = source.report.notKnown.map((site) => ({ ...(several ? { project: source.label } : {}), ...site, file: context.display(site.file) }));
   for (const impact of source.report.changes) {
     const { change } = impact;
     const key = `${change.kind}|${change.coordinate}|${change.description}`;
@@ -229,7 +232,7 @@ export async function impactCommand(
   const safe = all.filter((entry) => entry.severity === 'safe');
   const removedUnread = safe.filter((entry) => entry.impact.change.kind === 'field-removed' || entry.impact.change.kind === 'type-removed').map((entry) => entry.impact.change.coordinate);
   const added = safe.filter((entry) => entry.impact.change.kind.endsWith('-added')).length;
-  const notKnown = sources.flatMap((source) => source.report.notKnown);
+  const notKnown = sources.flatMap((source) => source.notKnown ?? []);
 
   if (context.json) {
     context.emit({
@@ -254,7 +257,7 @@ export async function impactCommand(
       })),
       safe: { removedUnread, added, other: safe.length - removedUnread.length - added },
       current,
-      notKnown: notKnown.map((site) => ({ ...site, file: context.display(site.file) })),
+      notKnown,
       incomplete: notKnown.length > 0,
     });
     return failing ? 1 : 0;

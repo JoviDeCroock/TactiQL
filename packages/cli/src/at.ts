@@ -111,7 +111,7 @@ export function atCommand(
   if (at.line === undefined) return lenses(context, compiler, path!, text, options);
   // As an editor counts them: a last newline starts no line of its own.
   const lines = text.replace(/\r?\n$/, '').split('\n').length;
-  if (at.line < 1 || at.line > lines) throw new UsageError(`${context.display(path!)} has ${lines} line${lines === 1 ? '' : 's'}: line ${at.line} is past its end.`);
+  if (at.line < 1 || at.line > lines) throw new UsageError(`${context.display(path!)} has ${lines} line${lines === 1 ? '' : 's'}: ${at.line < 1 ? 'the first is line 1' : `line ${at.line} is past its end`}.`);
   const range = lineRange(text, at.line);
   let offsets: number[];
   if (at.column !== undefined) {
