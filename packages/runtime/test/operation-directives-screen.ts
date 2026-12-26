@@ -1,4 +1,4 @@
-/** What the operation-directives tests over a cache show and wait for, in React and Preact (jsdom). */
+/** What the operation-directives tests over a cache show and wait for, in React and Preact (happy-dom). */
 import type { Client } from '@urql/core';
 import { viewOf, type Framework } from './compiled-project.ts';
 import { window } from './dom.ts';
