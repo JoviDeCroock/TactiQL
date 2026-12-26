@@ -107,13 +107,10 @@ describe('on the server', () => {
       second.revise(' (second)');
       const held = gate();
       first.delay = () => 0;
-      const slowFetch: typeof fetch = async (url, init) => (
-        await held.promise,
-        first.fetch(url as string, init as RequestInit)
-      );
+      first.hold = () => held.promise;
       const one = connect({
         url: 'http://localhost/graphql',
-        fetch: slowFetch,
+        fetch: first.fetch,
         preferGetMethod: false,
         exchanges: [cache(), fetchExchange],
       }).client;
