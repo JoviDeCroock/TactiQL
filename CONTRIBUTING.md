@@ -60,8 +60,9 @@ push to `main`, and for a commit when you run `pnpm test:ci`. It answers within 
 minutes: the suite and the Next.js tests are spread over thirteen runners by the
 seconds each test took (`scripts/ci/plan.ts`), and a slow file is cut into parts. Each
 test runs on one of them. A new test needs nothing. When one shard takes much
-longer than the others, record the times of a green run and commit them:
-`node scripts/ci/timings.ts <run id>`.
+longer than the others, record the times of five green runs or more and commit them:
+`node scripts/ci/timings.ts <run id>...`. One run is not enough: a runner can take twice
+as long as another.
 A runner of the Next.js tests takes two shards, the second in a copy of the repository
 (`scripts/ci/next-pair.ts`), because one leaves more than half of the machine idle.
 

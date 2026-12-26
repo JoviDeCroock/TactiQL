@@ -19,8 +19,8 @@ env:
   NEXT_TELEMETRY_DISABLED: '1'
 
 # Every job answers within five minutes. The tests are spread over shards by the seconds they took
-# (scripts/ci/plan.ts): when one shard takes much longer than the others, record the times of a run
-# with `node scripts/ci/timings.ts <run id>`.
+# (scripts/ci/plan.ts): when one shard takes much longer than the others, record the times of
+# five runs or more with `node scripts/ci/timings.ts <run id>...`.
 jobs:
   suite:
     name: Suite ${{ matrix.shard }}
