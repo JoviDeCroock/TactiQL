@@ -18,6 +18,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import { headingsOf } from './headings.ts';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
@@ -200,22 +201,6 @@ const sections = files.flatMap((file) =>
     .map((text) => ({ file, prose: text.replace(/```[\s\S]*?```/g, ''), code: compiled(text) })),
 );
 const everywhere = sections.map((section) => section.code).join('\n');
-
-/** GitHub's anchor of each heading of a markdown document, with the heading's level, by where it starts. */
-function headingsOf(markdown: string): { anchor: string; level: number; at: number }[] {
-  const seen = new Map<string, number>();
-  const unfenced = markdown.replace(/```[\s\S]*?```/g, (block) => ' '.repeat(block.length));
-  return [...unfenced.matchAll(/^(#{1,6}) (.+)$/gm)].map((match) => {
-    const base = match[2]!
-      .replace(/`/g, '')
-      .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '')
-      .toLowerCase()
-      .replace(/ /g, '-');
-    const count = seen.get(base) ?? 0;
-    seen.set(base, count + 1);
-    return { anchor: count ? `${base}-${count}` : base, level: match[1]!.length, at: match.index };
-  });
-}
 
 /** The compiled code of what a link of `file` names in the guide: the heading's section (to the next heading of its level or above), or the whole file. */
 function linked(file: string, url: string): string {
