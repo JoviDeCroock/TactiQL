@@ -62,10 +62,19 @@ function reasonOf(log: string): string {
 async function follow(id: number, other?: () => CommitRun | undefined): Promise<boolean> {
   const said = new Set<number>();
   const failed: Job[] = [];
+  let unanswered = 0;
   for (;;) {
-    const { status, conclusion, jobs } = JSON.parse(
-      run('gh', 'run', 'view', String(id), '--json', 'status,conclusion,jobs'),
-    ) as { status: string; conclusion: string; jobs: Job[] };
+    let answer: string;
+    try {
+      answer = run('gh', 'run', 'view', String(id), '--json', 'status,conclusion,jobs');
+      unanswered = 0;
+    } catch (error) {
+      // GitHub not answering says nothing of the run: asked again for five minutes.
+      if (++unanswered > 10) throw error;
+      await wait(30_000);
+      continue;
+    }
+    const { status, conclusion, jobs } = JSON.parse(answer) as { status: string; conclusion: string; jobs: Job[] };
     for (const job of jobs) {
       if (job.status !== 'completed' || said.has(job.databaseId)) continue;
       said.add(job.databaseId);
