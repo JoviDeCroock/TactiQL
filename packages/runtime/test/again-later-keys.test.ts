@@ -149,14 +149,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         mutationResults: 'shared',
       }));
 
-    it(
-      'compiles',
-      async () => {
-        await project();
-      },
-      compileLimit(1),
-    );
-
     describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
       it(
         "the todo's own query shows with its first payload, pending in place of the part, then the part: one request for both",

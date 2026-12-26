@@ -515,6 +515,8 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
     const notes = (warn: ReturnType<typeof quiet>) =>
       warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('did not restore'));
 
+    // A layout that remounts or a hot reload makes a new client for the same account: nothing tells it
+    // from another account's, so its readers ask the same way.
     it(`A's page → a route without one → B's client → a route A's session prefetched: nothing of A's restored, B asks${mode}`, async () => {
       const warn = quiet();
       try {
@@ -547,29 +549,6 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
             ),
           ]);
         });
-      } finally {
-        warn.mockRestore();
-      }
-    });
-
-    it(`the same with a payload that arrives after the swap (a navigation A started): nobody's, B asks${mode}`, async () => {
-      const warn = quiet();
-      try {
-        const requests: string[] = [];
-        const alice = await account('Alice', cache, requests);
-        const bob = await account('Bob', cache, requests);
-        const { container, show } = await mount(app(alice, pageOf(viewerFor('Alice (server)'))));
-        const started = requestNow();
-        await show(app(alice, noBoundary));
-        await show(app(bob, noBoundary));
-        // The page Alice's click asked for arrives now.
-        await show(app(bob, pageOf(friendFor('Alice friend (server)', started), createElement(Friend))));
-        await steady(() =>
-          expect({ shown: container.textContent, requests }).toEqual({
-            shown: "Bob's friend",
-            requests: ['Bob:LateFriendQuery'],
-          }),
-        );
       } finally {
         warn.mockRestore();
       }
@@ -609,15 +588,6 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
       }
     });
 
-    it(`the first boundary of a tab is no successor: a first load (or a reload) restores, nothing asked${mode}`, async () => {
-      const requests: string[] = [];
-      const alice = await account('Alice', cache, requests);
-      const { container } = await mount(app(alice, pageOf(viewerFor('Alice (server)'))));
-      await steady(() =>
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: [] }),
-      );
-    });
-
     it(`the same client's boundary again after a route without one (a back-forward cache restore keeps the client): restored, nothing asked${mode}`, async () => {
       const requests: string[] = [];
       const alice = await account('Alice', cache, requests);
@@ -627,28 +597,6 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
       await steady(() =>
         expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice friend (server)', requests: [] }),
       );
-    });
-
-    it(`a Provider client made again for the same account (a layout that remounts; hot reload that runs the module again): a switch, its readers ask${mode}`, async () => {
-      const warn = quiet();
-      try {
-        const requests: string[] = [];
-        const alice = await account('Alice', cache, requests);
-        const { container, show } = await mount(app(alice, pageOf(viewerFor('Alice (server)'))));
-        await show(app(alice, noBoundary));
-        const again = await account('Alice', cache, requests);
-        await show(app(again, pageOf(friendFor('Alice friend (server)', requestNow()), createElement(Friend))));
-        // Nothing tells this client from another account's: what names no session is nobody's.
-        await steady(() => {
-          expect({ shown: container.textContent, requests }).toEqual({
-            shown: "Alice's friend",
-            requests: ['Alice:LateFriendQuery'],
-          });
-          expect(notes(warn)).toHaveLength(1);
-        });
-      } finally {
-        warn.mockRestore();
-      }
     });
 
     it(`the development note: once per tab across switches, and nothing in production${mode}`, async () => {

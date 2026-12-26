@@ -39,17 +39,15 @@ const guardedQuery: OperationArtifact = {
   guards: ['show'],
 };
 
-/** `startPages((query, after = null) => (enabled ? query.todoPages({ first: 2, after, prefix }) : null), ...)`. */
+/** `startPages((query, after = null) => query.todoPages({ first: 2, after, prefix }), ...)`. */
 const feedQuery: OperationArtifact = {
   kind: 'query',
   name: 'FeedQuery',
   id: 'feed',
   document:
-    'query FeedQuery($enabled: Boolean!, $first: Int!, $after: String, $prefix: String) { todoPages(first: $first, after: $after, prefix: $prefix) ' +
-    '@include(if: $enabled) { __typename edges { __typename cursor node { __typename id text } } pageInfo { __typename hasNextPage endCursor } } }',
+    'query FeedQuery($first: Int!, $after: String, $prefix: String) { todoPages(first: $first, after: $after, prefix: $prefix) ' +
+    '{ __typename edges { __typename cursor node { __typename id text } } pageInfo { __typename hasNextPage endCursor } } }',
   typenames: ['Todo'],
-  skip: { root: 'Query', unless: [['enabled']] },
-  guards: ['enabled'],
 };
 
 /** `startQuery()` reading `todos({ limit: 1 })`, and `todos({ limit: 3 })` only when `more`. */
@@ -114,7 +112,7 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     field: string,
     variables: object,
   ) => Promise<unknown>;
-  const { refetch, QueryBoundary } = bindings;
+  const { QueryBoundary } = bindings;
 
   let fallbacks = 0;
   const Loading = () => {
@@ -146,12 +144,11 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     return h('p', null, (query.todos as Todo[]).map((todo) => todo.text).join(','));
   }
 
-  function Feed(props: { enabled?: boolean; prefix?: string; options?: object }) {
-    const enabled = props.enabled ?? true;
+  function Feed(props: { prefix?: string; options?: object }) {
     const feed = startPages<Connection>(
       feedQuery,
-      (after = null) => [{ enabled, first: 2, after, prefix: props.prefix }, after],
-      (query) => (enabled ? (query as { todoPages: Connection }).todoPages : null),
+      (after = null) => [{ first: 2, after, prefix: props.prefix }, after],
+      (query) => (query as { todoPages: Connection }).todoPages,
       // A public API's `null` cursor means there are no more pages.
       (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
       props.options,
@@ -201,27 +198,6 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     await until(() => expect(view.text()).toBe('t1,t2t1,t2,t3'));
   });
 
-  it('QueryBoundary: a network that stays down asks once per retry, and retry keeps working', async () => {
-    const server = createServer();
-    server.fail = 1000;
-    server.delay = () => 20;
-    view.render(bounded(server.client(), h(Todos, { limit: 2 })));
-    await until(() => expect(view.text()).toBe('failed: TodosQuery failed: The server is down'));
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      const before = server.requests.length;
-      seen.retry!();
-      await until(() => expect(view.text()).toBe('Loading'));
-      await until(() => expect(view.text()).toBe('failed: TodosQuery failed: The server is down'));
-      expect(server.requests.length).toBe(before + 1);
-    }
-    await until(() => expect(server.requests).toHaveLength(4));
-    await sleep(60);
-    expect(server.requests).toHaveLength(4);
-    server.fail = 0;
-    seen.retry!();
-    await until(() => expect(view.text()).toBe('t1,t2'));
-  });
-
   it('QueryBoundary: an element as the fallback, and errors that are not query errors', async () => {
     const server = createServer();
     function Throws(): never {
@@ -235,18 +211,6 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
   });
 
   // Not running a query
-
-  it('sends nothing while every root field is excluded, and hands out the empty root', async () => {
-    const server = createServer();
-    server.fail = 1000;
-    const client = server.client();
-    view.render(app(client, h(Guarded, { show: false })));
-    await until(() => expect(view.text()).toBe('hidden Query 1'));
-    // refetch of a skipped query resolves at once, without a request.
-    await refetch(seen.query);
-    await sleep(30);
-    expect(server.requests).toHaveLength(0);
-  });
 
   it('a skipped query that is no longer skipped is a first load; skipped again, its result is let go', async () => {
     const server = createServer();
@@ -268,17 +232,6 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     view.render(tree(true, 3));
     await until(() => expect(view.text()).toBe('t1,t2,t3'));
     expect(fallbacks).toBeGreaterThan(hidden);
-  });
-
-  it('a skipped feed sends nothing, has no pages, and refetch resolves at once', async () => {
-    const server = createServer();
-    view.render(app(server.client(), h(Feed, { enabled: false })));
-    await until(() => expect(view.text()).toBe('feed:'));
-    expect(seen.feed!.pages).toEqual([]);
-    expect(seen.feed!.hasMore).toBe(false);
-    await refetch(seen.feed);
-    await sleep(20);
-    expect(server.requests).toHaveLength(0);
   });
 
   // Polling

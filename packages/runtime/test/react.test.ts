@@ -103,60 +103,6 @@ async function mount<P>(client: Client, render: (props: P) => unknown, props: P,
 const event = (id: string) => ({ data: { todoAdded: { __typename: 'Todo', id } } });
 
 describe('startSubscription (React)', () => {
-  it('returns the latest event, and never one of a previous set of variables', async () => {
-    const { client, open } = createTestClient();
-    const seen: unknown[] = [];
-    const update = await mount(
-      client,
-      ({ listId }: { listId: string }) => {
-        const executor = startSubscription() as (...args: unknown[]) => unknown;
-        seen.push(executor(subscription, 'todoAdded', { listId }));
-      },
-      { listId: 'a' },
-    );
-
-    expect(seen.at(-1)).toBeUndefined();
-    expect(open()).toHaveLength(1);
-    await act(async () => open()[0]!.next(event('1')));
-    expect(seen.at(-1)).toEqual({ __typename: 'Todo', id: '1' });
-
-    const first = open()[0]!;
-    await update({ listId: 'b' });
-    expect(first.closed).toBe(true);
-    // urql keeps the last result around when variables change; it is not returned.
-    expect(seen.at(-1)).toBeUndefined();
-    expect(open()[0]!.variables).toEqual({ listId: 'b' });
-    await act(async () => open()[0]!.next(event('2')));
-    expect(seen.at(-1)).toEqual({ __typename: 'Todo', id: '2' });
-  });
-
-  it('folds events with a reducer, starting over when the variables change', async () => {
-    const { client, open } = createTestClient();
-    const seen: unknown[] = [];
-    const update = await mount(
-      client,
-      ({ listId }: { listId: string }) => {
-        const executor = startSubscription() as (...args: unknown[]) => unknown;
-        seen.push(
-          executor(subscription, 'todoAdded', { listId }, (ids: string[] = [], todo: { id: string }) => [
-            ...ids,
-            todo.id,
-          ]),
-        );
-      },
-      { listId: 'a' },
-    );
-
-    await act(async () => open()[0]!.next(event('1')));
-    await act(async () => open()[0]!.next(event('2')));
-    expect(seen.at(-1)).toEqual(['1', '2']);
-
-    await update({ listId: 'b' });
-    expect(seen.at(-1)).toBeUndefined();
-    await act(async () => open()[0]!.next(event('3')));
-    expect(seen.at(-1)).toEqual(['3']);
-  });
-
   it('folds each event once when the stream completes', async () => {
     const { client, open } = createTestClient();
     const seen: unknown[] = [];
@@ -206,11 +152,13 @@ describe('startSubscription (React)', () => {
 
     it(`starts over when it goes back to earlier variables${reducer ? ', with a reducer' : ''}`, async () => {
       const { update, open, latest } = await subscribeTo(reducer);
+      expect(latest()).toBeUndefined();
       await act(async () => open()[0]!.next(event('old')));
       expect(latest()).toEqual(expected(['old']));
 
       await update({ listId: 'b' });
       expect(latest()).toBeUndefined();
+      expect(open()[0]!.variables).toEqual({ listId: 'b' });
       await update({ listId: 'a' });
       // A new stream for the same variables: nothing until its first event.
       expect(latest()).toBeUndefined();

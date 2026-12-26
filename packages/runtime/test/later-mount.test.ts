@@ -243,25 +243,9 @@ ROWS.push(
     },
   },
   {
-    name: 'A5 the viewer, toggle(t1) with a patch of todoCount (one open todo less), a field the result lacks',
-    screen: (app) => [[app.Viewer]],
-    away: () => [],
-    act: async ({ handles }) => void (await handles.togglePatched('t1', 1)),
-    today: {
-      'document cache': {
-        later: 'as mounted',
-        mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery'),
-      },
-      Graphcache: {
-        later: 'as mounted',
-        mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery'),
-      },
-    },
-  },
-  {
     // The result returns the author without todoCount (the operation does not select it), and the
     // patch's count is wrong: the server's count (1) is what both show, the patch's never stays.
-    name: 'A5b the viewer, toggle(t1) with a patch of todoCount the server does not agree with (7)',
+    name: 'A5b the viewer, toggle(t1) with a patch of todoCount (a field the result lacks) the server does not agree with (7)',
     screen: (app) => [[app.Viewer]],
     away: () => [],
     act: async ({ handles }) => void (await handles.togglePatched('t1', 7)),

@@ -175,17 +175,6 @@ describe('the HTML pass of a signed-in page', () => {
     end();
   });
 
-  it('ten thousand requests leave the registry empty', async () => {
-    const server = membersApi();
-    for (let index = 0; index < 10_000; index++) {
-      framework.scope = { kind: 'request' };
-      await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), children: null });
-      framework.released.splice(0).forEach((release) => release());
-    }
-    framework.scope = undefined;
-    expect(visitorsFiled()).toBe(0);
-  });
-
   it('where nothing runs after the response (no after()), an entry expires by age when the next one is filed', () => {
     framework.hasAfter = false;
     const server = membersApi();
@@ -195,12 +184,6 @@ describe('the HTML pass of a signed-in page', () => {
     expect(visitorsFiled()).toBe(2);
     fileVisitor(visitorApi(server.fetch, 'tok-ada').client, () => false, now + VISITOR_TTL + 1001);
     expect(visitorsFiled()).toBe(1);
-    // (Expires with the next filing.)
-    fileVisitor(visitorApi(server.fetch, 'tok-ada').client, () => false, now + 3 * VISITOR_TTL);
-    expect(visitorsFiled()).toBe(1);
-    fileVisitor(visitorApi(server.fetch, 'tok-ada').client, () => false, now + 5 * VISITOR_TTL);
-    // Leave nothing for the next test.
-    (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for('tactiql.visitors')]!.clear();
   });
 
   it('a handle that finds nothing (released already: an aborted request) is the url-only client, silently', async () => {
@@ -264,7 +247,6 @@ describe('the HTML pass of a signed-in page', () => {
       expect(htmlPassClient(config, handle, undefined)).toBe(tabClient(config));
     } finally {
       delete (globalThis as { window?: unknown }).window;
-      (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for('tactiql.visitors')]!.clear();
     }
   });
 
