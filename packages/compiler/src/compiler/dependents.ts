@@ -66,9 +66,7 @@ export abstract class Dependents extends ProjectQueries {
    * every file that declares something without being imported (a script, `declare global`,
    * `declare module`). So the files are the import closures of the module and of every
    * module whose analysis it used, the global files, the schema, the generated module, the
-   * config and the tsconfig with what it extends. With `serverComponents`, a module that
-   * calls a hook also depends on the modules importing it: whether one of them is a server
-   * module decides whether the call is an error (TACTIQL1185).
+   * config and the tsconfig with what it extends.
    *
    * With `serverComponents`, a module that calls a hook also depends on the modules that
    * reach it through imports: whether one of them is a server module with no `'use
@@ -84,33 +82,8 @@ export abstract class Dependents extends ProjectQueries {
    * session compiles a module again and reports it only when its output did change.
    */
   dependencyOf(file: string): ModuleDependencies {
-    return this.dependsOf(file, true);
-  }
-
-  /**
-   * Whether a change of these files can change an output that depended on `depends` (see
-   * `dependencyOf`), taken before the change: a file it lists changed, a module whose
-   * importers it searched is `reached` from a changed one (see `reachedFrom`, before and
-   * after the change), it was computed from the whole project, or a changed module writes a
-   * member under a name it looked up now. What the server runs aside (see `serverChanges`).
-   */
-  changes(depends: ModuleDependencies, changed: ReadonlySet<string>, reached: ReadonlySet<string>): boolean {
-    return depends.anything || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file)) ||
-      (depends.names.length > 0 && [...changed].some((file) => this.isProjectSource(file) && this.writesMember(file, depends.names))) ||
-      (depends.baseNames.length > 0 && depends.baseNames.some((name) => this.changedBaseNames(changed).has(name)));
-  }
-
-  /** The base names of the project's sources among `changed`, worked out once per set (`changes` asks it for every module). */
-  private changedBaseNames(changed: ReadonlySet<string>): ReadonlySet<string> {
-    let names = this.baseNamesOfChanged.get(changed);
-    if (!names) this.baseNamesOfChanged.set(changed, names = new Set([...changed].filter((file) => this.isProjectSource(file)).map((file) => this.baseNameKey(file))));
-    return names;
-  }
-
-  /** What a module's output (`linked`: the linking of its operations too) or else its analysis depends on (see `dependencyOf`). */
-  private dependsOf(file: string, linked: boolean): ModuleDependencies {
     const self = this.analysisOf(file)?.file ?? file;
-    const own = linked ? this.linkUses.get(self) : undefined;
+    const own = this.linkUses.get(self);
     const reached = new Set<string>([self]);
     const queue = [self, ...(own?.analyses ?? [])];
     const importersOf = new Set<string>(own?.importers ?? []);
@@ -131,7 +104,7 @@ export abstract class Dependents extends ProjectQueries {
       for (const used of uses.analyses) if (!reached.has(this.analysisOf(used)?.file ?? used)) queue.push(used);
     }
     const files = new Set<string>();
-    if (linked && this.dependsOnImporters(self)) {
+    if (this.dependsOnImporters(self)) {
       importersOf.add(self);
       // A server module importing it can hand what it imports on as a value (a component as a
       // prop, a function to call): the modules it imports decide whether the server runs it.
@@ -151,6 +124,26 @@ export abstract class Dependents extends ProjectQueries {
     files.delete(self);
     files.delete(file);
     return { files: [...files].sort(), importersOf: [...importersOf].sort(), anything, names: [...names].sort(), baseNames: [...baseNames].sort(), dispatched };
+  }
+
+  /**
+   * Whether a change of these files can change an output that depended on `depends` (see
+   * `dependencyOf`), taken before the change: a file it lists changed, a module whose
+   * importers it searched is `reached` from a changed one (see `reachedFrom`, before and
+   * after the change), it was computed from the whole project, or a changed module writes a
+   * member under a name it looked up now. What the server runs aside (see `serverChanges`).
+   */
+  changes(depends: ModuleDependencies, changed: ReadonlySet<string>, reached: ReadonlySet<string>): boolean {
+    return depends.anything || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file)) ||
+      (depends.names.length > 0 && [...changed].some((file) => this.isProjectSource(file) && this.writesMember(file, depends.names))) ||
+      (depends.baseNames.length > 0 && depends.baseNames.some((name) => this.changedBaseNames(changed).has(name)));
+  }
+
+  /** The base names of the project's sources among `changed`, worked out once per set (`changes` asks it for every module). */
+  private changedBaseNames(changed: ReadonlySet<string>): ReadonlySet<string> {
+    let names = this.baseNamesOfChanged.get(changed);
+    if (!names) this.baseNamesOfChanged.set(changed, names = new Set([...changed].filter((file) => this.isProjectSource(file)).map((file) => this.baseNameKey(file))));
+    return names;
   }
 
   /**
