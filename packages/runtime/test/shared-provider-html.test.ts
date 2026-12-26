@@ -1,10 +1,9 @@
 /**
  * A urql Provider client made once for the server process (a module-level client in a
- * 'use client' layout) above `<Hydrate>` (QA 7b2, finding 2): the HTML pass restored each
- * request's payload into that one client and rendered the next visitor's client components
- * from its cache, so Grace's HTML held Ada's name while a warning said it could not. From the
- * client's second request on, `<Hydrate>` renders from a client of its own and restores
- * nothing into the shared one; a per-request Provider client is still the one used.
+ * 'use client' layout) above `<Hydrate>`: restoring each request's payload into that one client
+ * would put Ada's name in Grace's HTML. From the client's second request on, `<Hydrate>` renders
+ * from a client of its own and restores nothing into the shared one; a per-request Provider
+ * client is still the one used.
  */
 import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -16,7 +15,7 @@ vi.mock('@tactiql/runtime/insert-html', () => import('./insert-html-mock.ts'));
 vi.mock('@tactiql/runtime/request', () => import('./request-mock.ts'));
 
 describe('a Provider client the server shares between requests', () => {
-  it("the second visitor's HTML holds the first visitor's data (her page preloads nothing; the client component reads the shared cache)", async () => {
+  it("the second visitor's HTML holds only her own data (her page preloads nothing)", async () => {
     const server = membersApi();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     // A 'use client' layout's module-level client: one for the server process.
@@ -41,7 +40,7 @@ describe('a Provider client the server shares between requests', () => {
     expect(everything(grace, graceElement)).not.toContain('Ada');
   });
 
-  it("both pages preload their own viewer, rendered interleaved (Grace's server components first, her HTML pass last): Grace's HTML holds Ada", async () => {
+  it("both pages preload their own viewer, rendered interleaved (Grace's server components first, her HTML pass last): each HTML holds its own", async () => {
     const server = membersApi();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const provided = connect({
