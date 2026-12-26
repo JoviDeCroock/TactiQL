@@ -44,7 +44,7 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
 const GRAPHQL = /\.(graphql|gql)$/;
 
 /** The config of the project a file is in: the nearest tactiql.config.* above it. */
-export function configAbove(file: string): string | undefined {
+function configAbove(file: string): string | undefined {
   for (let directory = dirname(file); ; directory = dirname(directory)) {
     for (const name of CONFIG_FILES) {
       const candidate = join(directory, name);
