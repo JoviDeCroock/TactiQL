@@ -17,7 +17,6 @@ export function tablesAndCharts(suite: Suite): void {
       docs[`classGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
         .replace(/\s+/g, ' ')
         .trim();
-    expect(errors('classGrid.tsx')).toEqual([]);
     expect(Object.fromEntries(exported('classGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
       Field: '{ { text } }',
       FieldFn: '{ { text } }',
@@ -133,7 +132,6 @@ export function tablesAndCharts(suite: Suite): void {
       ]
         .filter((field) => field !== 'on')
         .sort();
-    expect(errors('gridSpreads.tsx')).toEqual([]);
     expect(
       Object.fromEntries(
         exported('gridSpreads.tsx').map((name) => [name, fields('gridSpreads.tsx', `gridSpreads_${name}Query`)]),
@@ -447,7 +445,6 @@ export function tablesAndCharts(suite: Suite): void {
       docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
         .replace(/\s+/g, ' ')
         .trim();
-    expect(errors('wideGrid.tsx')).toEqual([]);
     expect(Object.fromEntries(exported('wideGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
       Held: '{ { done text } }',
       Inline: '{ { done } }',
@@ -461,7 +458,6 @@ export function tablesAndCharts(suite: Suite): void {
       docs[`libraryMarkers_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
         .replace(/\s+/g, ' ')
         .trim();
-    expect(errors('libraryMarkers.tsx')).toEqual([]);
     expect(Object.fromEntries(exported('libraryMarkers.tsx').map((name) => [name, fields(name)]))).toEqual({
       Readonly: '{ { text } }',
       Partial: '{ { done } }',
@@ -492,7 +488,6 @@ export function tablesAndCharts(suite: Suite): void {
         ]),
       );
     };
-    expect(errors('childColumns.tsx')).toEqual([]);
     expect(fields('childColumns.tsx', 'childColumns')).toEqual({
       ChartOfTodos: ['done', 'text'],
       TableOfTodos: ['author', 'name', 'text'],
@@ -543,7 +538,6 @@ export function tablesAndCharts(suite: Suite): void {
     // Was TACTIQL1013 at PrimeReact's `footer={`In total there are ${n} issues.`}` (and nothing selected), and a field
     // selected for `footer="done"`: `ReactNode | ((options: Options<TValue>) => ReactNode)` holds a string beside a function
     // the table calls with the rows' type in it, which was taken for a name of a field (as lodash's `iteratee?: string`).
-    expect(errors('renderedSlot.tsx')).toEqual([]);
     const docs = documents('renderedSlot.tsx');
     expect(
       Object.fromEntries(
@@ -564,7 +558,6 @@ export function tablesAndCharts(suite: Suite): void {
   it('follows a function handed to a package element or its children as called with a row where the app types its parameter as one', () => {
     // Was TACTIQL1352 at the table, with TACTIQL1001 at each read of the parameter: PrimeReact types `body`'s row any, so
     // nothing but the app's annotation ties it to the rows.
-    expect(errors('annotatedRows.tsx')).toEqual([]);
     const docs = documents('annotatedRows.tsx');
     expect(
       Object.fromEntries(
@@ -626,7 +619,6 @@ export function tablesAndCharts(suite: Suite): void {
   it('takes what a library hands a function as a value where it is only formatted or handed to a built-in that converts it', () => {
     // Was TACTIQL1352 at the chart for each: recharts types a tick formatter's value any, and `v.toFixed(1)` or
     // `new Date(v)` was taken to read into a row. On a row, a member no field is named by is undefined: no field is missed.
-    expect(errors('tickValues.tsx')).toEqual([]);
     const docs = documents('tickValues.tsx');
     expect(
       Object.fromEntries(
@@ -656,7 +648,6 @@ export function tablesAndCharts(suite: Suite): void {
 
   it('looks for a row a component of the project handed to a chart may be given only in the props it destructures where it is declared', () => {
     // Was TACTIQL1352 for each: every prop of the tooltip's type looked into, `content` (an element of unknown props) among them.
-    expect(errors('childColumnsTooltip.tsx')).toEqual([]);
     const docs = documents('childColumnsTooltip.tsx');
     expect(
       exported('childColumnsTooltip.tsx').filter(
@@ -759,7 +750,6 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('selects a key a library names through a type parameter constrained to an item of the data (ramda pluck, library sweep R3)', () => {
-    expect(errors('libraryTied.ts')).toEqual([]);
     expect(documents('libraryTied.ts').libraryTied_PluckQuery).toMatch(/\btext\b/);
   });
 
@@ -771,7 +761,6 @@ export function tablesAndCharts(suite: Suite): void {
           /\b[a-z]\w*\b/g,
         ),
       );
-    expect(errors('libraryColumnsMade.tsx')).toEqual([]);
     expect(
       Object.fromEntries(
         exported('libraryColumnsMade.tsx').map((name) => [

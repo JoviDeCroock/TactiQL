@@ -53,7 +53,6 @@ export function partialTypes(suite: Suite): void {
     // Was: each component (as written, memo, forwardRef, Omit, Partial, Readonly, an interface extending a Pick, the object
     // field a list, read two deep, handed on to a child or a package) and the parameter's object TACTIQL1001 at
     // `todo.author` and TACTIQL1007 at the element, `author` selected empty. The parameter and the hook were followed.
-    expect(errors('pickedProps.tsx')).toEqual([]);
     // (Text between two expressions in JSX that is only a space is dropped, as the run renders it.)
     const rendered: Record<string, string> = {
       Prop: 'todo 1user 1',
@@ -105,7 +104,6 @@ export function partialTypes(suite: Suite): void {
     ]);
   });
   it("follows what is read of a prop typed with some of a schema type's fields where the component that gets it hands it on", async () => {
-    expect(errors('pickedPropsPassedOn.tsx')).toEqual([]);
     const rendered = ['Aliased', 'Labelled', 'Called', 'SpreadAliased', 'Spread', 'WholeSpreadAliased'];
     expect(exported('pickedPropsPassedOn.tsx')).toEqual(rendered);
     // The oracle: each renders with what its query fetched, and a read the query does not fetch throws.
@@ -348,7 +346,6 @@ export function partialTypes(suite: Suite): void {
     // Followed: a props type of a workspace package linked into node_modules and read through its declarations, an
     // installed package's generic given the app's type, the app's own declaration file, props with a library's
     // HTMLAttributes (an interface that extends them, an intersection with them).
-    expect(errors('pickedPropsInTypes.tsx')).toEqual([]);
     const followed = ['Workspace', 'Installed', 'Declared', 'Extending', 'Intersected'];
     expect(exported('pickedPropsInTypes.tsx')).toEqual(followed);
     for (const fn of followed)

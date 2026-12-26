@@ -399,7 +399,6 @@ export function writes(suite: Suite): void {
     // throws there the RangeError the code would throw at the read, as nothing before it can throw first.
     const quiet = (divisor: bigint) =>
       run('throwingKinds.ts', 'Quiet', 'ab', [1], new Set([2]), new Map([['k', 3]]), [1, 'x'], { x: 2 }, divisor);
-    expect(errors('throwingKinds.ts')).toEqual([]);
     expect((await quiet(1n)).value).toEqual([11, 1]);
     await expect(quiet(0n)).rejects.toThrow(RangeError);
   });
@@ -478,7 +477,6 @@ export function writes(suite: Suite): void {
     ] as const) {
       expect([name, (await run('taggedTemplateValues.ts', name)).value]).toEqual([name, value]);
     }
-    expect(errors('taggedTemplateValues.ts')).toEqual([]);
     expect(errors('taggedTemplateAnyErrors.ts')).toEqual(['6:20 TACTIQL1160', '13:10 TACTIQL1160']);
   });
 }

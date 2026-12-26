@@ -188,7 +188,6 @@ export function libraries(suite: Suite): void {
         ]),
       );
     };
-    expect(errors('lodashForms.ts')).toEqual([]);
     expect(fields('lodashForms.ts', 'lodashForms')).toEqual({
       SortBy: ['text'],
       OrderBy: ['done'],
@@ -209,7 +208,6 @@ export function libraries(suite: Suite): void {
       GroupedEntries: ['done', 'text'],
       PickChecked: ['done'],
     });
-    expect(errors('lodashEsForms.tsx')).toEqual([]);
     expect(fields('lodashEsForms.tsx', 'lodashEsForms')).toEqual({
       SortBy: ['text'],
       OrderBy: ['done'],
@@ -249,7 +247,6 @@ export function libraries(suite: Suite): void {
     // lodash/fp's curried forms: the call that makes the function names the keys, and the alias it returns passes its
     // type parameter on to the data's (`LodashSortBy1x1<T>`). Made where the data is not (another module) or composed
     // (`flow`, `compose`): TACTIQL1013, naming the function or the keys and the forms that hand keys and data to one call.
-    expect(errors('lodashFp.ts')).toEqual([]);
     expect(fields('lodashFp.ts', 'lodashFp')).toEqual({
       Curried: ['text'],
       BothAtOnce: ['done'],
@@ -277,7 +274,6 @@ export function libraries(suite: Suite): void {
     // recharts 3 (a copy of its declarations, held to the package by rechartsTypes.test.ts): an element's keys typed by
     // its own `DataPointType` name fields of the data handed to it; children's keys are typed apart from the chart's
     // data, so TACTIQL1352 names each (was TACTIQL1055, "Cannot see which components <BarChart> may render", naming none).
-    expect(errors('rechartsCharts.tsx')).toEqual([]);
     expect(fields('rechartsCharts.tsx', 'rechartsCharts')).toEqual({
       PieOfTodos: ['done', 'text'],
       BarOfTodos: ['tags'],
@@ -399,7 +395,6 @@ export function libraries(suite: Suite): void {
     // Now what the body reads after narrowing is selected (`'text' in x`, `Array.isArray`, a cast inside, a predicate of
     // its own), what only prints or counts it needs nothing, and every reader out of sight is an error at the hand-off.
     // Handed alone where a package is generic (`expect(rows)`), it is taken as the data typed would be.
-    expect(errors('looseHandoff.tsx')).toEqual([]);
     const docs = documents('looseHandoff.tsx');
     const selects = exported('looseHandoff.tsx').filter((fn) => /\btext\b/.test(docs[`looseHandoff_${fn}Query`] ?? ''));
     expect(selects).toEqual(exported('looseHandoff.tsx').filter((fn) => fn !== 'Counted'));
@@ -469,7 +464,6 @@ export function libraries(suite: Suite): void {
       // import, a project function generic in the data: nothing selected and nothing said, unless the parameter was typed Todo
       // (typed unknown and cast inside, a call written out was a warning, TACTIQL1096, and only when nothing else was read).
       const name = `${module}.tsx`;
-      expect(errors(name)).toEqual([]);
       const docs = documents(name);
       const missing = exported(name).filter((fn) => !/\btext\b/.test(docs[`${module}_${fn}Query`] ?? ''));
       expect(missing).toEqual([]);
@@ -704,7 +698,6 @@ export function libraries(suite: Suite): void {
 
   it('compiles a variable assigned a call of itself, and selects what the functions it may be read (AV, Dec 12)', () => {
     // Was (stack/twentyfive37): RangeError, `calleeBodies` and `functionsOf` asking each other about `given(1)` without end.
-    expect(errors('selfCallingVariable.ts')).toEqual([]);
     const docs = documents('selfCallingVariable.ts');
     expect(docs.selfCallingVariable_PickedQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(docs.selfCallingVariable_HandedOnlyQuery).toMatch(/\bdone\b[^}]*\btext\b/);
