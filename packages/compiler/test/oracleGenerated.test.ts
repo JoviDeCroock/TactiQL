@@ -12,7 +12,7 @@ import { buildSchema, Kind, parse, print, visit, type FragmentDefinitionNode } f
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
-import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { Compiler, resolveConfig, writeSchemaModule, type BackendName } from '../src/index.ts';
 import { withinMeasure } from './measures.ts';
 import { generate, seedsOf } from './oracleGenerated.ts';
 import { judgeRuns } from './oracleJudge.ts';
@@ -64,6 +64,8 @@ beforeAll(() => {
   for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(fixture, name), join(root, name));
   for (const name of readdirSync(join(fixture, 'src')))
     if (name.endsWith('.ts')) cpSync(join(fixture, 'src', name), join(root, 'src', name));
+  // The fixture's own generated module is ignored by git: there only once another test compiled the fixture.
+  writeSchemaModule(resolveConfig({ root, schema: 'schema.graphql', keyFields: false }));
   for (const program of programs) writeFileSync(fileOf(program.name), program.source);
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
