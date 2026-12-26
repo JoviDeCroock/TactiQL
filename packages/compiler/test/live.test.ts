@@ -383,7 +383,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('aliases of live queries acro
 
   beforeAll(async () => {
     compiler = await Compiler.create(
-      resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, signals: true }),
+      resolveConfig({ root, schema: '../live/schema.graphql', backend, keyFields: false, signals: true }),
     );
   });
   afterAll(() => compiler.close());
@@ -453,7 +453,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on
 
   beforeAll(async () => {
     compiler = await Compiler.create(
-      resolveConfig({ root: vars, schema: 'schema.graphql', backend, keyFields: false, signals: true }),
+      resolveConfig({ root: vars, schema: '../live/schema.graphql', backend, keyFields: false, signals: true }),
     );
   });
   afterAll(() => compiler.close());
