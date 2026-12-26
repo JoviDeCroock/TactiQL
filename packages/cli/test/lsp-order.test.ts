@@ -4,7 +4,7 @@
  * question waiting of each kind and document (a newer one replaces it), and none that the editor
  * cancelled (`$/cancelRequest`) before it was asked; a check that a change makes stale stops, and the
  * change's module stage runs next. Jobs wait for `tactiql/release` (`holdJobs`), so
- * the order is what the server decides; on a copy of the todos example, on the backends `backendOf` names.
+ * the order is what the server decides; on a copy of the todos example, each test on one backend.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
