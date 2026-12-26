@@ -182,7 +182,7 @@ function memberRead(mod: ModuleAnalysis, node: Ast.Node): string | undefined {
  * Whether a member's type may hide data below no name of its own: `unknown` and the like (see `looselyTyped`), a list of
  * it, an object of any keys that has it among its values (`Record<string, string | Record<string, unknown> | null>`).
  */
-export function hidesData(mod: ModuleAnalysis, type: Sync.Type, depth: number): boolean {
+function hidesData(mod: ModuleAnalysis, type: Sync.Type, depth: number): boolean {
   const { TypeFlags } = mod.host.backend.sync;
   if (depth > 3) return false;
   const own = withoutNullish(mod, type);

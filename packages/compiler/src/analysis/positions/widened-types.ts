@@ -58,7 +58,7 @@ export interface HandedOn {
 }
 
 /** What a function does with a value of the data it lets out of its type. */
-export interface LetOut {
+interface LetOut {
   readonly fn: FnNode;
   readonly effects: Effects;
 }
@@ -69,7 +69,7 @@ type Untyped = 'here' | 'handed' | 'key';
 type Part = 'items' | { readonly member: string };
 
 /** A type values are handed on to, and the names of it that are written there over what they hold (see `HandedOn.over`). */
-export interface WiderType {
+interface WiderType {
   readonly type: Sync.Type;
   readonly over: ReadonlySet<string>;
 }
