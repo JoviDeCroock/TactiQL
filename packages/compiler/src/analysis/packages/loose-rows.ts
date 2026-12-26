@@ -15,6 +15,7 @@ import { memoized } from '../contexts/context-readers.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { typedParameter } from '../owners/callbacks-given.ts';
+import { unionMembers } from './row-types.ts';
 import { shortText } from '../provenance.ts';
 import { writtenValue } from '../resolution/lost-reads.ts';
 import { heldTypenames } from '../resolution/loose-values.ts';
@@ -61,14 +62,15 @@ function functionsBeside(mod: ModuleAnalysis, c: KeyCall): { value: FnNode; expe
   const data = c.input.expression;
   const out: { value: FnNode; expected: Sync.Type | undefined }[] = [];
   const seen = new Set<string>();
-  const walk = (given: Ast.Node, depth: number): void => {
+  // (`place`: where a name followed to its value stands, which says what the package calls the function with.)
+  const walk = (given: Ast.Node, depth: number, place = given): void => {
     if (depth > 8 || (given.pos <= data.pos && data.end <= given.end && same(skipOuter(mod, given), skipOuter(mod, data)))) return;
     const node = skipOuter(mod, memoized(mod, given));
     const key = `${node.getSourceFile().fileName}:${keyOf(node)}`;
     if (seen.has(key)) return;
     seen.add(key);
     if (isFnNode(mod, node)) {
-      out.push({ value: node, expected: mod.checker.getContextualType(given as Ast.Expression) });
+      out.push({ value: node, expected: mod.checker.getContextualType(place as Ast.Expression) });
     } else if (node.kind === k.ObjectLiteralExpression) {
       for (const property of (node as Ast.ObjectLiteralExpression).properties) {
         if (property.kind === k.PropertyAssignment) walk((property as Ast.PropertyAssignment).initializer, depth + 1);
@@ -90,7 +92,7 @@ function functionsBeside(mod: ModuleAnalysis, c: KeyCall): { value: FnNode; expe
         out.push({ value: declaration as Ast.FunctionDeclaration, expected: mod.checker.getContextualType(node as Ast.Expression) });
       } else {
         const written = writtenValue(mod, node);
-        if (!same(written, node)) walk(written, depth + 1);
+        if (!same(written, node)) walk(written, depth + 1, place);
       }
     }
   };
@@ -108,14 +110,14 @@ function functionsBeside(mod: ModuleAnalysis, c: KeyCall): { value: FnNode; expe
 /** The first field a function reads on a parameter that is any, where the package does not say what it hands over there. */
 function looseRead(mod: ModuleAnalysis, fn: FnNode, expected: Sync.Type | undefined, isField: (name: string) => boolean): LooseRead | undefined {
   const { TypeFlags } = mod.host.backend.sync;
-  const signature = expected && mod.facts.callSignaturesOf(withoutNullish(mod, expected))[0];
+  // (Of a union, lodash's `iteratee?: ListIterator<T, unknown> | PropertyName | ...`: the function in it.)
+  const signature = (expected ? unionMembers(mod, [withoutNullish(mod, expected)]) : []).flatMap((member) => mod.facts.callSignaturesOf(member))[0];
   const loose = (type: Sync.Type) => !!(type.flags & (TypeFlags.Any | TypeFlags.Unknown));
   for (const [index, parameter] of fn.parameters.entries()) {
-    const own = typeAt(mod, parameter);
     // Typed any by the app alone (`(event: any) => event.type` of a handler the package calls with an event): what the package says it is.
-    const handed = loose(own) && signature && index < signature.parameters.length ? mod.facts.parameterType(signature, index) : own;
-    const holds = loose(handed) || heldTypenames(mod, handed).length > 0 || looseMembers(mod, handed);
-    if (!holds) continue;
+    const handed = signature && index < signature.parameters.length ? mod.facts.parameterType(signature, index) : typeAt(mod, parameter);
+    // (Where the package's type says it is the row, the any written here is TACTIQL1160 at the parameter.)
+    if (!loose(handed) && !looseMembers(mod, handed)) continue;
     const found = fieldRead(mod, parameter.name, isField, 0);
     if (found) return { fn, parameter, ...found };
   }

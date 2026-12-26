@@ -20,7 +20,7 @@ import { keyFromAround, onlyFunctionCalled } from './keyed-callbacks.ts';
 import { usesOf } from '../argument-sites.ts';
 import { generatedEntry } from '../operations/executor-calls.ts';
 import { shortText } from '../provenance.ts';
-import { functionsCalled } from '../callbacks/function-values.ts';
+import { functionsCalled, mayBeProjectFunction } from '../callbacks/function-values.ts';
 import { callbackTypedByOwn, ownTypeParameterAt } from '../owners/parameter-types.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { libraryDeclarations } from '../writes/opaque-calls.ts';
@@ -205,6 +205,21 @@ export function bodyRelations(mod: ModuleAnalysis, fn: FnNode, depth: number, is
       const signatures = mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, callee)));
       return signatures.length > 0 && signatures.every((signature) =>
         at < signature.parameters.length && ownTypeParameterAt(mod, owner, mod.facts.parameterType(signature, at), list));
+    },
+    looseCallback: (callback, places) => {
+      const found = functionsCalled(mod, callback);
+      if (found.fns.length && found.fns.every((each) => !!each.body)) return undefined;
+      const { TypeFlags } = mod.host.backend.sync;
+      const callee = shortText(mod, callback);
+      const signature = mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, callback)))[0];
+      // (Typed any or `Function`: no parameter has a type.)
+      if (!signature) return { callee, place: 'its argument 1', typed: 'any' };
+      if (!mayBeProjectFunction(mod, callback)) return undefined;
+      for (const at of places) {
+        const type = at < signature.parameters.length ? mod.facts.parameterType(signature, at) : undefined;
+        if (type && type.flags & (TypeFlags.Any | TypeFlags.Unknown)) return { callee, place: `its argument ${at + 1}`, typed: mod.checker.typeToString(type) };
+      }
+      return undefined;
     },
     callbackParameter: (owner, call, at, list) => {
       const index = unwrittenParameter(mod, owner, call.expression);

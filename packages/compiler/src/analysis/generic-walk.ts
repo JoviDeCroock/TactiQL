@@ -271,9 +271,16 @@ export class GenericWalk extends GenericValues {
       const each = this.callbackFns(call.arguments[0]);
       if (each) {
         this.callback(call, name, each, 'list');
-      } else if (!(name === 'filter' && callback && relations.builtinValue(callback, 'Boolean')) && !((name === 'sort' || name === 'toSorted') && !callback) &&
-          !(callback && name !== 'sort' && name !== 'toSorted' && relations.typedCallback(fn, callback, 0))) {
-        return this.fail(call, `"${name}" is handed a function the compiler does not follow`);
+      } else if (!(name === 'filter' && callback && relations.builtinValue(callback, 'Boolean')) && !((name === 'sort' || name === 'toSorted') && !callback)) {
+        const typed = !!callback && relations.typedCallback(fn, callback, 0);
+        const why = `"${name}" is handed a function the compiler does not follow`;
+        // (`items.map(show)` of `show: (item: any) => unknown` is `show(item)` for each: said at the call, as that is. So
+        // is the list, its third argument, typed so.)
+        const loose = callback && relations.looseCallback(callback, name === 'sort' || name === 'toSorted' ? [0, 1] : [0, 2]);
+        const parameter = callback && relations.keyParameter(fn, callback);
+        if (loose && parameter !== undefined) this.handedTo(callback, call, why);
+        else if (loose) this.fail(call, 'it hands it to a place typed to take any value', 'loose', { reader: loose.callee, place: loose.place, typed: loose.typed });
+        else if (!typed || name === 'sort' || name === 'toSorted') return this.fail(call, why);
       }
       if (LIST_RESULTS.has(name)) this.push(call, 'list');
       else if (ITEM_RESULTS.has(name)) this.push(call, 'item');

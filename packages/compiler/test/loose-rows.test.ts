@@ -120,6 +120,59 @@ const handedQuiet: Readonly<Record<string, Case>> = {
   ],
 };
 
+const ITEMS = 'items: readonly T[]';
+
+/** The same in a function generic in the data, and in a generic component, which hands on its prop. */
+const genericLost: Readonly<Record<string, Case>> = {
+  map: [
+    `function mapOf<T>(${ITEMS}, f: (item: any) => unknown) { return items.map(f).length; }`,
+    'mapOf(todos, (a) => a.done)',
+  ],
+  sort: [
+    `function sortOf<T>(${ITEMS}, f: (a: any, b: any) => number) { return items.toSorted(f).length; }`,
+    'sortOf(todos, (a, b) => a.done - b.done)',
+  ],
+  list: [
+    `function listOf<T>(${ITEMS}, f: (item: T, index: number, all: any) => unknown) { return items.map(f).length; }`,
+    'listOf(todos, (a, i, all) => all[i].done)',
+  ],
+  anyFunction: [
+    `function anyOf<T>(${ITEMS}, f: any) { return items.map(f).length; }`,
+    'anyOf(todos, (a: any) => a.done)',
+  ],
+  castFunction: [
+    `function castOf<T>(${ITEMS}, f: Function) { return items.map(f as any).length; }`,
+    'castOf(todos, (a: any) => a.done)',
+  ],
+};
+const componentLost: Readonly<Record<string, Case>> = {
+  prop: [
+    `function ListOf<T>({ items, render }: { ${ITEMS}; render: (item: any) => React.ReactNode }) { return <>{items.map(render)}</>; }`,
+    '<ListOf items={todos} render={(a) => a.done} />',
+  ],
+  propsMember: [
+    `function ListIn<T>(props: { ${ITEMS}; render: (item: any) => React.ReactNode }) { return <>{props.items.map(props.render)}</>; }`,
+    '<ListIn items={todos} render={(a) => a.done} />',
+  ],
+};
+const genericRead: Readonly<Record<string, Case>> = {
+  sortTyped: [
+    `function sortTypedOf<T>(${ITEMS}, f: (a: T, b: T) => number) { return items.toSorted(f).length; }`,
+    'sortTypedOf(todos, (a, b) => (a.done === b.done ? 0 : 1))',
+  ],
+  propTyped: [
+    `function ListTyped<T>({ items, render }: { ${ITEMS}; render: (item: T) => React.ReactNode }) { return <>{items.map(render)}</>; }`,
+    '<ListTyped items={todos} render={(a) => a.done} />',
+  ],
+};
+const genericQuiet: Readonly<Record<string, Case>> = {
+  noFunction: [
+    `function maybeOf<T>(${ITEMS}, f?: (item: any) => unknown) { return f ? items.map(f).length : 0; }`,
+    'maybeOf(todos)',
+  ],
+  text: [`function textOf<T>(${ITEMS}) { return items.map(String).length; }`, 'textOf(todos)'],
+};
+
 async function check(cases: Readonly<Record<string, Case>>, backend: BackendName) {
   const modules: Record<string, string> = {
     '../node_modules/table/package.json': '{"name":"table","types":"index.d.ts"}',
@@ -168,6 +221,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a function that gets the dat
         ...all(handedLost, { codes: ['TACTIQL1160'], reads: false }),
         ...all(handedRead, { codes: [], reads: true }),
         ...all(handedQuiet, { codes: [], reads: false }),
+      });
+    },
+    compileLimit(5),
+  );
+
+  it(
+    'is an error in a function or component generic in the data too',
+    async () => {
+      expect(await check({ ...genericLost, ...componentLost, ...genericRead, ...genericQuiet }, backend)).toEqual({
+        ...all(genericLost, { codes: ['TACTIQL1007'], reads: false }),
+        ...all(componentLost, { codes: ['TACTIQL1352'], reads: false }),
+        ...all(genericRead, { codes: [], reads: true }),
+        ...all(genericQuiet, { codes: [], reads: false }),
       });
     },
     compileLimit(5),

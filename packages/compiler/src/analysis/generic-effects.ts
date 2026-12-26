@@ -146,6 +146,11 @@ export interface Relations {
    * where it takes the caller's data.
    */
   typedCallback(fn: GenericFn, callee: Ast.Node, index: number, list?: boolean): boolean;
+  /**
+   * A function of the caller handed on by name (`items.map(render)`) whose parameter at one of `places` is typed `unknown`
+   * or `any` (`render: (item: any) => ReactNode`): its name, that argument, and the type, as `looseAt` gives them.
+   */
+  looseCallback(callback: Ast.Node, places: readonly number[]): { callee: string; place: string; typed: string } | undefined;
   /** Whether a value holds no object: a string, a number, a boolean, null or undefined. */
   holdsNothing(node: Ast.Node): boolean;
   /** The names a key expression can be by its type (a string literal, a union of them). */
