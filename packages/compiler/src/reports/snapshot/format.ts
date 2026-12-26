@@ -4,7 +4,7 @@
  */
 import { type FieldNode as GraphQLFieldNode, type OperationDefinitionNode, parse } from 'graphql';
 import { printInline } from '../../shared/print.ts';
-import { readSourceText } from '../../shared/source-text.ts';
+import { plainText } from '../../shared/files-on-disk.ts';
 
 /** The label of a snapshot's `# <Later> X: a retry asks ...` line. */
 export const retryLabel = (line: string) => /^<Later> (\S+):/.exec(line)?.[1] ?? line;
@@ -312,9 +312,5 @@ export function parseSnapshot(text: string): Snapshot {
 
 /** The snapshot file of a project, if it has one: its text without a byte order mark (see source-text.ts). */
 export function readSnapshot(file: string): string | undefined {
-  try {
-    return readSourceText(file);
-  } catch {
-    return undefined;
-  }
+  return plainText(file);
 }
