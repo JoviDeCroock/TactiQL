@@ -4,16 +4,12 @@
  * variables changed and changed back, a failed optimistic mutation, a rest that fails after a
  * refetch, and what the request log says of it all.
  */
-import { cacheExchange, type Exchange } from '@urql/core';
-import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { createElement, StrictMode, Suspense, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { afterCacheExchange } from '../../src/reasons.ts';
 import { refetch } from '../../src/react.ts';
 import { requestLog, resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
-import { until } from '../scenarios.ts';
-import { untilSteady } from '../../../../vitest.shared.ts';
+import { quiet, until } from '../scenarios.ts';
 
 vi.mock('@tactiql/runtime/insert-html', () => import('../insert-html-mock.ts'));
 const {
@@ -21,6 +17,7 @@ const {
   TodoPage,
   apiOf,
   asServer,
+  caches,
   installDOM,
   newPage,
   tactiqlLines,
@@ -28,18 +25,13 @@ const {
   reveal,
   runScripts,
   seen,
+  steady,
   streamRequest,
   under,
 } = await import('./harness.ts');
 type Flush = import('./harness.ts').Flush;
 
 afterEach(resetHydration);
-
-const caches: [string, () => Exchange[]][] = [
-  ['document cache', () => [cacheExchange]],
-  ['Graphcache', () => [graphcache()]],
-  ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
-];
 
 /** `mutation.renameTodo({ id, text })`, as later/after-first-load.ts's: with what an optimistic value needs. */
 const renameTodo = {
@@ -51,8 +43,6 @@ const renameTodo = {
   typenames: ['Todo'],
   optimistic: { keys: { Todo: ['id'] } },
 } as const;
-
-const quiet = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** `mutation.renameTodo({ id, text })` selecting the part's field too (as later-server.test.ts's): in the window, every cache asks the page's query again for it. */
 const renameWithComments = {
@@ -98,13 +88,6 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     React = await import('react');
     ReactDOM = await import('react-dom/client');
   });
-  /** Looks until `check` passes, letting React work between looks, then checks again after a quiet `ms` (untilSteady). */
-  const steady = (check: () => void, ms = 50) =>
-    untilSteady(check, {
-      timeout: 5_000,
-      turn: () => React.act(async () => void (await quiet(2))),
-      quiet: () => React.act(async () => void (await quiet(ms))),
-    });
   afterEach(async () => {
     // A client a test left between its first part and the rest would take the next test's rest
     // (the tab's clients share what the page streams): the page loads, which ends its wait.

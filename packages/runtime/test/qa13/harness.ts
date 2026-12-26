@@ -8,15 +8,19 @@
  */
 import { PassThrough } from 'node:stream';
 import { cacheExchange, fetchExchange, type Client, type Exchange } from '@urql/core';
-import { createElement, type ReactNode } from 'react';
+import { act, createElement, type ReactNode } from 'react';
 import { renderToPipeableStream } from 'react-dom/server';
+import { untilSteady } from '../../../../vitest.shared.ts';
 import { connect, type CompiledDefinition } from '../../src/client.ts';
+import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { HydrateClient } from '../../src/hydrate-client.ts';
 import type { BrowserClientConfig, ConnectOptions, HydrationPayload } from '../../src/hydration.ts';
 import type { OperationArtifact } from '../../src/index.ts';
 import { Later, Provider, startMutation, startQuery } from '../../src/react.ts';
+import { afterCacheExchange } from '../../src/reasons.ts';
 import { streamRequest as streamed, type Flush } from '../html-pass.ts';
 import { todoPage } from '../later.ts';
+import { quiet } from '../scenarios.ts';
 
 export { reveal, type Flush } from '../html-pass.ts';
 
@@ -92,6 +96,20 @@ export const config: BrowserClientConfig = {
   serverUrl: 'http://localhost/graphql',
   preferGetMethod: false,
 };
+
+export const caches: [string, () => Exchange[]][] = [
+  ['document cache', () => [cacheExchange]],
+  ['Graphcache', () => [graphcache()]],
+  ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
+];
+
+/** Looks until `check` passes, letting React work between looks, then checks again after a quiet `ms` (untilSteady). */
+export const steady = (check: () => void, ms = 50) =>
+  untilSteady(check, {
+    timeout: 5_000,
+    turn: () => act(async () => void (await quiet(2))),
+    quiet: () => act(async () => void (await quiet(ms))),
+  });
 
 /** An api of `connect(options)` over a test server's `fetch`. */
 export const apiOf = (

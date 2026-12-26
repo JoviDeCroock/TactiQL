@@ -6,13 +6,13 @@
  *
  * React only: Preact's hydration does not compare the first render with the HTML, and tells no hydrating render apart.
  */
-import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
+import type { Client } from '@urql/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { connect } from '../src/client.ts';
-import { lineOf, requestLog } from '../src/testing.ts';
+import { lineOf } from '../src/testing.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
-import { createServer, gate, until } from './scenarios.ts';
-import { rename, texts, todos } from './session.ts';
+import { gate, until } from './scenarios.ts';
+import { rename, restored, texts, todos } from './session.ts';
 import './dom.ts';
 
 const react = await import('react');
@@ -34,22 +34,6 @@ const feedQuery: OperationArtifact = {
     'query PendingFeedQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text } }',
   typenames: ['Todo'],
 };
-
-/** A browser client restoring what a server's client fetched (urql's `ssrExchange`), and its request log. */
-async function restored(fetched: (client: Client) => Promise<unknown>) {
-  const server = createServer();
-  const make = (ssr: ReturnType<typeof ssrExchange>) =>
-    new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [cacheExchange, ssr, fetchExchange],
-      fetch: server.fetch,
-      preferGetMethod: false,
-    });
-  const rendering = ssrExchange({ isClient: false });
-  await fetched(make(rendering));
-  const client = make(ssrExchange({ isClient: true, initialState: rendering.extractData() }));
-  return { server, client, log: requestLog(client) };
-}
 
 /** The lists' two ways to read: a query, and a feed's page one. */
 const readers = {

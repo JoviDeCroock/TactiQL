@@ -19,7 +19,7 @@ export function firstLoads(
   clientOf: (server: ReturnType<typeof createDeferServer>) => Client,
   documentCache: boolean,
 ): void {
-  const { view, bindings, lazy, h, renders, reset, Pending, Comments, page, click } = suite;
+  const { view, bindings, lazy, h, renders, reset, Pending, Comments, page, click, clientSwitch } = suite;
   describe('a first load in parts', () => {
     it('a persisted operation whose document was stripped (only its id is sent): its parts show as they come, one request', async () => {
       reset();
@@ -283,30 +283,7 @@ export function firstLoads(
     );
   });
 
-  it("a <Later> showing a part's failure, then the Provider's client changes: the other client's data and part show; back, the first client's failure", async () => {
-    reset();
-    const serverA = createDeferServer();
-    serverA.failComments = () => true;
-    const serverB = createDeferServer();
-    serverB.todos[0]!.text = 'firstB';
-    serverB.todos[0]!.comments = [{ id: 'c1', body: 'helloB' }];
-    const [clientA, clientB] = [clientOf(serverA), clientOf(serverB)];
-    view.render(page(clientA));
-    await until(() =>
-      expect(view.text()).toBe(
-        'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed',
-      ),
-    );
-    view.render(page(clientB));
-    await until(() => expect(view.text()).toBe('firstB;viewer me;helloB'));
-    // Back: the first client's failure is its own (its cache holds it, or it asks again and fails again).
-    view.render(page(clientA));
-    await until(() =>
-      expect(view.text()).toBe(
-        'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed',
-      ),
-    );
-  });
+  clientSwitch(clientOf);
 
   describe('a <Later> whose part tells nothing by its fields (has: [])', () => {
     it('pending until its response is complete, then its children: one request', async () => {

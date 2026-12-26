@@ -30,11 +30,10 @@ import {
   Compiler,
   mutationAsks,
   resolveConfig,
-  type AfterMutation,
   type LinkedOperation,
   type MutationAsk,
-  type MutationCache,
 } from '../../compiler/src/index.ts';
+import type { Rule } from './compiled-project.ts';
 import { window } from './dom.ts';
 
 const React = await import('react');
@@ -164,8 +163,6 @@ function server() {
 }
 
 type Refetch = false | readonly string[] | undefined;
-
-type Rule = { readonly cache: MutationCache; readonly rows: readonly AfterMutation[] };
 
 /**
  * The fixture compiled by one backend: its operations, the rule after each mutation as print has

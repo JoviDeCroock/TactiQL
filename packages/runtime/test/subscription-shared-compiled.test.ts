@@ -12,7 +12,7 @@ import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
 import type { SchemaTable } from '../src/mock-client.ts';
 import { mockClientOf, requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
-import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { build, scratch, stream, viewOf, type Framework } from './compiled-project.ts';
 import { window } from './dom.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -58,24 +58,6 @@ const reply = (id: string, body: string, name: string) => ({
   body,
   author: { __typename: 'User', id: `u-${name}`, name },
 });
-
-/** An async iterable the test feeds: each `push` is an event. */
-function stream<T>() {
-  const queue: T[] = [];
-  let wake: (() => void) | undefined;
-  return {
-    push(value: T) {
-      queue.push(value);
-      wake?.();
-    },
-    async *events(): AsyncGenerator<T> {
-      for (;;) {
-        while (queue.length) yield queue.shift()!;
-        await new Promise<void>((resolve) => (wake = resolve));
-      }
-    },
-  };
-}
 
 interface Stream {
   query: string;
