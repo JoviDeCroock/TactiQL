@@ -924,8 +924,8 @@ export class ModuleAnalysis {
     return variableOrigin(this, operation, variable);
   }
 
-  verifyDeclarations(runtime: string): string {
-    return verifyDeclarations(this, runtime);
+  verifyDeclarations(runtime: string, verify: boolean): string {
+    return verifyDeclarations(this, runtime, verify);
   }
 
   writesList(variable: Ast.VariableDeclaration): Ast.Node | undefined {

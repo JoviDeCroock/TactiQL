@@ -462,6 +462,12 @@ export interface TransformOptions {
    */
   verify?: boolean;
   /**
+   * Builds that are not for production, where the runtime's guard throws for a read of what the response does not have:
+   * tell it what is no field of the operation (what a custom scalar holds, the app's own members on the data).
+   * `verify` includes it.
+   */
+  guard?: boolean;
+  /**
    * Leave the document text out of the compiled module (only the id ships). Defaults to
    * `persisted.stripDocuments === true`; build tools decide `'production'` (see
    * `stripsDocuments` in `build.ts`).

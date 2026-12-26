@@ -1,7 +1,7 @@
 /** What a development build tells the runtime's guard of custom scalars: the keys whose values are no schema data. */
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import type { BackendName } from '../src/index.ts';
+import type { BackendName, TransformOptions } from '../src/index.ts';
 import { checkProject } from './small-project.ts';
 
 const SDL = `
@@ -32,16 +32,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('custom scalars in a developm
       await checkProject(SDL, { 'App.tsx': APP }, backend, (compiler, result) => {
         expect(result.diagnostics).toEqual([]);
         const file = compiler.sourceFiles().find((path) => path.endsWith('App.tsx'))!;
-        const scalars = (verify: boolean) =>
-          [...compiler.transform(file, undefined, { verify })!.code!.matchAll(/"?scalars"?: ?(\{[^}]*\})/g)].map(
-            (match) => JSON.parse(match[1]!),
+        const scalars = (options: TransformOptions) =>
+          [...compiler.transform(file, undefined, options)!.code!.matchAll(/"?scalars"?: ?(\{[^}]*\})/g)].map((match) =>
+            JSON.parse(match[1]!),
           );
-        expect(scalars(true)).toEqual([
+        const told = [
           { data: true, highlights: true, parts: true },
           // (A key of objects too, at another place of the operation.)
           { data: false },
-        ]);
-        expect(scalars(false)).toEqual([]);
+        ];
+        expect(scalars({ verify: true })).toEqual(told);
+        // A build that is not for production has the guard, also without the check of arguments.
+        expect(scalars({ guard: true })).toEqual(told);
+        expect(scalars({})).toEqual([]);
       });
     },
     compileLimit(6),

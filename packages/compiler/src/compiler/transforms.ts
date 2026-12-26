@@ -108,7 +108,8 @@ export abstract class Transforms extends ModuleDiagnostics {
     const features = this.featuresFrom();
     const ofApi = features ? analysis.readsOfApi() : { accept: false, calls: false };
     const accepts = ofApi.accept;
-    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length && !accepts && !ofApi.calls && !(options.verify && analysis.ownFields.size)) {
+    const guard = !!(options.verify || options.guard);
+    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length && !accepts && !ofApi.calls && !(guard && analysis.ownFields.size)) {
       return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
@@ -129,7 +130,7 @@ export abstract class Transforms extends ModuleDiagnostics {
     let compacted = false;
     for (const operation of analysis.operations) {
       const linked = linkedOf.get(operation)!;
-      const artifact = this.artifact(operation, linked, { strip, verify, pages: analysis.isFeed(operation) });
+      const artifact = this.artifact(operation, linked, { strip, verify, guard, pages: analysis.isFeed(operation) });
       const written = core ? writeArtifact(artifact, lists, analysis.binding('$tactiqlArtifact'), analysis.binding('$tactiqlTypes')) : undefined;
       if (written?.compact) compacted = true;
       declarations += `const ${analysis.artifactBinding(operation)} = ${written?.code ?? JSON.stringify(artifact)};`;
@@ -200,7 +201,7 @@ export abstract class Transforms extends ModuleDiagnostics {
     edits.push(...imports, ...snapshots, ...[...loaders].map(([start, name]) => ({ start, end: start, text: `${name} = ` })));
     // The check's helper comes from the framework-free core where there is one: a module of
     // definitions compiled with the check loads no view library either.
-    if (verify) declarations = analysis.verifyDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime) + declarations;
+    if (guard) declarations = analysis.verifyDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime, verify) + declarations;
     declarations = analysis.ambientImports() + declarations;
     // `again` is the view library's (it reads the client of the Provider above): the configured runtime's.
     declarations = analysis.againDeclarations(this.config.runtime) + declarations;

@@ -67,13 +67,14 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
   // package) is written by its path from the directory above both, as tsc's outDir does without a rootDir.
   const base = files.reduce((above, file) => commonDirectory(above, dirname(file)), root);
 
-  const strip = stripsDocuments(config, { serve: false, production: process.env.NODE_ENV === 'production' });
+  const production = process.env.NODE_ENV === 'production';
+  const strip = stripsDocuments(config, { serve: false, production });
   const diagnostics: Diagnostic[] = [];
   const operations: LinkedOperation[] = [];
   const outputs: Output[] = [];
   for (const file of files) {
     const code = readFileSync(file, 'utf8');
-    const result = DECLARATION.test(file) || file === config.output ? undefined : compiler.transform(file, code, { verify: options.verify, stripDocuments: strip });
+    const result = DECLARATION.test(file) || file === config.output ? undefined : compiler.transform(file, code, { verify: options.verify, guard: !production, stripDocuments: strip });
     diagnostics.push(...(result?.diagnostics ?? []));
     operations.push(...(result?.operations ?? []));
     const path = relative(base, file);

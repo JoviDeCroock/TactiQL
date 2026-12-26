@@ -295,7 +295,7 @@ export class BuildSession {
     const verify = this.options.verify ?? this.mode.serve;
     const strip = stripsDocuments(this.config, this.mode);
     const digest = createHash('sha256').update(result.code).digest('hex');
-    return `tactiql:${verify ? 'verify' : ''}:${strip ? 'strip' : ''}:${digest}`;
+    return `tactiql:${verify ? 'verify' : this.mode.production ? '' : 'guard'}:${strip ? 'strip' : ''}:${digest}`;
   }
 
   /**
@@ -894,6 +894,7 @@ export class BuildSession {
     });
     const compiled = this.compiler!.transform(id, code, {
       verify: this.options.verify ?? this.mode.serve,
+      guard: !this.mode.production,
       stripDocuments: stripsDocuments(this.config, this.mode),
       hot: this.mode.hot,
     });

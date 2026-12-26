@@ -20,7 +20,7 @@ import { shorterQuery } from '../link/optimize-query.ts';
 import { type LinkResult } from '../link/link.ts';
 import { asSent } from '../link/link-functions.ts';
 import { testReadProblems } from '../project/test-reads.ts';
-import { verifyInfo } from '../link/verify.ts';
+import { guardInfo, verifyInfo } from '../link/verify.ts';
 import { within } from '../checker/text-reads.ts';
 import { listFieldsOf, type LinkedOperation, newUses, frameOf, mergeEntities, laterDefersNothing } from './compiler-types.ts';
 import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
@@ -520,7 +520,7 @@ export abstract class Linking extends SiteKeys {
   }
 
   /** The artifact compiled code holds for an operation (`{ kind, name, id, document, ... }`). */
-  protected artifact(operation: OperationIR, linked: LinkedOperation, options: { strip: boolean; verify: boolean; pages: boolean }): Record<string, unknown> {
+  protected artifact(operation: OperationIR, linked: LinkedOperation, options: { strip: boolean; verify: boolean; guard: boolean; pages: boolean }): Record<string, unknown> {
     if (linked.derived) {
       // Its pages are sent by the route each parent's result notes on the entity (see `routes`).
       return { kind: linked.kind, name: linked.name, feed: { path: [], keys: operation.feed?.keys ?? [], type: operation.feed?.type, via: 'path' } };
@@ -542,11 +542,15 @@ export abstract class Linking extends SiteKeys {
     if (linked.typenames.length) artifact.typenames = linked.typenames;
     // What is asked again after a mutation: the places it can hold each keyed type.
     if (linked.places) Object.assign(artifact, compactPlaces(linked.places));
+    const types = { schema: this.schema.schema, scalars: this.config.scalars };
     if (options.verify) {
       const bound = this.linkBindings.get(linked);
       const contexts = Object.fromEntries(linked.variables.flatMap((variable) =>
         (variable.ambient?.contexts.length ? [[variable.name, [...variable.ambient.contexts]] as const] : [])));
-      const info = verifyInfo(linked.document, { schema: this.schema.schema, scalars: this.config.scalars }, bound?.bindings ?? new Map(), bound?.specialized, contexts);
+      const info = verifyInfo(linked.document, types, bound?.bindings ?? new Map(), bound?.specialized, contexts);
+      if (info) artifact.verify = info;
+    } else if (options.guard) {
+      const info = guardInfo(linked.document, types);
       if (info) artifact.verify = info;
     }
     if (operation.optimistic) artifact.optimistic = operation.optimistic;

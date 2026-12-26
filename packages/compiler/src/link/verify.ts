@@ -54,8 +54,20 @@ export interface VerifyInfo {
 /** Scalar types of TypeScript no object is given as. */
 const PRIMITIVE = /^(?:string|number|boolean|bigint)$/;
 
+/** The schema and the config's types of its custom scalars. */
+export interface ScalarTypes {
+  readonly schema: GraphQLSchema;
+  readonly scalars: Readonly<Record<string, string>>;
+}
+
+/** What the guard needs in a build without the check of arguments (`guard`): the custom scalars alone. */
+export function guardInfo(document: string, types: ScalarTypes): VerifyInfo | undefined {
+  const scalars = scalarKeys(parse(document, { noLocation: true }), types);
+  return scalars && { scalars };
+}
+
 /** The response keys that hold a custom scalar (`scalars`), but for those the config types as a string or number. */
-function scalarKeys(ast: DocumentNode, schema: GraphQLSchema, types: Readonly<Record<string, string>>): Record<string, boolean> | undefined {
+function scalarKeys(ast: DocumentNode, { schema, scalars: types }: ScalarTypes): Record<string, boolean> | undefined {
   const info = new TypeInfo(schema);
   const scalars = new Set<string>();
   const objects = new Set<string>();
@@ -109,7 +121,7 @@ function boundArgs(env: ReadonlyMap<string, ArgValue | undefined>): Record<strin
 
 export function verifyInfo(
   document: string,
-  schema: { readonly schema: GraphQLSchema; readonly scalars: Readonly<Record<string, string>> },
+  types: ScalarTypes,
   bindings: ReadonlyMap<string, ReadonlyMap<string, ArgValue | undefined>>,
   specialized: ReadonlyMap<string, { fragment: string; env: ReadonlyMap<string, ArgValue | undefined>; keys?: Readonly<Record<string, string>>; site?: string }> = new Map(),
   contexts: Readonly<Record<string, readonly string[]>> = {},
@@ -202,7 +214,7 @@ export function verifyInfo(
   for (const definition of ast.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) visit(definition.selectionSet, [], new Set());
   if (conditions.size) info.conditions = Object.fromEntries([...conditions].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, names]) => [key, [...names].sort()]));
 
-  const scalars = scalarKeys(ast, schema.schema, schema.scalars);
+  const scalars = scalarKeys(ast, types);
   if (scalars) info.scalars = scalars;
 
   return Object.keys(info).length ? info : undefined;

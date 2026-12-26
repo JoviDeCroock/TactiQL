@@ -310,10 +310,10 @@ export function againDeclarations(mod: ModuleAnalysis, runtime: string): string 
   return `import { again as ${bindingOf(mod, AGAIN_BINDING)}, isTemporaryKey as ${bindingOf(mod, IS_TEMPORARY_BINDING)} } from ${JSON.stringify(runtime)};`;
 }
 
-/** What compiled code that `rewrites(..., true)` returned declares at the top of the module. */
-export function verifyDeclarations(mod: ModuleAnalysis, runtime: string): string {
+/** What compiled code that `rewrites(..., true)` returned declares at the top of the module; without `verify`, only what the guard is told. */
+export function verifyDeclarations(mod: ModuleAnalysis, runtime: string, verify: boolean): string {
   const from = JSON.stringify(runtime);
-  const names = [
+  const names = !verify ? [] : [
     ...(checkedAt(mod).length ? [`verifyArguments as ${bindingOf(mod, VERIFY_BINDING)}`] : []),
     ...(mod.checksHeld ? [`verifyHeld as ${bindingOf(mod, HELD_BINDING)}`] : []),
   ];

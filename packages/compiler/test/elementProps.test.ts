@@ -141,7 +141,7 @@ const fileOf = (name: string) => `case${Object.keys(sources).indexOf(name)}.tsx`
 describe.each<BackendName>(['typescript', 'tsrs'])('data read through types that do not say it, on %s', (backend) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-elements-')));
   let checked: ReturnType<Compiler['check']>;
-  const code: Record<string, { verified: string; built: string }> = {};
+  const code: Record<string, { verified: string; guarded: string; built: string }> = {};
   beforeAll(async () => {
     mkdirSync(join(root, 'src'));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
@@ -175,6 +175,7 @@ ${source}
         const file = join(root, 'src', fileOf(name));
         code[name] = {
           verified: compiler.transform(file, undefined, { verify: true })?.code ?? '',
+          guarded: compiler.transform(file, undefined, { guard: true })?.code ?? '',
           built: compiler.transform(file)?.code ?? '',
         };
       }
@@ -227,8 +228,11 @@ ${source}
 
   it.each(Object.entries(OWN))('tells the development guard the members of the app: %s', (name, [, told]) => {
     expect(own(name)).toEqual([]);
-    const calls = [...code[name]!.verified.matchAll(/\$tactiqlOwnFields\(([^)]*)\)/g)].map((call) => call[1]);
-    expect(calls).toEqual(told.length ? [told.map((each) => JSON.stringify(each)).join(', ')] : []);
+    for (const build of [code[name]!.verified, code[name]!.guarded]) {
+      const calls = [...build.matchAll(/\$tactiqlOwnFields\(([^)]*)\)/g)].map((call) => call[1]);
+      expect(calls).toEqual(told.length ? [told.map((each) => JSON.stringify(each)).join(', ')] : []);
+    }
+    expect(code[name]!.guarded).not.toContain('verifyArguments');
     expect(code[name]!.built).not.toContain('OwnFields');
   });
 });
