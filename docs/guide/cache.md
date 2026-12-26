@@ -76,7 +76,11 @@ The rules:
 | follows a link that now points to another object | is asked again, unless the result has every field it shows there |
 | finds the object by its key and another argument, `todo(id:, status:)` | is asked again |
 | holds an object you `remove`, or the list you `insert` into | is asked again |
+| shows an error of the returned type, or has a field of that type (`lastError: SyncError`) | is asked again |
 | holds none of the returned objects | is left alone |
+
+An error type is one without key fields whose name ends in `Error`. A mutation that returns one
+(`stopSync: Sync | SyncError`) failed, so queries that could hold the error but show data are left alone.
 
 Queries that are not on screen are not asked. If the mutation made their cached data old, they are
 asked when they next mount.

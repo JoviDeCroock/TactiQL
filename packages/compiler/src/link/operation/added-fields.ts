@@ -458,8 +458,43 @@ export abstract class AddedFields extends LinkState {
     return new Map([...this.mergedRoots.keys()].map((name) => [name, [...new Set(resolve(name, new Set()))].sort()]));
   }
 
-  /** Object types of every selection set below the root, through the fragments it spreads. */
+  /**
+   * Object types of every selection set below the root, through the fragments it spreads: a mutation returning one has the
+   * query asked again. Not an error type (named `...Error`, without key fields) the query only has as a member of a union or
+   * interface (`stateOrError: State | PythonError`): a mutation that returns one failed, which changes no `State`. Nor the
+   * types without keys below it. (A query that shows one is asked: the cache goes by the types in the data too.)
+   */
   protected typenames(root: SelectionSet): string[] {
+    const names = this.allTypenames(root);
+    if (this.operation.operation !== 'query') return names;
+    const { schema } = this.host;
+    const isError = (type: string) => type.endsWith('Error') && !this.host.keyFields?.(type)?.length;
+    if (!names.some(isError)) return names;
+    const kept = new Set<string>();
+    const seen = new Map<SelectionSet, boolean>();
+    /** `member`: in a field whose type is a union or interface with members that are no errors. */
+    const visit = (set: SelectionSet, member: boolean): void => {
+      if (seen.get(set) === false || seen.get(set) === member) return;
+      seen.set(set, member);
+      for (const field of set.fields.values()) {
+        if (!field.set) continue;
+        const type = schema.getType(field.set.type);
+        const possible = isAbstractType(type) ? schema.getPossibleTypes(type).map(({ name }) => name) : [field.set.type];
+        const some = isAbstractType(type) && !possible.every(isError);
+        for (const name of possible) if (!some || !isError(name)) kept.add(name);
+        visit(field.set, some);
+      }
+      for (const inline of set.inline.values()) if (!member || !isError(inline.type)) visit(inline, member);
+      for (const name of set.spreads.keys()) {
+        const fragment = this.inlineFragments.get(name);
+        if (fragment && (!member || !isError(fragment.set.type))) visit(fragment.set, member);
+      }
+    };
+    visit(root, false);
+    return names.filter((type) => kept.has(type) || !!this.host.keyFields?.(type)?.length);
+  }
+
+  private allTypenames(root: SelectionSet): string[] {
     const { schema } = this.host;
     const names = new Set<string>();
     const visit = (set: SelectionSet) => {

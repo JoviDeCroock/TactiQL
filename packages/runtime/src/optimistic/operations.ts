@@ -5,7 +5,7 @@
 import { type Client, makeOperation, type Operation, type OperationResult } from '@urql/core';
 import { onPush, pipe, type Source, subscribe } from 'wonka';
 import { because, listen, sentAfterMutation, skippedBy, tagOf } from '../reasons.ts';
-import { dropRetired, retiredOf, screenOf } from '../views.ts';
+import { dropRetired, retiredOf, screenOf, type View } from '../views.ts';
 import { withPromise } from '../ledger.ts';
 import { hasPlaces, heldStale, nullPlace } from '../refetch-rule.ts';
 import { FOLLOWS, listsPart, PRECEDES } from './mutations.ts';
@@ -101,12 +101,12 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
       store.dropped.delete(key);
       continue;
     }
-    if (!views.some((view) => view.typenames?.some((typename) => types.has(typename)))) continue;
+    if (!views.some((view) => canHold(view, types))) continue;
     store.dropped.delete(key);
     const verdict = rule.verdicts.get(key);
     // No verdict of the rule (an insert, a remove, no lists): the cache's words, by type.
-    const held = views.flatMap((view) => view.typenames?.filter((typename) => types.has(typename)) ?? []);
-    const words = verdict?.rule ?? `it can hold ${[...new Set(held)].join(', ')}`;
+    const held = [...types].filter((type) => views.some((view) => canHold(view, new Set([type])))).sort();
+    const words = verdict?.rule ?? `it can hold ${held.join(', ')}`;
     const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: words } } : rule.why;
     for (const view of views) if (why ? because(why, () => view.reexecute(key)) : view.reexecute(key)) break;
   }
@@ -423,7 +423,7 @@ function flush(store: Store): void {
   const claims = store.claims.splice(0);
   const original = store.wrapped?.reexecute ?? store.client.reexecuteOperation;
   for (const operation of operations) {
-    const types: readonly string[] = operation.context.additionalTypenames ?? [];
+    const types = [...typesOf(store, operation)];
     const relevant = claims.filter((claim) => types.some((type) => claim.types.has(type)));
     if (relevant.length && relevant.every((claim) => !claim.allow)) {
       // `refetch: false`, or other types named: the cache let go of its result all the same.
@@ -469,6 +469,21 @@ export function claim(store: Store, types: ReadonlySet<string>, allow: boolean, 
     if (!store.buffer.length) store.claims.splice(0);
   });
 }
+
+/**
+ * The types the cache asks a request again for: those its query can hold, and those in the data on screen. The two differ
+ * for an error type that is a member of a union (see `typenames` in the compiler's added-fields.ts).
+ */
+function typesOf(store: Store, operation: Operation): Set<string> {
+  const types = new Set<string>(operation.context.additionalTypenames as string[] | undefined);
+  for (const view of store.views) for (const [key, data] of view.shown()) if (key === operation.key) typenamesIn(data, types);
+  return types;
+}
+
+/** Whether a view's query can hold one of the types, or shows one (see `typesOf`). */
+export const canHold = (view: View, types: ReadonlySet<string>): boolean =>
+  !!view.typenames?.some((typename) => types.has(typename)) ||
+  [...view.shown()].some(([, data]) => [...typenamesIn(data)].some((typename) => types.has(typename)));
 
 /** Every `__typename` in data, as urql's document cache collects them. */
 export function typenamesIn(data: unknown, out = new Set<string>()): Set<string> {

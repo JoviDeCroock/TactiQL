@@ -17,7 +17,7 @@ import { expectStable } from './answers.ts';
 import { activate, deactivate, refetchTypes, track } from './staleness.ts';
 import { entityOf, sameContext } from './patching.ts';
 import { collectResult, isObject, rebuildTypenames, unkeyedIn } from './entities.ts';
-import { claim, instrument, release, settled, storeOf, typenamesIn } from './operations.ts';
+import { canHold, claim, instrument, release, settled, storeOf, typenamesIn } from './operations.ts';
 import { deciding, type Entity, type Inserted, type Overlay, Ref, type Rule, type Scoped, type Store } from './model.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -150,7 +150,7 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
   // The queries the cache would ask again: those that can contain a type of the result.
   const types = typenamesIn(data);
   for (const view of deciding(store)) {
-    if (!view.typenames?.some((typename) => types.has(typename))) continue;
+    if (!canHold(view, types)) continue;
     const feed: FeedOf | undefined = view.stableUnder ? { stableUnder: view.stableUnder(), pages: [...view.shown()].map(([, data]) => data) } : undefined;
     for (const [key, shown] of view.shown()) {
       if (unruled.has(key) || verdicts.get(key)?.ask) continue;
