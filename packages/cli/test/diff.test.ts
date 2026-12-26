@@ -5,13 +5,13 @@
  * it; `diff` reads the base's with git show and says what the working tree's change costs;
  * `init` turns it on for a new project and says so. Each runs in a git repository of its own.
  */
-import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { git } from './git.ts';
 import { runCli } from './in-process.ts';
 import { LIST_ITEM_COST } from '@tactiql/compiler';
 
@@ -27,16 +27,6 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 async function tactiql(cwd: string, ...args: string[]) {
   const result = await runCli(cwd, args);
   return { ...result, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
-}
-
-function git(cwd: string, ...args: string[]) {
-  const result = spawnSync(
-    'git',
-    ['-c', 'user.name=tactiql', '-c', 'user.email=tactiql@example.invalid', '-c', 'commit.gpgsign=false', ...args],
-    { cwd, encoding: 'utf8' },
-  );
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
-  return result.stdout;
 }
 
 const DETAILS = `import type { Todo } from './graphql';

@@ -7,7 +7,6 @@
  * cost changes. Equal to what a fresh compiler given the same text answers, on a copy of the todos example in a git
  * repository of its own.
  */
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +24,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests } from '../../compiler/bench/app.ts';
 import { runJob, runQuestion } from '../src/lsp/jobs.ts';
 import type { WireLens } from '../src/lsp/wire.ts';
+import { git } from './git.ts';
 import { copyTodos, LspClient, positionAt, todos, uriOf, type Range } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-costs-')));
@@ -44,18 +44,10 @@ type Lens = {
 
 /** A git repository of the copy, its snapshot committed on `main`: the base `tactiql diff` compares with. */
 function committed(root: string): string {
-  const git = (...args: string[]) => {
-    const result = spawnSync(
-      'git',
-      ['-c', 'user.name=tactiql', '-c', 'user.email=tactiql@example.invalid', '-c', 'commit.gpgsign=false', ...args],
-      { cwd: root, encoding: 'utf8' },
-    );
-    if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
-  };
-  git('init', '-q', '-b', 'main');
+  git(root, 'init', '-q', '-b', 'main');
   writeFileSync(join(root, '.gitignore'), 'node_modules\n');
-  git('add', '-A');
-  git('commit', '-q', '-m', 'base');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'base');
   return readFileSync(join(root, 'tactiql.operations.graphql'), 'utf8');
 }
 
