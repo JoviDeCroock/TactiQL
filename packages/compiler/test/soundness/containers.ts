@@ -846,7 +846,6 @@ export function containers(suite: Suite): void {
   });
 
   it('reads an object the code writes of plain values and annotates with a schema type as its own, and says where it may hold data', async () => {
-    // Was (Saleor): TACTIQL1001 at each read of it, nothing to fetch.
     const values: Record<string, unknown> = {};
     for (const fn of exported('ownObjects.tsx'))
       values[fn] = (await runProgram('ownObjects.tsx', 'ownObjects.tsx', fn)).value;
@@ -867,7 +866,6 @@ export function containers(suite: Suite): void {
   });
 
   it('follows a reduce whose seed is Array<Todo>() or new Array<Todo>(), as [] as Todo[]', async () => {
-    // Was (Saleor): TACTIQL1001 at the seed.
     expect((await run('emptyListSeeds.ts', 'SeedsCalled')).value).toEqual(['todo 1', 'todo 2']);
     expect((await run('emptyListSeeds.ts', 'SeedsMade')).value).toEqual(['user 2', 'user 1']);
   });

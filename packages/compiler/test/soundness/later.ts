@@ -5,8 +5,7 @@ import type { Suite } from './suite.ts';
 export function later(suite: Suite): void {
   const { compile, compilerOf, errors, failures, run, runProgram, setLater } = suite;
 
-  // A component a parameter names inside <Later> is followed to both components, and each is a part, as by name
-  // (was, on AN's tree alone: both reads fetched with the first part and TACTIQL1345).
+  // A component a parameter names inside <Later> is followed to both components, and each is a part, as by name.
   it('defers a component a parameter names inside <Later> as one rendered by name', () => {
     const result = compile('laterParameterTag.tsx');
     expect(
@@ -123,7 +122,6 @@ export function later(suite: Suite): void {
   });
 
   it('<Later> with its fields read elsewhere too: another module, the opposite condition, other arguments, a union, nested, a feed (QA13)', async () => {
-    // QA13's coverage of the rules for parts (ex-qa13Later.tsx): each held on main at 72b29a08.
     const result = compile('laterOverlaps.tsx');
     // Title is read in another module too, and a feed row's Title by the row itself: no part, TACTIQL1345 (the feed: page one and the pages operation).
     expect(
@@ -221,7 +219,6 @@ export function later(suite: Suite): void {
   });
 
   it('the key startQuery(todo) asks by comes with the first part with keyFields off: a <Later> that brings only it defers nothing (QA13 #14)', () => {
-    // Was (main at 72b29a08, this project's keyFields: false): AskedOnly spread AskedAgain's fragment, only id, with @defer.
     const { operations, diagnostics } = compile('laterAskedKey.tsx');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       '16:35 TACTIQL1345',
@@ -350,7 +347,6 @@ export function later(suite: Suite): void {
   });
 
   it("startQuery(object): a conditional object read once, ?? over an optional property, one hook twice; rows noted; a call's or an await's object refused (QA13)", async () => {
-    // QA13's coverage (ex-qa13Again.tsx; its finding 13 withdrawn): each held on main at 72b29a08.
     let reads = 0;
     const holder = (id: string) => ({
       get todo() {

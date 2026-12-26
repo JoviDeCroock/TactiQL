@@ -204,7 +204,7 @@ const CASES: Case[] = [
     ),
     kinds: ['patch'],
   },
-  // refetch: false: the list the cache would ask is left alone (QA9 F: such a call asks nothing).
+  // refetch: false: the list the cache would ask is left alone (such a call asks nothing).
   {
     name: 'left-alone',
     edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { refetch: false })"),
@@ -362,7 +362,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     await run(each, true);
   });
 
-  it('counts a call with refetch: false as asking nothing, and one with refetch types as asking those (QA9 F)', () => {
+  it('counts a call with refetch: false as asking nothing, and one with refetch types as asking those', () => {
     const lines = (edit: Record<string, string>) =>
       project(edit).operations.find((operation) => operation.name === 'Add_addTodoMutation')!.after;
     expect(lines(CASES.find((each) => each.name === 'left-alone')!.edit as Record<string, string>)).toEqual([
@@ -1024,7 +1024,7 @@ describe("a mutation call's patch in the snapshot", () => {
     // Todo.done is not in the result: ChoicesQuery is asked again for its list whatever the result carries.
     expect(after('PatchOption_updateTodoMutation2')).toEqual(
       expect.arrayContaining([
-        // A User is in the result only where its data has one (QA9 #10).
+        // A User is in the result only where its data has one.
         'ChoicesQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Query, Todo; patch writes Todo.done',
         'PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount',
       ]),

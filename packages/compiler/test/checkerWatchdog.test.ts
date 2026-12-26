@@ -420,7 +420,6 @@ describe('the watchdog over a stand-in checker', () => {
   );
 });
 
-// The fixture app, as checkerFailure.test.ts compiles it.
 const app = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 
 type Transport = Record<'requestSync' | 'requestBinarySync', (...args: unknown[]) => unknown> & {

@@ -1,7 +1,7 @@
 /**
  * Keys under interfaces and unions, and the config's `keys`. GitHub's `Actor` declares no `id`:
- * an issue's author is selected with `id` only in the `... on User` the code narrowed to, so a
- * Bot author came back without a key and Graphcache stored it inside the issue. Now every type
+ * with `id` only in the `... on User` the code narrowed to, an issue's Bot author would come
+ * back without a key and Graphcache store it inside the issue. So every type
  * an abstract selection can be gets its key fields, on an interface that declares them where
  * one covers the types (`... on Node { id }`), else one fragment per type; and a type's key
  * fields can be set per type (`keys: { Repository: ['nameWithOwner'] }`), or none (`null`).

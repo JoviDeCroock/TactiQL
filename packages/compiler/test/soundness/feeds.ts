@@ -295,7 +295,6 @@ export function feeds(suite: Suite): void {
   });
 
   it('follows the pages of a feed taken apart with an array pattern ({ pages: [, ...rest] })', async () => {
-    // Was TACTIQL1001: an array pattern kept only data, not the pages it takes apart.
     expect((await run('pages-review-StructuredRest.ts', 'StructuredRest')).value).toEqual(['todo 3']);
   });
 }

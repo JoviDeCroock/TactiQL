@@ -8,8 +8,6 @@ export function libraries(suite: Suite): void {
   const { compile, documents, errors, exported, failures, flat, reportedDocuments } = suite;
 
   it('refuses schema data handed to a callee it cannot see into through .call(), .apply(), Reflect.apply() or as a copy (QA13 #9)', () => {
-    // Was (72b29a08): silent for Reflected, Called, Applied, ReflectedAny, Spread and Rest (and Held reported only at `todo`):
-    // the callee's reads were not fetched. One error per function; QA13's controls (Member to AnyCall) as before.
     const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
     expect(errors('opaqueHandoffErrors.ts').sort(byLine)).toEqual([
       '8:50 TACTIQL1007',
@@ -172,10 +170,6 @@ export function libraries(suite: Suite): void {
   });
 
   it('selects what lodash names of schema data on its published types, by the shape of its declarations, and a record of it is not data (Vendure trial, Dec 12)', () => {
-    // Was (the trial on @types/lodash 4.17 and @types/lodash-es 4.17): `sumBy`, `maxBy`, `uniqBy`, `_(xs).sortBy(...)` and
-    // `chain(xs)` selected nothing for the key they name, `filter(xs, shape)` with a shape not written in place neither,
-    // `iteratee('text')` was taken to read nothing, and `Object.keys(keyBy(xs, 'text'))` and the entries of a `groupBy` were
-    // TACTIQL1351 (a record whose values are the data was taken for the data).
     const fields = (file: string, prefix: string) => {
       const docs = documents(file);
       return Object.fromEntries(
@@ -314,7 +308,6 @@ export function libraries(suite: Suite): void {
   });
 
   it('says data handed to a lodash wrapper whose methods it does not all follow: a path, a wrapper of other data, one kept in a name (QA20a)', () => {
-    // Was (from the first lodash following, Dec 11): no diagnostic, and the query left out what the methods read.
     // One TACTIQL1352 at the data of each export; lodashForms.ts's Wrapped and Chained, whose methods are all followed, stay
     // quiet (the lodash forms test above).
     expect(errors('lodashWrappers.ts')).toEqual([
@@ -512,10 +505,6 @@ export function libraries(suite: Suite): void {
   ] as const)(
     'follows a function of the project handed by name where rows that hold the data go: %s',
     (module, field, codes, unselected) => {
-      // Was: `todos.map((todo) => ({ todo })).map(key)`, the tuple `[todo, at]` and the list `[todo]` selected nothing and said
-      // nothing at 140, 139 and 139 of the 176 places (main 0a88e29a), where the call written out selects what `key` reads; and
-      // written out, `(pair[0] as { text: string })` with `pair: readonly [unknown, number]` selected nothing, and `pair: readonly
-      // [any, number]` said nothing.
       const name = `${module}.tsx`;
       const found = errors(name);
       const counts: Record<string, number> = {};
@@ -690,8 +679,6 @@ export function libraries(suite: Suite): void {
   });
 
   it('follows a function a component was given and hands its rows to by name: by its name as called with the row, written in place in the component', () => {
-    // Was (stack/next41): the render prop written in place got a fragment of its own, spread from the component's, where
-    // `todos.map((todo) => props.renderItem(todo))` reads into the component's fragment.
     expect(errors('byReferenceProp.tsx')).toEqual(['10:22 TACTIQL1160']);
     const docs = compile('byReferenceProp.tsx').operations.map((operation) => operation.document);
     expect(docs).toHaveLength(3);

@@ -537,8 +537,7 @@ export function methods(suite: Suite): void {
       const document = picked[`pickedComponents_${name}Query`]!;
       expect([name, /\bdone\b/.test(document), /\btext\b/.test(document)]).toEqual([name, true, true]);
     }
-    // What lazy() makes renders the component its loader loads (was TACTIQL1055 at 14:58: see lazyParents.tsx). (A computed pattern
-    // is followed: was TACTIQL1055 at 8:58.)
+    // What lazy() makes renders the component its loader loads (see lazyParents.tsx), and a computed pattern is followed.
     expect(compile('pickedComponentErrors.tsx').diagnostics).toEqual([]);
     const lazyDone = compile('pickedComponentErrors.tsx').operations.find(
       (operation) => operation.name === 'pickedComponentErrors_FromLazyQuery',

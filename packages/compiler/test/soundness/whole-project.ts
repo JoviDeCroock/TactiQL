@@ -14,7 +14,6 @@ export function wholeProject(suite: Suite): void {
   const { compile, exported, failures, runProgram } = suite;
 
   it('says what to write instead where it refuses a closure, a function a hook writes, a record, a picked function', async () => {
-    // Was (Saleor): each said only that it cannot trace the data, or called a styles hook a store.
     const said = failures(compile('insteadErrors.tsx').diagnostics);
     expect(
       said.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`),

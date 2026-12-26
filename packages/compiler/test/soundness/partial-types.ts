@@ -105,10 +105,6 @@ export function partialTypes(suite: Suite): void {
     ]);
   });
   it("follows what is read of a prop typed with some of a schema type's fields where the component that gets it hands it on", async () => {
-    // Found by the oracle's generated programs. Was, with the prop's object field given a fragment: each compiled with
-    // `author { __typename }` and nothing said, so `author.name` was not fetched (Spread: TACTIQL1007 saying "ShowSpread" gets
-    // no fragment, though it does); before that, TACTIQL1001 and TACTIQL1007. WholeSpreadAliased (the whole Todo, props spread
-    // on to a const naming a wrapped component) selected nothing of what it reads, and said nothing.
     expect(errors('pickedPropsPassedOn.tsx')).toEqual([]);
     const rendered = ['Aliased', 'Labelled', 'Called', 'SpreadAliased', 'Spread', 'WholeSpreadAliased'];
     expect(exported('pickedPropsPassedOn.tsx')).toEqual(rendered);
@@ -152,8 +148,6 @@ export function partialTypes(suite: Suite): void {
     );
   });
   it('follows what a function handed to a generic function of the project returns where the body calls it, as data handed at its type parameter', () => {
-    // Found by AN's probes (main 0af00860): each compiled clean, the field missing (text of MadeByKey) or nothing said of a
-    // read of every field: what `make()` returns inside the function was no data at all where its type is `T`.
     expect(flat(documents('genericMade.tsx').genericMade_MadeByKeyQuery!)).toMatch(
       /todos\(limit: 111\) \{ __typename text \}/,
     );

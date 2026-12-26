@@ -414,7 +414,6 @@ export function $List({ options }: { options: Partial<typeof defaults> & { title
 }
 `,
   },
-  // Data already a parameter, handed over by code the compiler does not follow: each message names that code and the
   // A list handed to a function declared out of sight that returns schema data of its own type: the plain values to
   // hand it are made from that list, with <field> for what it reads.
   K1001j: {
@@ -438,6 +437,7 @@ export function $Ranked() {
 }
 `,
   },
+  // Data already a parameter, handed over by code the compiler does not follow: each message names that code and the
   // rewrite it follows, not "receive the data as a parameter". A generator's yield:
   K1001e: {
     reported: ['TACTIQL1001[use-followed-code]'],
@@ -652,7 +652,7 @@ export function $Seen() {
 }
 `,
   },
-  // The assignment of the first message without the type (what it said before): the type is the cause it names.
+  // The ref assigned whole but typed as a mutable list: the type is the cause the message names.
   K1001rs: {
     reported: ['TACTIQL1001[readonly-ref]'],
     says: '"seen.current" is typed Todo[], a value that can be changed in place, and what it held is handed on',

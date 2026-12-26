@@ -9,7 +9,7 @@ import type { Suite } from './suite.ts';
 export function actionsAndHooks(suite: Suite): void {
   const { compile, documents, failures, run } = suite;
 
-  it("follows a feed, a hook's own query and a context of either of two hooks (QA9, followed on main too)", () => {
+  it("follows a feed, a hook's own query and a context of either of two hooks", () => {
     const docs = documents('qa9Proof.tsx');
     for (const name of [
       'qa9Proof_useQaOpenPagesQuery',
@@ -127,7 +127,6 @@ export function actionsAndHooks(suite: Suite): void {
   });
 
   it("selects what the readers of a context typed with some of a schema type's fields read, an object field among them", () => {
-    // Was `author { name }` alone for each: the value was taken as an object of the app's, `text` a member holding no data.
     const selected = Object.entries(documents('contextPicked.tsx')).map(([name, document]) => [
       name.replace(/^contextPicked_|Query$/g, ''),
       /\btext\b/.test(document),
