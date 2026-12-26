@@ -3,13 +3,14 @@
  * field fetched with its reads and operations, through an interface too; the fields nothing fetches; the deprecated
  * ones in use; and, in a copy that hands data to JSON.stringify whole, the place that makes "unused" not known.
  */
-import { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, schemaUsage, UnknownType, type BackendName } from '../src/index.ts';
+import { copyFixture } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'deprecated');
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-usage-')));
@@ -18,7 +19,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 /** The fixture, with a module that hands the viewer to JSON.stringify whole (TACTIQL1351). */
 function withDump(name: string): string {
   const root = join(scratch, name);
-  cpSync(fixture, root, { recursive: true });
+  copyFixture('deprecated', root);
   writeFileSync(
     join(root, 'src', 'dump.tsx'),
     [

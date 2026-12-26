@@ -8,7 +8,7 @@
  * the mutation is on its way, stays once it succeeds and goes once it fails. A patch without
  * the key field is refused when compiled (TACTIQL1071), and print says which queries it asks.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
@@ -24,6 +24,7 @@ import {
   SchemaModel,
   type LinkedOperation,
 } from '../../compiler/src/index.ts';
+import { copyFixture } from '../../compiler/test/projectRuntime.ts';
 import { writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { quiet, until } from './scenarios.ts';
@@ -45,7 +46,7 @@ const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
 async function compile(out: string) {
   const root = join(scratch, 'tsrs');
   mkdirSync(root, { recursive: true });
-  cpSync(fixture, root, { recursive: true });
+  copyFixture('patch-keys', root);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'tsrs', keyFields });
   const compiler = await Compiler.create(config);
   try {

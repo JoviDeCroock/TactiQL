@@ -4,7 +4,7 @@
  * expanded by the runtime's getters, equals the artifact written as it is. The artifact as it is
  * is the oracle.
  */
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -13,6 +13,7 @@ import { compactArtifact, TypeLists, writeArtifact } from '../src/link/compact.t
 import { Compiler, loadConfig, resolveConfig, type ResolvedConfig } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { bigSchema } from './big-schema.ts';
+import { copyFixture } from './projectRuntime.ts';
 
 const examples = join(import.meta.dirname, '..', '..', '..', 'examples');
 const FIELDS = ['typenames', 'reads', 'entities', 'keys', 'nullable', 'open'];
@@ -217,7 +218,7 @@ describe('links of `open` by the response keys they are at', () => {
     async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-compact-')));
       roots.push(root);
-      cpSync(join(import.meta.dirname, 'fixtures', 'null-links'), root, { recursive: true });
+      copyFixture('null-links', root);
       const artifacts = await artifactsOf(
         resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }),
       );

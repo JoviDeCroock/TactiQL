@@ -12,7 +12,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, schemaAt, writeSchemaModule, type BackendName } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const fixture = join(here, 'fixtures', 'deprecated');
+const fixture = join(here, 'fixtures', 'app');
 const scratch = join(here, '.scratch');
 
 const BASE = `type Query {

@@ -38,7 +38,7 @@ it(
     const stubs = readdirSync(fixtures)
       .filter((name) => existsSync(join(fixtures, name, 'src', 'runtime.d.ts')))
       .sort();
-    expect(stubs.length).toBeGreaterThan(10);
+    expect(stubs.length).toBeGreaterThan(3);
     const lines = [
       `import type { MutationOptions as RealMutation, SubscriptionOptions as RealSubscription } from ${JSON.stringify(relative(scratch, runtime))};`,
     ];

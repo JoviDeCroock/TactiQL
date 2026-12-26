@@ -18,7 +18,7 @@
  * artifacts.
  * The table is printed, one row per scenario and mounted query.
  */
-import { appendFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
@@ -26,6 +26,7 @@ import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { copyFixture } from '../../compiler/test/projectRuntime.ts';
 import {
   Compiler,
   mutationAsks,
@@ -175,7 +176,7 @@ type Rule = { readonly cache: MutationCache; readonly rows: readonly AfterMutati
 async function compile(backend: 'typescript' | 'tsrs', out?: string, graphcache = false) {
   const root = join(scratch, `${backend}${graphcache ? '-graphcache' : ''}`);
   rmSync(root, { recursive: true, force: true });
-  cpSync(fixture, root, { recursive: true });
+  copyFixture('helpdesk', root);
   writeFileSync(join(root, 'src', 'mutations.tsx'), readFileSync(join(root, 'src', 'mutations.tsx'), 'utf8') + ADDED);
   // Said either way: the copy is under a package that depends on Graphcache, which the compiler would take as the app's.
   const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, graphcache }));

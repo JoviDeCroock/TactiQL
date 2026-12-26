@@ -55,6 +55,11 @@ describe('test-changed', () => {
     );
   });
 
+  it('names the tests of a fixture project for a file its tsconfig.json takes from another', () => {
+    const file = 'packages/compiler/test/fixtures/app/src/jsx.d.ts';
+    expect(named(file)).toContainEqual(['packages/compiler/test/guards.test.ts', `reads ${file}`]);
+  });
+
   it("names the tests that run the CLI as built for a change to any module the CLI is built from, the compiler's included", () => {
     const cli = named('packages/cli/src/index.ts');
     for (const test of [

@@ -48,7 +48,7 @@ import {
 } from '../src/index.ts';
 import { printInline } from '../src/shared/print.ts';
 import { SnapshotTracker } from '../src/reports/snapshot/tracker.ts';
-import { runtimeStub } from './projectRuntime.ts';
+import { copyFixture, runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'app');
@@ -1394,7 +1394,7 @@ describe('the words of a null link on Graphcache', () => {
     mkdirSync(scratch, { recursive: true });
     const root = realpathSync(mkdtempSync(join(scratch, 'null-links-')));
     roots.push(root);
-    cpSync(join(here, 'fixtures', 'null-links'), root, { recursive: true });
+    copyFixture('null-links', root);
     const config = resolveConfig({
       root,
       schema: 'schema.graphql',
@@ -1439,7 +1439,7 @@ describe('a call that removes an object, on Graphcache', () => {
     async () => {
       mkdirSync(scratch, { recursive: true });
       root = realpathSync(mkdtempSync(join(scratch, 'removes-')));
-      cpSync(join(here, 'fixtures', 'patch-print'), root, { recursive: true });
+      copyFixture('patch-print', root);
       const config = resolveConfig({
         root,
         schema: 'schema.graphql',

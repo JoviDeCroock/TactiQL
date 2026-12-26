@@ -53,6 +53,7 @@ import {
 import { SyntaxKind, type Node, type SourceFile } from 'typescript/ast';
 import { BuildSession, type BackendName, type CheckResult } from '../src/index.ts';
 import { closeJsxParser, withTsx } from './jsxCalls.ts';
+import { copyTaken } from './projectRuntime.ts';
 
 export { closeJsxParser as closeMatrixParser };
 
@@ -1056,6 +1057,7 @@ function copyFixture(fixture: string, files?: readonly string[]): string {
       mkdirSync(dirname(join(root, file)), { recursive: true });
       cpSync(join(fixture, file), join(root, file));
     }
+  copyTaken(fixture, root);
   return root;
 }
 
