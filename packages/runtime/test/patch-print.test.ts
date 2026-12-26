@@ -43,7 +43,7 @@ async function compile(graphcache: boolean) {
   mkdirSync(join(root, 'src'), { recursive: true });
   const files = readdirSync(join(fixture, 'src')).filter((file) => file.endsWith('.tsx'));
   writeFileSync(join(root, 'schema.graphql'), readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
-  writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
+  writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, '../app/tsconfig.json'), 'utf8'));
   for (const file of files) writeFileSync(join(root, 'src', file), readFileSync(join(fixture, 'src', file), 'utf8'));
   const config = resolveConfig({
     root,

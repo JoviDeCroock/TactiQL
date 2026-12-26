@@ -20,6 +20,7 @@ import { buildSchema, graphql } from 'graphql';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
+import { copyFixture } from '../../compiler/test/projectRuntime.ts';
 import { writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
@@ -46,11 +47,8 @@ type Options = NonNullable<Parameters<typeof ownGraphcache>[0]>;
 async function compile(cache: Cache) {
   const root = join(scratch, cache);
   rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  const files = readdirSync(join(fixture, 'src')).filter((file) => !file.startsWith('graphql.'));
-  writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
-  for (const file of files) writeFileSync(join(root, 'src', file), readFileSync(join(fixture, 'src', file), 'utf8'));
+  copyFixture('null-links', root);
+  const files = readdirSync(join(fixture, 'src'));
   const config = resolveConfig({
     root,
     schema: 'schema.graphql',

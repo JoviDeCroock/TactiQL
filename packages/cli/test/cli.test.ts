@@ -4,7 +4,7 @@ import { registry, SchemaModel, TOPIC_NAMES } from '@tactiql/compiler';
 import { describe, expect, it } from 'vitest';
 import { askFewer, nearestName, typenamesText } from '../dist/index.js';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { copyFixture, linkRuntime } from '../../compiler/test/projectRuntime.ts';
 import {
   answer,
   fixture,
@@ -272,7 +272,7 @@ describe('tactiql CLI', () => {
   it("check warns of a read of a deprecated field, fails on it with diagnostics: 'error', and why Type.field says it first", async () => {
     // A copy of the compiler's fixture with deprecated fields, an argument and an interface's field.
     const root = join(scratch, 'deprecated');
-    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), root, { recursive: true });
+    copyFixture('deprecated', root);
     const config = { schema: 'schema.graphql', snapshot: false, keys: { User: ['login'] } };
     writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify(config));
     const warned = await runHere(root, ['check']);
@@ -289,7 +289,7 @@ describe('tactiql CLI', () => {
     ]);
     // A project of its own: the CLI keeps a project's compiler, with its config, for the commands after.
     const strict = join(scratch, 'deprecated-error');
-    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), strict, { recursive: true });
+    copyFixture('deprecated', strict);
     writeFileSync(
       join(strict, 'tactiql.config.json'),
       JSON.stringify({ ...config, diagnostics: { TACTIQL1372: 'error' } }),
@@ -305,7 +305,7 @@ describe('tactiql CLI', () => {
   it('usage: each field the app fetches, the unused ones, the deprecated ones, and where it cannot tell', async () => {
     const copy = (name: string) => {
       const root = join(scratch, name);
-      cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), root, { recursive: true });
+      copyFixture('deprecated', root);
       writeFileSync(
         join(root, 'tactiql.config.json'),
         JSON.stringify({ schema: 'schema.graphql', snapshot: false, keys: { User: ['login'] } }),
@@ -1573,7 +1573,7 @@ describe("tactiql print: a <Later>'s retry", () => {
     "says for each part what its retry asks: the part alone by its object's key, persisted with the query, or the whole query and why",
     async () => {
       const root = join(scratch, 'later-retry');
-      cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'later'), root, { recursive: true });
+      copyFixture('later', root);
       writeFileSync(
         join(root, 'tactiql.config.json'),
         JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }),

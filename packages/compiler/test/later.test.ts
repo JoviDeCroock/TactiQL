@@ -35,6 +35,7 @@ import {
 } from '../src/index.ts';
 import { guardData } from '../../runtime/src/guard.ts';
 import { jsxToCalls } from './jsxCalls.ts';
+import { copyFixture } from './projectRuntime.ts';
 import { asSent } from '../src/link/link-functions.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'later');
@@ -654,9 +655,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])("<Later> and the schema's @de
   let dir: string;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'tactiql-later-'));
-    cpSync(join(root, 'tsconfig.json'), join(dir, 'tsconfig.json'));
-    for (const file of ['jsx.d.ts', 'modules.d.ts', 'runtime.d.ts'])
-      cpSync(join(root, 'src', file), join(dir, 'src', file));
+    const app = join(dirname(root), 'app');
+    for (const file of ['tsconfig.json', 'src/jsx.d.ts', 'src/runtime.d.ts']) cpSync(join(app, file), join(dir, file));
     cpSync(module('page'), join(dir, 'src', 'later', 'page.tsx'));
     writeFileSync(
       join(dir, 'schema.graphql'),
@@ -776,16 +776,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
   let dir: string;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'tactiql-later-live-'));
-    cpSync(join(dirname(root), 'live'), dir, { recursive: true });
-    // The runtime the generated module imports Later from, as the real one exports it.
-    const runtime = join(dir, 'src', 'runtime.d.ts');
-    writeFileSync(
-      runtime,
-      readFileSync(runtime, 'utf8').replace(
-        /^(\s*)export const QueryBoundary: unknown;$/m,
-        '$&\n$1export const Later: unknown;',
-      ),
-    );
+    copyFixture('live', dir);
     writeFileSync(
       join(dir, 'src', 'signalsLater.tsx'),
       "import { Later, type Todo } from './graphql';\n" +

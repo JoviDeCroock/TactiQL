@@ -10,7 +10,7 @@
  * shows the count and the edges' cursors beside the rows is asked again whatever refetch says,
  * and an edge inserted at the end has the cursor of the edge that was last.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -34,6 +34,7 @@ import {
 } from '../../compiler/src/index.ts';
 import { writeModules } from './compiled-project.ts';
 import { requestLog } from '../src/testing.ts';
+import { copyFixture } from '../../compiler/test/projectRuntime.ts';
 import { quiet, until } from './scenarios.ts';
 import { window } from './dom.ts';
 
@@ -64,7 +65,7 @@ const PAGES = [
 async function compile(out: string) {
   const root = join(scratch, 'tsrs');
   mkdirSync(root, { recursive: true });
-  cpSync(fixture, root, { recursive: true });
+  copyFixture('connections', root);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'tsrs', scalars });
   const compiler = await Compiler.create(config);
   try {
