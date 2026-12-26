@@ -13,6 +13,7 @@ import {
   isInterfaceType,
   Kind,
   parse,
+  parseType,
   print,
   visit,
   type DirectiveNode,
@@ -107,7 +108,7 @@ export function operationParts(schema: GraphQLSchema, document: string): Operati
   };
   for (const definition of parsed.definitions) {
     if (definition.kind !== Kind.OPERATION_DEFINITION) continue;
-    const root = definition.operation === 'query' ? schema.getQueryType() : definition.operation === 'mutation' ? schema.getMutationType() : schema.getSubscriptionType();
+    const root = schema.getRootType(definition.operation);
     if (root) walk(definition.selectionSet, root.name, [], new Set());
   }
   return out;
@@ -199,7 +200,7 @@ export function partRetry(
   const definitionOf = (value: string, typeText: string): VariableDefinitionNode => ({
     kind: Kind.VARIABLE_DEFINITION,
     variable: variable(value),
-    type: parse(`query($v: ${typeText}) { __typename }`, { noLocation: true }).definitions.flatMap((each) => (each.kind === Kind.OPERATION_DEFINITION ? [each.variableDefinitions![0]!.type] : []))[0]!,
+    type: parseType(typeText, { noLocation: true }),
   });
   const taken = new Set((operation.variableDefinitions ?? []).map((definition) => definition.variable.name.value));
   const fresh = (base: string) => {
@@ -372,7 +373,7 @@ function selections(document: string, schema?: GraphQLSchema): Selected[] {
   };
   for (const definition of parsed.definitions) {
     if (definition.kind !== Kind.OPERATION_DEFINITION) continue;
-    const root = definition.operation === 'query' ? schema?.getQueryType() : definition.operation === 'mutation' ? schema?.getMutationType() : schema?.getSubscriptionType();
+    const root = schema?.getRootType(definition.operation);
     walk(definition.selectionSet, root?.name, [], [], undefined, undefined, new Set());
   }
   return out;
