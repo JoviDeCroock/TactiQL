@@ -137,7 +137,7 @@ describe.each<Framework>(['react', 'preact'])(
     });
     const table = schemaTable(SchemaModel.fromSDL(sdl)) as SchemaTable;
 
-    it('compiles the three calls to one artifact', () => {
+    it.runIf(framework === 'react')('compiles the three calls to one artifact', () => {
       const code = built!.compiled['App.tsx']!;
       expect(code.match(/const \$tactiql_\w+ = /g)).toEqual(['const $tactiql_App_Replies_replyAddedSubscription = ']);
       expect(code.match(/subscription\(\$tactiql_App_Replies_replyAddedSubscription, "replyAdded"/g)).toHaveLength(3);

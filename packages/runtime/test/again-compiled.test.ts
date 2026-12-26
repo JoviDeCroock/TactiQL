@@ -362,7 +362,8 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
       compileLimit(1),
     );
 
-    it(
+    // A8 checks the same on Graphcache, and more.
+    it.skipIf(cache === 'Graphcache')(
       'A6 a mutation changes what a row\'s own query shows: both queries update (README: "A mutation whose result is this todo updates both queries")',
       async () => {
         const server = createServer();

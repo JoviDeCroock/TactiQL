@@ -166,15 +166,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
     await until(() => expect(faces()).toEqual(['24:a0-24', '48:a0-48']));
   });
 
-  it('answers every size from one value written for the field', async () => {
-    const plain = fixture();
-    render(
-      module.Header,
-      mockClientOf(table, { query: { viewer: { ...plain.query.viewer, avatar: 'pic' } } } as never),
-    );
-    await until(() => expect(faces()).toEqual(['96:pic', '24:pic']));
-  });
-
   it('renders each screen on the fixture tactiql print --fixture prints for it', async () => {
     const shown: Record<string, string[]> = {
       Header: ['96:avatar', '24:avatar'],

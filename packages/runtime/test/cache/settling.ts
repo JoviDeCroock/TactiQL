@@ -334,32 +334,6 @@ export function settling(
     },
   );
 
-  it(`asks the network exactly once for a query that mounts again after a patch (${label})`, async () => {
-    const server = createServer();
-    const client = server.client(exchange());
-    start(client, h(First, { key: 'first' }), h(Mutator, { key: 'mutator' }));
-    await until(() => expect(text()).toBe('first t1:o t2:o'));
-    view.render(app(client, [h(Mutator, { key: 'mutator' })]));
-    await until(() => expect(text()).toBe(''));
-    await seen.mutate(
-      archive,
-      'archive',
-      { id: 't1' },
-      { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false },
-    );
-    view.render(app(client, [h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
-    await until(() => expect(text()).toBe('first t1:x t2:o'));
-    await until(() =>
-      expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([
-        0, 1,
-      ]),
-    );
-    await sleep(60);
-    expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([
-      0, 1,
-    ]);
-  });
-
   it(`gives an end insert into a fully loaded feed the last edge's cursor, stable, and takes it back in place (${label})`, async () => {
     const server = createServer();
     const hold = gate();

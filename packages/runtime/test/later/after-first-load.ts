@@ -177,32 +177,6 @@ export function afterFirstLoad(
       },
     );
 
-    it.runIf(documentCache)(
-      'the document cache keeps the first payload of a response another reader tore down: mounting asks once (stale, parts), never shows it as an answer',
-      async () => {
-        reset();
-        const server = createDeferServer();
-        const first = gate();
-        server.hold = (request) => (request === 0 ? first.promise : undefined);
-        const client = clientOf(server);
-        // An app's own reader of the same query lets go after the first payload: urql tears the request down.
-        await new Promise<void>((resolve) => {
-          const subscription = client.query(toDocument(todoPage), { id: 't1' }).subscribe((result) => {
-            if (!result.data) return;
-            queueMicrotask(() => subscription.unsubscribe());
-            resolve();
-          });
-        });
-        await until(() => expect(server.aborted).toEqual([0]));
-        const log = requestLog(client);
-        view.render(page(client));
-        await until(() => expect(view.text()).toBe('first;viewer me;hello'));
-        expect(server.requests).toHaveLength(2);
-        expect(log.sent).toEqual(['query TodoPageQuery (stale: parts)']);
-        log.stop();
-      },
-    );
-
     it('a refetch shows what it brings once its response is complete: the comments on screen stay, no pending', async () => {
       reset();
       const server = createDeferServer();

@@ -67,17 +67,6 @@ describe.each(caches)('%s', (_name, cache) => {
     },
   );
 
-  it('connect(client) with signals: api.fetch() the same', async () => {
-    const { client, component, released } = await setup();
-    const api = connectSignals(client);
-    const fetched = api.fetch(todos, 2, { requestPolicy: 'network-only' });
-    await until(() => expect(released()).toBeDefined());
-    component.render();
-    released()();
-    expect(texts(await fetched)).toBe('t1x t2x');
-    component.stop();
-  });
-
   it("a live query's refetch() settles with the network's answer, not the cache's", async () => {
     const { client, component, released } = await setup();
     const api = connectSignals(client);

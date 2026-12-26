@@ -498,7 +498,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     return built;
   };
 
-  it(
+  it.runIf(framework === 'react')(
     "selects the groups whole with reactors(first: 0) under the queries' response key, once on Reactable",
     async () => {
       const { compiled } = await project('one', { 'ReactionBar.tsx': one, 'IssuePage.tsx': page() });

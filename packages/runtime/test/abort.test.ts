@@ -3,13 +3,12 @@
  * rejects with the signal's reason at once, the request is let go (urql tears it down when
  * nothing else reads it, which aborts the fetch), an already-aborted signal sends nothing,
  * and an answer that arrives anyway reaches nothing of the call. urql's document cache and
- * Graphcache; the core `connect` and the one of the signals entry.
+ * Graphcache. The signals entry's `connect` hands out the same three functions.
  */
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
-import { connect as connectSignals } from '../src/signals.ts';
 import { until } from './scenarios.ts';
 
 const definition: CompiledDefinition = {
@@ -75,15 +74,12 @@ describe.each([
   ['document cache', () => cacheExchange],
   ['Graphcache', () => graphcache()],
 ] as const)('%s', (_cache, cache) => {
-  describe.each([
-    ['connect', connectCore],
-    ["the signals entry's connect", connectSignals],
-  ] as const)('%s', (_entry, connect) => {
+  describe('connect', () => {
     it.each(['fetch', 'query', 'preload'] as const)(
       "api.%s rejects with the signal's reason at once and aborts the transport",
       async (method) => {
         const { client, sent } = controlled(cache);
-        const api = connect(client);
+        const api = connectCore(client);
         const controller = new AbortController();
         const outcome = outcomeOf(run[method](api, { signal: controller.signal }));
         await until(() => expect(sent).toHaveLength(1));
@@ -98,7 +94,7 @@ describe.each([
       async (method) => {
         const { client, sent } = controlled(cache);
         const reason = new Error('navigated away');
-        const outcome = await outcomeOf(run[method](connect(client), { signal: AbortSignal.abort(reason) }));
+        const outcome = await outcomeOf(run[method](connectCore(client), { signal: AbortSignal.abort(reason) }));
         expect(outcome).toEqual({ error: 'Error: navigated away' });
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(sent).toHaveLength(0);

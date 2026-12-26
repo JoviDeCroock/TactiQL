@@ -340,36 +340,39 @@ describe.each<Framework>(['react', 'preact'])("<Later> compiled in a feed's rows
     built = await build(framework, feeds, 'Feeds');
   }, compileLimit(1));
 
-  it('what the compiler hands the runtime: the part at every row of the page, in each operation the rows come in', () => {
-    const { compiled } = built;
-    expect(compiled).toContain(
-      '$parts={[{ label: "Feeds_Row_Comments", of: todo, has: [["comments_6b375b7f","*","body"],["comments_6b375b7f","*","id"]] }]}',
-    );
-    const parts = (name: string) =>
-      JSON.parse(new RegExp(`const \\$tactiql_${name} = (\\{.*?\\});(?:const|\\s*import)`).exec(compiled)![1]!).parts;
-    expect(parts('Feeds_Feed_feedPagesQuery')).toEqual([
-      {
-        label: 'Feeds_Row_Comments',
-        fragment: 'Feeds_Comments_todo',
-        path: ['todoPages_e94f39b5', 'edges', '*', 'node'],
-      },
-    ]);
-    // The nested feed's page one comes with the viewer's query, under the same label.
-    expect(parts('Feeds_NestedQuery')).toEqual([
-      {
-        label: 'Feeds_Row_Comments',
-        fragment: 'Feeds_Comments_todo',
-        path: ['viewer', 'todoPages_e94f39b5', 'edges', '*', 'node'],
-      },
-    ]);
-    expect(parts('Feeds_Nested_feedPagesQuery')).toEqual([
-      {
-        label: 'Feeds_Row_Comments',
-        fragment: 'Feeds_Comments_todo',
-        path: ['viewer', 'todoPages_e94f39b5', 'edges', '*', 'node'],
-      },
-    ]);
-  });
+  it.runIf(framework === 'react')(
+    'what the compiler hands the runtime: the part at every row of the page, in each operation the rows come in',
+    () => {
+      const { compiled } = built;
+      expect(compiled).toContain(
+        '$parts={[{ label: "Feeds_Row_Comments", of: todo, has: [["comments_6b375b7f","*","body"],["comments_6b375b7f","*","id"]] }]}',
+      );
+      const parts = (name: string) =>
+        JSON.parse(new RegExp(`const \\$tactiql_${name} = (\\{.*?\\});(?:const|\\s*import)`).exec(compiled)![1]!).parts;
+      expect(parts('Feeds_Feed_feedPagesQuery')).toEqual([
+        {
+          label: 'Feeds_Row_Comments',
+          fragment: 'Feeds_Comments_todo',
+          path: ['todoPages_e94f39b5', 'edges', '*', 'node'],
+        },
+      ]);
+      // The nested feed's page one comes with the viewer's query, under the same label.
+      expect(parts('Feeds_NestedQuery')).toEqual([
+        {
+          label: 'Feeds_Row_Comments',
+          fragment: 'Feeds_Comments_todo',
+          path: ['viewer', 'todoPages_e94f39b5', 'edges', '*', 'node'],
+        },
+      ]);
+      expect(parts('Feeds_Nested_feedPagesQuery')).toEqual([
+        {
+          label: 'Feeds_Row_Comments',
+          fragment: 'Feeds_Comments_todo',
+          path: ['viewer', 'todoPages_e94f39b5', 'edges', '*', 'node'],
+        },
+      ]);
+    },
+  );
 
   describe.each(Object.keys(CACHES) as Cache[])('%s', (cache) => {
     async function mount(name: 'Feed' | 'Nested') {

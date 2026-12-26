@@ -113,6 +113,8 @@ export function requestsAfterMutations(
 
   for (const mode of ['default', 'false', 'types'] as const) {
     for (const phase of ['mounted', 'unmounted', 'never mounted'] as const) {
+      // The mode decides what a mounted list asks; one that is not mounted asks when it mounts, in every mode.
+      if (phase !== 'mounted' && mode !== 'default') continue;
       it(`one request for a ${phase} list after a mutation with ${mode} refetch (${label})`, async () => {
         suite.run++;
         seen.mutate = undefined as unknown as Mutate;

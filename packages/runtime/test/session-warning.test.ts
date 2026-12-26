@@ -22,7 +22,6 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
-const preact = await import('preact');
 
 const definition: CompiledDefinition = {
   arity: 1,
@@ -43,18 +42,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(['react', 'preact'] as const)('%s', (framework) => {
-  const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
+// The check is in the bindings both frameworks share: React alone.
+describe('connect(signal) beside another client', () => {
+  const jsx = react.createElement as (...args: any[]) => any;
   const server = createServer(2);
   /** A client of an endpoint of its own per test: the signals of earlier tests hold none of them. */
   const clientOf = (url: string) =>
     new Client({ url, exchanges: [cacheExchange, fetchExchange], fetch: server.fetch, preferGetMethod: false });
 
   async function show(client: Client) {
-    const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
+    const bindings = await import('../src/react.ts');
     const container = document.createElement('div');
     document.body.appendChild(container);
-    const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
+    const root = reactDOM.createRoot(container);
     function List() {
       return jsx(
         'p',
@@ -65,17 +65,11 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     const tree = jsx(
       bindings.Provider,
       { value: client },
-      jsx(
-        framework === 'react' ? react.Suspense : (await import('preact/compat')).Suspense,
-        { fallback: 'Loading' },
-        jsx(List, null),
-      ),
+      jsx(react.Suspense, { fallback: 'Loading' }, jsx(List, null)),
     );
-    if (root) root.render(tree);
-    else preact.render(tree, container);
+    root.render(tree);
     clear.push(() => {
-      if (root) root.unmount();
-      else preact.render(null, container);
+      root.unmount();
       container.remove();
     });
     await until(() => expect(container.textContent).toBe('t1,t2'));
@@ -83,7 +77,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
 
   it("warns once when a component runs on a client of the signal's endpoint that is not its value", async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const url = `http://localhost/${framework}/same`;
+    const url = 'http://localhost/same';
     const current = clientOf(url);
     const stray = clientOf(url);
     const session = signal<Client | null>(current);
@@ -106,12 +100,12 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
 
   it("does not warn for the signal's value, nor for a second endpoint on purpose", async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const current = clientOf(`http://localhost/${framework}/users`);
+    const current = clientOf('http://localhost/users');
     const session = signal<Client | null>(current);
     connect(session);
     await show(current);
     // Another endpoint, with a connect(signal) of its own: two sessions on purpose.
-    const billing = clientOf(`http://localhost/${framework}/billing`);
+    const billing = clientOf('http://localhost/billing');
     const other = signal<Client | null>(billing);
     connect(other);
     clear.push(() => {
@@ -119,10 +113,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     });
     await show(billing);
     // A client of an endpoint no signal holds.
-    await show(clientOf(`http://localhost/${framework}/public`));
+    await show(clientOf('http://localhost/public'));
     // Signed out: no client to compare with.
     session.value = null;
-    await show(clientOf(`http://localhost/${framework}/users`));
+    await show(clientOf('http://localhost/users'));
     expect(
       warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('connect(signal)')),
     ).toEqual([]);
