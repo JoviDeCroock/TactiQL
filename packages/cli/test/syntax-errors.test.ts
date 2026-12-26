@@ -89,6 +89,11 @@ describe('a module that does not parse (TACTIQL2008)', () => {
         );
     }
     expect(() => readFileSync(join(dir, 'tactiql.operations.graphql'))).toThrow();
+    // Nothing is out of date: running codegen again would not help. In --json what does not parse is a diagnostic, once.
+    expect((await tactiql(dir, 'codegen', '--snapshot')).stdout).not.toContain('commit what it writes');
+    const json = JSON.parse((await tactiql(dir, 'codegen', '--snapshot', '--json')).stdout);
+    expect(json.diagnostics.map((each: { code: string }) => each.code)).toEqual(['TACTIQL2008']);
+    expect(json.snapshot).not.toHaveProperty('unparsable');
   });
 
   it('in a module that reads no data, and in a .js module of a project that allows JavaScript', async () => {
@@ -136,6 +141,14 @@ describe('a path that is not there', () => {
     }
   });
 
+  it('is one from the project root too, in a directory below it', async () => {
+    const root = await plain();
+    const config = ['--config', join(root, 'tactiql.config.json')];
+    const { status, stdout } = await tactiql(join(root, 'src'), 'print', 'src/Page.tsx', ...config);
+    expect(status).toBe(0);
+    expect(stdout).toContain('query PageQuery');
+  });
+
   it('nor is an operation name that matches none, alone or beside one that does', async () => {
     for (const args of [
       ['print', 'Nope'],
@@ -148,5 +161,8 @@ describe('a path that is not there', () => {
       expect(stderr, args.join(' ')).toMatch(/^No operation's name contains "Nope"\. The operations: \w+/m);
     }
     expect((await tactiql(await plain(), 'print', 'Page')).status).toBe(0);
+    // A project that starts no query yet has none to pick from.
+    const none = await project('no-operations', { 'src/Page.tsx': 'export const page = 1;\n' });
+    expect((await tactiql(none, 'print', 'Nope')).stderr).toContain('"Nope". The project has no operations. ');
   });
 });

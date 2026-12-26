@@ -225,10 +225,11 @@ function feedLine(feed: NonNullable<LinkedOperation['feed']>, operations: () => 
 }
 
 export function print(context: Context, compiler: Compiler, args: readonly string[], withFields: boolean, withOpportunities: boolean): number {
-  const files = args.filter((arg) => existsSync(resolve(context.cwd, arg)));
+  // An operation's name is a GraphQL name: anything else is a path, from here or from the project's root (see `modules`).
+  const isName = (arg: string) => /^[_A-Za-z][_0-9A-Za-z]*$/.test(arg);
+  const files = args.filter((arg) => existsSync(resolve(context.cwd, arg)) || (!isName(arg) && existsSync(resolve(compiler.config.root, arg))));
   const names = args.filter((arg) => !files.includes(arg));
-  // An operation's name is a GraphQL name: anything else is a path, and one that is not there.
-  const missing = names.find((name) => !/^[_A-Za-z][_0-9A-Za-z]*$/.test(name));
+  const missing = names.find((name) => !isName(name));
   if (missing) throw new UsageError(`${missing}: no such file. "tactiql print" takes modules of the project, or operation names (a part of one is enough).`);
   const paths = modules(context, compiler, files);
   // Operations asked for by name are found in the modules whose text can make the name (see
@@ -261,7 +262,7 @@ export function print(context: Context, compiler: Compiler, args: readonly strin
     const all = compiler.check();
     const known = [...all.operations, ...all.unsent].map((operation) => operation.name);
     const nearest = [...new Set(unmatched.flatMap((name) => nearestName(name, known) ?? []))];
-    const listed = known.length <= 20 ? ` The operations: ${known.join(', ')}.` : ` The project has ${known.length} operations: tactiql print --json lists them.`;
+    const listed = !known.length ? ' The project has no operations.' : known.length <= 20 ? ` The operations: ${known.join(', ')}.` : ` The project has ${known.length} operations: tactiql print --json lists them.`;
     throw new UsageError(
       `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}.${didYouMean(nearest)}${listed} ` +
         '"tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.',

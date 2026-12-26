@@ -71,7 +71,8 @@ export async function codegenCommand(context: Context, options: CommandOptions):
       ...(options.check ? { stale: [...stale.map((file) => context.display(file)), ...(snapshot?.stale ? [snapshot.file] : [])] } : {}),
       unconfiguredScalars: unconfigured,
       ...(converted ? { notes: [converted] } : {}),
-      ...(snapshot ? { snapshot } : {}),
+      // (What does not parse is among the diagnostics.)
+      ...(snapshot ? { snapshot: { ...snapshot, unparsable: undefined } } : {}),
     });
   } else {
     context.report(diagnostics);
@@ -82,7 +83,7 @@ export async function codegenCommand(context: Context, options: CommandOptions):
     if (snapshot?.skipped) context.log(`Not written: ${snapshot.file}: ${snapshot.skipped}`);
     else if (snapshot) console.log(`${options.check ? (snapshot.stale ? 'Out of date:' : 'Up to date:') : snapshot.written ? 'Wrote' : 'Up to date:'} ${snapshot.file}`);
     if (snapshot?.renamed) console.log(snapshot.renamed);
-    if (!ok) console.log('Run "tactiql codegen" and commit what it writes.');
+    if (options.check && (stale.length || snapshot?.stale)) console.log('Run "tactiql codegen" and commit what it writes.');
     const hint = scalarsHint(unconfigured);
     if (hint) console.log(hint);
     if (converted) context.log(`Note: ${converted}`);
