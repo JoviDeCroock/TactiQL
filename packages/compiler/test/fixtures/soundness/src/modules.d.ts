@@ -1,6 +1,6 @@
 // Stubs of the packages fixtures import (Preact's hooks, under other names too), not their types. React is the real
 // @types/react: a fixture imports what it uses from 'react', and a stub's element is `React.JSX.Element`.
-// A package that exports a JSON of its own: not the global (QA13 #3).
+// A package that exports a JSON of its own: not the global.
 declare module 'json-package' {
   export const JSON: { stringify(value: unknown): string };
 }

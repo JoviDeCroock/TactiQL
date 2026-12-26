@@ -3,7 +3,7 @@ import { startQuery } from '../graphql';
 // A list's length and its elements change each other: `length = 1` drops `[1]`, writing
 // `[2]` makes `length` 3. Each writes one of them on the list read after the query
 // starts (directly, with a built-in, or through a const alias) and reads the other:
-// every one is an error. (The review's programs; they sent a stale value before.)
+// every one is an error, for the value sent is stale.
 
 export function ArrayTruncate(items: number[]) {
   const q = startQuery();

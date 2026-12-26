@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// A group-by written with reduce, copying the accumulator into the object it returns (flows/fill.ts d6): its values are
+// A group-by written with reduce, copying the accumulator into the object it returns: its values are
 // lists of the items, and reads on one group, on every group and on a group picked by a key select. The same reads on
 // Object.groupBy and Map.groupBy.
 export function OneGroup() {

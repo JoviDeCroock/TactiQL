@@ -1,6 +1,6 @@
 import { startQuery, type SearchResult, type Todo } from '../graphql';
 
-// QA13's coverage of startQuery(object): a conditional object evaluated once, a narrowed union member, ?? over an
+// startQuery(object): a conditional object evaluated once, a narrowed union member, ?? over an
 // optional property, one hook called twice.
 
 export function useConditional(choose: boolean, left: { todo: Todo }, right: { todo: Todo }) {

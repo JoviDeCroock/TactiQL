@@ -1,6 +1,6 @@
 import { startMutation } from '../graphql'; import { useRef, useState } from 'react';
 
-// A member read off a mutation's promise where it goes beyond a name (QA13 #11): each is undefined, whatever the mutation selects.
+// A member read off a mutation's promise where it goes beyond a name: each is undefined, whatever the mutation selects.
 export function PendingResolved(text: string) {
   const mutation = startMutation();
   // @ts-expect-error Promise.resolve returns a promise.

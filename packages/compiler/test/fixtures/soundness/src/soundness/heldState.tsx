@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
-// State set and read in one component (the owner's feedback of Dec 11, #4): one more name for the data it is given.
+// State set and read in one component: one more name for the data it is given.
 
 // Set from the query's list on a click; read when something is selected.
 export function Selected({ show }: { show: boolean }) {

@@ -2,7 +2,7 @@ import { createContext, type ReactNode, useContext } from 'react';
 import { startMutation, startQuery, useAction, type Todo } from '../graphql';
 import { Remove, TodoActions } from './contextActionsProvider';
 
-// An action run through a context (AP-f 4): the provider holds `run` of useAction(fn), a reader
+// An action run through a context: the provider holds `run` of useAction(fn), a reader
 // calls it with a todo, and what `fn` reads of it is selected where it is called: the query
 // of each reader has `done` or `text`.
 

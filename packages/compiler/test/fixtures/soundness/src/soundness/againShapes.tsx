@@ -1,6 +1,6 @@
 import { Later, startQuery, type Node, type Todo } from '../graphql';
 
-/** startQuery(object) of an interface, through a hook, with a <Later> inside, twice in one component, and in rows given by a spread (QA12). */
+/** startQuery(object) of an interface, through a hook, with a <Later> inside, twice in one component, and in rows given by a spread. */
 function InterfaceDetails({ item }: { item: Node }) {
   const more = startQuery(item);
   return <p>{more.id}</p>;

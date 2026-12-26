@@ -3,8 +3,8 @@ import { useMemo, useRef, useState as useLocalState, useReducer, useId, useSyncE
 import { useMemo as usePreactMemo } from 'preact/hooks';
 import { startQuery } from '../graphql';
 
-// React's and Preact's own hooks that do not suspend throw only outside a render, where the program is broken either way
-// (QA13 #6): quiet when their arguments are, the value hoisted past them. What one runs during the call is walked as a
+// React's and Preact's own hooks that do not suspend throw only outside a render, where the program is broken either way:
+// quiet when their arguments are, the value hoisted past them. What one runs during the call is walked as a
 // call: useMemo's function, useState's initializer, useReducer's init, useSyncExternalStore's snapshot.
 export function Memo({ divisor }: { divisor: bigint }) {
   const query = startQuery();

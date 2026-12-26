@@ -167,7 +167,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       return { queries: await build.load<Queries>('queries.ts'), module: await build.load<T>(entry), build };
     };
 
-    it('a condition on another signal, in functions that receive the data (frag-include, nested, peek, a computed): one request per change, the data stale meanwhile, no throw', async () => {
+    it('a condition on another signal, in functions that receive the data (nested, peek, a computed): one request per change, the data stale meanwhile, no throw', async () => {
       const { queries, module } = await load<{ view(): unknown[] | null }>('include.tsx');
       const stop = effect(() => void module.view());
       await until(() => expect(queries.included.loading.peek()).toBe(false));
@@ -210,7 +210,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       stop();
     });
 
-    it('a field argument from a module-level signal (R1), read or passed on to a function: runs again, the old value read stale meanwhile; a module object is read when it runs, until refetch()', async () => {
+    it('a field argument from a module-level signal, read or passed on to a function: runs again, the old value read stale meanwhile; a module object is read when it runs, until refetch()', async () => {
       const { queries, module } = await load<{ view(): unknown[] | null }>('argument.ts');
       const stop = effect(() => void module.view());
       await until(() => expect(queries.argued.loading.peek()).toBe(false));
@@ -237,7 +237,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       stop();
     });
 
-    it("in Preact components: the guide's details pattern (and-details) and conditions on the live query's own loading and error", async () => {
+    it("in Preact components: the guide's details pattern and conditions on the live query's own loading and error", async () => {
       const { queries, module, build } = await load<{ App(): unknown }>('include.tsx');
       const loading = await build.load<{ App(): unknown }>('loading.tsx');
       const root = document.createElement('div');

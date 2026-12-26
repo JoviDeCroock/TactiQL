@@ -1,6 +1,6 @@
 import { startQuery } from '../graphql';
 
-// Arguments a call returns (review G7): the message says what to write (adviceFine.ts).
+// Arguments a call returns: the message says what to write (adviceFine.ts).
 
 type Paging = { limit: number };
 const make = (paging: Paging) => ({ limit: paging.limit + 1 });

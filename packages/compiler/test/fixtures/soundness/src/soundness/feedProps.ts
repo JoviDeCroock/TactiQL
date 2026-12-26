@@ -1,6 +1,6 @@
 import { startMutation, startPages, startQuery, temporaryId, type Pages, type TodoConnection, type User } from '../graphql';
 
-// A feed handed to a component as a prop (review F13): what the component reads of its pages
+// A feed handed to a component as a prop: what the component reads of its pages
 // is read from each page, and `insert: { into: feed }` there compiles as in the owner.
 
 function useUserFeed(user: User) {

@@ -1,5 +1,5 @@
 // A function typed any handed schema data is TACTIQL1160, naming why: declared any, an entry of a Record of any, one
-// branch of a conditional of functions that takes any (QA12, which passed: kept as a test).
+// branch of a conditional of functions that takes any.
 import { startQuery, type Todo } from '../graphql';
 
 declare const read: any;

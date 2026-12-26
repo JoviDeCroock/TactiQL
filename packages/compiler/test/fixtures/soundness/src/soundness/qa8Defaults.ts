@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// A function a parameter's default gives (QA pass 8, #4): a call that passes nothing there runs it.
+// A function a parameter's default gives: a call that passes nothing there runs it.
 const qaMake = (read: (todo: Todo) => string = (todo) => todo.text) => () => (todo: Todo) => read(todo);
 export function Default() {
   return qaMake()()(startQuery().todos({ limit: 1 })[0]!);

@@ -1,6 +1,6 @@
 import { startQuery } from '../graphql';
 
-// QA10: library calls, and functions declared without code, between the query start and a hoisted value that may throw
+// Library calls, and functions declared without code, between the query start and a hoisted value that may throw
 // (`1n / n`). Hoisted, the value runs where the query starts, before the call: JsonBefore('not json', 0n) throws a
 // RangeError there where the source throws a SyntaxError, and a `never` function that leaves by throwing (Next's
 // redirect(), notFound()) would not get to leave.

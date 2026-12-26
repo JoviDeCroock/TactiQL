@@ -2,7 +2,7 @@ import { Later, startPages, startQuery, type SearchResult, type Todo } from '../
 import { Immediate } from './laterOverlapsReader';
 
 // What a <Later> defers when its fields are also read elsewhere: in another module, under the opposite condition, with
-// other arguments, in a union, a <Later> inside another, a feed's rows (QA13). Each renders with the first part as the source does.
+// other arguments, in a union, a <Later> inside another, a feed's rows. Each renders with the first part as the source does.
 function Title({ todo }: { todo: Todo }) {
   return <b>{todo.text}</b>;
 }

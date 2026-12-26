@@ -1,7 +1,7 @@
 import { startQuery, type Todo } from '../graphql';
 import { fillAll } from './groupingHelpers';
 
-// Lists of a container filled where the compiler does not follow them (review F8, AP-f 1):
+// Lists of a container filled where the compiler does not follow them:
 // the error names the container and where it goes.
 
 function fill(list: Todo[]) {

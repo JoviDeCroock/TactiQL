@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
-// A provider an interface method places between where the query starts and the reader (m9):
+// A provider an interface method places between where the query starts and the reader:
 // the value the reader computes its argument from differs from the one the query starts with.
 export const MethodDensity = createContext<'compact' | 'comfortable'>('comfortable');
 interface MethodRenderer {

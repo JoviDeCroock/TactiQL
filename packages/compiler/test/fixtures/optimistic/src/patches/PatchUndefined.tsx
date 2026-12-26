@@ -10,7 +10,7 @@ export function PatchUndefined({ todo, first, second }: { todo: Todo; first?: To
   const done = todo.done;
   return [
     query.openCount,
-    // QA #20: optimistic is undefined, the patch is all there is.
+    // `optimistic` is undefined, the patch is all there is.
     () => mutation.clearCompleted({ optimistic: undefined, patch: { __typename: 'Query', openCount: 3 } }),
     // An optimistic value that may be nothing: not both for sure, each read.
     () => mutation.clearCompleted({ optimistic: done ? { __typename: 'Todo', id: todo.id, done: false } : undefined, patch: { __typename: 'Query', openCount: 4 } }),

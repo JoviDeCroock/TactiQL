@@ -1,7 +1,7 @@
 import { Later, startQuery, type Todo } from '../graphql';
 
 // startQuery(todo) asks by todo's key: the child needs it to start its request, so it is in the first part under any
-// keyFields setting, as a key field is (QA13 #14).
+// keyFields setting, as a key field is.
 function AskedAgain({ todo }: { todo: Todo }) {
   return <b>{startQuery(todo).text}</b>;
 }

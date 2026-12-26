@@ -1,6 +1,6 @@
 import { startMutation, type Todo } from '../graphql';
 
-// The promise awaited, taken in .then (also written ['then']) or unwrapped by use(): the result's fields are selected (QA12 #4, #5).
+// The promise awaited, taken in .then (also written ['then']) or unwrapped by use(): the result's fields are selected.
 export function NamedThen(text: string) {
   const mutation = startMutation();
   return mutation.addTodo({ text }).then((todo) => todo.author?.name);

@@ -4,7 +4,7 @@ import { Card } from './Card';
 import { Rows } from './printed';
 
 // Printed fixtures pasted as the prop they are printed for, and the forms a test builds
-// them in (review F14): each selects nothing.
+// them in: each selects nothing.
 const one = mock<Todo>({ text: 'One', comments: [], author: { name: 'name' } });
 const list = [mock<Todo>({ text: 'Two', comments: [], author: { name: 'name' } })];
 const typed: Todo[] = [one];

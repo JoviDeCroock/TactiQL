@@ -53,7 +53,7 @@ function Done({ todo, open }: { todo: Todo; open: boolean }) {
   return <p>{todo.text}{open && (todo.done ? 'done' : 'open')}</p>;
 }
 
-/** The part brings `done` only when `open` (QA10 #3): no path tells, so the whole response is waited for. */
+/** The part brings `done` only when `open`: no path tells, so the whole response is waited for. */
 export function GuardedInside({ id, open }: { id: string; open: boolean }) {
   const todo = startQuery().todo({ id });
   if (!todo) return null;
@@ -64,14 +64,14 @@ function Title({ todo }: { todo: Todo }) {
   return <h2>{todo.text}</h2>;
 }
 
-/** What `pending` renders shows while the part is on its way (QA10 #7): it comes with the first part. */
+/** What `pending` renders shows while the part is on its way: it comes with the first part. */
 export function PendingReads({ id }: { id: string }) {
   const todo = startQuery().todo({ id });
   if (!todo) return null;
   return <Later pending={<Title todo={todo} />}><Comments todo={todo} /></Later>;
 }
 
-/** One branch defers Details, the other renders it at once (QA10 #1): the part is not empty. */
+/** One branch defers Details, the other renders it at once: the part is not empty. */
 export function EitherBranch({ id, open }: { id: string; open: boolean }) {
   const todo = startQuery().todo({ id });
   if (!todo) return null;
@@ -82,13 +82,13 @@ function Found({ item }: { item: SearchResult }) {
   return item.__typename === 'Todo' ? <b>{item.text}</b> : <b>{item.name}</b>;
 }
 
-/** Objects of a union in a part (QA10 #2): the keys of each member come with the first part. */
+/** Objects of a union in a part: the keys of each member come with the first part. */
 export function UnionPart() {
   const items = startQuery().search({ text: 'a' });
   return <Later pending="…">{items.map((item) => <Found item={item} />)}</Later>;
 }
 
-/** A feed whose rows each have a part: every page's request carries the @defer (step 2). */
+/** A feed whose rows each have a part: every page's request carries the @defer. */
 export function FeedRows() {
   const feed = startPages(
     (query, after: string | null = null) => query.todoPages({ first: 2, after }),

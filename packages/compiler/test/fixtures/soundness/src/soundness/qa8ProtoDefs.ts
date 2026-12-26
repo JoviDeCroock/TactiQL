@@ -1,7 +1,7 @@
 import type { Todo } from '../graphql';
 
-// Classes another module (qa8ProtoPatch.ts) replaces a method of, through a value that is no class name (QA pass 8,
-// #3, #12, #13, #25). Each has members of its own names: a write onto a prototype counts for every class of its type.
+// Classes another module (qa8ProtoPatch.ts) replaces a method of, through a value that is no class name.
+// Each has members of its own names: a write onto a prototype counts for every class of its type.
 export class QaLoop { showLoop(todo: Todo) { return todo.text; } }
 export class QaLoopSub extends QaLoop {}
 export class QaEach { showEach(todo: Todo) { return todo.text; } }

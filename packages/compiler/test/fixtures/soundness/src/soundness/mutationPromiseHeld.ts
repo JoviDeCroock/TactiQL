@@ -1,6 +1,6 @@
 import { startMutation, type Todo } from '../graphql';
 
-// A member read off a mutation's promise wherever it goes (QA12 #4): each is undefined, whatever the mutation selects.
+// A member read off a mutation's promise wherever it goes: each is undefined, whatever the mutation selects.
 export function Aliased(text: string) {
   const mutation = startMutation();
   const pending = mutation.addTodo({ text });

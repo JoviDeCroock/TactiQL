@@ -8,7 +8,7 @@ export function NestedPatch({ todo }: { todo: Todo }) {
   const input = { id: todo.id, text: 'x' };
   return [
     viewer.name,
-    // QA #18: the author is the viewer, which NestedPatchQuery reads the name of.
+    // The author is the viewer, which NestedPatchQuery reads the name of.
     () => mutation.updateTodo({ input }, { patch: { __typename: 'Todo', id: todo.id, author: { id: viewer.id, name: 'N' } } }),
     // Two deep: a related todo's author.
     () => mutation.updateTodo({ input }, {

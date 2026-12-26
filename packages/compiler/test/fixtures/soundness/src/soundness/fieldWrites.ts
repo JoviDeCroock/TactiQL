@@ -7,7 +7,7 @@ import { startQuery } from '../graphql';
 
 type Box = { n: number };
 
-// The review's false rejections: replacing a slot of a copied list, and the new member of `.with()`.
+// Replacing a slot of a copied list, and the new member of `.with()`.
 export function AliasAssignedCopy(p: Box[]) {
   const q = startQuery();
   let copy = [{ n: 7 }];

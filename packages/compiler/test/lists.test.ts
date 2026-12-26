@@ -708,7 +708,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
   });
 
-  it('reads the refetch a mutation call gives, for what print says is asked again after it (QA #19)', () => {
+  it('reads the refetch a mutation call gives, for what print says is asked again after it', () => {
     const { operations, diagnostics } = transform('patches/PatchRefetch.tsx', values);
     expect(diagnostics).toEqual([]);
     expect(
@@ -724,7 +724,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     ]);
   });
 
-  it("counts the fields of a patch's nested objects with key fields as theirs, as deep as they go (QA #18)", () => {
+  it("counts the fields of a patch's nested objects with key fields as theirs, as deep as they go", () => {
     const { operations, diagnostics } = transform('patches/NestedPatch.tsx', values);
     expect(diagnostics).toEqual([]);
     expect(operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.patch)).toEqual(
@@ -736,7 +736,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     );
   });
 
-  it('takes optimistic and patch on a scalar mutation where one of them is nothing, or may be (QA #20)', () => {
+  it('takes optimistic and patch on a scalar mutation where one of them is nothing, or may be', () => {
     const { operations, diagnostics } = transform('patches/PatchUndefined.tsx', values);
     // Both from variables: each is a variable the compiler cannot see, not both given.
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
@@ -756,7 +756,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     ]);
   });
 
-  it('reads a patch written after a spread of the options, and refuses a spread that may replace it (QA #24)', () => {
+  it('reads a patch written after a spread of the options, and refuses a spread that may replace it', () => {
     const { operations, diagnostics } = transform('patches/PatchSpread.tsx', values);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       '23:90 TACTIQL1070',

@@ -1,6 +1,6 @@
 import { startQuery, useAction, type Todo } from '../graphql';
 
-// useAction() given a method bound to its own object (QA p6): the method runs, with `this` that object,
+// useAction() given a method bound to its own object: the method runs, with `this` that object,
 // and what it reads of the data, through the class it holds, is selected.
 interface Label {
   label(todo: Todo): string;

@@ -1,7 +1,7 @@
 import { createColumnHelper, getCoreRowModel, useReactTable } from 'tanstack-table-v8';
 import { startQuery, type Todo } from '../graphql';
 
-// The fix each diagnostic gives fits the program it is said of (QA20a, C).
+// The fix each diagnostic gives fits the program it is said of.
 
 // A column helper's rows typed with part of the data's type through an alias of the module: the function handed to the
 // helper reads them, and plain rows of that type keep the path.

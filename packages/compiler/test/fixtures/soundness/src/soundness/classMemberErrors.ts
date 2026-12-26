@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// Classes that keep functions or data in fields to use later: errors that say what to write (F08; see classMemberAdvice.ts).
+// Classes that keep functions or data in fields to use later: errors that say what to write (see classMemberAdvice.ts).
 class GenericTable<Row> {
   columns: { cell: (row: Row) => unknown }[];
   constructor(columns: { cell: (row: Row) => unknown }[]) {

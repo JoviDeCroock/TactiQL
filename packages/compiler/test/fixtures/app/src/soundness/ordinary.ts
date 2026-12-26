@@ -8,8 +8,6 @@ import { startQuery } from '../graphql';
 
 type Box = { n: number };
 
-// The review's false rejections.
-
 export function DOMCanvas(props: { width: number }) {
   const canvas = document.createElement('canvas');
   const q = startQuery();
@@ -125,8 +123,6 @@ export function WriteAfterRead(props: { count: number }) {
   return found;
 }
 
-// The review's snippets that compiled before, and still do.
-
 export function StoreDraft(props: { name: string }) {
   const draft = { ...props };
   const q = startQuery();
@@ -194,8 +190,6 @@ export function SetLocal(props: { size: number }) {
   selected.add(1);
   return [q.todos({ limit: props.size }).length, selected.size];
 }
-
-// More of the same kind.
 
 export function CanvasContext(props: { width: number; height: number; canvas: { width: number; height: number } }) {
   const q = startQuery();

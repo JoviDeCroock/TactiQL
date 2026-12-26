@@ -1,6 +1,6 @@
 import { startMutation, type Todo } from '../graphql';
 
-// Unwrapped where the promise goes (QA13 #11): the result's fields are selected.
+// Unwrapped where the promise goes: the result's fields are selected.
 export async function Resolved(text: string) {
   const mutation = startMutation();
   return (await Promise.resolve(mutation.addTodo({ text }))).author?.name;
@@ -33,7 +33,7 @@ export async function ForAwait(text: string) {
   return undefined;
 }
 
-// Members every promise has, also by a constant key (QA13 #12).
+// Members every promise has, also by a constant key.
 export function ComputedThen(text: string) {
   const mutation = startMutation();
   const key = 'then';
@@ -50,7 +50,7 @@ export function PromiseTag(text: string) {
   return mutation.addTodo({ text })[Symbol.toStringTag];
 }
 
-// A `Promise` of the project's is not the library's (QA13 #17): its `all` gives what it returns.
+// A `Promise` of the project's is not the library's: its `all` gives what it returns.
 export function ShadowedPromise(text: string) {
   const mutation = startMutation();
   const Promise = {

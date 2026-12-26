@@ -1,6 +1,6 @@
 import type { Todo } from '../graphql';
 
-// Functions held in a Map, a list and a Set another module calls through iteration (QA pass 8, #5, #6).
+// Functions held in a Map, a list and a Set another module calls through iteration.
 function qaMapText(todo: Todo) {
   return todo.text;
 }

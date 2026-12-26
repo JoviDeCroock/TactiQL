@@ -17,13 +17,13 @@ function Header({ todo }: { todo: Todo }) {
   return <h1>{todo.text}</h1>;
 }
 
-// Title is read outside too: its spread comes with the first part, Done's is the part. The <Later> defers Done: no TACTIQL1345 (QA12 #6).
+// Title is read outside too: its spread comes with the first part, Done's is the part. The <Later> defers Done: no TACTIQL1345.
 export function AlreadyRead() {
   const todo = startQuery().todo({ id: '1' });
   return todo && <><Title todo={todo} /><Later><Title todo={todo} /><Done todo={todo} /></Later></>;
 }
 
-// Key reads only id, which the first part always has: no part, and TACTIQL1345 says it is a key field (QA12 #7).
+// Key reads only id, which the first part always has: no part, and TACTIQL1345 says it is a key field.
 export function OnlyKey() {
   const todo = startQuery().todo({ id: '1' });
   return todo && <Later><Key todo={todo} /></Later>;

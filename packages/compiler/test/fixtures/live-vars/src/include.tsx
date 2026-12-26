@@ -1,12 +1,12 @@
 import type { Todo, User } from './graphql';
 import { details, included, more } from './queries';
 
-// A guard on a module-level signal in a function that receives the live data (S1 frag-include).
+// A guard on a module-level signal in a function that receives the live data.
 function row(todo: Todo) {
   return [todo.text, details.value && todo.author?.name];
 }
 
-// Two fragment functions down (nested-guard), on peek() (peek-guard) and on a module-level computed (computed-guard).
+// Two fragment functions down, on peek() and on a module-level computed.
 function who(user: User) {
   return details.value ? user.avatar({ size: 8 }) : user.id;
 }
@@ -19,7 +19,7 @@ export function view() {
   return todo ? [row(todo), nested(todo)] : null;
 }
 
-// A Preact component: the guide's "Preact signals" pattern under a live query (and-details).
+// A Preact component: the guide's "Preact signals" pattern under a live query.
 function Tags({ todo }: { todo: Todo }) {
   return <p>{todo.id} {details.value && todo.done}</p>;
 }

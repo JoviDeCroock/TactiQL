@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { startQuery, type Todo } from '../graphql';
 
-// The forms of the orchestrator's list: a state type with method syntax, updaters that add
+// A state type with method syntax, updaters that add
 // and filter, an action that takes a function, a selector at module level. One diagnostic, at add(...).
 type State = {
   todos: readonly Todo[];
