@@ -4,6 +4,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,6 +12,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -276,6 +278,7 @@ describe('tactiql init in an app that uses urql', () => {
     );
     expect(code('books(first: Int! = 50): [String!]!')).toContain('query.books({ first: 10 })');
     expect(code('me(limit: Int): String')).toContain('query.me()');
+    expect(code('books(ids: [ID]!): Int')).toContain('{ ids: readonly (string | null)[] }');
     expect(code('books(first: Int, after: ID): [Book!]!', 'type Book { id: ID! }')).toContain('books({ first: 10 })');
   });
 
@@ -358,6 +361,13 @@ describe('tactiql init in an app that uses urql', () => {
     const again = await init(dir);
     expect(again.stdout).toContain('Write a component, src/Books.tsx, and render it');
     expect(Object.keys(snapshot(dir))).not.toContain('src/Books.tsx');
+    // A link of that name leads out of the app, or nowhere: init writes nothing through it.
+    const linked = urqlApp('example-link');
+    symlinkSync(join('..', '..', 'nowhere.tsx'), join(linked, 'src/Books.tsx'));
+    mkdirSync(join(linked, 'src/a'));
+    symlinkSync('a', join(linked, 'src/dir.ts'));
+    expect((await init(linked)).status).toBe(0);
+    expect(existsSync(join(linked, '../nowhere.tsx'))).toBe(false);
     // A file of that name is the app's.
     const own = urqlApp('example-own', { 'src/Books.tsx': '// mine\n' });
     await init(own);

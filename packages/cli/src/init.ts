@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import {
   companionPath,
@@ -15,7 +15,7 @@ import {
   type ResolvedConfig,
 } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
-import { copiedModule, writeAgentFiles } from './agent-files.ts';
+import { copiedModule, isFile, writeAgentFiles } from './agent-files.ts';
 import { installer, runner, scriptRun, shellWord } from './runner.ts';
 import type { Context } from './index.ts';
 
@@ -272,8 +272,7 @@ function sourceFiles(root: string): string[] {
       if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) walk(path, depth + 1);
-      // `existsSync`: a link may lead nowhere.
-      else if (SOURCE_FILE.test(entry.name) && existsSync(path)) files.push(path);
+      else if (SOURCE_FILE.test(entry.name) && isFile(path)) files.push(path);
     }
   };
   for (const dir of SOURCE_DIRS) walk(join(root, dir), 0);
@@ -531,7 +530,7 @@ export function firstComponent(model: SchemaModel, generated: string, client = f
       // React gives a component no `key`, `ref` (before 19) or `children` it was not passed as such:
       // such an argument is a prop named after the field (`codeOfConductKey`).
       const prop = unused(RESERVED_PROPS.includes(arg.name) || taken.has(arg.name) ? `${field.name}${pascal(arg.name)}` : arg.name, 'Value', taken);
-      return { name: arg.name, prop, type: argShape.list ? `readonly ${base}[]` : base, imports };
+      return { name: arg.name, prop, type: argShape.list ? `readonly ${argShape.itemNullable ? `(${base} | null)` : base}[]` : base, imports };
     });
   const limit = limitOf(field);
   const passed = [...args.map((arg) => (arg.prop === arg.name ? arg.name : `${arg.name}: ${arg.prop}`)), ...(limit ? [`${limit.name}: 10`] : [])];
@@ -796,7 +795,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
 
   // The first component, once: with the config, unless the app has a module to copy from or a file of that name.
   let example = moduleWithQuery(cwd, config);
-  const scaffolded = !existing && !example && !!component && !existsSync(componentPath!);
+  const scaffolded = !existing && !example && !!component && !lstatSync(componentPath!, { throwIfNoEntry: false });
   if (scaffolded) {
     write(componentPath!, component.code);
     example = componentPath;

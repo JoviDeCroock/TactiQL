@@ -40,9 +40,9 @@ function agentsSection(directory: string, app: AgentsApp): string {
   const text = `
 ## Server data in components: TactiQL
 
-Read a field where you render it (\`{todo.status}\`): the compiler writes the GraphQL query. Run commands in this directory, as written.
+Read a field where you render it (\`{todo.status}\`): the compiler writes the GraphQL query. Paths and commands are for the directory of this package's \`package.json\`.
 
-- **Use it when** a component shows or changes data of ${schema}: a new field on a screen, a list, a detail view, a mutation. Import \`startQuery\` from ${generated}; write no GraphQL string, no urql hook and no \`fetch\` for these.
+- **Use it when** a component shows or changes data of ${schema}: a new field on a screen, a list, a detail view, a mutation. Import \`startQuery\`, or \`startMutation\` to write, from ${generated}. Write no GraphQL string, no urql hook and no \`fetch\` for these.
 - **Don't use it** for data that schema does not have (one call to another endpoint: plain \`fetch\` or RPC is less work), to implement an API endpoint, or for state only the browser has.
 - **Copy** ${app.example ? `${shown(app.example)} or another module that calls \`startQuery()\`` : `a pattern that \`${form} agents\` prints`}. A child takes the object as a prop typed from ${generated} and reads its own fields: the parent's query gets them by itself, for every row of a list.${app.root ? ` Put screens under urql's \`<Provider>\`, inside \`<QueryRoot>\` (${shown(app.root)}).` : ''}
 - **A part that loads on demand**, such as a detail view, takes the id, not the object: it calls \`startQuery()\` itself, under ${app.root ? 'a `<QueryRoot>`' : 'a boundary'} of its own. So the list does not fetch its fields and stays on screen while it loads.
@@ -107,7 +107,8 @@ function readText(path: string): string | undefined {
   }
 }
 
-function isFile(path: string): boolean {
+/** Whether a path leads to a file: not a directory, nor a link to nowhere. */
+export function isFile(path: string): boolean {
   try {
     return statSync(path).isFile();
   } catch {

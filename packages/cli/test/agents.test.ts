@@ -405,7 +405,7 @@ describe('tactiql init: what it leaves for coding agents', () => {
     const added = app({ 'AGENTS.md': old });
     expect((await init(added)).edited).toEqual([]);
     expect(read(added, 'AGENTS.md')).toBe(old);
-    const wrapped = written.replace('Run commands', '\nRun commands');
+    const wrapped = written.replace('Paths and commands', '\nPaths and commands');
     writeFileSync(join(dir, 'AGENTS.md'), wrapped);
     expect(await init(dir)).toMatchObject({ created: [], edited: [] });
     // Unchanged but for the wrapping, it is replaced by another version's init.
@@ -765,7 +765,7 @@ describe('tactiql check: the topics of the agents guide', () => {
     // One the app changed is the app's: init would leave it.
     const section = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
     const older = section.replace(`:start ${version} `, ':start 0.0.0-older ');
-    writeFileSync(join(dir, 'AGENTS.md'), older.replace('Run commands', 'Our rule. Run commands'));
+    writeFileSync(join(dir, 'AGENTS.md'), older.replace('Paths and commands', 'Our rule. Paths and commands'));
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
     // Another version's, and one written before markers had a version: once, naming the command.
     for (const [text, said] of [
