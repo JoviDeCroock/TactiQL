@@ -571,7 +571,7 @@ export class Why {
         read: false,
         above: (depth, guard) => {
           const from = chain[index - 1]?.path.length ?? 0;
-          return depth <= from || this.readBefore(link.root, link.path.slice(from, depth), guard.start, depth - from);
+          return depth <= from || this.readBefore(link.root, link.path.slice(from, depth), guard.start);
         },
       });
     }
@@ -587,7 +587,7 @@ export class Why {
         prefix: path.slice(0, from),
         guarded: path,
         read: true,
-        above: (depth, guard) => depth <= from || this.readBefore(read.root, path.slice(from, depth), guard.start, depth - from),
+        above: (depth, guard) => depth <= from || this.readBefore(read.root, path.slice(from, depth), guard.start),
       });
     }
     for (const place of places) {
@@ -763,15 +763,13 @@ export class Why {
   }
 
   /** Whether the root's module reads the field at these response keys of the root before an offset. */
-  private readBefore(root: RootIR, keys: readonly string[], before: number, length: number): boolean {
-    if (length <= 0 || keys.length < length) return length <= 0;
-    const want = keys.slice(0, length);
+  private readBefore(root: RootIR, keys: readonly string[], before: number): boolean {
     const analysis = this.compiler.analyze(root.file);
     for (const read of analysis?.readsIn(0, before) ?? []) {
       for (const land of read.lands) {
         if (land.root !== root) continue;
         const at = pathTo(root.set, land.set);
-        if (at && at.length + 1 === want.length && [...at, land.key].every((key, index) => key === want[index])) return true;
+        if (at && at.length + 1 === keys.length && [...at, land.key].every((key, index) => key === keys[index])) return true;
       }
     }
     return false;
