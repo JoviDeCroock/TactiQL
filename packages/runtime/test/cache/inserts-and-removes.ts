@@ -67,6 +67,9 @@ export function insertsAndRemoves(suite: CacheSuite): void {
   it('shows an inserted object in its list, then the object the server returned in its place until the list is refetched, never twice', async () => {
     const server = createServer();
     server.delay = (request) => (request.after > 0 && request.operation === 'TodosQuery' ? 60 : 5);
+    // The answer waits until the list showed the value.
+    const hold = gate();
+    server.hold = ({ operation }) => (operation === 'AddMutation' ? hold.promise : undefined);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const id = temporaryId();
@@ -80,6 +83,7 @@ export function insertsAndRemoves(suite: CacheSuite): void {
       },
     );
     await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
+    hold.release();
     await done;
     // The server's object takes the value's place. An insert refetches its list, with
     // refetch: [] too (no type named); the object stays until that is in.
@@ -94,6 +98,8 @@ export function insertsAndRemoves(suite: CacheSuite): void {
   // at `at`. Nothing is asked; the row stays until the list is next asked for any reason.
   it("with refetch: false an insert asks nothing: the object the server returned takes the value's place until the list is next asked", async () => {
     const server = createServer();
+    const hold = gate();
+    server.hold = ({ operation }) => (operation === 'AddMutation' ? hold.promise : undefined);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -112,6 +118,7 @@ export function insertsAndRemoves(suite: CacheSuite): void {
         },
       );
       await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
+      hold.release();
       await done;
       await until(() => expect(text()).toBe(`t6:o ${ALL}`));
       await sleep(60);
