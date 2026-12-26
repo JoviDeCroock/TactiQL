@@ -381,6 +381,23 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
     expect(calls().at(-1)!.pid).not.toBe(process.pid);
     owner.kill('SIGKILL');
   });
+
+  it('a compiler process that cannot listen: the warning says why, from its log, which goes with it', async () => {
+    const dir = privateDir();
+    const owner = newOwner();
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', dir);
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(owner.pid));
+    const { socketPathOf } = await import('../src/shared-compiler.ts');
+    const socket = socketPathOf(dir, { options, production: true }, owner.pid!);
+    // Something that is no socket is in its place, and cannot be removed as one.
+    mkdirSync(socket);
+    const result = await (await worker())(join(root, 'src', 'plain.ts'));
+    expect(result.error).toBeUndefined();
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('the shared compiler cannot listen on ');
+    expect(readdirSync(dir).filter((name) => name.endsWith('.log'))).toEqual([]);
+    owner.kill('SIGKILL');
+  });
 });
 
 describe('where the socket goes', { timeout: compileLimit(2) }, () => {

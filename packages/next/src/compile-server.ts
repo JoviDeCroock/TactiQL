@@ -74,8 +74,10 @@ async function end(code = 0): Promise<never> {
     for (const socket of sockets) socket.destroy();
     await closeSessions();
     if (listening) rmSync(spec!.socket, { force: true });
-    rmSync(spec!.log, { force: true });
-    if (spec!.removeDir) {
+    // Ended before it served: the log says why, and the worker that started this process reads it, then removes it (`startServer`).
+    const unread = code !== 0 && !listening;
+    if (!unread) rmSync(spec!.log, { force: true });
+    if (spec!.removeDir && !unread) {
       try {
         // The build's own directory: empty once its last compiler process left (the markers of workers that compiled on their own go with it).
         for (const name of readdirSync(spec!.dir)) if (name.endsWith('.own')) rmSync(`${spec!.dir}/${name}`, { force: true });

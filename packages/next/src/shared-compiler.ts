@@ -20,7 +20,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -244,6 +244,16 @@ function tryConnect(path: string): Promise<Socket | undefined> {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Removes the log of a compiler process that never served, which leaves it for this one to read, and the build's own directory when it was the last file there. */
+function removeLog(spec: ServerSpec): void {
+  try {
+    rmSync(spec.log, { force: true });
+    if (spec.removeDir) rmdirSync(spec.dir);
+  } catch {
+    // Another compiler process still has its files there: the last one removes it.
+  }
+}
+
 /** Starts a compiler process; resolves with why it ended when it ends before serving (another one serving ends it with 0). */
 function startServer(spec: ServerSpec): { ended: Promise<string | undefined> } {
   const log = openSync(spec.log, 'a', 0o600);
@@ -264,6 +274,7 @@ function startServer(spec: ServerSpec): { ended: Promise<string | undefined> } {
       } catch {
         // It wrote no log: the exit code is all there is to say.
       }
+      removeLog(spec);
       resolve(`it exited with ${signal ?? code}${said ? `: ${said}` : ''}`);
     });
   });
