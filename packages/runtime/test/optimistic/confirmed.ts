@@ -118,6 +118,9 @@ export function confirmedValues(suite: OptimisticSuite): void {
     await expectUnstamped(client, execute, reexecute);
   });
 
+  // Right after the first render Preact's hook is not subscribed yet (it subscribes after
+  // paint): the answers to the refetch and to the request the overlay asks for reach no
+  // view, and the overlay still has to learn of them.
   it('keeps a confirmed value that the screen agrees with when an older request answers after it', async () => {
     const server = createServer();
     const older = gate();
