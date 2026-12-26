@@ -300,7 +300,7 @@ function boundsAsSnapshot(compiler: Compiler): { compared: number; bounded: numb
 }
 
 /**
- * The questions on each backend. The fixture app and the todos example are each compiled once for all of them, which only
+ * The questions. The fixture app and the todos example are each compiled once for all of them, which only
  * read them: the first questions are asked of a compiler that has checked nothing, the last after a whole check.
  */
 // One backend: a report over analyses that soundness.test.ts, compiler.test.ts and fields.test.ts compare on both.
