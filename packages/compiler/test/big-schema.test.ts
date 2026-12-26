@@ -13,7 +13,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,6 +22,7 @@ import { Compiler, resolveConfig, staleGeneratedFiles, type ResolvedConfig } fro
 import { codegenModules, codegenWork } from '../src/schema/generated-record.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { bigSchema, shapes } from './big-schema.ts';
+import { linkRuntime } from './projectRuntime.ts';
 
 const schema = bigSchema();
 
@@ -54,11 +54,8 @@ let root: string;
 let config: ResolvedConfig;
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-big-schema-')));
-  // Where a start keeps its record of what it generated (node_modules/.cache/tactiql).
-  mkdirSync(join(root, 'node_modules'));
-  // The runtime, which a feed's pages read their types from.
-  mkdirSync(join(root, 'node_modules', '@tactiql'));
-  symlinkSync(join(import.meta.dirname, '..', '..', 'runtime'), join(root, 'node_modules', '@tactiql', 'runtime'));
+  // A feed's pages read their types from the runtime; a start keeps its record in node_modules/.cache/tactiql.
+  linkRuntime(root);
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'schema.graphql'), schema.sdl);
   writeFileSync(
