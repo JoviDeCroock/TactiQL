@@ -4,7 +4,8 @@
  * remove directories there (`.tactiql/snippets-*` of the docs' snippets, a Next build's `.next`),
  * and a directory removed while the copy walks it fails the copy with ENOENT.
  */
-import { cpSync, symlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 /** Left out of a copy: the packages (linked instead) and what builds, tests and earlier runs write. */
@@ -28,4 +29,21 @@ export function copyExample(from: string, root: string, packages = from): string
   });
   symlinkSync(join(packages, 'node_modules'), join(root, 'node_modules'));
   return root;
+}
+
+/** Every file under the root but node_modules, with a hash of its bytes and its modification time. */
+export function contents(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.name === 'node_modules') continue;
+      if (entry.isDirectory()) walk(path);
+      else
+        out[path.slice(root.length)] =
+          `${createHash('sha256').update(readFileSync(path)).digest('hex')} ${statSync(path).mtimeMs}`;
+    }
+  };
+  walk(root);
+  return out;
 }

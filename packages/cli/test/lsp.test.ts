@@ -10,12 +10,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,6 +21,7 @@ import { join } from 'node:path';
 import type { BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { contents } from '../../compiler/test/example-copy.ts';
 import {
   applyEdits,
   bin,
@@ -47,23 +46,6 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const LIST = readFileSync(join(todos, 'src', 'TodoList.tsx'), 'utf8');
 const LIST_CAST = LIST.replace('{query.viewer.name}', '{(query.viewer as any).name}');
-
-/** Every file of a project but its node_modules, by a hash of its bytes and its modification time. */
-function contents(root: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const walk = (directory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      if (entry.name === 'node_modules') continue;
-      if (entry.isDirectory()) walk(path);
-      else
-        out[path.slice(root.length)] =
-          `${createHash('sha256').update(readFileSync(path)).digest('hex')} ${statSync(path).mtimeMs}`;
-    }
-  };
-  walk(root);
-  return out;
-}
 
 describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
