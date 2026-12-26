@@ -26,12 +26,17 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import {
   applyEdits,
   bin,
+  CAST,
+  codes,
   copyTodos,
+  ITEM,
   LspClient,
   positionAt,
   running,
+  SIZED,
   textAt,
   todos,
+  UNCALLED,
   uriOf,
   type Diagnostic,
   type Range,
@@ -40,20 +45,8 @@ import {
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
 const LIST = readFileSync(join(todos, 'src', 'TodoList.tsx'), 'utf8');
-/** A field with a required argument read without calling it: TACTIQL1002, found by the module's own analysis. */
-const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
-/** Schema data cast to any: TACTIQL1160, with a fix that removes the cast. */
-const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
-/** A fragment argument nobody passes: TACTIQL1011, found only when the queries that spread it are linked. */
-const SIZED = ITEM.replace(
-  'function Avatar({ user }: { user: User })',
-  'function Avatar({ user, size }: { user: User; size: number })',
-).replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
 const LIST_CAST = LIST.replace('{query.viewer.name}', '{(query.viewer as any).name}');
-
-const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 
 /** Every file of a project but its node_modules, by a hash of its bytes and its modification time. */
 function contents(root: string): Record<string, string> {

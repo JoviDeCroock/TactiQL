@@ -16,22 +16,18 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { runner } from '../src/runner.ts';
 import {
   childrenOf,
+  codes,
   copyTodos,
   freshDiagnostics,
+  ITEM,
   LspClient,
   releaseUntil,
-  todos,
+  UNCALLED,
   uriOf,
-  type Diagnostic,
 } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-life-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-
-const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
-const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
-
-const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 
 interface ProjectStatus {
   configFile: string;
