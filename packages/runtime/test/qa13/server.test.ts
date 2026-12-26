@@ -4,6 +4,8 @@
  * part each, the upstream formats, two `<Hydrate>` on one page, a page request that is aborted;
  * and that a browser which ran every script hydrates each without a request.
  */
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { cacheExchange, type Exchange, type OperationResult } from '@urql/core';
 import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { createElement, Suspense, type ReactNode } from 'react';
@@ -59,6 +61,9 @@ const caches: [string, () => Exchange[]][] = [
   ['Graphcache', () => [graphcache()]],
   ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
 ];
+
+setFlagsFromString('--expose-gc');
+const collectGarbage = runInNewContext('gc') as () => void;
 
 const quiet = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -209,6 +214,9 @@ describe('a server that streams', () => {
         await leave?.();
         leave = undefined;
         resetHydration();
+        // The next page runs the same scripts: that the last page's client is gone does not refuse them.
+        await quiet(0);
+        collectGarbage();
       }
     },
   );

@@ -8,7 +8,7 @@ import { now } from '../clock.ts';
 import { currentRender, type RenderScope } from '@tactiql/runtime/request';
 import { filter, pipe } from 'wonka';
 import { type BrowserClientConfig, type ConnectOptions, createClient, hydrations, onServer, restores } from '../hydration.ts';
-import { notedTabs } from './restore.ts';
+import { notedTabs, requestOwners } from './restore.ts';
 import { claimStreamed } from './streamed.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -227,10 +227,11 @@ export function noteWithheld(operation: Operation): void {
  */
 const lastBoundary = new Map<string, WeakRef<Client>>();
 
-/** For tests: forgets which clients the tabs' boundaries had (a new page). */
+/** For tests: forgets which clients the tabs' boundaries had, and whose each server request was (a new page). */
 export function forgetBoundaries(): void {
   lastBoundary.clear();
   mountedBoundaries.clear();
+  requestOwners.clear();
   notedTabs.clear();
 }
 
