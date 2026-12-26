@@ -22,11 +22,26 @@ interface InsertReport {
   readonly counted: Map<InsertCheck, { what: string; reader: string; given?: true }>;
   readonly valueReported: Set<string>;
   readonly describe: (source: Source) => { file: string; start: number; end: number; text: string };
-  readonly itemFields: (sources: readonly Source[], type: string) => Map<string, { name: string; args: number; nested: Source[]; readers: Source[] }>;
 }
 type Check = InsertCheck & { readonly value?: { readonly only: string; readonly check: ValueCheck; readonly first: boolean } };
 type ValuedCheck = Check & { readonly value: NonNullable<Check['value']> };
 type Lack = { what: string; call: string; reader: Source; when?: string; member?: string; at?: string };
+
+/** The sets at a path below a set, inline fragments included. */
+function setsAt(from: SelectionSet, path: readonly string[]): SelectionSet[] {
+  let sets = [from];
+  for (const key of path) {
+    const next: SelectionSet[] = [];
+    const visit = (set: SelectionSet) => {
+      const field = set.fields.get(key);
+      if (field?.set) next.push(field.set);
+      for (const inline of set.inline.values()) visit(inline);
+    };
+    sets.forEach(visit);
+    sets = next;
+  }
+  return sets;
+}
 
 export abstract class InsertPlans extends Edits {
   /**
@@ -290,7 +305,6 @@ export abstract class InsertPlans extends Edits {
     const counted = new Map<InsertCheck, { what: string; reader: string; given?: true }>();
     const analysis = this.analysisOf(operation.file);
     if (!analysis || !(operation.inserts || operation.removeLists || operation.values)) return { diagnostics, readers: [], counted };
-    const itemFields = (sources: readonly Source[], type: string) => this.sourceItemFields(sources, type);
     const describe = (source: Source) => {
       const owner = this.analysisOf(source.root.file);
       const read = owner?.readsLandingAt(source.root.name, source.path)[0];
@@ -317,7 +331,7 @@ export abstract class InsertPlans extends Edits {
     }
     /** A value's missing field, once for every type its object can be that reads it the same way. */
     const valueReported = new Set<string>();
-    const r: InsertReport = { operation, analysis, diagnostics, readers, counted, valueReported, describe, itemFields };
+    const r: InsertReport = { operation, analysis, diagnostics, readers, counted, valueReported, describe };
     for (const check of checks) {
       const sources = check.value ? this.valueSources(r, check as ValuedCheck) : this.insertChecked(r, check);
       if (!sources?.length) continue;
@@ -329,7 +343,7 @@ export abstract class InsertPlans extends Edits {
 
   /** An optimistic value's check: the sets that read its field, or undefined where it is said or needs nothing more. */
   private valueSources(r: InsertReport, check: ValuedCheck): Source[] | undefined {
-    const { operation, analysis, diagnostics, readers, describe, itemFields, valueReported } = r;
+    const { operation, analysis, diagnostics, readers, describe, valueReported } = r;
     const sources: Source[] = [];
     // The sets that read the field on objects of this type.
     const seen = new Set<SelectionSet>();
@@ -345,7 +359,7 @@ export abstract class InsertPlans extends Edits {
     }
     // An object with key fields a query reads under the field (a connection's nodes): a value
     // written whole cannot hold it, the objects are found by their key fields.
-    const keyed = this.keyedBelow(itemFields, sources, check.type, check.value.only);
+    const keyed = this.keyedBelow(sources, check.type, check.value.only);
     if (keyed) {
       const once = `${check.value.check.start}:keyed`;
       if (valueReported.has(once)) return undefined;
@@ -427,19 +441,15 @@ export abstract class InsertPlans extends Edits {
 
   /** `member`: the value is the object of a field of an interface or union (or an item of a list of one), of this member. */
   private insertFill(r: InsertReport, check: Check, reported: Set<string>, value: WrittenObject, sources: readonly Source[], prefix: string, member?: string, only?: string): void {
-    const { analysis, diagnostics, readers, describe, itemFields, valueReported } = r;
+    const { analysis, diagnostics, readers, describe, valueReported } = r;
     if (value.whole) {
       // The value is query data (`value: label`): what its query selects of it has to cover what the list's items read.
       for (const source of value.whole.sources()) {
-        const view = this.dataView(source, itemFields);
-        const missing = view && this.lacking(r, view, sources, value.type, '');
+        const view = this.dataView(source);
+        const missing = view && this.lacking(view, sources, value.type, '');
         if (!missing) continue;
         const reader = describe(missing.reader);
-        const counted = source.root.kind === 'fragment'
-          ? ` (Checked against what ${source.root.name} (${basename(source.root.file)}:${this.locate(source.root.file, source.root.start, source.root.end, '').line}) ` +
-            `selects of ${value.whole.text}, the component's own reads: what other components read of the same object, in the queries that render it, ` +
-            'is not counted, as it may not be there in each of them.)'
-          : '';
+        const counted = this.countedNote(source, value.whole.text);
         const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
           `${value.whole.text}, the value ${check.where} inserts into ${check.into}, is query data ` +
           (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) +
@@ -454,7 +464,7 @@ export abstract class InsertPlans extends Edits {
       return;
     }
     const keys = this.identityOf(value.type);
-    for (const field of itemFields(sources, value.type).values()) {
+    for (const field of this.sourceItemFields(sources, value.type).values()) {
       if (field.name.startsWith('__') || (only === undefined ? keys.includes(field.name) : field.name !== only)) continue;
       const written = value.fields.get(field.name);
       const definition = this.schema.field(value.type, field.name);
@@ -463,7 +473,7 @@ export abstract class InsertPlans extends Edits {
       // Query data written for it, in each arm of a condition (`me ? viewer : null`).
       for (const data of named && isCompositeType(named) ? value.data?.get(field.name) ?? [] : []) {
         for (const source of data.sources()) {
-          const view = this.dataView(source, itemFields);
+          const view = this.dataView(source);
           if (!view) continue;
           // Of an interface or union: the member the data is, or each it may be.
           const own = this.dataType(source);
@@ -474,7 +484,7 @@ export abstract class InsertPlans extends Edits {
               : this.schema.possibleTypes(named!.name).filter((possible) => own === undefined || this.schema.possibleTypes(own).includes(possible));
           let missing: Lack | undefined;
           for (const each of members) {
-            missing = this.lacking(r, view, field.nested, each, '');
+            missing = this.lacking(view, field.nested, each, '');
             if (missing && abstract && missing.member === undefined) missing = { ...missing, member: each, at: '' };
             if (missing) break;
           }
@@ -486,11 +496,7 @@ export abstract class InsertPlans extends Edits {
           const first = missing.what.split('.')[0]!;
           // Data a component receives: what its query selects of the object is more than the component reads (other
           // readers add theirs) in some of the queries that render it, maybe not in each: its own reads are what is sure.
-          const counted = source.root.kind === 'fragment'
-            ? ` (Checked against what ${source.root.name} (${basename(source.root.file)}:${this.locate(source.root.file, source.root.start, source.root.end, '').line}) ` +
-              `selects of ${data.text}, the component's own reads: what other components read of the same object, in the queries that render it, ` +
-              'is not counted, as it may not be there in each of them.)'
-            : '';
+          const counted = this.countedNote(source, data.text);
           // The read that selects it: through a check of the member where the data may be another one.
           const known = missing.member === undefined || (missing.at === '' && own === missing.member);
           const base = missing.at ? `${data.text}.${missing.at}` : data.text;
@@ -567,6 +573,13 @@ export abstract class InsertPlans extends Edits {
     }
   }
 
+  private countedNote({ root }: DataSource, text: string): string {
+    if (root.kind !== 'fragment') return '';
+    return ` (Checked against what ${root.name} (${basename(root.file)}:${this.locate(root.file, root.start, root.end, '').line}) ` +
+      `selects of ${text}, the component's own reads: what other components read of the same object, in the queries that render it, ` +
+      'is not counted, as it may not be there in each of them.)';
+  }
+
   /** Query data written for a field: it has to select what the list's items read under it, as its own query or fragment does. */
   /**
    * The arguments a read gives the field at `key`, as code (`size: 24`): a variable as the
@@ -590,11 +603,10 @@ export abstract class InsertPlans extends Edits {
    * interface or union, each member the data may be is checked: `member` is the one at the deepest such
    * field above what is missing, and `at` the path to that field (empty: the data itself).
    */
-  private lacking(r: InsertReport, view: DataView, demand: readonly Source[], type: string, prefix: string): Lack | undefined {
-    const { itemFields } = r;
+  private lacking(view: DataView, demand: readonly Source[], type: string, prefix: string): Lack | undefined {
     const keys = this.identityOf(type);
     const has = view.fields(type);
-    for (const [key, field] of itemFields(demand, type)) {
+    for (const [key, field] of this.sourceItemFields(demand, type)) {
       if (field.name.startsWith('__') || keys.includes(field.name)) continue;
       const found = has.get(key);
       // A field with arguments is read as a call, with the arguments of the read that needs it.
@@ -606,7 +618,7 @@ export abstract class InsertPlans extends Edits {
       const named = definition && getNamedType(definition.type);
       if (!named || !field.nested.length || !isCompositeType(named)) continue;
       for (const member of isObjectType(named) ? [named.name] : this.schema.possibleTypes(named.name)) {
-        const deeper = this.lacking(r, found.nested, field.nested, member, `${prefix}${field.name}.`);
+        const deeper = this.lacking(found.nested, field.nested, member, `${prefix}${field.name}.`);
         if (deeper) return deeper.member !== undefined || isObjectType(named) ? deeper : { ...deeper, member, at: `${prefix}${field.name}` };
       }
     }
@@ -615,18 +627,7 @@ export abstract class InsertPlans extends Edits {
 
   /** The type query data is of: its root's, or the field's at the end of its path. */
   private dataType(source: DataSource): string | undefined {
-    let sets: SelectionSet[] = [source.root.set];
-    for (const key of source.path) {
-      const next: SelectionSet[] = [];
-      const visit = (set: SelectionSet) => {
-        const field = set.fields.get(key);
-        if (field?.set) next.push(field.set);
-        for (const inline of set.inline.values()) visit(inline);
-      };
-      sets.forEach(visit);
-      sets = next;
-    }
-    return sets[0]?.type;
+    return setsAt(source.root.set, source.path)[0]?.type;
   }
 
   /**
@@ -635,14 +636,13 @@ export abstract class InsertPlans extends Edits {
    * every object read below it has none: the value can be written whole.
    */
   private keyedBelow(
-    itemFields: (sources: readonly Source[], type: string) => ReadonlyMap<string, { name: string; nested: Source[]; readers: Source[] }>,
     sources: readonly Source[],
     type: string,
     field: string,
   ): { path: string; type: string; reader: Source } | undefined {
     const seen = new Set<string>();
     const walk = (at: readonly Source[], owner: string, only: string | undefined, path: string): { path: string; type: string; reader: Source } | undefined => {
-      for (const read of itemFields(at, owner).values()) {
+      for (const read of this.sourceItemFields(at, owner).values()) {
         if (only !== undefined && read.name !== only) continue;
         const definition = this.schema.field(owner, read.name);
         const named = definition && getNamedType(definition.type);
@@ -670,7 +670,7 @@ export abstract class InsertPlans extends Edits {
    * variable argument below the value is TACTIQL1371: the mutation cannot repeat it, and nothing
    * asks that query again.
    */
-  private valueArguments(operation: OperationIR, check: ValueCheck, analysis: ModuleAnalysis, readers: Set<string>, describe: (source: Source) => { text: string }): Diagnostic[] {
+  private valueArguments(operation: OperationIR, check: ValueCheck, analysis: ModuleAnalysis, readers: Set<string>, describe: InsertReport['describe']): Diagnostic[] {
     const out: Diagnostic[] = [];
     /** The arguments of a read as code: a variable as its reader wrote it. */
     const written = (read: ListRead) => this.argumentsOf({ set: read.owner, root: read.root, path: read.path }, read.field.key);
@@ -690,8 +690,8 @@ export abstract class InsertPlans extends Edits {
         `with ${sets.size} sets of arguments: ${listed.join('; ')}. One value would show under each of them: write a function of the arguments, ` +
         `${plain.field}: (args) => ..., which the runtime calls for each set a query reads (${plain.field}: () => ... says it is the same for all).`, { recipe: 'function' });
       diagnostic.related = [...sets.values()].map((read) => {
-        const at = describe({ set: read.owner, root: read.root, path: read.path }) as { file?: string; start?: number; end?: number; text: string };
-        return this.locate(at.file ?? read.root.file, at.start ?? read.root.start, at.end ?? read.root.end, `${plain.field}(${written(read)}) is read here`);
+        const at = describe({ set: read.owner, root: read.root, path: read.path });
+        return this.locate(at.file, at.start, at.end, `${plain.field}(${written(read)}) is read here`);
       });
       out.push(diagnostic);
     }
@@ -744,22 +744,11 @@ export abstract class InsertPlans extends Edits {
    * select it, or for a later page of a feed read again by the path, as its entity is selected in
    * each route's pages operation. Undefined where the compiler does not know (a mutation's result).
    */
-  private dataView(source: DataSource, itemFields: (sources: readonly Source[], type: string) => ReadonlyMap<string, { name: string; nested: Source[]; readers: Source[] }>): DataView | undefined {
+  private dataView(source: DataSource): DataView | undefined {
     const { root, path } = source;
     // A derived pages operation has no document of its own: each route's copies its entity's set.
     if (root.kind === 'fragment' || root.derived) {
-      // The sets at the path, inline fragments included.
-      let sets: SelectionSet[] = [root.kind === 'fragment' ? root.set : root.derived!.entity];
-      for (const key of path) {
-        const next: SelectionSet[] = [];
-        const visit = (set: SelectionSet) => {
-          const field = set.fields.get(key);
-          if (field?.set) next.push(field.set);
-          for (const inline of set.inline.values()) visit(inline);
-        };
-        sets.forEach(visit);
-        sets = next;
-      }
+      const sets = setsAt(root.kind === 'fragment' ? root.set : root.derived!.entity, path);
       /** The guards of a field every read of it is under, as code. */
       const when = (readers: readonly Source[]) => {
         const guards = readers.map((reader) => reader.set.fields.get(reader.path[reader.path.length - 1]!)?.cond);
@@ -779,7 +768,7 @@ export abstract class InsertPlans extends Edits {
         return [...new Set(guards.flatMap((guard) => [...guard!].map(words)))].join(' or ');
       };
       const view = (sources: readonly Source[]): DataView => ({
-        fields: (type) => new Map([...itemFields(sources, type)].map(([key, field]) => [key, { name: field.name, nested: view(field.nested), when: when(field.readers) }])),
+        fields: (type) => new Map([...this.sourceItemFields(sources, type)].map(([key, field]) => [key, { name: field.name, nested: view(field.nested), when: when(field.readers) }])),
       });
       return view(sets.map((set) => ({ set, root, path })));
     }
