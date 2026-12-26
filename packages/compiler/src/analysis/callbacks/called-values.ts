@@ -814,6 +814,9 @@ export function reportUnresolved(mod: ModuleAnalysis, call: Ast.CallExpression |
       '`const renders = { text: renderText, done: renderDone }`, `renders[kind](todo)`.', { recipe: 'keep-a-key' });
     return;
   }
+  const passed = call.kind === mod.kind.CallExpression ? (call as Ast.CallExpression).arguments : [];
+  const typename = passed.map((argument) => carriedAt(mod, argument)[0]).find((each) => !!each);
+  const parameter = typename ? `${typename.charAt(0).toLowerCase()}${typename.slice(1)}: ${typename}` : 'value: ...';
   const { writer, holder } = changedHolder(mod, unknown) ?? {};
   if (writer && holder) {
     // (A list another module returns: `return shared` there.)
@@ -826,8 +829,6 @@ export function reportUnresolved(mod: ModuleAnalysis, call: Ast.CallExpression |
     const picked = skipOuter(mod, calleeNode);
     const key = picked.kind === mod.kind.ElementAccessExpression ? skipOuter(mod, (picked as Ast.ElementAccessExpression).argumentExpression) : undefined;
     const anyKey = key && key.kind !== mod.kind.StringLiteral && key.kind !== mod.kind.NumericLiteral ? textOf(mod, key) : undefined;
-    const typename = call.kind === mod.kind.CallExpression ? (call as Ast.CallExpression).arguments.map((argument) => carriedAt(mod, argument)[0]).find((each) => !!each) : undefined;
-    const parameter = typename ? `${typename.charAt(0).toLowerCase()}${typename.slice(1)}: ${typename}` : 'value: ...';
     const typed = declared?.type && declared.getSourceFile().fileName === mod.file && isConstName(mod, declared.name)
       ? `, without its type (${textOf(mod, declared.type)}) and with each function's parameter typed instead ` +
         `(\`const ${name} = { key: (${parameter}) => ... }\`)` + (anyKey ? `, pick ${name}[${anyKey} as keyof typeof ${name}],` : ',')
@@ -843,10 +844,7 @@ export function reportUnresolved(mod: ModuleAnalysis, call: Ast.CallExpression |
   // not taken from there. Iterating it as the advice below says is what the code does already: the type is the cause.
   const typed = local ? typedHolder(mod, returned) : undefined;
   if (typed) {
-    const passed = call.kind === mod.kind.CallExpression ? (call as Ast.CallExpression).arguments : [];
     const args = passed.length ? passed.map((argument) => textOf(mod, argument)).join(', ') : '...';
-    const typename = passed.map((argument) => carriedAt(mod, argument)[0]).find((each) => !!each);
-    const parameter = typename ? `${typename.charAt(0).toLowerCase()}${typename.slice(1)}: ${typename}` : 'value: ...';
     reportAt(mod, 'error', codes.callbackUnbound, calleeNode,
       `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
       `query, but "${typed.name}" is declared with a type of its own (${typed.type}), which lets it hold any function, so the compiler does ` +

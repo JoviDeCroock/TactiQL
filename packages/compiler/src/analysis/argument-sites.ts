@@ -47,16 +47,17 @@ import { functionFromExpression } from './spreads/actions.ts';
 
 /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal. */
 export function constantValue(mod: ModuleAnalysis, expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
-  const { TypeFlags } = mod.host.backend.sync;
   const nullable = getNullableType(type) as GraphQLInputType;
   if (isListType(nullable) || isInputObjectType(nullable)) return undefined;
-  const known = typeAt(mod, expression);
+  return literalConstant(mod, typeAt(mod, expression), nullable);
+}
+
+function literalConstant(mod: ModuleAnalysis, known: Sync.Type, nullable: GraphQLInputType): ArgValue | undefined {
+  const { TypeFlags } = mod.host.backend.sync;
   if (known.flags & TypeFlags.NumberLiteral) return constant(String((known as Sync.NumberLiteralType).value));
-  if (known.flags & TypeFlags.StringLiteral) {
-    const value = (known as Sync.StringLiteralType).value;
-    return constant(isEnumType(nullable) ? value : JSON.stringify(value));
-  }
-  return undefined;
+  if (!(known.flags & TypeFlags.StringLiteral)) return undefined;
+  const value = (known as Sync.StringLiteralType).value;
+  return constant(isEnumType(nullable) ? value : JSON.stringify(value));
 }
 
 /**
@@ -71,13 +72,7 @@ function constantMember(mod: ModuleAnalysis, expression: Ast.Node, member: strin
   if (object.flags & TypeFlags.Union) return undefined;
   const property = mod.checker.getPropertyOfType(object, member);
   const known = property && mod.checker.getTypeOfSymbol(property);
-  if (!known) return undefined;
-  if (known.flags & TypeFlags.NumberLiteral) return constant(String((known as Sync.NumberLiteralType).value));
-  if (known.flags & TypeFlags.StringLiteral) {
-    const value = (known as Sync.StringLiteralType).value;
-    return constant(isEnumType(nullable) ? value : JSON.stringify(value));
-  }
-  return undefined;
+  return known && literalConstant(mod, known, nullable);
 }
 
 /**
@@ -220,7 +215,7 @@ export function dynamicValue(mod: ModuleAnalysis, expression: Ast.Node, type: Gr
       }
       if (ambientWritten(mod, expression, root)) return undefined;
       const name = ambientArgument(mod, root, ambient, expression, String(type), variableHint(mod, expression, path));
-      recordAmbientArgument(mod, expression, root, path, name);
+      recordArgument(mod, expression, root, path, { ambient: name });
       return { kind: 'variable', name };
     }
     const context = mod.contextReaders.get(root);
@@ -475,26 +470,20 @@ export function variableHint(mod: ModuleAnalysis, expression: Ast.Node, path: re
   return nameOfValue(mod, expression) ?? path.join('_');
 }
 
-export function recordArgument(mod: ModuleAnalysis, expression: Ast.Node, root: RootIR, path: readonly string[], value: { literal: string } | { variable: string }): void {
+export function recordArgument(mod: ModuleAnalysis, expression: Ast.Node, root: RootIR, path: readonly string[], value: { literal: string } | { variable: string } | { ambient: string }): void {
   const node = skipOuter(mod, expression);
   const start = node.getStart(mod.sourceFile), end = node.end;
   if (mod.argumentSites.some((site) => site.start === start && site.end === end && site.root.name === root.name)) return;
   const site: ArgumentSite = { start, end, root: { kind: root.kind, name: root.name }, argument: path.join('.') };
   if ('literal' in value) site.literal = value.literal;
-  else {
+  else if ('ambient' in value) {
+    const { name, type, expr } = (root as FragmentIR).ambient!.find((each) => each.name === value.ambient)!;
+    site.ambient = { name, type, expr };
+  } else {
     const variable = (root as OperationIR).variables.find((candidate) => candidate.name === value.variable)!;
     site.variable = { name: variable.name, type: variable.type, expr: variable.expr };
   }
   mod.argumentSites.push(site);
-}
-
-/** `tactiql why` on an ambient value: the fragment's variable, and where every operation computes it. */
-function recordAmbientArgument(mod: ModuleAnalysis, expression: Ast.Node, root: FragmentIR, path: readonly string[], name: string): void {
-  const node = skipOuter(mod, expression);
-  const start = node.getStart(mod.sourceFile), end = node.end;
-  if (mod.argumentSites.some((site) => site.start === start && site.end === end && site.root.name === root.name)) return;
-  const value = root.ambient!.find((each) => each.name === name)!;
-  mod.argumentSites.push({ start, end, root: { kind: root.kind, name: root.name }, argument: path.join('.'), ambient: { name, type: value.type, expr: value.expr } });
 }
 
 /** The argument expressions within a range, innermost first. */
