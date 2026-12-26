@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 export function testWorkers(env = process.env.TACTIQL_TEST_WORKERS, cores = availableParallelism()): number {
   const limit = Math.max(1, Math.floor(cores / 2));
@@ -30,6 +32,23 @@ export function tscDiagnostics(
   const reported = (status === 1 || status === 2) && /\(\d+,\d+\): error TS\d+:/.test(stdout);
   if (reported && !/^error TS\d+:/m.test(stdout)) return stdout;
   throw new Error(`tsc in ${cwd} failed (${signal ?? status})\n${stdout}${stderr}`);
+}
+
+/** Runs the example in `root` with its own Vitest and config, as its `pnpm test` does, and returns what that printed. */
+export function runOwnTests(root: string): { status: number | null; output: string } {
+  const vitest = join(dirname(createRequire(join(root, 'package.json')).resolve('vitest/package.json')), 'vitest.mjs');
+  const { status, stdout, stderr } = spawnSync(process.execPath, [vitest, 'run'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      VITEST: undefined,
+      VITEST_POOL_ID: undefined,
+      VITEST_WORKER_ID: undefined,
+    },
+  });
+  return { status, output: stripVTControlCharacters(`${stdout}\n${stderr}`) };
 }
 
 // Timeouts catch hangs. Scaling tests measure CPU time and checker requests separately. `times`: a test that does the
