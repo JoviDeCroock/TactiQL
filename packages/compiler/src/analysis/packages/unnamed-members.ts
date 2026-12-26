@@ -500,7 +500,7 @@ export function looseUses(mod: ModuleAnalysis, members: readonly LooseMember[]):
     const to = mod.checker.getContextualType(value as Ast.Expression);
     if (to) retyped(value, own, to, 0);
     // (No type at all: a prop of a component whose props are typed any, `React.FC<any>`.)
-    if (toPackage(mod, value) || (!to && ofUntypedProps(mod, value))) for (const member of held) add(member, value);
+    if (toPackage(mod, value) || (!to && componentGiven(mod, value))) for (const member of held) add(member, value);
   }, true);
   return out;
 }
@@ -545,23 +545,19 @@ function membersInUncached(mod: ModuleAnalysis, given: Sync.Type, members: reado
 
 /** Whether a value is handed to a package's function or component, not one of React's (a hook, a setter, a context) or the language's. */
 function toPackage(mod: ModuleAnalysis, value: Ast.Node): boolean {
-  const k = mod.kind;
-  const up = skipOuterUp(mod, value.parent);
-  const node = up.kind === k.JsxSpreadAttribute ? up.parent.parent : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent.parent.parent : up;
-  if (!isCallLike(mod, node)) {
-    const jsx = node.kind === k.JsxOpeningElement || node.kind === k.JsxSelfClosingElement ? node as Ast.JsxOpeningLikeElement : undefined;
-    return !!jsx && !isIntrinsicTag(mod, jsx.tagName) && packageCode(mod, jsx) && !isProvider(mod, jsx.tagName);
-  }
-  const { expression } = node as Ast.CallExpression;
-  return !QUIET.test(expression.getText(mod.sourceFile)) && packageCode(mod, node as Ast.CallExpression) && !REACT.test(signatureOf(mod, node as Ast.CallExpression).declaration!.path);
+  const jsx = componentGiven(mod, value);
+  if (jsx) return packageCode(mod, jsx) && !isProvider(mod, jsx.tagName);
+  const call = skipOuterUp(mod, value.parent);
+  return isCallLike(mod, call) && !QUIET.test(call.expression.getText(mod.sourceFile)) && packageCode(mod, call) && !REACT.test(signatureOf(mod, call).declaration!.path);
 }
 
-/** Whether a value is a prop of a component of the code, or a spread of its props. */
-function ofUntypedProps(mod: ModuleAnalysis, value: Ast.Node): boolean {
+/** The component a value is a prop of, or is spread into the props of: `<Row data={loc} />`, `<Row {...loc} />`. */
+function componentGiven(mod: ModuleAnalysis, value: Ast.Node): Ast.JsxOpeningLikeElement | undefined {
   const k = mod.kind;
   const up = skipOuterUp(mod, value.parent);
-  const opening = up.kind === k.JsxSpreadAttribute ? up.parent.parent : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent.parent.parent : undefined;
-  return !!opening && !isIntrinsicTag(mod, (opening as Ast.JsxOpeningLikeElement).tagName);
+  const attribute = up.kind === k.JsxSpreadAttribute ? up : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent : undefined;
+  const element = attribute?.parent.parent as Ast.JsxOpeningLikeElement | undefined;
+  return element && !isIntrinsicTag(mod, element.tagName) ? element : undefined;
 }
 
 /** `<Location.Provider value={loc}>`, `<Location value={loc}>`: a context hands its value to the project's own code. */
