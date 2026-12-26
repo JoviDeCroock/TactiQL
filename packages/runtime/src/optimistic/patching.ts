@@ -14,10 +14,6 @@ import { ALIAS, entityKey, isObject } from './entities.ts';
 import { stores, unshaped } from './operations.ts';
 import { byArguments, type DocumentNode, type Entity, type FieldNode, type Inserted, type Overlay, Ref, type Scoped, type Shapes, type Store, type ValueNode, Written, writtenAt } from './model.ts';
 
-// ---------------------------------------------------------------------------
-// Patching
-// ---------------------------------------------------------------------------
-
 export interface Merged {
   /** Per object, per field: the value of the latest overlay that writes it. */
   fields: Map<string, Map<string, unknown>>;

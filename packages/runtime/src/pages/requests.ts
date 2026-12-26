@@ -57,16 +57,16 @@ export const drop = (feed: Feed, from: number) => {
   }
 };
 
-/**
- * Runs `start` with the operations it starts tagged as a page of the feed, for `why` (see
- * reasons.ts), or for what the caller is doing (a mount, a `refetch(feed)`).
- */
 export type Why = Omit<RequestTag, 'id'>;
 /** A `<Later>` in a page's rows retrying: the page is asked again (`refetch: retry`). */
 export const RETRY: Why = { reason: 'refetch', cause: { name: 'retry' } };
 /** Why a page `loadMore()` (or `loadPrevious()`) asked for is sent: `page`, with the direction of a `{ previous }` feed. */
 export const pageWhy = (feed: Feed, param: unknown): Why =>
   ({ reason: 'page', cause: { name: feed.artifact.name, param, ...(feed.backward ? { direction: 'previous' as const } : {}) } });
+/**
+ * Runs `start` with the operations it starts tagged as a page of the feed, for `why` (see
+ * reasons.ts), or for what the caller is doing (a mount, a `refetch(feed)`).
+ */
 export const asking = <T,>(feed: Feed, why: Why | undefined, start: () => T): T =>
   because({ ...(why ?? currentReason() ?? { reason: 'mount', cause: { name: feed.artifact.name } }), page: true }, start);
 
@@ -204,14 +204,14 @@ const duringOf = (result: OperationResult, page: Page): FeedFailure => {
 
 const receive = (feed: Feed, page: Page, received: OperationResult) => {
   const { pager } = feed;
-  // Under `cache-only`, what a cache has of the page in part is not in the cache.
-  // A response with neither data nor errors failed: asked again only when someone asks.
   // An empty answer the overlays ask again (a normalized cache lost a response that came
   // after a mutation's): the page waits for that request, as for a stale result.
   if (optimism.reasking(received)) {
     page.running ??= pager.clock;
     return;
   }
+  // Under `cache-only`, what a cache has of the page in part is not in the cache.
+  // A response with neither data nor errors failed: asked again only when someone asks.
   const result = emptyFailure(feed.partial ? received : answerOf(received));
   // What a cache has of the page in part is not its answer, unless the feed shows partial
   // data (see `cachePartial`): the request for the rest is on its way, as for a stale result.

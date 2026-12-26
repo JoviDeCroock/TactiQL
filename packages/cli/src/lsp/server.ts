@@ -38,7 +38,7 @@ import { applyChanges } from './text.ts';
 
 const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
 
-/** A module the compiler can read: TypeScript or JavaScript, not a declaration file, not a package's. */
+/** A TypeScript or JavaScript file (`projectOf` leaves out declaration files and packages). */
 const SOURCE = /\.[cm]?[jt]sx?$/;
 /** A file that may be a project's operations snapshot (its config names it): opened, it starts its project to say. */
 const GRAPHQL = /\.(graphql|gql)$/;
@@ -83,8 +83,10 @@ class Server {
   private readonly projects = new Map<string, Project>();
   /** Projects stopped, as `tactiql/status` reports them. */
   private readonly stopped: ReturnType<Project['status']>[] = [];
-  /** By URI: two URIs of one file (a symbolic link) are two documents of one path. */
-  /** Each open document, by URI; `aside`: not a module (an operations snapshot), its project only watches it. */
+  /**
+   * Each open document, by URI: two URIs of one file (a symbolic link) are two documents of one path. `aside`: not a
+   * module (an operations snapshot), its project only watches it.
+   */
   private readonly documents = new Map<string, Document & { project: Project | undefined; aside: boolean }>();
   private initialized = false;
   private shuttingDown = false;

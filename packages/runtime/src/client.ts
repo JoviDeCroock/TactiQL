@@ -646,7 +646,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
     // Requested before a mutation (or event) that changed one of its types settled, or
     // answered with an older request's response (a normalized cache hands it to the latest
     // operation of the key): older than that result, so the network is asked once more, as a
-    // view would. A request sent after it settled is as new as it (see `fresh` in optimistic.ts):
+    // view would. A request sent after it settled is as new as it (see `fresh` in optimistic/answers.ts):
     // one of the key on its way, sent after the latest patch (a mutation's re-ask), is shared,
     // its answer taken and nothing sent (see ledger.ts).
     if (!result.error && optimism.outdated(client, key, artifact.typenames, result.data, artifact)) {

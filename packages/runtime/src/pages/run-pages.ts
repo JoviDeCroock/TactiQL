@@ -1,7 +1,3 @@
-/**
- * A feed outside rendering (`api.live()` of a feed definition): the same chain of pages as
- * `startPages()`, read by `read()` whenever it may have changed.
- */
 import type { Client, OperationContext } from '@urql/core';
 import type { OperationArtifact } from '../index.ts';
 import type { DirectiveValues } from '../directives.ts';

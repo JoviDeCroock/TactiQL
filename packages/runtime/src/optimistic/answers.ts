@@ -169,7 +169,7 @@ export function unwire(store: Store, key: number, sent: Sent): void {
 }
 
 /**
- * Data from the network is as new as the tick its request went out at (see `watch`);
+ * Data from the network is as new as the tick its request went out at (see `mounted`);
  * a cache's answer, or one of a request sent before the first patch, is not counted.
  * Also remembers the variables of each key, which inserts compare their lists with.
  */

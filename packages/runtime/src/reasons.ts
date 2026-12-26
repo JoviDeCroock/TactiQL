@@ -54,8 +54,9 @@ declare const process: { env: { NODE_ENV?: string } };
  *   offsets, one of whose pages holds a row a remove the server confirmed hides).
  * - `stale`: data older than an optimistic patch, `cache-and-network` asking the network
  *   after the cache answered, an empty answer asked again (see `emptyAnswer` in
- *   optimistic.ts), or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the
- *   server rendered (`cause.name`: `patch`, `cache-and-network`, `empty`, `restored`).
+ *   optimistic/staleness.ts), a cached first part that lacks a `<Later>` part, an ask of its own
+ *   Graphcache dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server
+ *   rendered (`cause.name`: `patch`, `cache-and-network`, `empty`, `parts`, `dropped`, `restored`).
  * - `cache`: the urql cache asked again; tactiql did not.
  */
 export type RequestReason = 'mount' | 'arguments' | 'directives' | 'client' | 'call' | 'refetch' | 'part' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';

@@ -18,10 +18,6 @@ import { type Entity, HISTORY, type KeyState, type Overlay, type Sent, type Stam
 
 declare const process: { env: { NODE_ENV?: string } };
 
-// ---------------------------------------------------------------------------
-// Views and requests
-// ---------------------------------------------------------------------------
-
 /**
  * The staleness rule: a query or feed page that a view starts to show with data from a
  * request sent before the latest patch of one of its types (a mutation's result, an
@@ -135,7 +131,7 @@ function showsField(data: unknown, typename: string, field: string): boolean {
   return Object.values(data).some((value) => showsField(value, typename, field));
 }
 
-/** Checks the keys of every mounted view once the current task is done (see `watch`). */
+/** Checks the keys of every mounted view once the current task is done (see `mounted`). */
 export function checkSoon(store: Store): void {
   if (store.checking) return;
   store.checking = true;

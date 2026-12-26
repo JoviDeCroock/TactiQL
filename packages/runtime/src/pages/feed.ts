@@ -60,7 +60,7 @@ export interface Page {
   distinct?: { data: unknown; removed: string; page: PageCallback; value: unknown };
   /**
    * The first page of a nested feed as its parent handed it over: `good.data` is the
-   * parent's data under the path of the pages operation (see `rootFor`), and nothing is
+   * parent's data under the path of the pages operation (see `resultFor` in pages/nested.ts), and nothing is
    * sent for it until `refetch(feed)` asks for it through the pages operation.
    */
   given: boolean;

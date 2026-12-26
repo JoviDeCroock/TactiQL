@@ -38,7 +38,7 @@
  *
  * With no overlay, nothing of this runs: `patch` returns the data it is given. The
  * client is left as it is until its first mutation; from then on its query operations
- * carry when they went to the network, for the staleness rule (see `mark`, `watch`).
+ * carry when they went to the network, for the staleness rule (see `mark`, `mounted`).
  *
  * Overlays come from more than `optimistic`. Every mutation result and subscription event
  * patches the objects with key fields it has (`artifact.entities` lists the fields it
@@ -53,7 +53,7 @@
  * again, and which of the cache's refetches pass (see `instrument`).
  *
  * A patch also makes the cached results of its types older than it: a query or feed that
- * mounts later with such a result asks the network once (see `watch`).
+ * mounts later with such a result asks the network once (see `mounted`).
  */
 import type { MutationStore } from './views.ts';
 import { patch, removedIn } from './optimistic/patching.ts';

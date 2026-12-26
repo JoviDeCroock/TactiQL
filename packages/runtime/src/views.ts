@@ -349,7 +349,7 @@ export function storeFor(call: string): MutationStore {
 /**
  * The staleness rule: a query or feed page that a view starts to show with data from a
  * request sent before the latest patch of one of its types asks the network for it once (see
- * the store's `watch`). Registered here; the store, when loaded, checks it.
+ * the store's `mounted`). Registered here; the store, when loaded, checks it.
  */
 /** The clients a view has mounted on, once. */
 const mountedOn = new WeakSet<Client>();

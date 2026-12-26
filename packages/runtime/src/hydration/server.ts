@@ -136,7 +136,7 @@ export function streams(client: Client): boolean {
   return onServer() && !!hydration && (hydration.stream ?? rendersInStream) && !sharedRender(currentRender());
 }
 
-/** The results a server fetched with errors, by what is sent of them (see `asSent`). */
+/** The urql result each record was written from: for `asSent`, and for the last record of a cut stream. */
 export const fetchedResults = new WeakMap<SentResult, OperationResult>();
 
 /**

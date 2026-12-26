@@ -106,7 +106,6 @@ export async function withCompiler<T>(context: Context, file: string | undefined
   }
 }
 
-/** Resolves module arguments, which must be part of the project. */
 /** The modules given, each relative to the directory tactiql runs in or else to the project's root (the config's directory). */
 export function modules(context: Context, compiler: Compiler, files: readonly string[]): string[] {
   return files.map((file) => {
