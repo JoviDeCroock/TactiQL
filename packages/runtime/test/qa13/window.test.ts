@@ -177,29 +177,11 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
   }
   const sentTo = (server: ReturnType<typeof createDeferServer>) =>
     server.requests.map((request) => `${request.operation} ${JSON.stringify(request.variables)}`);
-  const trace = (
-    step: string,
-    server: ReturnType<typeof createDeferServer>,
-    container: { textContent: string | null },
-    log?: { sent: string[] },
-  ) =>
-    process.env.QA13_TRACE &&
-    console.log(
-      `TRACE ${step}: ${container.textContent} | ${sentTo(server).join(', ')} | ${JSON.stringify(log?.sent)}`,
-    );
 
   // QA13 finding 4.
   it('the request log, kept from before the first render: nothing was sent for the hydrated query, before the rest and after it', async () => {
     const { server, log, container, restCame, loaded } = await hydrateShell();
     expect(container.textContent).toBe('first;viewer me;Loading comments…');
-    const dump = (step: string) =>
-      process.env.QA13_TRACE &&
-      console.log(
-        `LOG ${step}`,
-        JSON.stringify(log.map((entry) => [entry.id, lineOf(entry), entry.outcome, entry.detail])),
-        JSON.stringify(log.parts),
-      );
-    dump('shell');
     expect({ sent: log.sent, network: log.filter((entry) => entry.outcome === 'network').map(lineOf) }).toEqual({
       sent: [],
       network: [],
@@ -207,7 +189,6 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     await restCame();
     await loaded();
     expect(container.textContent).toBe('first;viewer me;hello');
-    dump('rest');
     expect({
       sent: log.sent,
       network: log.filter((entry) => entry.outcome === 'network').map(lineOf),
@@ -237,12 +218,11 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
   });
 
   it('the reader gone and back before the rest: the first part shows again (it is in the tab), nothing is asked, and the rest brings the part', async () => {
-    const { server, log, container, show, restCame, loaded } = await hydrateShell();
+    const { server, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);
     expect(container.textContent).toBe('');
     await show('t1');
     await quiet();
-    trace('back', server, container, log);
     // The tab holds the first part: the page shows it, its <Later> pending, as before the reader left.
     expect({ text: container.textContent, requests: sentTo(server) }).toEqual({
       text: 'first;viewer me;Loading comments…',
@@ -465,7 +445,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
   });
 
   it('an optimistic mutation that fails in the window: its value shows, is taken back, the rest takes nothing back, and the query was asked at most once', async () => {
-    const { server, log, container, restCame, loaded } = await hydrateShell();
+    const { server, container, restCame, loaded } = await hydrateShell();
     const refuse = gate();
     const original = server.fetch;
     // The mutation's request fails once the test has seen its optimistic value.
@@ -491,11 +471,9 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       );
     });
     await until(() => expect(container.textContent).toMatch(/^renamed;viewer me;/));
-    trace('optimistic', server, container, log);
     await React.act(async () => refuse.release());
     await until(() => expect(outcome).not.toBe('waiting'));
     await until(() => expect(container.textContent).toMatch(/^first;viewer me;/));
-    trace('taken back', server, container, log);
     const from = seen.texts.length;
     await restCame();
     await loaded();

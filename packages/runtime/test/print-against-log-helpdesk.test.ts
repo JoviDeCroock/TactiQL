@@ -16,9 +16,8 @@
  * result and reads a field the result does not carry: `reads Ticket.address`) and the call's
  * own asks. Compiled with both backends: print says the same on each, and the run uses tsrs's
  * artifacts.
- * The table is printed, one row per scenario and mounted query.
  */
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
@@ -337,10 +336,6 @@ describe('tactiql print <mutation> against the request log, on the help desk fix
         const { ViewerBadge } = await load('ViewerBadge');
         const { Queue, Pinned, Watchers, Assigned, TicketFeed, Found } = await load('places');
         const queries = queriesOf(operations);
-        const table: string[] = [
-          '| scenario | query | print says | request log says | agree |',
-          '| --- | --- | --- | --- | --- |',
-        ];
         const disagreements: string[] = [];
         for (const scenario of scenarios) {
           const linked = callOf(operations, scenario.field, scenario.refetch);
@@ -428,9 +423,6 @@ describe('tactiql print <mutation> against the request log, on the help desk fix
                 : 'not asked, not listed as skipped';
             const was = asked.has(query.name);
             const agree = verdict.asked === 'may' || (verdict.asked === 'yes') === was;
-            table.push(
-              `| ${scenario.name} | ${query.name} | ${printed} | ${ran} | ${agree ? (verdict.asked === 'may' ? 'conditional' : 'yes') : '**NO**'} |`,
-            );
             if (!agree) disagreements.push(`${scenario.name} › ${query.name}: print "${printed}", runtime "${ran}"`);
             // The log's words are print's: each rule of an ask is one of the reasons print gives (a condition aside).
             if (was) {
@@ -454,9 +446,6 @@ describe('tactiql print <mutation> against the request log, on the help desk fix
           log.stop();
           await act(async () => screen.unmount());
         }
-        // With `TACTIQL_PRINT_TABLE=<file>`, the table goes to that file (a passing test's console is not shown).
-        if (process.env.TACTIQL_PRINT_TABLE)
-          appendFileSync(process.env.TACTIQL_PRINT_TABLE, `[${cache}]\n${table.join('\n')}\n\n`);
         expect(disagreements).toEqual([]);
       },
       compileLimit(3),
