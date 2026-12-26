@@ -6,9 +6,12 @@
  */
 import { Client, cacheExchange, fetchExchange, type Exchange, type RequestPolicy } from '@urql/core';
 import { buildSchema, execute, parse } from 'graphql';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { OperationArtifact } from '../src/index.ts';
 // Loading src/testing.ts installs every feature, as this module did before its scenarios moved out: test files that import only it rely on that.
 import '../src/testing.ts';
+
+export { gate } from './scenarios.ts';
 
 /** The server's schema: the compiler's fixture `print-scenarios` compiles against the same text. */
 export const optimisticSDL = `
@@ -335,20 +338,13 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 export const show = (todos: readonly { id: string; done: boolean }[]) =>
   todos.map((todo) => `${todo.id}:${todo.done ? 'x' : 'o'}`).join(' ');
 
-/** A promise the test resolves: holds a server answer until `release()`. */
-export function gate() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => (release = resolve));
-  return { promise, release };
-}
-
 /**
  * Catches code that queues microtasks without end, which freezes the event loop (and
  * vitest with it, so a test could never time out): past 10,000 microtasks queued
  * through the global with no timer firing in between, it stops queuing them, which
  * ends the loop, and the test fails.
  */
-export function watchdog() {
+function watchdog() {
   const original = globalThis.queueMicrotask;
   let streak = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -372,4 +368,18 @@ export function watchdog() {
     original(callback);
   };
   return dog;
+}
+
+/** Every test of the file runs under the watchdog; after each the view unmounts and the spies are taken back. */
+export function guardEventLoop(view: { unmount(): void }): void {
+  let dog: ReturnType<typeof watchdog> | undefined;
+  beforeEach(() => {
+    dog = watchdog();
+  });
+  afterEach(() => {
+    view.unmount();
+    dog?.restore();
+    vi.restoreAllMocks();
+    expect(dog?.tripped, 'the event loop was starved by microtasks queued without end').toBe(false);
+  });
 }

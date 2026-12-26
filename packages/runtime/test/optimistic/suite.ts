@@ -5,7 +5,6 @@
  * they were written. The server, its schema and the artifacts are in `../optimistic.ts`.
  */
 import { Client, cacheExchange } from '@urql/core';
-import { afterEach, beforeEach, expect } from 'vitest';
 import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import type { OperationArtifact, Pages } from '../../src/index.ts';
 import { overlayCount } from '../../src/optimistic.ts';
@@ -14,6 +13,7 @@ import {
   type Connection,
   createServer,
   feedQuery,
+  guardEventLoop,
   type Mutate,
   query,
   show,
@@ -21,7 +21,6 @@ import {
   todoQuery,
   todosQuery,
   toggleMutation,
-  watchdog,
 } from '../optimistic.ts';
 import type { Bindings, View } from '../scenarios.ts';
 import { askedAgain } from './asked-again.ts';
@@ -128,15 +127,7 @@ function createOptimisticSuite(view: Omit<View, 'reset'>, bindings: Bindings) {
     return null;
   }
 
-  let dog: ReturnType<typeof watchdog> | undefined;
-  beforeEach(() => {
-    dog = watchdog();
-  });
-  afterEach(() => {
-    view.unmount();
-    dog?.restore();
-    expect(dog?.tripped, 'the event loop was starved by microtasks queued without end').toBe(false);
-  });
+  guardEventLoop(view);
 
   const start = (client: Client, ...children: unknown[]) => {
     run++;

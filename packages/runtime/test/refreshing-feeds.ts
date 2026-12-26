@@ -7,11 +7,11 @@
  */
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import type { Client } from '@urql/core';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { painted } from './preact-frames.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
-import { gate, watchdog } from './optimistic.ts';
+import { gate, guardEventLoop } from './optimistic.ts';
 import { createServer, until, type Bindings, type View } from './scenarios.ts';
 
 type Mutate = (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
@@ -80,15 +80,9 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
     return null;
   }
 
-  let dog: ReturnType<typeof watchdog> | undefined;
+  guardEventLoop(view);
   beforeEach(() => {
-    dog = watchdog();
     renders.length = 0;
-  });
-  afterEach(() => {
-    view.unmount();
-    dog?.restore();
-    expect(dog?.tripped, 'the event loop was starved by microtasks queued without end').toBe(false);
   });
 
   const start = (client: Client, options?: object) => {

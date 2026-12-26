@@ -7,10 +7,10 @@
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { cacheExchange, type Client, type Exchange } from '@urql/core';
 import { effect } from '@preact/signals-core';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { painted } from './preact-frames.ts';
 import { afterCacheExchange, temporaryId, type OperationArtifact } from '../src/index.ts';
-import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';
+import { lineOf, type RequestLog } from '../src/testing.ts';
 import {
   addComment,
   addCommentLinked,
@@ -42,56 +42,25 @@ import {
   touch,
   viewerQuery,
 } from './helpdesk.ts';
+import { describeTicket, helpdeskStage, type Shown } from './helpdesk-stage.ts';
 import { connect } from '../src/signals.ts';
-import { gate, watchdog } from './optimistic.ts';
+import { gate } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
 
-type Mutate = (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
-interface Shown {
-  id: string;
-  subject?: string;
-  status?: string;
-  internalNote?: string | null;
-  assignee?: { name: string } | null;
-  customer?: { name: string };
-  timeline_1a2b3c4d?: { text: string }[];
-}
-
 /** These scenarios never reset an error boundary: a view without `reset` runs them. */
 export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindings): void {
-  const { h, Suspense, Boundary } = view;
+  const { h, Suspense } = view;
   const startQuery = bindings.startQuery as (
     artifact: OperationArtifact,
     variables?: object,
   ) => Record<string, unknown>;
-  const startMutation = bindings.startMutation as () => Mutate;
 
-  const app = (client: Client, children: unknown[]) =>
-    h(
-      bindings.Provider,
-      { value: client },
-      h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') }, ...children)),
-    );
+  const { app, seen, Mutator, start, text, shown } = helpdeskStage(view, bindings, 5000);
 
-  const seen = { mutate: undefined as unknown as Mutate, queries: new Map<string, unknown>() };
-  // @urql/preact keeps suspended queries by request key across clients: every test has its own run.
-  let run = 5000;
-
-  /** What a ticket shows of the fields its query selects (the development guard throws on any other). */
-  const describeTicket = (ticket: Shown | null | undefined) => {
-    if (!ticket) return '-';
-    const parts = [ticket.id];
-    if ('subject' in ticket) parts.push(ticket.subject!);
-    if ('status' in ticket) parts.push(ticket.status!);
-    if ('assignee' in ticket) parts.push(ticket.assignee?.name ?? 'nobody');
-    if ('internalNote' in ticket) parts.push(`note ${ticket.internalNote}`);
-    if ('timeline_1a2b3c4d' in ticket) parts.push(ticket.timeline_1a2b3c4d!.map((event) => event.text).join('/'));
-    return parts.join(' ');
-  };
   /** One ticket by id, with the query given. */
   function Ticket({ artifact, id, label }: { artifact: OperationArtifact; id: string; label: string }) {
-    const query = startQuery(artifact, { id, run });
+    const query = startQuery(artifact, { id, run: seen.run });
     seen.queries.set(label, query);
     return h('p', null, `${label}: ${describeTicket(query.ticket as Shown)};`);
   }
@@ -104,7 +73,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     !contact ? 'none' : contact.__typename === 'Company' ? `${contact.name} ${contact.domain}` : contact.name;
   /** A ticket's contact (`contactQuery`), or its assignee's (`assigneeContactQuery`). */
   function ContactOf({ artifact, id }: { artifact: OperationArtifact; id: string }) {
-    const ticket = startQuery(artifact, { id, run }).ticket as {
+    const ticket = startQuery(artifact, { id, run: seen.run }).ticket as {
       contact?: Contact;
       assignee?: { name: string; contact: Contact };
     };
@@ -113,26 +82,29 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     return h('p', null, `contact: ${describeContact(ticket.contact!)};`);
   }
   function Open() {
-    const ticket = startQuery(openTicketQuery, { id: 't1', run }).openTicket as Shown | null;
+    const ticket = startQuery(openTicketQuery, { id: 't1', run: seen.run }).openTicket as Shown | null;
     return h('p', null, `open: ${ticket ? describeTicket(ticket) : 'not found'};`);
   }
   function Managed() {
-    const ticket = startQuery(managerQuery, { id: 't1', run }).ticket as {
+    const ticket = startQuery(managerQuery, { id: 't1', run: seen.run }).ticket as {
       assignee: { name: string; manager: { name: string } | null };
     };
     return h('p', null, `managed: ${ticket.assignee.name} / ${ticket.assignee.manager?.name ?? '-'};`);
   }
   function Tickets() {
-    const tickets = startQuery(ticketsQuery, { run }).tickets as Shown[];
+    const tickets = startQuery(ticketsQuery, { run: seen.run }).tickets as Shown[];
     return h('p', null, `list: ${tickets.map(describeTicket).join(', ')};`);
   }
   function Assigned() {
-    const viewer = startQuery(assignedQuery, { run }).viewer as { name: string; assignedTicket: Shown | null };
+    const viewer = startQuery(assignedQuery, { run: seen.run }).viewer as {
+      name: string;
+      assignedTicket: Shown | null;
+    };
     return h('p', null, `assigned: ${viewer.name} ${describeTicket(viewer.assignedTicket)};`);
   }
   /** A ticket's comments: `insert.into` names the list as the read `ticket.comments` gives it. */
   function Comments({ id }: { id: string }) {
-    const ticket = startQuery(commentsQuery, { id, run }).ticket as {
+    const ticket = startQuery(commentsQuery, { id, run: seen.run }).ticket as {
       id: string;
       status: string;
       comments: { text: string }[];
@@ -145,32 +117,9 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     );
   }
   function Viewer() {
-    const viewer = startQuery(viewerQuery, { run }).viewer as { name: string };
+    const viewer = startQuery(viewerQuery, { run: seen.run }).viewer as { name: string };
     return h('p', null, `viewer: ${viewer.name};`);
   }
-  function Mutator() {
-    seen.mutate = startMutation();
-    return null;
-  }
-
-  let dog: ReturnType<typeof watchdog> | undefined;
-  beforeEach(() => {
-    dog = watchdog();
-  });
-  afterEach(() => {
-    view.unmount();
-    dog?.restore();
-    vi.restoreAllMocks();
-    expect(dog?.tripped, 'the event loop was starved by microtasks queued without end').toBe(false);
-  });
-
-  const start = (client: Client, ...children: unknown[]) => {
-    run++;
-    seen.queries.clear();
-    view.render(app(client, [...children, h(Mutator, { key: 'mutator' })]));
-    return requestLog(client);
-  };
-  const text = () => view.text();
   /** The requests that went to the network, as log lines. */
   const sent = (log: RequestLog) => log.filter((entry) => entry.outcome === 'network').map(lineOf);
   /**
@@ -179,16 +128,6 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
    * waited for first (`until` on the log), and this pause only shows that no other follows.
    */
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
-  /**
-   * The screen shows this, and the hooks' effects ran: Preact runs a mount's effects (urql's
-   * subscription among them) after the next frame, or at the next render, as a user's click
-   * comes after them.
-   */
-  const shown = async (expected: string) => {
-    await until(() => expect(text()).toBe(expected));
-    // Preact runs a mount's effects after its frame.
-    await painted();
-  };
   const mutationOf = (log: RequestLog) => log.find((entry) => entry.kind === 'mutation')!;
   /** The query the mutation asked again. */
   const queried = (log: RequestLog) => log.find((entry) => entry.kind === 'query' && entry.reason === 'mutation');
@@ -204,7 +143,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(server.after('TicketQuery')).toEqual([]);
     expect(sent(log)).toEqual(['mutation setStatus (call)']);
     expect(mutationOf(log).skipped).toEqual([
-      { operation: 'TicketQuery', variables: { id: 't1', run }, rule: 'patched' },
+      { operation: 'TicketQuery', variables: { id: 't1', run: seen.run }, rule: 'patched' },
     ]);
     expect(text()).toBe('ticket: t1 Printer CLOSED Ada;');
   });
@@ -218,7 +157,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await settle();
     expect(server.after('TicketQuery')).toEqual([]);
     expect(mutationOf(log).skipped).toEqual([
-      { operation: 'TicketQuery', variables: { id: 't2', run }, rule: 'holds none of its objects' },
+      { operation: 'TicketQuery', variables: { id: 't2', run: seen.run }, rule: 'holds none of its objects' },
     ]);
     expect(text()).toBe('other: t2 Login OPEN Grace;');
   });
@@ -315,7 +254,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await settle();
     expect(sent(log)).toEqual(['mutation assign (call)']);
     expect(mutationOf(log).skipped).toEqual([
-      { operation: 'TicketQuery', variables: { id: 't1', run }, rule: 'patched' },
+      { operation: 'TicketQuery', variables: { id: 't1', run: seen.run }, rule: 'patched' },
     ]);
     // A result that sets the link to null: asked again.
     log.clear();
@@ -575,7 +514,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await until(() => expect(server.after('ContactQuery')).toHaveLength(1));
     // The ticket query holds t2, not the result's t1: left alone.
     expect(mutationOf(log).skipped).toEqual([
-      { operation: 'TicketQuery', variables: { id: 't2', run }, rule: 'holds none of its objects' },
+      { operation: 'TicketQuery', variables: { id: 't2', run: seen.run }, rule: 'holds none of its objects' },
     ]);
     // `assignee { id }`: Ada by her id only, so Grace stays until the ticket's answer.
     await seen.mutate(assign, 'assign', { id: 't2', member: 'm1' });
@@ -765,7 +704,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
       ['AssignedQuery', 'link to Ticket'],
     ]);
     expect(mutationOf(log).skipped).toEqual([
-      { operation: 'ViewerQuery', variables: { run }, rule: 'holds the Member the result names' },
+      { operation: 'ViewerQuery', variables: { run: seen.run }, rule: 'holds the Member the result names' },
     ]);
   });
 
@@ -775,7 +714,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
       {
         artifact,
         arity: 1,
-        variables: (arg: unknown) => [{ id: arg, run }, arg],
+        variables: (arg: unknown) => [{ id: arg, run: seen.run }, arg],
         read: (data: unknown) => (data as { ticket: Shown }).ticket,
       },
       id,
@@ -813,7 +752,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(server.after('TicketQuery')).toEqual([]);
     expect(server.after('NoteQuery')).toHaveLength(1);
     expect(mutationOf(log).skipped).toEqual([
-      { operation: 'TicketQuery', variables: { id: 't1', run }, rule: 'patched' },
+      { operation: 'TicketQuery', variables: { id: 't1', run: seen.run }, rule: 'patched' },
     ]);
     expect(queried(log)!.cause?.rule).toBe('reads Ticket.internalNote');
     for (const signal of signals) signal.stop();
@@ -855,7 +794,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     );
     expect(rules).toEqual({ CommentsQuery: 'inserts into Ticket.comments', NoteQuery: 'inserts into Ticket.comments' });
     expect(mutationOf(log).skipped).toEqual([
-      { operation: 'TicketQuery', variables: { id: 't2', run }, rule: 'holds none of its objects' },
+      { operation: 'TicketQuery', variables: { id: 't2', run: seen.run }, rule: 'holds none of its objects' },
     ]);
   });
 
@@ -890,7 +829,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await settle();
     expect(sent(log)).toEqual(['mutation addCommentToTicket (call)']);
     expect(mutationOf(log).skipped).toEqual([
-      { operation: 'CommentsQuery', variables: { id: 't1', run }, rule: 'patched' },
+      { operation: 'CommentsQuery', variables: { id: 't1', run: seen.run }, rule: 'patched' },
     ]);
     // A list the result's does not match (another comment came in meanwhile): asked.
     log.clear();
@@ -933,7 +872,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     );
     expect(rules).toEqual({ 'TicketQuery t1': 'Ticket removed', 'TicketsQuery ': 'Ticket removed' });
     expect(mutationOf(log).skipped).toEqual([
-      { operation: 'TicketQuery', variables: { id: 't2', run }, rule: 'holds none of its objects' },
+      { operation: 'TicketQuery', variables: { id: 't2', run: seen.run }, rule: 'holds none of its objects' },
     ]);
   });
 
@@ -961,7 +900,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     artifact: OperationArtifact;
     gate: { window: boolean; release: () => void; order: string[] };
   }) {
-    const query = startQuery(artifact, { id: 't1', run });
+    const query = startQuery(artifact, { id: 't1', run: seen.run });
     return h('p', null, `ticket: ${describeTicket(query.ticket as Shown)};`, h(Gate, opens));
   }
   interface Committed {
