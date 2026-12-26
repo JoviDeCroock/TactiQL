@@ -13,7 +13,7 @@
 import { readdirSync, rmdirSync, rmSync, chmodSync, unlinkSync } from 'node:fs';
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { closeSessions, compileModule, type CompileRequest } from './session-host.ts';
-import { ORPHAN_VARIABLE, privateProblem, SERVER_VARIABLE, startOf, type ServerSpec } from './shared-compiler.ts';
+import { alive, ORPHAN_VARIABLE, privateProblem, SERVER_VARIABLE, startOf, type ServerSpec } from './shared-compiler.ts';
 
 /** With no worker connected and no request for this long, the process ends even while its owner runs. */
 const IDLE_BACKSTOP = 30 * 60_000;
@@ -31,14 +31,6 @@ if (problem) {
   process.stderr.write(`tactiql: ${spec.dir} ${problem}\n`);
   process.exit(2);
 }
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-};
 
 /**
  * Whether the owner is still the process the worker saw. Its id alone can be given to a later

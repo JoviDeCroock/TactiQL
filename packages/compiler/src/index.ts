@@ -12,7 +12,7 @@ export { BuildSession } from './build.ts';
 export { stripsDocuments } from './build/options.ts';
 export { compareNames } from './shared/compare-names.ts';
 export { inNodeModules, isBelow } from './shared/file-paths.ts';
-export { fileStamp } from './shared/files-on-disk.ts';
+export { fileStamp, realpath } from './shared/files-on-disk.ts';
 export { writeManifestFile } from './project/manifest-file.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build/options.ts';
 export type { CheckOptions, CheckResult, CompilerOptions, LinkedOperation, LinkedRoute, ModuleDependencies, TransformOptions, TransformResult, UnsentOperation, UpdateOptions } from './compiler/compiler-types.ts';

@@ -5,9 +5,9 @@
  * (see `compile-server.ts`), or a loader worker that compiles on its own.
  */
 import { createHash } from 'node:crypto';
-import { appendFileSync, realpathSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
-import { BuildSession, codes, fileStamp, type NextOptions, type TactiqlConfig } from '@tactiql/compiler';
+import { BuildSession, codes, fileStamp, realpath, type NextOptions, type TactiqlConfig } from '@tactiql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
 /** What `withTactiql` passes the loader: plain data, as Turbopack requires. */
@@ -157,13 +157,7 @@ async function runningFor({ options, current, production }: CompileRequest, depe
     if (entry) void entry.running.then((replaced) => replaced.close(), () => {
       // It never started: there is nothing to close.
     });
-    const session = new BuildSession({
-      ...(options.config !== undefined ? { config: options.config } : {}),
-      ...(options.verify !== undefined ? { verify: options.verify } : {}),
-      ...(options.buildManifest !== undefined ? { buildManifest: options.buildManifest } : {}),
-      ...(options.next !== undefined ? { next: options.next } : {}),
-      ...(options.snapshot !== undefined ? { snapshot: options.snapshot } : {}),
-    });
+    const session = new BuildSession(options);
     const running = (async () => {
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
@@ -350,13 +344,8 @@ export function thrown(error: unknown): ReplyError {
 
 /** Whether `file` is the project's: under its root, or a source of its compiler (a module of the workspace its tsconfig includes). */
 function ofProject(session: BuildSession, root: string, file: string): boolean {
-  let base = resolve(root);
-  try {
-    base = realpathSync(base);
-  } catch {
-    // No such directory: compared as it is written.
-  }
-  const path = relative(base, resolve(file));
+  // No such directory: compared as it is written.
+  const path = relative(realpath(resolve(root)), resolve(file));
   if (path && !path.startsWith('..') && !isAbsolute(path)) return true;
   return session.compiler?.sourceFiles().includes(file) ?? false;
 }

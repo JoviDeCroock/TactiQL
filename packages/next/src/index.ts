@@ -215,7 +215,7 @@ export function withTactiql<C extends NextConfig>(given: C = {} as C, options: T
         else config.resolve.alias = { ...config.resolve.alias, [`${name}$`]: alias };
       }
       const current = shared(context.dev);
-      config.plugins.push(tactiqlWebpack({ ...options, buildManifest, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
+      config.plugins.push(tactiqlWebpack({ root, session: current, production: !context.dev }), watchProject(() => current));
       return typeof nextConfig.webpack === 'function' ? nextConfig.webpack(config, context) : config;
     },
   } satisfies NextConfigLike as object as C;
