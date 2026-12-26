@@ -481,8 +481,7 @@ and is not a diagnostic, as for `Object.freeze`. A field the package enumerates 
 reads is not fetched: a limit, stated in the guide's assumptions. A function given the data at such
 a type parameter that gives back anything else (`void`, `string`) is TACTIQL1352, as above. The
 generated types are aliases of object types, so `T extends Record<string, unknown>` infers them and
-`T → T` there is followed as well (a module generated as interfaces does not infer there: TACTIQL1352,
-the one row of `passThrough.ts` that the aliases changed).
+`T → T` there is followed as well.
 
 The rule ties key and data through the type parameter, so they may meet in different statements
 (`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`). A const

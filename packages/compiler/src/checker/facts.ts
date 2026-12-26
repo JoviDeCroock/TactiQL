@@ -377,7 +377,7 @@ export class TypeFacts {
 
   /**
    * The schema object type a TS type is the generated type of, if any: an alias of an object type (`type Todo = { ... }`),
-   * named by the alias (its object type's own symbol is `__type`).
+   * named by the alias (its object type's own symbol is `__type`), or an interface of that module, by its own name.
    */
   objectName(type: Sync.Type): string | undefined {
     let name = this.objectNames.get(type.id);
