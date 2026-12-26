@@ -1,0 +1,46 @@
+/**
+ * A value that is one of two, or in a place the code names in another way, is followed to both: a default in a pattern, a
+ * spread that may write a property, an item a list method gives back, an argument after a spread, a list filled under
+ * another name. Each lost one of the two, and nothing was said.
+ */
+import { beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
+import type { BackendName } from '../src/index.ts';
+import { outcomesOf, type Program } from './small-programs.ts';
+
+const BOTH = 'first{text} list{text}';
+const body = (code: string, comes = BOTH, before = ''): Program => ({ body: code, comes, before });
+/** `first` put into `rows`, a copy of `list`. */
+const filled = (code: string, comes = BOTH, before = ''): Program =>
+  body(`const rows = [...list]; ${code} return <p>{rows.map((row) => row.text)}</p>;`, comes, before);
+const spread = (object: string, comes = BOTH): Program =>
+  body(`const it = ${object}; return <p>{it.todo.text}</p>;`, comes);
+const middle = (call: string, comes = 'list{text}'): Program =>
+  body(
+    `const pair = [list[0]!, list[1]!] as const; return <p>{${call}.text}</p>;`,
+    comes,
+    'const mid = (a: Todo, b: Todo, c: Todo) => b;\nconst last = (a: Todo, b: Todo, c: Todo) => c;',
+  );
+const reducer = (declared: string, comes: string): Program =>
+  body(
+    'const [state, dispatch] = useReducer(reducer, { picked: null } as State); return <p onClick={() => dispatch({ todo: first })}>{state.picked?.text}</p>;',
+    comes,
+    `type State = { picked: Todo | null; label?: string };\n${declared}`,
+  );
+
+const PROGRAMS: Record<string, Program> = {
+  'an argument after a spread of two': middle('last(...pair, first)', 'first{text}'),
+  'an argument in a spread of two': middle('mid(...pair, first)'),
+  'an argument in a spread after one': middle('mid(first, ...pair)'),
+  'an argument in a list written there': middle('mid(...[list[0]!, list[1]!], first)'),
+};
+
+describe.each<BackendName>(['typescript', 'tsrs'])('either of two values, on %s', (backend) => {
+  let outcomes: Map<string, string>;
+  beforeAll(async () => {
+    outcomes = await outcomesOf(PROGRAMS, backend);
+  }, compileLimit(6));
+  it.each(Object.entries(PROGRAMS))('%s', (name, { comes }) => {
+    expect(outcomes.get(name)).toBe(comes);
+  });
+});

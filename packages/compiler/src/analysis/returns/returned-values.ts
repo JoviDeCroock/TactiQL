@@ -23,6 +23,7 @@ import { lineOf, lossIn } from '../resolution/lost-reads.ts';
 import { memberImplementations } from '../callbacks/member-writes.ts';
 import { functionsRun } from '../callbacks/bound-callbacks.ts';
 import { actionsOf, calleeFunction, functionFromDeclaration } from '../spreads/actions.ts';
+import { placedArguments } from '../spreads/returned-items.ts';
 import { foreignText } from '../places/storage.ts';
 import { mergeLost, resolve, union } from '../resolution/traced-values.ts';
 import { calledParameter, heldResult } from '../packages/sinks.ts';
@@ -318,7 +319,9 @@ export function fromReturned(mod: ModuleAnalysis,
       return returned.list ? { targets: EMPTY.targets, lazy, computed, page: true } : { targets: EMPTY.targets, lazy, computed };
     }
     case 'slot': {
-      const arg = (args ?? writtenArguments(mod, call))[returned.index];
+      const placed = placedArguments(mod, args ?? writtenArguments(mod, call));
+      // (After a spread the compiler cannot read, that spread: which argument is where is not known.)
+      const arg = placed[returned.index] ?? (placed.at(-1)?.kind === mod.kind.SpreadElement ? placed.at(-1) : undefined);
       // Not passed, where the parameter is then undefined or a default that holds no object (`defaultValue = undefined`).
       const parameter = fn.parameters[returned.index];
       if (!arg && parameter && !parameter.dotDotDotToken && (!parameter.initializer || primitiveOnly(mod, parameter.initializer) ||

@@ -377,6 +377,20 @@ export function spreadItems(mod: ModuleAnalysis, expression: Ast.Node, depth = 0
 }
 
 /**
+ * A call's arguments by their places, the lists spread among them read out (`f(...pair, todo)`, see `spreadItems`). One that
+ * cannot be read stays as it is, last: the compiler does not know the places after it.
+ */
+export function placedArguments(mod: ModuleAnalysis, args: readonly Ast.Node[]): readonly Ast.Node[] {
+  const out: Ast.Node[] = [];
+  for (const arg of args) {
+    const items = arg.kind === mod.kind.SpreadElement ? spreadItems(mod, (arg as Ast.SpreadElement).expression) : [arg];
+    out.push(...items ?? [arg]);
+    if (!items) break;
+  }
+  return out;
+}
+
+/**
  * Spreads a fragment where data is passed in. `call` is the call or JSX element doing
  * so, whose other arguments bind the fragment's arguments; without it (a function
  * handed over by reference) nothing is known about them.
