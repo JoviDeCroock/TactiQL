@@ -10,11 +10,9 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -24,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, generatedFiles, resolveConfig, type BackendName, type ResolvedConfig } from '../src/index.ts';
+import { contents } from './example-copy.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const todos = join(here, '..', '..', '..', 'examples', 'todos');
@@ -71,23 +70,6 @@ function project(name: string): ResolvedConfig {
     output: 'src/graphql.ts',
     backend: name.endsWith('tsrs') ? 'tsrs' : 'typescript',
   });
-}
-
-/** Every file under the root but node_modules, with a hash of its bytes and its modification time. */
-function contents(root: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const walk = (directory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      if (entry.name === 'node_modules') continue;
-      if (entry.isDirectory()) walk(path);
-      else
-        out[path.slice(root.length)] =
-          `${createHash('sha256').update(readFileSync(path)).digest('hex')} ${statSync(path).mtimeMs}`;
-    }
-  };
-  walk(root);
-  return out;
 }
 
 /** Where a compiler that writes keeps the record of what it generated (see generated-record.ts). */
