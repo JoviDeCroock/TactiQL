@@ -51,7 +51,6 @@ export function laterAround(mod: ModuleAnalysis, node: Ast.Node): Ast.JsxElement
     // Its own tag and attributes are not inside it: `<Later>` is not inside itself, and what
     // `pending` or `fallback` renders shows while the part is on its way, so it comes with the first.
     if (parent.kind === k.JsxElement && !same((parent as Ast.JsxElement).openingElement, child) && isLaterTag(mod, (parent as Ast.JsxElement).openingElement)) {
-      mod.laterElements.set((parent as Ast.JsxElement).openingElement.getStart(mod.sourceFile), parent as Ast.JsxElement);
       return parent as Ast.JsxElement;
     }
   }
@@ -89,7 +88,7 @@ export function checkLater(mod: ModuleAnalysis, calls: readonly CallLike[]): voi
       reportAt(mod, 'error', codes.laterNoDefer, element.tagName,
         `The schema does not declare @defer, so a response cannot come in parts and <${LATER}> cannot defer what is inside it. ` +
         "If the server answers @defer although its SDL leaves the directive out, say so in the config: later: 'defer'. " +
-        `If it does not, use ${'QueryBoundary'} and give the slow part a query of its own.`, { recipe: 'config-later' });
+        `If it does not, use QueryBoundary and give the slow part a query of its own.`, { recipe: 'config-later' });
     }
     return;
   }
@@ -199,7 +198,7 @@ export function laterSite(mod: ModuleAnalysis, later: Ast.JsxElement, element: A
   // list.tsx): a document's parts are told apart by their labels, and module names are as unique as
   // fragment names are (TACTIQL2001). The compiled `$parts` of this module holds the label, so it cannot
   // depend on which other modules an operation spreads beside it.
-  const owner = qualifiedName(mod, (fn && functionName(mod, fn)) ?? undefined);
+  const owner = qualifiedName(mod, fn && functionName(mod, fn));
   const component = (tag: Ast.Node) => graphqlName(textOf(mod, tag).split('.').at(-1)!);
   // (A tag bound by a value, `<Read>`: the component it is this time, so each one it may be has a label of its own.)
   const name = resolved !== undefined ? graphqlName(resolved) : component(element.tagName);
