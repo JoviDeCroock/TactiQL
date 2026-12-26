@@ -90,3 +90,46 @@ export function inArgument(client: Client) {
   sizes[0] = 2;
   return promise;
 }
+
+// Tested and read inside: the copy says both.
+export function testedInner(client: Client) {
+  const api = connect(client);
+  const flags = make();
+  const promise = api.query((query) => query.todos({ limit: 1 }).map((todo) => (flags.inner && flags.inner.wide ? todo.text : todo.id)));
+  change(flags);
+  return promise;
+}
+
+// The object itself is handed on: what is inside it is read when the response is in, so the field is fetched.
+export function handedOnByLet(client: Client) {
+  const api = connect(client);
+  const flags = make();
+  const seen: object[] = [];
+  const promise = api.query((query) => {
+    let { inner } = flags;
+    seen.push(inner);
+    return query.todos({ limit: 1 }).map((todo) => (flags.inner.wide ? todo.text : todo.id));
+  });
+  change(flags);
+  return promise;
+}
+
+// A variable around the call that the callback assigns, in each way there is: the assignment reaches it.
+export function assignsAround(client: Client) {
+  const api = connect(client);
+  let plain = 0;
+  let array = 0;
+  let object = 0;
+  let renamed = 0;
+  let loop = 0;
+  const done = api.query((query) => {
+    const count = query.todos({ limit: 3 }).length;
+    plain = count;
+    [array] = [count];
+    ({ object } = { object: count });
+    ({ count: renamed = 0 } = { count });
+    for (loop of [count]);
+    return { count, seen: plain + array + object + renamed + loop };
+  });
+  return done.then(() => [plain, array, object, renamed, loop]);
+}

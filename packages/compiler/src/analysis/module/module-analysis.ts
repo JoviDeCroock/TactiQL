@@ -467,6 +467,8 @@ export class ModuleAnalysis {
   captures = new Map<string, Capture[]>();
   /** The names an `api.query()` callback reads from around the call that it uses whole, which are not copied (see `adhocCaptures`). */
   capturedWhole = new Map<string, Map<string, Ast.Node>>();
+  /** Per `api.query()` callback, the paths of each declaration around the call whose object is copied as it is (see `readsLiveCapture`). */
+  capturedLive = new Map<string, Map<string, string[][]>>();
   /** The `this` an `api.query()` callback reads that is copied at the call: the name of the copy, and each `this` to rename. */
   thisReads = new Map<string, { name: string; nodes: Ast.Node[] }>();
   /** Whether `rewrites(..., true)` checks a state (see `heldEdits`). */

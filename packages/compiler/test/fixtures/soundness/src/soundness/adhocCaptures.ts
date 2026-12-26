@@ -211,3 +211,60 @@ export function readIntoLocal(client: Client, settings: Settings) {
   settings.limit = 2;
   return [first, call()];
 }
+
+// The object handed on by `let`, a default, `??` or a test of it: copied as far as it is read, as a `const` is.
+export function letThenRead(client: Client, settings: Settings) {
+  const api = connect(client);
+  const call = () => api.query((query) => {
+    let { nested } = settings;
+    return { count: query.todos({ limit: settings.nested.limit }).length, requested: nested.limit };
+  });
+  const first = call();
+  settings.nested.limit = 2;
+  return [first, call()];
+}
+
+export function letAssignedAgain(client: Client, settings: Settings) {
+  const api = connect(client);
+  const call = () => api.query((query) => {
+    let { nested } = settings;
+    if (!nested) nested = { limit: 5 };
+    return { count: query.todos({ limit: settings.nested.limit }).length, requested: nested.limit };
+  });
+  const first = call();
+  settings.nested.limit = 2;
+  return [first, call()];
+}
+
+export function defaultThenRead(client: Client, settings: Settings) {
+  const api = connect(client);
+  const call = () => api.query((query) => {
+    const { nested = { limit: 5 } } = settings;
+    return { count: query.todos({ limit: settings.nested.limit }).length, requested: nested.limit };
+  });
+  const first = call();
+  settings.nested.limit = 2;
+  return [first, call()];
+}
+
+export function nullishThenRead(client: Client, settings: Settings) {
+  const api = connect(client);
+  const call = () => api.query((query) => {
+    const nested = settings.nested ?? { limit: 5 };
+    return { count: query.todos({ limit: settings.nested.limit }).length, requested: nested.limit };
+  });
+  const first = call();
+  settings.nested.limit = 2;
+  return [first, call()];
+}
+
+export function testedThenRead(client: Client, settings: Settings) {
+  const api = connect(client);
+  const call = () => api.query((query) => {
+    const { nested } = settings;
+    return { count: query.todos({ limit: settings.nested.limit }).length, requested: nested ? nested.limit : 0 };
+  });
+  const first = call();
+  settings.nested.limit = 2;
+  return [first, call()];
+}

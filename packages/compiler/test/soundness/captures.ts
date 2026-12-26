@@ -85,12 +85,14 @@ export function captures(suite: Suite): void {
     });
     const call = (name: string) =>
       new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined);
-    for (const name of ['inTest', 'constKey', 'parameterKey', 'keyIn', 'inNested', 'optionalChain']) {
+    for (const name of ['inTest', 'constKey', 'parameterKey', 'keyIn', 'inNested', 'optionalChain', 'testedInner']) {
       expect([name, await call(name)]).toEqual([name, ['1']]);
     }
     // Used whole: the guard reads the object when the response is in, and the field is there.
     expect(await call('usedWhole')).toEqual([['todo 1', 3]]);
     expect(await call('passedWhole')).toEqual([['todo 1', 3]]);
+    expect(await call('handedOnByLet')).toEqual(['todo 1']);
+    expect(await call('assignsAround')).toEqual([3, 3, 3, 3, 3]);
     const documents = Object.fromEntries(
       compile('adhocGuards.ts').operations.map((operation) => [operation.name, operation.document]),
     );

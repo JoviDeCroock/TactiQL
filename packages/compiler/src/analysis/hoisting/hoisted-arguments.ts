@@ -13,7 +13,7 @@ import { signalRead } from '../returns/settled-bindings.ts';
 import { declarationOf, symbolAt } from '../checker-access.ts';
 import { isConstName, writesOf } from '../bindings/assignments.ts';
 import { adhocLocal, argumentLocal, hasDefaults, isModuleContextRead, readsArgument } from './page-parameters.ts';
-import { copiedThis, readsWholeCapture, thisOwner } from '../module/captures.ts';
+import { copiedThis, readsLiveCapture, readsWholeCapture, thisOwner } from '../module/captures.ts';
 import { moduleConstMember } from '../argument-sites.ts';
 import { pureCall, pureOperands } from './pure-calls.ts';
 import { keyRunsGetter, pathRunsGetter } from './quiet-code.ts';
@@ -42,6 +42,8 @@ export function canHoist(mod: ModuleAnalysis, expression: Ast.Node, operation: O
     // written into the call, and what it guards is fetched whatever it answers (QA13 #16). A signal's
     // `value` is state, the same in one render.
     if (result && rule === 'guard' && readsGetter(mod, expression, meta)) result = false;
+    // Nor one that reads inside an object the callback's copy has as it is, which may change while the request is in flight.
+    if (result && rule === 'guard' && inAdhocCallback(mod, expression, meta) && readsLiveCapture(mod, expression, meta.pages!.page)) result = false;
     mod.hoistable.set(cacheKey, result);
   }
   return result;

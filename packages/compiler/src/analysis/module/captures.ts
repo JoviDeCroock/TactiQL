@@ -5,14 +5,14 @@
 import { getNullableType, isInputObjectType, isListType, parseType, typeFromAST, type GraphQLField, type GraphQLInputObjectType, type GraphQLInputType } from 'graphql';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
-import type { Capture, FnNode, OperationMeta } from '../analysis-types.ts';
+import type { Capture, FnNode, OperationMeta, Write } from '../analysis-types.ts';
 import { within } from '../analyze-functions.ts';
 import { COMPUTED_KEY, PRESENCE, THIS_BINDING } from '../analyze-tables.ts';
 import type { Edit } from '../analysis-results.ts';
 import type { ModuleAnalysis } from './module-analysis.ts';
 import { namesBound } from './compiled-imports.ts';
 import { isFunctionBoundary, isWrapper, literalKey, skipOuter, textOf } from '../syntax-helpers.ts';
-import { isConstName, writesOf } from '../bindings/assignments.ts';
+import { classifyWrite, isAssignment, isConstName, writesOf } from '../bindings/assignments.ts';
 import { usesOf } from '../argument-sites.ts';
 import { bindingOf } from './compiled-calls.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
@@ -33,6 +33,89 @@ export function resolvedParamEdit(mod: ModuleAnalysis, param: Ast.ParameterDecla
 }
 
 /**
+ * The longest chain of property reads from a value, with a name each (`settings.nested.size`, `settings?.['size']`,
+ * `(settings as S).size`), to the object a method called at its end is called on.
+ */
+function chainFrom(mod: ModuleAnalysis, node: Ast.Node, callback: FnNode): { top: Ast.Node; path: string[] } {
+  const k = mod.kind;
+  let top: Ast.Node = node;
+  const path: string[] = [];
+  for (let parent = top.parent; parent; parent = top.parent) {
+    if (isWrapper(mod, parent)) top = parent;
+    else if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, top)) {
+      path.push((parent as Ast.PropertyAccessExpression).name.text);
+      top = parent;
+    } else if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, top)) {
+      const argument = (parent as Ast.ElementAccessExpression).argumentExpression;
+      const key = literalKey(mod, argument) ?? capturedKey(mod, argument, callback);
+      if (key === undefined) break;
+      path.push(key);
+      top = parent;
+    } else break;
+  }
+  // A method called on the chain gets the object it is called on: the chain stops before it.
+  if (path.length && top.parent?.kind === k.CallExpression && same((top.parent as Ast.CallExpression).expression, top)) path.pop();
+  // `'wide' in flags`, `key in flags`: whether the key is there, as of the call.
+  const test = top.parent;
+  if (test?.kind === k.BinaryExpression && (test as Ast.BinaryExpression).operatorToken.kind === k.InKeyword && same((test as Ast.BinaryExpression).right, top)) {
+    const left = (test as Ast.BinaryExpression).left;
+    // `#offset in this`: a private name is copied under a key of its own (see `capturedCopy`).
+    const key = left.kind === k.PrivateIdentifier ? (left as Ast.PrivateIdentifier).text : literalKey(mod, left) ?? capturedKey(mod, left, callback);
+    if (key !== undefined) path.push(PRESENCE + key);
+  }
+  return { top, path };
+}
+
+/**
+ * A path of an object that is copied when the call is made. `live`: what is at its end is an object, copied as it is;
+ * `tested`: only whether it is there is read.
+ */
+interface CopiedPath { names: string[]; live?: boolean; tested?: boolean }
+
+/** Whether a value is only tested: `if (page)`, `!page`, `page ? a : b`, `page && page.limit`, `page == null`. */
+function tested(mod: ModuleAnalysis, node: Ast.Node): boolean {
+  const k = mod.kind;
+  const { parent } = node;
+  if (!parent) return false;
+  if (parent.kind === k.PrefixUnaryExpression) return (parent as Ast.PrefixUnaryExpression).operator === k.ExclamationToken;
+  if (parent.kind === k.IfStatement || parent.kind === k.WhileStatement) return same((parent as Ast.IfStatement).expression, node);
+  if (parent.kind === k.ConditionalExpression) return same((parent as Ast.ConditionalExpression).condition, node);
+  if (parent.kind !== k.BinaryExpression) return false;
+  const { left, right, operatorToken } = parent as Ast.BinaryExpression;
+  if (operatorToken.kind === k.AmpersandAmpersandToken) return same(left, node);
+  if (![k.EqualsEqualsToken, k.EqualsEqualsEqualsToken, k.ExclamationEqualsToken, k.ExclamationEqualsEqualsToken].includes(operatorToken.kind)) return false;
+  const other = same(left, node) ? right : left;
+  return other.kind === k.NullKeyword || (other.kind === k.Identifier && (other as Ast.Identifier).text === 'undefined');
+}
+
+/** The name or pattern that declares what `node` holds: its initializer (`direct`), a default, or a side of `??`, `||` or `? :` that is one. */
+function declaredWith(mod: ModuleAnalysis, node: Ast.Node): { name: Ast.Node; direct: boolean } | undefined {
+  const k = mod.kind;
+  let value = node;
+  for (let parent = value.parent; parent; parent = value.parent) {
+    const operator = parent.kind === k.BinaryExpression ? (parent as Ast.BinaryExpression).operatorToken.kind : undefined;
+    if ((parent.kind === k.VariableDeclaration || parent.kind === k.BindingElement) && same((parent as Ast.VariableDeclaration).initializer, value)) {
+      return { name: (parent as Ast.VariableDeclaration).name, direct: value === node && parent.kind === k.VariableDeclaration };
+    }
+    if (!isWrapper(mod, parent) && operator !== k.QuestionQuestionToken && operator !== k.BarBarToken &&
+        (parent.kind !== k.ConditionalExpression || same((parent as Ast.ConditionalExpression).condition, value))) return undefined;
+    value = parent;
+  }
+  return undefined;
+}
+
+/** Whether what is written to a name takes no account of the value it had: `n = 1`, `[n] = list`, `for (n of list)`, `n ??= 1` as a statement. */
+function replaced(mod: ModuleAnalysis, node: Ast.Node): boolean {
+  const k = mod.kind;
+  const { parent } = node;
+  if (!parent || parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression) return false;
+  if (!isAssignment(mod, parent) || parent.operatorToken.kind === k.EqualsToken) return true;
+  const operator = parent.operatorToken.kind;
+  return parent.parent?.kind === k.ExpressionStatement &&
+    (operator === k.QuestionQuestionEqualsToken || operator === k.BarBarEqualsToken || operator === k.AmpersandAmpersandEqualsToken);
+}
+
+/**
  * What an ad-hoc query's callback reads from around the call that a statement could
  * change before the response is in, evaluated when the call is made and handed to the
  * read (see `capturesEdit`), so two calls in flight each read their own:
@@ -47,74 +130,53 @@ export function adhocCaptures(mod: ModuleAnalysis, callback: FnNode): Capture[] 
   const known = mod.captures.get(keyOf(callback));
   if (known) return known;
   const k = mod.kind;
-  const roots = new Map<string, { declaration: Ast.Node; whole: boolean; written: boolean; paths: string[][]; use?: Ast.Node }>();
+  const roots = new Map<string, { declaration: Ast.Node; whole: boolean; written: boolean; paths: string[][]; tests: string[][]; use?: Ast.Node }>();
   // The input type of each path that is a field argument read from an arguments object (by name, then path).
   const typed = new Map<string, GraphQLInputType>();
+  const live = new Map<string, string[][]>();
+  // Assigned, also by a pattern (`[n] = list`) or a loop (`for (n of list)`), counted or deleted.
   const written = (node: Ast.Node): boolean => {
-    const parent = node.parent;
-    if (!parent) return false;
-    if (parent.kind === k.BinaryExpression) {
-      const binary = parent as Ast.BinaryExpression;
-      return same(skipOuter(mod, binary.left), node) && binary.operatorToken.kind >= k.FirstAssignment && binary.operatorToken.kind <= k.LastAssignment;
-    }
-    if (parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression) {
-      const operator = (parent as Ast.PrefixUnaryExpression).operator;
-      return operator === k.PlusPlusToken || operator === k.MinusMinusToken;
-    }
-    return parent.kind === k.DeleteExpression;
+    const writes: Write[] = [];
+    classifyWrite(mod, node, writes);
+    return writes.length > 0 || node.parent?.kind === k.DeleteExpression;
   };
-  const chain = (node: Ast.Node): { top: Ast.Node; path: string[] } => {
-    let top: Ast.Node = node;
-    const path: string[] = [];
-    for (let parent = top.parent; parent; parent = top.parent) {
-      if (isWrapper(mod, parent)) top = parent;
-      else if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, top)) {
-        path.push((parent as Ast.PropertyAccessExpression).name.text);
-        top = parent;
-      } else if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, top)) {
-        const argument = (parent as Ast.ElementAccessExpression).argumentExpression;
-        const key = literalKey(mod, argument) ?? capturedKey(mod, argument, callback);
-        if (key === undefined) break;
-        path.push(key);
-        top = parent;
-      } else break;
-    }
-    // A method called on the chain gets the object it is called on: the chain stops before it.
-    if (path.length && top.parent?.kind === k.CallExpression && same((top.parent as Ast.CallExpression).expression, top)) path.pop();
-    // `'wide' in flags`, `key in flags`: whether the key is there, as of the call.
-    const test = top.parent;
-    if (test?.kind === k.BinaryExpression && (test as Ast.BinaryExpression).operatorToken.kind === k.InKeyword && same((test as Ast.BinaryExpression).right, top)) {
-      const left = (test as Ast.BinaryExpression).left;
-      // `#offset in this`: a private name is copied under a key of its own (see `capturedCopy`).
-      const key = left.kind === k.PrivateIdentifier ? (left as Ast.PrivateIdentifier).text : literalKey(mod, left) ?? capturedKey(mod, left, callback);
-      if (key !== undefined) path.push(PRESENCE + key);
-    }
-    return { top, path };
-  };
-  // The paths read from the end of a chain: `[[]]` for the value itself, and through a const
-  // the callback declares with it (`const { page } = settings; page.limit`) what is read of
-  // the names it binds. Undefined when one of them is written or used in a way not followed.
-  const declaredReads = (top: Ast.Node, depth: number): string[][] | undefined => {
-    const declaration = top.parent;
-    if (declaration?.kind !== k.VariableDeclaration || !same((declaration as Ast.VariableDeclaration).initializer, top)) return [[]];
-    const variable = declaration as Ast.VariableDeclaration;
-    const bound = patternBindings(mod, variable.name);
-    if (!bound || !isConstName(mod, variable.name) || depth > 4) return patternPaths(mod, variable.name);
-    const out: string[][] = [];
+  const chain = (node: Ast.Node) => chainFrom(mod, node, callback);
+  // The paths read from the end of a chain: `[]` for the value itself, and through a name the callback
+  // declares with it (`const { page } = settings; page.limit`), what is read of it. Undefined when one
+  // is written or used in a way not followed. A const's own object used whole is undefined too; one that
+  // `let`, a default, `??` or `? :` hands on is `live`, the object itself in the copy.
+  const declaredReads = (top: Ast.Node, depth: number): CopiedPath[] | undefined => {
+    const declared = declaredWith(mod, top);
+    if (!declared) return [{ names: [] }];
+    const bound = patternBindings(mod, declared.name);
+    if (!bound) return undefined;
+    const strict = declared.direct && isConstName(mod, declared.name) && !bound.some(({ defaulted }) => defaulted);
+    const itself = bound.map(({ path }): CopiedPath => ({ names: path, live: true }));
+    if (depth > 4) return itself;
+    const out: CopiedPath[] = [];
     for (const { name, path } of bound) {
       const uses = usesOf(mod, name).filter((use) => within(use, callback));
-      // Not read at all: the copy needs nothing of it.
+      // Not read at all: the copy needs nothing of it but what the pattern goes through to it.
+      if (!uses.length && path.length > 1) out.push({ names: path });
       for (const use of uses) {
         const inner = chain(use);
-        if (written(inner.top) || (inner.top !== use && written(use))) return undefined;
-        const deeper = declaredReads(inner.top, depth + 1);
-        if (!deeper) return undefined;
+        const assigned = written(inner.top) || (inner.top !== use && written(use));
+        // The name gets another value: what it had is not read here.
+        if (assigned && !inner.path.length && replaced(mod, inner.top)) continue;
+        // `if (nested)`: whether it is there, which its copy says too.
+        if (tested(mod, inner.top)) {
+          out.push({ names: [...path, ...inner.path], tested: true });
+          continue;
+        }
+        const deeper = assigned ? undefined : declaredReads(inner.top, depth + 1);
         // Read whole: a value that is not an object is copied as is; an object would be the live one.
-        if (!inner.path.length && deeper.some((names) => !names.length) && !isPrimitiveValue(mod, use)) return undefined;
-        out.push(...deeper.map((names) => [...path, ...inner.path, ...names]));
+        if (deeper && (inner.path.length || deeper.every(({ names }) => names.length) || isPrimitiveValue(mod, use))) {
+          out.push(...deeper.map((each) => ({ ...each, names: [...path, ...inner.path, ...each.names] })));
+        } else if (strict) return undefined;
+        else out.push({ names: path, live: true });
       }
     }
-    return out.length ? out : patternPaths(mod, variable.name);
+    return out.length ? out : itself;
   };
   // `this` where it is the instance or the object the call is made in (see `copiedThis`): copied like a name.
   const thisName = copiedThis(mod, callback) ? bindingOf(mod, THIS_BINDING) : undefined;
@@ -128,7 +190,7 @@ export function adhocCaptures(mod: ModuleAnalysis, callback: FnNode): Capture[] 
       if (declaration && (own || (!within(declaration, callback) && (kind === k.VariableDeclaration || kind === k.BindingElement || kind === k.Parameter)))) {
         const name = own ? thisName! : (node as Ast.Identifier).text;
         let root = roots.get(name);
-        if (!root) roots.set(name, (root = { declaration, whole: false, written: false, paths: [] }));
+        if (!root) roots.set(name, (root = { declaration, whole: false, written: false, paths: [], tests: [] }));
         // The longest chain of property reads from the name, with a name each: `settings.nested.size`,
         // `settings?.size`, `settings['size']`, `settings!.size`, `(settings as S).size`. The copy
         // keeps a null or undefined on the way, so an optional read stops where it stopped.
@@ -137,7 +199,8 @@ export function adhocCaptures(mod: ModuleAnalysis, callback: FnNode): Capture[] 
           if (top === node) root.written = true;
           else root.whole = true;
           root.use ??= top;
-        } else if (argumentObjectRead(mod, top)) {
+        } else if (path.length && tested(mod, top)) root.tests.push(path);
+        else if (argumentObjectRead(mod, top)) {
           // `query.todos(paging)`, `{ ...paging }`, `big ? large : small`: the arguments it holds, an input object or a list copied as deep as it is read.
           for (const { name: argument, type } of argumentObjectRead(mod, top)!) {
             root.paths.push([...path, argument]);
@@ -146,12 +209,16 @@ export function adhocCaptures(mod: ModuleAnalysis, callback: FnNode): Capture[] 
         } else {
           // `const { limit, nested: { size } } = settings`, `const page = settings.page`: what the
           // callback reads of the names it declares.
-          const read = declaredReads(top, 0)?.map((names) => [...path, ...names]);
+          const read = declaredReads(top, 0)?.map((each) => ({ ...each, names: [...path, ...each.names] }));
           // `const copy = settings`: the object itself.
-          if (!read || read.some((names) => !names.length)) {
+          if (!read || read.some(({ names }) => !names.length)) {
             root.whole = true;
             root.use ??= top.parent ?? top;
-          } else root.paths.push(...read);
+          } else {
+            for (const each of read) (each.tested ? root.tests : root.paths).push(each.names);
+            const objects = read.filter((each) => each.live).map(({ names }) => names);
+            if (objects.length) live.set(keyOf(declaration), [...(live.get(keyOf(declaration)) ?? []), ...objects]);
+          }
         }
       }
     }
@@ -162,6 +229,8 @@ export function adhocCaptures(mod: ModuleAnalysis, callback: FnNode): Capture[] 
   const whole = new Map<string, Ast.Node>();
   for (const [name, root] of [...roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (root.written) continue;
+    // Tested and read deeper, the copy of what is read says whether it is there; tested only, it is copied as it is.
+    for (const path of root.tests.sort((a, b) => b.length - a.length)) if (!root.paths.some((read) => path.every((key, index) => key === read[index]))) root.paths.push(path);
     if (!root.whole) out.push({ name, value: capturedCopy(mod, name === thisName ? 'this' : name, root.paths, (path) => typed.get([name, ...path].join('\u0000'))) });
     else if (isMutableBinding(mod, root.declaration)) out.push({ name, value: name });
     // Used whole, its properties are the live object's when the read runs: not hoisted from (see `checkHoist`).
@@ -169,6 +238,7 @@ export function adhocCaptures(mod: ModuleAnalysis, callback: FnNode): Capture[] 
   }
   mod.captures.set(keyOf(callback), out);
   mod.capturedWhole.set(keyOf(callback), whole);
+  mod.capturedLive.set(keyOf(callback), live);
   // The read gets the copy under its own name: each `this` it reads becomes that name (see `capturesEdit`).
   if (thisName && roots.has(thisName) && !roots.get(thisName)!.whole) mod.thisReads.set(keyOf(callback), { name: thisName, nodes: thisNodes });
   return out;
@@ -289,6 +359,33 @@ function wholeCaptureRead(mod: ModuleAnalysis, node: Ast.Node, meta: OperationMe
   return use ? { name: base, use } : undefined;
 }
 
+/**
+ * Whether a guard in an `api.query()` callback reads inside an object the copy has as it is (`CopiedPath.live`), by a name
+ * around the call or a const of the callback: it may answer otherwise when the code tests it than when the call is made.
+ */
+export function readsLiveCapture(mod: ModuleAnalysis, guard: Ast.Node, callback: FnNode): boolean {
+  adhocCaptures(mod, callback);
+  const live = mod.capturedLive.get(keyOf(callback));
+  if (!live?.size) return false;
+  const k = mod.kind;
+  const reads = (node: Ast.Node, inside: boolean): boolean => {
+    if (node.kind === k.Identifier && isValueReference(mod, node)) {
+      const declaration = declarationOf(mod, node);
+      const { path } = chainFrom(mod, node, callback);
+      if (declaration && live.get(keyOf(declaration))?.some((object) =>
+        (inside ? object.length <= path.length : object.length < path.length) && object.every((name, index) => name === path[index]))) return true;
+      let holder = declaration;
+      while (holder?.kind === k.BindingElement) holder = holder.parent.parent;
+      const value = holder?.kind === k.VariableDeclaration && within(holder, callback) ? (holder as Ast.VariableDeclaration).initializer : undefined;
+      if (value && isConstName(mod, (holder as Ast.VariableDeclaration).name) && reads(value, true)) return true;
+    }
+    let found = false;
+    node.forEachChild((child) => { found ||= reads(child, inside); });
+    return found;
+  };
+  return reads(guard, false);
+}
+
 /** A read of a name an `api.query()` callback uses whole, anywhere in `expression`. */
 export function wholeCaptureIn(mod: ModuleAnalysis, expression: Ast.Node, meta: OperationMeta): { name: Ast.Node; use: Ast.Node } | undefined {
   const k = mod.kind;
@@ -303,18 +400,21 @@ export function wholeCaptureIn(mod: ModuleAnalysis, expression: Ast.Node, meta: 
   return found;
 }
 
-/** The names an object binding pattern (or a name) binds, each with the property path it reads. */
-function patternBindings(mod: ModuleAnalysis, pattern: Ast.Node): { name: Ast.Identifier; path: string[] }[] | undefined {
+/**
+ * The names an object binding pattern (or a name) binds, each with the property path it reads, and whether that may be
+ * a default's; undefined when it may read any property (a rest element, a computed key, an array pattern, which iterates).
+ */
+function patternBindings(mod: ModuleAnalysis, pattern: Ast.Node): { name: Ast.Identifier; path: string[]; defaulted?: boolean }[] | undefined {
   const k = mod.kind;
   if (pattern.kind === k.Identifier) return [{ name: pattern as Ast.Identifier, path: [] }];
   if (pattern.kind !== k.ObjectBindingPattern) return undefined;
-  const out: { name: Ast.Identifier; path: string[] }[] = [];
+  const out: { name: Ast.Identifier; path: string[]; defaulted?: boolean }[] = [];
   for (const element of (pattern as Ast.ObjectBindingPattern).elements) {
-    if (element.dotDotDotToken || element.initializer || !element.name) return undefined;
+    if (element.dotDotDotToken || !element.name) return undefined;
     const key = element.propertyName ? nameOfProperty(mod, element.propertyName) : element.name.kind === k.Identifier ? (element.name as Ast.Identifier).text : undefined;
     const inner = key === undefined ? undefined : patternBindings(mod, element.name);
     if (!inner) return undefined;
-    out.push(...inner.map(({ name, path }) => ({ name, path: [key!, ...path] })));
+    out.push(...inner.map(({ name, path, defaulted }) => ({ name, path: [key!, ...path], defaulted: defaulted || !!element.initializer })));
   }
   return out;
 }
@@ -331,27 +431,6 @@ export function primitiveType(mod: ModuleAnalysis, type: Sync.Type): boolean {
   const primitive = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike |
     TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void | TypeFlags.EnumLike;
   return members.every((member) => !!(member.flags & primitive));
-}
-
-/**
- * The property paths an object binding pattern reads of what it destructures, or
- * undefined when it may read any (a rest element, a computed key, an array pattern,
- * which iterates).
- */
-function patternPaths(mod: ModuleAnalysis, pattern: Ast.Node): string[][] | undefined {
-  const k = mod.kind;
-  if (pattern.kind === k.Identifier) return [[]];
-  if (pattern.kind !== k.ObjectBindingPattern) return undefined;
-  const out: string[][] = [];
-  for (const element of (pattern as Ast.ObjectBindingPattern).elements) {
-    if (element.dotDotDotToken) return undefined;
-    const name = element.name;
-    const key = element.propertyName ? nameOfProperty(mod, element.propertyName) : name?.kind === k.Identifier ? (name as Ast.Identifier).text : undefined;
-    const inner = key === undefined || !name ? undefined : patternPaths(mod, name);
-    if (!inner) return undefined;
-    out.push(...inner.map((names) => [key!, ...names]));
-  }
-  return out;
 }
 
 /** A printed GraphQL input type (`[ID!]!`) of the schema. */
