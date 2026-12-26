@@ -18,7 +18,7 @@ async function until(condition: () => boolean, what: string): Promise<void> {
 const button = (container: Element, label: string) =>
   [...container.querySelectorAll('button')].find((element) => element.textContent?.includes(label))!;
 
-export async function interact(cache: 'document' | 'graphcache' = 'document'): Promise<Record<string, unknown>> {
+export async function interact(cache: 'document' | 'graphcache'): Promise<Record<string, unknown>> {
   const recorded = recordedFetch(recordings);
   const container = document.createElement('div');
   document.body.append(container);
@@ -45,14 +45,12 @@ export async function interact(cache: 'document' | 'graphcache' = 'document'): P
   // Infinite scroll: the button at the end loads the next page (the test clicks it).
   button(container, 'More').click();
   await until(() => cards() === 48, 'the second page');
-  snapshots.twoPages = cards();
 
   // Search by name, then filter by type: the `where` input object changes, the list starts over.
   const form = container.querySelector('form')!;
   form.querySelector('input')!.value = 'char';
   form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await until(() => text().includes('charizard') && !text().includes('bulbasaur'), 'the search');
-  snapshots.searched = cards();
   const type = container.querySelector('select')!;
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(type, 'fire');
   type.dispatchEvent(new Event('change', { bubbles: true }));

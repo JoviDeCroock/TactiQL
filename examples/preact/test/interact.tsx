@@ -9,8 +9,6 @@ import { connect } from '../src/graphql';
 import { heldResponses, holdResponses, requests } from '../src/server';
 import { titleFor, viewer } from '../src/Viewer';
 
-export { requests } from '../src/server';
-
 async function until(condition: () => boolean, what: string): Promise<void> {
   for (let attempt = 0; attempt < 500; attempt++) {
     if (condition()) return;
@@ -48,7 +46,6 @@ export async function interact(): Promise<Record<string, string>> {
   await until(() => html().includes('<s>Write the compiler</s>'), 'the optimistic toggle');
   snapshots.optimistic = html();
   await until(() => heldResponses() === 1, 'the held mutation');
-  snapshots.heldWhileShown = String(heldResponses());
   release();
   await until(() => listRequests() > listedBefore && heldResponses() === 0, 'the refetched list');
   await until(() => html().includes('<s>Write the compiler</s>'), 'the toggled todo');

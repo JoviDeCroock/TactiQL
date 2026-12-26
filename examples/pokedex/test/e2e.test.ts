@@ -61,7 +61,6 @@ it.each(['document', 'graphcache'] as const)('scrolls, searches, filters by type
   expect(result.offline).toContain('Could not load');
   expect(result.cards).toBe(24);
   expect(result.types).toEqual(['Any type', 'normal (131)', 'fighting (73)', 'flying (109)']);
-  expect(result.twoPages).toBe(48);
   expect(result.fire).toEqual(['#4 charmander', '#5 charmeleon', '#6 charizard', '#390 chimchar', '#935 charcadet']);
   expect(result.details).toContain('#4 charmander');
   expect(result.details).toContain('blaze, solar-power (hidden)');

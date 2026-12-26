@@ -21,7 +21,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'node_modules', '.tactiql-ssr-e2e');
 
 let server: AppServer;
-let mistakes: { boundaries: Render; shell: Render };
+let mistakes: { boundaries: Render };
 
 beforeAll(async () => {
   const previous = process.env.NODE_ENV;
@@ -73,19 +73,15 @@ const asked = (from: 'server' | 'browser') => state.requests.filter((each) => ea
 function stream(url: string, headers: Record<string, string> = {}) {
   let text = '';
   let status = 0;
-  let ended = false;
   const done = new Promise<void>((resolve, reject) => {
     httpRequest(url, { headers }, (response) => {
       status = response.statusCode ?? 0;
       response.setEncoding('utf8');
       response.on('data', (chunk: string) => (text += chunk));
-      response.on('end', () => {
-        ended = true;
-        resolve();
-      });
+      response.on('end', resolve);
     }).on('error', reject).end();
   });
-  return { text: () => text, status: () => status, ended: () => ended, done };
+  return { text: () => text, status: () => status, done };
 }
 
 function newBrowser(): Browser {

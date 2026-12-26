@@ -58,7 +58,6 @@ export async function interact(): Promise<Record<string, unknown>> {
   // The next page, by its number.
   button(container, 'More').click();
   await until(() => container.querySelectorAll('li').length === 40, 'the second page');
-  snapshots.twoPages = container.querySelectorAll('li').length;
 
   // A filter held in a signal: the list starts over from its first page.
   const status = container.querySelector('select')!;

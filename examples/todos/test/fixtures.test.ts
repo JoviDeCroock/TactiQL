@@ -112,8 +112,7 @@ function entryOf(project: Project): string {
   const imports = cases.map((entry, index) => `import * as m${index} from ${path(entry.module)};`);
   const list = cases.map((entry, index) => {
     const props = `{ ${Object.entries(entry.props).map(([prop, code]) => `${JSON.stringify(prop)}: ${code}`).join(', ')} }`;
-    const component = entry.exported ? `m${index}[${JSON.stringify(entry.component)}]` : `(m${index} as Record<string, any>)[${JSON.stringify(entry.component)}]`;
-    const typed = entry.exported ? `${props} satisfies Partial<PropsOf<typeof ${component}>>` : props;
+    const typed = entry.exported ? `${props} satisfies Partial<PropsOf<typeof m${index}[${JSON.stringify(entry.component)}]>>` : props;
     // As a test pastes it: each fixture as the prop it is printed for (other props it takes left out).
     const attributes = Object.entries(entry.props).map(([prop, code]) => (/^[A-Za-z_$][\w$]*$/.test(prop) ? `${prop}={${code}}` : `{...{ ${JSON.stringify(prop)}: ${code} }}`));
     const element = entry.exported ? `() => <m${index}.${entry.component} {...rest} ${attributes.join(' ')} />` : 'undefined';
