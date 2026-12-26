@@ -7,50 +7,26 @@
  * for as long. Counted here by the calls that build the manifest, on a project that persists its
  * operations (the only kind a closing session built it for).
  */
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { BuildSession } from '@tactiql/compiler';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import type { LoaderOptions } from '../src/loader.ts';
 import { closeSessions, sessionCount } from '../src/session-host.ts';
-import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { load, project } from './loader-project.ts';
 
-// Sessions in this process, where the test sees them, as the shared compiler process holds them.
-process.env.TACTIQL_NEXT_SHARED_COMPILER = '0';
-
-const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-session-close-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-
-function load(options: LoaderOptions, file: string): Promise<{ code?: string; error?: string }> {
-  return new Promise((resolve) => {
-    tactiqlLoader.call(
-      {
-        resourcePath: file,
-        mode: 'production',
-        getOptions: () => options,
-        async: () => (error, code) => resolve(error ? { error: error.message } : { code: code! }),
-        addDependency: () => {},
-        addContextDependency: () => {},
-        emitWarning: () => {},
-      },
-      readFileSync(file, 'utf8'),
-    );
-  });
-}
 
 describe('closing the sessions of a process that compiles for Turbopack', () => {
   it(
     "asks for no manifest of the project's operations: nothing reads it once the process ends",
     async () => {
-      const root = join(scratch, 'project');
-      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
-      linkRuntime(root);
+      const root = project(scratch, 'project');
       const options: LoaderOptions = { root, config: { schema: 'schema.graphql', persisted: true } };
-      const compiled = await load(options, join(root, 'src', 'queries.ts'));
+      const compiled = await load(options, join(root, 'src', 'queries.ts'), 'production');
       expect(compiled.error).toBeUndefined();
       expect(sessionCount(root)).toBe(1);
       const manifests = vi.spyOn(BuildSession.prototype, 'manifest');

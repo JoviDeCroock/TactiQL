@@ -7,7 +7,6 @@
  * compiles on its own, on the Vite plugin's test project.
  */
 import {
-  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -18,59 +17,21 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import type { LoaderOptions } from '../src/loader.ts';
 import { closeSessions, sessionCount } from '../src/session-host.ts';
-import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 import { addManifestConflict } from '../../compiler/test/manifestConflict.ts';
+import { load, project } from './loader-project.ts';
 
-// Sessions in this process, where the test sees them: the shared compiler process has its own test (shared-compiler.test.ts).
-process.env.TACTIQL_NEXT_SHARED_COMPILER = '0';
-
-const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-loader-catch-up-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-
-/** Runs the loader on a module as a Turbopack worker does: its code or the error it fails with, and what it told Turbopack to watch. */
-function load(
-  options: LoaderOptions,
-  file: string,
-  mode: 'development' | 'production' = 'development',
-): Promise<{ code?: string; error?: string; files: string[]; directories: string[]; warnings: string[] }> {
-  const files: string[] = [];
-  const directories: string[] = [];
-  const warnings: string[] = [];
-  return new Promise((resolve) => {
-    tactiqlLoader.call(
-      {
-        resourcePath: file,
-        mode,
-        getOptions: () => options,
-        async: () => (error, code) =>
-          resolve({
-            ...(error ? { error: error.message } : { code: code! }),
-            files: [...new Set(files)].sort(),
-            directories: [...new Set(directories)].sort(),
-            warnings,
-          }),
-        addDependency: (dependency) => void files.push(dependency),
-        addContextDependency: (directory) => void directories.push(directory),
-        emitWarning: (warning) => void warnings.push(warning.message),
-      },
-      readFileSync(file, 'utf8'),
-    );
-  });
-}
 
 it(
   'next build fails if two unbundled modules prevent writing the persisted manifest',
   async () => {
-    const root = join(scratch, 'conflict');
-    cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
-    linkRuntime(root);
+    const root = project(scratch, 'conflict');
     const options: LoaderOptions = {
       root,
       config: { schema: 'schema.graphql', persisted: true },
@@ -100,9 +61,7 @@ describe('next dev: a worker compiling on its own', () => {
   it(
     'removes the last operation from the manifest when its module stops making a query',
     async () => {
-      const root = join(scratch, 'last-query');
-      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
-      linkRuntime(root);
+      const root = project(scratch, 'last-query');
       rmSync(join(root, 'src'), { recursive: true });
       mkdirSync(join(root, 'src'));
       const options: LoaderOptions = {
@@ -135,9 +94,7 @@ export const viewer = defineQuery((query) => query.viewer?.name);`;
   it(
     'retries a failed manifest write and restores the manifest after the output directory was cleaned',
     async () => {
-      const root = join(scratch, 'manifest');
-      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
-      linkRuntime(root);
+      const root = project(scratch, 'manifest');
       const options: LoaderOptions = {
         root,
         config: { schema: 'schema.graphql', persisted: true },
@@ -170,9 +127,7 @@ export const viewer = defineQuery((query) => query.viewer?.name);`;
   it(
     'reloads a config helper outside the TypeScript project, including one that appears after the config edit',
     async () => {
-      const root = join(scratch, 'new-config');
-      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
-      linkRuntime(root);
+      const root = project(scratch, 'new-config');
       const options: LoaderOptions = { root, config: 'tactiql.config.mjs' };
       const file = join(root, 'src', 'queries.ts');
       const config = join(root, 'tactiql.config.mjs');
@@ -211,9 +166,7 @@ export const viewer = defineQuery((query) => query.viewer?.name);`;
   it(
     'watches the broken schema for every waiting module and starts again once it is fixed',
     async () => {
-      const root = join(scratch, 'retry');
-      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
-      linkRuntime(root);
+      const root = project(scratch, 'retry');
       const options: LoaderOptions = { root, config: { schema: 'schema.graphql' } };
       const file = join(root, 'src', 'queries.ts');
       const schema = join(root, 'schema.graphql');
@@ -257,9 +210,7 @@ export const viewer = defineQuery((query) => query.viewer?.name);`;
   it(
     'the generated schema module deleted: the session writes it back as a start writes it, the module compiles as before, and so after it is written back again with the same bytes',
     async () => {
-      const root = join(scratch, 'project');
-      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
-      linkRuntime(root);
+      const root = project(scratch, 'project');
       const options: LoaderOptions = { root, config: { schema: 'schema.graphql' } };
       const queries = join(root, 'src', 'queries.ts');
       const generated = join(root, 'src', 'graphql.ts');
