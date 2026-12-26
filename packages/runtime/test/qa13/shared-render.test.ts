@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
+import { quiet } from '../scenarios.ts';
 
 const scope: { now?: { kind: 'request' | 'private' | 'prerender' | 'cache' } } = {};
 vi.mock('@tactiql/runtime/request', () => ({
@@ -22,7 +23,6 @@ afterEach(() => {
   resetHydration();
 });
 
-const quiet = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 const has = (data: unknown) =>
   'comments' in (JSON.parse(JSON.stringify(data)) as { todo: object }).todo ? 'complete' : 'first part';
 /** Calls `api.fetch` as a render of `kind` does (the scope is read when the call starts). */

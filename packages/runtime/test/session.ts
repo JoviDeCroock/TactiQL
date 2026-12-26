@@ -13,6 +13,7 @@ import {
   cacheExchange,
   fetchExchange,
   makeResult,
+  ssrExchange,
   subscriptionExchange,
   type Exchange,
   type ExecutionResult,
@@ -24,7 +25,7 @@ import { merge, makeSubject, onPush, pipe } from 'wonka';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { connect, isStale, refetch, type Live } from '../src/signals.ts';
-import { mockLive, restoreLive } from '../src/testing.ts';
+import { mockLive, requestLog, restoreLive } from '../src/testing.ts';
 import { createServer, until } from './scenarios.ts';
 
 /** What renders a live query: an effect, a React component or a Preact component. */
@@ -523,3 +524,19 @@ export const effectReader: SessionReader = {
 };
 
 export { account, rename, subscribing, tick, todos, texts, sleep };
+
+/** A browser client restoring what a server's client fetched (urql's `ssrExchange`), and its request log. */
+export async function restored(fetched: (client: Client) => Promise<unknown>, staleWhileRevalidate = false) {
+  const server = createServer();
+  const make = (ssr: ReturnType<typeof ssrExchange>) =>
+    new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, ssr, fetchExchange],
+      fetch: server.fetch,
+      preferGetMethod: false,
+    });
+  const rendering = ssrExchange({ isClient: false });
+  await fetched(make(rendering));
+  const client = make(ssrExchange({ isClient: true, initialState: rendering.extractData(), staleWhileRevalidate }));
+  return { server, client, log: requestLog(client) };
+}

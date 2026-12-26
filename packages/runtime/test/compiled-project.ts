@@ -297,3 +297,21 @@ export function withoutShapes(code: string): string {
   }
   return out;
 }
+
+/** An async iterable the test feeds: each `push` is an event. */
+export function stream<T>() {
+  const queue: T[] = [];
+  let wake: (() => void) | undefined;
+  return {
+    push(value: T) {
+      queue.push(value);
+      wake?.();
+    },
+    async *events(): AsyncGenerator<T> {
+      for (;;) {
+        while (queue.length) yield queue.shift()!;
+        await new Promise<void>((resolve) => (wake = resolve));
+      }
+    },
+  };
+}

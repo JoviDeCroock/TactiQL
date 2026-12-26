@@ -377,6 +377,32 @@ function createLaterSuite(
       expect(renders.failed).toBe(0);
     });
   };
+  const clientSwitch = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
+    it("a <Later> showing a part's failure, then the Provider's client changes: the other client's data and part show; back, the first client's failure", async () => {
+      reset();
+      const serverA = createDeferServer();
+      serverA.failComments = () => true;
+      const serverB = createDeferServer();
+      serverB.todos[0]!.text = 'firstB';
+      serverB.todos[0]!.comments = [{ id: 'c1', body: 'helloB' }];
+      const [clientA, clientB] = [clientOf(serverA), clientOf(serverB)];
+      view.render(page(clientA));
+      await until(() =>
+        expect(view.text()).toBe(
+          'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed',
+        ),
+      );
+      view.render(page(clientB));
+      await until(() => expect(view.text()).toBe('firstB;viewer me;helloB'));
+      // Back: the first client's failure is its own (its cache holds it, or it asks again and fails again).
+      view.render(page(clientA));
+      await until(() =>
+        expect(view.text()).toBe(
+          'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed',
+        ),
+      );
+    });
+  };
   return {
     view,
     bindings,
@@ -395,6 +421,7 @@ function createLaterSuite(
     cutBetweenParts,
     refetchAfterFailedPart,
     failedRefresh,
+    clientSwitch,
     get shown() {
       return shown;
     },

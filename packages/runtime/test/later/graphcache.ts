@@ -27,6 +27,7 @@ export function graphcacheParts(suite: LaterSuite): void {
     cutBetweenParts,
     refetchAfterFailedPart,
     failedRefresh,
+    clientSwitch,
   } = suite;
   /**
    * Graphcache (9.0.3, with afterCacheExchange() after it, as the guide builds it) hands a read of
@@ -43,6 +44,7 @@ export function graphcacheParts(suite: LaterSuite): void {
       server.client(composeExchanges([graphcache(), afterCacheExchange()]));
 
     failedRefresh(clientOf);
+    clientSwitch(clientOf);
     refetchAfterFailedPart(clientOf);
     cutBetweenParts(clientOf);
 
@@ -84,31 +86,6 @@ export function graphcacheParts(suite: LaterSuite): void {
         }
       },
     );
-
-    it("a <Later> showing a part's failure, then the Provider's client changes: the other client's data and part show; back, the first client's failure", async () => {
-      reset();
-      const serverA = createDeferServer();
-      serverA.failComments = () => true;
-      const serverB = createDeferServer();
-      serverB.todos[0]!.text = 'firstB';
-      serverB.todos[0]!.comments = [{ id: 'c1', body: 'helloB' }];
-      const [clientA, clientB] = [clientOf(serverA), clientOf(serverB)];
-      view.render(page(clientA));
-      await until(() =>
-        expect(view.text()).toBe(
-          'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed',
-        ),
-      );
-      view.render(page(clientB));
-      await until(() => expect(view.text()).toBe('firstB;viewer me;helloB'));
-      // Back: the first client's failure is its own (its cache holds it, or it asks again and fails again).
-      view.render(page(clientA));
-      await until(() =>
-        expect(view.text()).toBe(
-          'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed',
-        ),
-      );
-    });
 
     it('a first load shows its first part, then the part: one request (memoized siblings render again: Graphcache builds each result anew)', async () => {
       reset();

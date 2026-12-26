@@ -12,7 +12,7 @@ import { lineOf, requestLog } from '../src/testing.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
 import { gate } from './optimistic.ts';
 import { createServer, until } from './scenarios.ts';
-import { texts, todos } from './session.ts';
+import { restored, texts, todos } from './session.ts';
 import { createDeferServer, gate as deferGate } from './incremental.ts';
 import { todoFeed, todoPage } from './later.ts';
 import './dom.ts';
@@ -46,23 +46,11 @@ const feedQuery: OperationArtifact = {
  * A browser client restoring what a server rendered (`fetched` with the server's client), its
  * request log, and a gate that holds the refresh's answer.
  */
-async function restored(fetched: (client: Client) => Promise<unknown>) {
-  const server = createServer();
-  const make = (ssr: ReturnType<typeof ssrExchange>) =>
-    new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [cacheExchange, ssr, fetchExchange],
-      fetch: server.fetch,
-      preferGetMethod: false,
-    });
-  const rendering = ssrExchange({ isClient: false });
-  await fetched(make(rendering));
-  const client = make(
-    ssrExchange({ isClient: true, initialState: rendering.extractData(), staleWhileRevalidate: true }),
-  );
+async function restoredHeld(fetched: (client: Client) => Promise<unknown>) {
+  const made = await restored(fetched, true);
   const held = gate();
-  server.hold = () => held.promise;
-  return { server, client, log: requestLog(client), held };
+  made.server.hold = () => held.promise;
+  return { ...made, held };
 }
 
 type Framework = 'react' | 'preact';
@@ -73,10 +61,10 @@ const serverHTML = (framework: Framework, text: string) =>
     ? renderToString(react.createElement(react.Suspense, { fallback: 'Loading' }, react.createElement('p', null, text)))
     : preactRender(preact.h(preactCompat.Suspense as never, { fallback: 'Loading' }, preact.h('p', null, text)));
 
-/** Hydrates the server's HTML of `text` with `tree` in a fresh container; React's recoverable errors (a mismatch) are kept. */
-function hydrate(framework: Framework, text: string, tree: unknown) {
+/** Hydrates the server's HTML with `tree` in a fresh container; React's recoverable errors (a mismatch) are kept. */
+function hydrate(framework: Framework, html: string, tree: unknown) {
   const container = document.createElement('div');
-  container.innerHTML = serverHTML(framework, text);
+  container.innerHTML = html;
   document.body.appendChild(container);
   const errors: unknown[] = [];
   if (framework === 'react') {
@@ -100,7 +88,7 @@ describe.each(['react', 'preact'] as const)('isRefreshing over restored data (%s
 
   it('is false while hydrating (the first render matches the HTML), and true for the refresh of the restored data until its answer', async () => {
     const limit = nextLimit++;
-    const { server, client, log, held } = await restored((made) => connect(made).fetch(todos, limit));
+    const { server, client, log, held } = await restoredHeld((made) => connect(made).fetch(todos, limit));
     const shownText = server.todos
       .slice(0, limit)
       .map((todo) => todo.text)
@@ -115,7 +103,7 @@ describe.each(['react', 'preact'] as const)('isRefreshing over restored data (%s
     }
     const { container, errors } = hydrate(
       framework,
-      shownText,
+      serverHTML(framework, shownText),
       jsx(Provider, { value: client }, jsx(Suspense, { fallback: 'Loading' }, jsx(List, null))),
     );
     await until(() => expect(renders[0]).toBe(shownText));
@@ -139,7 +127,7 @@ describe.each(['react', 'preact'] as const)('a feed over restored data (%s)', (f
   it('shows the restored page as it hydrates, asks for it again once, and is refreshing until the answer', async () => {
     // A page size of its own: urql asks a restored key again once per module (see `nextLimit`).
     const limit = nextLimit++;
-    const { server, client, log, held } = await restored((made) =>
+    const { server, client, log, held } = await restoredHeld((made) =>
       made.query(toDocument(feedQuery), { offset: 0, limit }).toPromise(),
     );
     const shown = server.todos
@@ -167,7 +155,7 @@ describe.each(['react', 'preact'] as const)('a feed over restored data (%s)', (f
     }
     const { container, errors } = hydrate(
       framework,
-      `list: ${shown};`,
+      serverHTML(framework, `list: ${shown};`),
       jsx(Provider, { value: client }, jsx(Suspense, { fallback: 'Loading' }, jsx(List, null))),
     );
     // The refresh is held: a render that suspended until it answers renders nothing meanwhile.
@@ -271,7 +259,7 @@ describe('isRefreshing of a feed while hydrating (react)', () => {
     }
     const { container, errors } = hydrate(
       'react',
-      'list: t1,t2;',
+      serverHTML('react', 'list: t1,t2;'),
       react.createElement(
         Provider,
         { value: client },
@@ -400,24 +388,9 @@ describe.each(['react', 'preact'] as const)('a part over restored data (%s)', (f
       );
     }
     const shown = `list: ${todo.text}; `;
-    const container = document.createElement('div');
-    container.innerHTML = html(shown, `comments: ${todo.comments}`);
-    document.body.appendChild(container);
-    const errors: unknown[] = [];
     const tree = jsx(bindings.Provider, { value: client }, jsx(Suspense, { fallback: 'Loading' }, jsx(Page, null)));
-    if (framework === 'react') {
-      const root = reactDOM.hydrateRoot(container as unknown as Element, tree as never, {
-        onRecoverableError: (error) => void errors.push(error),
-      });
-      clear.push(() => root.unmount());
-    } else {
-      preact.hydrate(tree as never, container as never);
-      clear.push(() => preact.render(null, container as never));
-    }
-    clear.push(
-      () => container.remove(),
-      () => held.release(),
-    );
+    const { container, errors } = hydrate(framework, html(shown, `comments: ${todo.comments}`), tree);
+    clear.push(() => held.release());
     // Nothing waits for the refresh: the first render shows the restored data (it did not suspend), its part in.
     // React's hydrating render says no refresh, as the HTML does; Preact cannot tell that render from a later
     // one, and a feed's refresh is on its way as its first page is read (a query's goes out once it mounts).

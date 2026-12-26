@@ -7,17 +7,15 @@
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { cacheExchange, type Exchange, type OperationResult } from '@urql/core';
-import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { createElement, Suspense, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { filter, onEnd, pipe, subscribe, take, toPromise } from 'wonka';
 import { HydrateClient } from '../../src/hydrate-client.ts';
 import { Later, Provider, startQuery } from '../../src/react.ts';
-import { afterCacheExchange } from '../../src/reasons.ts';
 import { resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate, type Format } from '../incremental.ts';
 import { todoPage, todosPage, twoParts } from '../later.ts';
-import { until } from '../scenarios.ts';
+import { quiet, until } from '../scenarios.ts';
 
 vi.mock('@tactiql/runtime/insert-html', () => import('../insert-html-mock.ts'));
 /** The render the framework says this is (`@tactiql/next` reads Next.js's): a visitor's request unless a test says otherwise. */
@@ -36,6 +34,7 @@ const {
   TodoPage,
   apiOf,
   asServer,
+  caches,
   config,
   installDOM,
   newPage,
@@ -52,16 +51,8 @@ type Todo = { id: string; text: string; comments: { body: string }[]; note?: str
 
 afterEach(resetHydration);
 
-const caches: [string, () => Exchange[]][] = [
-  ['document cache', () => [cacheExchange]],
-  ['Graphcache', () => [graphcache()]],
-  ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
-];
-
 setFlagsFromString('--expose-gc');
 const collectGarbage = runInNewContext('gc') as () => void;
-
-const quiet = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const Comments = ({ todo }: { todo: Todo }) =>
   createElement('i', null, todo.comments.map((comment) => comment.body).join(','), ';');
