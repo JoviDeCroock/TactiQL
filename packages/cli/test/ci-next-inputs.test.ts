@@ -29,11 +29,9 @@ describe('the files the Next.js shards read', () => {
   );
 
   it('are all that the example and its test name', () => {
-    // A script to run by hand, which no test starts.
-    const byHand = 'examples/next/e2e/shapes-runtime.mjs';
     const files = execFileSync('git', ['ls-files', 'examples/next'], { cwd: root, encoding: 'utf8' })
       .split('\n')
-      .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && file !== byHand);
+      .filter((file) => /\.[cm]?[jt]sx?$/.test(file));
     expect(files.length).toBeGreaterThan(50);
     const named = files.flatMap((file) =>
       [
