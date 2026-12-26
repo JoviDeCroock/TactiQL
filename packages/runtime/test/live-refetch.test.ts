@@ -405,29 +405,32 @@ describe('api.live(): refetch() shares a request of the key on its way', () => {
     }
   });
 
-  it.each(caches)("a second live reader's read of the cache does not settle a refetch (%s)", async (_name, cache) => {
-    const { client, release, requests } = held(cache);
-    const api = connect(client);
-    const live = api.live(todos, 1);
-    const other = api.live(todos, 1);
-    const stop = effect(() => void live.data.value);
-    try {
-      await until(() => expect(texts(live.data.peek())).toBe('before'));
-      let settled = false;
-      const pending = refetch(live, { requestPolicy: 'cache-and-network' }).then(() => (settled = true));
-      expect(texts(other.data.peek())).toBe('before');
-      await until(() => expect(requests()).toBe(2));
-      expect({ settled, value: texts(live.data.peek()) }).toEqual({ settled: false, value: 'before' });
-      release();
-      await pending;
-      expect(texts(live.data.peek())).toBe('after');
-    } finally {
-      release();
-      stop();
-      live.dispose();
-      other.dispose();
-    }
-  });
+  it.each(cacheExchanges)(
+    "a second live reader's read of the cache does not settle a refetch (%s)",
+    async (_name, cache) => {
+      const { client, release, requests } = held(cache);
+      const api = connect(client);
+      const live = api.live(todos, 1);
+      const other = api.live(todos, 1);
+      const stop = effect(() => void live.data.value);
+      try {
+        await until(() => expect(texts(live.data.peek())).toBe('before'));
+        let settled = false;
+        const pending = refetch(live, { requestPolicy: 'cache-and-network' }).then(() => (settled = true));
+        expect(texts(other.data.peek())).toBe('before');
+        await until(() => expect(requests()).toBe(2));
+        expect({ settled, value: texts(live.data.peek()) }).toEqual({ settled: false, value: 'before' });
+        release();
+        await pending;
+        expect(texts(live.data.peek())).toBe('after');
+      } finally {
+        release();
+        stop();
+        live.dispose();
+        other.dispose();
+      }
+    },
+  );
 });
 
 describe('api.live(): a response with neither data nor errors', () => {
