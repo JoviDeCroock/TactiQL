@@ -67,6 +67,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   // (A function run through a value the compiler does not follow to it: a `let`, what .bind() made, a tag, one of two
   // chosen with ?:. What to do is call it by its name.)
   [/may run "[^"]*" \(or any function of its type\)|runs what \.bind\(\) made of|^it is what the tag "|is a parameter of one of the two functions "[^"]*" chooses between/, 'call-it-by-name'],
+  [/may come from an object spread where this one is made/, 'read-before-the-spread'],
   [/keeps its value across renders/, 'keep-the-id'],
   [/may return what a function written in it is given/, 'keep-the-id'],
   [/is memo's comparator/, 'compare-a-prop'],

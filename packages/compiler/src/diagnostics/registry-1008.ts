@@ -437,6 +437,15 @@ export const registry1008 = {
           "export function Page() {\n  const { id, ...rest } = startQuery().todos({})[0]!;\n  return <Row key={id} todo={rest} />;\n}",
         reads: ['Todo.text'],
       },
+      {
+        id: 'take-the-schema-type',
+        when: 'A parameter typed with a Pick<> of a schema type calls a field with arguments',
+        title: 'Take the schema type itself, which fetches only what is read of it',
+        before: "function picture(user: Pick<User, 'name' | 'avatar'>) {\n  return user.name + user.avatar({ size: 64 });\n}",
+        after: 'function picture(user: User) {\n  return user.name + user.avatar({ size: 64 });\n}',
+        setup: '{{recipe}}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <p>{picture(user)}</p>;\n}',
+        reads: ['User.name', 'User.avatar'],
+      },
     ],
   },
   TACTIQL1017: {

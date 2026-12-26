@@ -14,7 +14,7 @@ import { nodeAt } from '../owners/owner-guards.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { calleeMember, diagnosticAt, isFnNode, isFunctionLiteral, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
-import { declarationOf, isListType, signatureOf, typeAt } from '../checker-access.ts';
+import { declarationOf, isListType, rootOf, signatureOf, symbolAt, symbolReferences, typeAt } from '../checker-access.ts';
 import { projectedFrom } from '../contexts/context-shapes.ts';
 import { heldTypenames } from './loose-values.ts';
 import { readsOf, shortText } from '../provenance.ts';
@@ -58,9 +58,36 @@ export function groupUntraced(mod: ModuleAnalysis): void {
       : ` The same data is read in ${rest.length} other place${rest.length > 1 ? 's' : ''} (listed as related), which this fixes too.`;
     for (const other of rest) dropped.add(other);
   }
+  for (const diagnostic of mod.untracedOrigins.keys()) if (handedWithRefused(mod, diagnostic)) dropped.add(diagnostic);
   if (!dropped.size) return;
   const kept = mod.diagnostics.filter((diagnostic) => !dropped.has(diagnostic));
   mod.diagnostics.splice(0, mod.diagnostics.length, ...kept);
+}
+
+/**
+ * Whether a TACTIQL1001 is of a parameter of a function of this module that is only ever handed to calls beside data they
+ * are refused (`group(connection, expenseRow)`, TACTIQL1007 on `connection`): the parameter is what the call gives it of that
+ * data, so the refusal of the call is the cause, and advice to take the data as a parameter fits no one who does.
+ */
+function handedWithRefused(mod: ModuleAnalysis, diagnostic: Diagnostic): boolean {
+  const k = mod.kind;
+  const node = nodeAt(mod, diagnostic.start, diagnostic.end);
+  const root = node && rootOf(mod, node);
+  const parameter = root?.kind === k.Identifier ? declarationOf(mod, root) : undefined;
+  if (parameter?.kind !== k.Parameter || !isFnNode(mod, parameter.parent)) return false;
+  const fn = parameter.parent;
+  const name = fn.kind === k.FunctionDeclaration ? (fn as Ast.FunctionDeclaration).name
+    : fn.parent.kind === k.VariableDeclaration ? (fn.parent as Ast.VariableDeclaration).name : undefined;
+  const statement = fn.kind === k.FunctionDeclaration ? fn : fn.parent.parent?.parent;
+  if (name?.kind !== k.Identifier || (statement as Ast.VariableStatement | undefined)?.modifiers?.length) return false;
+  const symbol = symbolAt(mod, name);
+  const uses = symbol ? symbolReferences(mod, symbol).map((ref) => ref.resolve()).filter((use) => !!use && !same(use, name)) : [];
+  return uses.length > 0 && uses.every((use) => {
+    const call = use!.parent as Ast.CallExpression;
+    return call?.kind === k.CallExpression && call.arguments.some((argument) => same(argument, use!)) &&
+      call.arguments.some((argument) => !same(argument, use!) && mod.diagnostics.some((other) => other.severity === 'error' && other.code === codes.slotNotTraceable &&
+        other.start >= argument.pos && other.end <= argument.end));
+  });
 }
 
 /**

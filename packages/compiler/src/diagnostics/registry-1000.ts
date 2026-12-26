@@ -30,6 +30,16 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'read-before-the-spread',
+        when: 'The data is read of an object a helper makes by spreading the props into it',
+        title: 'Read the data from the props, and only what the helper adds from its result',
+        before: 'const { todo, label } = withLabel(props);',
+        after: 'const { todo } = props;\nconst { label } = withLabel(props);',
+        setup: 'type Props = { todo: Todo };\nfunction withLabel(props: Props) {\n  return { ...props, label: props.todo.text };\n}\n' +
+          'function Item(props: Props) {\n  {{recipe}}\n  return <li>{label} {String(todo.done)}</li>;\n}' + page('Item', 'todo', "todo({ id: '1' })"),
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
         id: 'type-the-parameter',
         when: 'A parameter holds the data inside a type the project writes out, a schema object as one of its members',
         title: 'Type the parameter by the schema type, or by some of its fields',

@@ -49,7 +49,7 @@ export function memberOf(mod: ModuleAnalysis, base: Value, name: string, access:
     }
   }
   if (base.param) return paramMember(mod, base.param, name, access);
-  if (base.open) return { targets: EMPTY.targets, why: `"${name}" may come from a spread the compiler cannot follow` };
+  if (base.open) return { targets: EMPTY.targets, why: `"${name}" may come from an object spread where this one is made, which the compiler does not follow: read "${name}" of that object itself (\`props.${name}\`)` };
   // A box a library made of schema data (`Object.groupBy(todos, ...).OPEN`): what it
   // holds under any name are the objects it was given.
   // (Also where names were written beside it, `{ ...byId, extra }`: this is none of those.)

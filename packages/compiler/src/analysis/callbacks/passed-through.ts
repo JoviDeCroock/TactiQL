@@ -286,8 +286,13 @@ function argumentsInProjection(mod: ModuleAnalysis, value: Value, name: string, 
   const callee = context.fn && functionName(mod, context.fn);
   reportAt(mod, 'error', codes.structuralArguments, input.expression,
     argumentsInTypeMessage(mod, input.expression, wanted, name, typenames.length === 1 ? typenames[0]! : value.targets[0]!.set.type,
-      { as: under, reader: callee ? `the fields "${callee}" reads` : undefined }), { recipe: 'pick-what-is-read' });
+      { as: under, reader: callee ? `the fields "${callee}" reads` : undefined }), { recipe: projectionRecipe(mod, wanted) });
   return true;
+}
+
+/** The recipe beside `argumentsInTypeMessage`. */
+export function projectionRecipe(mod: ModuleAnalysis, type: Sync.Type): 'pick-what-is-read' | 'take-the-schema-type' {
+  return mod.checker.typeToString(type).startsWith('Pick<') ? 'take-the-schema-type' : 'pick-what-is-read';
 }
 
 /**
@@ -298,8 +303,14 @@ export function argumentsInTypeMessage(mod: ModuleAnalysis, site: Ast.Node, type
   const written = mod.checker.typeToString(type).replaceAll('"', "'");
   const omitted = /^Omit<(\w+), (.+)>$/.exec(written);
   const holder = place.as === undefined ? 'it' : `"${place.as}"`;
-  return `"${textOf(mod, site)}" is passed ${place.as === undefined ? `where ${written} is expected,` : `as "${place.as}", typed ${written},`} which ` +
-    `includes "${name}": ${name} takes arguments, so the query cannot fetch it as a plain field. Type ${holder} by ` +
+  const lead = `"${textOf(mod, site)}" is passed ${place.as === undefined ? `where ${written} is expected,` : `as "${place.as}", typed ${written},`} which ` +
+    `includes "${name}": ${name} takes arguments, so the query cannot fetch it as a plain field.`;
+  // A Pick already: its reader calls the field, `todo.note({ locale })`.
+  if (written.startsWith('Pick<')) {
+    return `${lead} Type ${holder} ${typename}, the schema type itself: the query then fetches what is read of it, ${name} with the arguments it is ` +
+      `called with. Or leave ${name} out of ${written}.`;
+  }
+  return `${lead} Type ${holder} by ` +
     `${place.reader ?? 'the fields read of it'}, Pick<${typename}, ...>, or leave ${name} out ` +
     `${omitted ? `as well: Omit<${omitted[1]}, ${omitted[2]} | '${name}'>` : `of ${written}`}.`;
 }
