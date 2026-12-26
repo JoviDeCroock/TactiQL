@@ -54,6 +54,7 @@ export function mount(framework: Framework) {
     app,
     render,
     unmount,
+    container,
     text: () => container.textContent ?? '',
     react,
     preact,

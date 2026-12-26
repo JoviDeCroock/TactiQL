@@ -10,10 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import { connect } from '../src/signals.ts';
 import { createServer, until } from './scenarios.ts';
-import './dom.ts';
-
-const react = await import('react');
-const reactDOM = await import('react-dom/client');
+import { mount } from './framework-views.ts';
 
 const definition: CompiledDefinition = {
   arity: 1,
@@ -36,35 +33,23 @@ afterEach(() => {
 
 // The check is in the bindings both frameworks share: React alone.
 describe('connect(signal) beside another client', () => {
-  const jsx = react.createElement as (...args: any[]) => any;
   const server = createServer(2);
   /** A client of an endpoint of its own per test: the signals of earlier tests hold none of them. */
   const clientOf = (url: string) =>
     new Client({ url, exchanges: [cacheExchange, fetchExchange], fetch: server.fetch, preferGetMethod: false });
 
   async function show(client: Client) {
-    const bindings = await import('../src/react.ts');
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = reactDOM.createRoot(container);
+    const { bindings, h, render, text, unmount } = mount('react');
+    clear.push(unmount);
     function List() {
-      return jsx(
+      return h(
         'p',
         null,
         (bindings.startQuery(definition, 2) as { text: string }[]).map((todo) => todo.text).join(','),
       );
     }
-    const tree = jsx(
-      bindings.Provider,
-      { value: client },
-      jsx(react.Suspense, { fallback: 'Loading' }, jsx(List, null)),
-    );
-    root.render(tree);
-    clear.push(() => {
-      root.unmount();
-      container.remove();
-    });
-    await until(() => expect(container.textContent).toBe('t1,t2'));
+    render(client, h(List));
+    await until(() => expect(text()).toBe('t1,t2'));
   }
 
   it("warns once when a component runs on a client of the signal's endpoint that is not its value", async () => {

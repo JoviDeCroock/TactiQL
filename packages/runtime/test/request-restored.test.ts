@@ -18,12 +18,7 @@ import { connect } from '../src/signals.ts';
 import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';
 import { createServer, until } from './scenarios.ts';
 import { texts, todos } from './session.ts';
-import './dom.ts';
-
-const react = await import('react');
-const reactDOM = await import('react-dom/client');
-const preact = await import('preact');
-const preactCompat = await import('preact/compat');
+import { mount } from './framework-views.ts';
 
 const clear: (() => void)[] = [];
 afterEach(() => {
@@ -101,32 +96,15 @@ describe.each(caches)('%s', (name, cache) => {
     'the request log tells why a %s component over restored data asked the network: stale, restored, once (%s)',
     async (framework, variant) => {
       const { server, client, log, limit, shownText } = await restoredClient(cache);
-      const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
-      const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
-      const container = document.createElement('div');
-      document.body.appendChild(container);
-      const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
+      const { bindings, h, Suspense, StrictMode, commit, text, unmount } = mount(framework);
+      clear.push(unmount);
       function List() {
-        return jsx('p', null, texts(bindings.startQuery(todos, limit)));
+        return h('p', null, texts(bindings.startQuery(todos, limit)));
       }
-      const readers =
-        variant === 'two readers' ? [jsx(List, { key: 1 }), jsx(List, { key: 2 })] : [jsx(List, { key: 1 })];
-      let tree = jsx(
-        bindings.Provider,
-        { value: client },
-        jsx(framework === 'react' ? react.Suspense : preactCompat.Suspense, { fallback: 'Loading' }, ...readers),
-      );
-      if (variant === 'StrictMode') tree = jsx(react.StrictMode, null, tree);
-      if (root) root.render(tree);
-      else preact.render(tree, container);
-      clear.push(() => {
-        if (root) root.unmount();
-        else preact.render(null, container);
-        container.remove();
-      });
-      await until(() =>
-        expect(container.textContent).toBe(variant === 'two readers' ? shownText + shownText : shownText),
-      );
+      const readers = variant === 'two readers' ? [h(List, { key: 1 }), h(List, { key: 2 })] : [h(List, { key: 1 })];
+      const tree = h(bindings.Provider, { value: client }, h(Suspense, { fallback: 'Loading' }, ...readers));
+      commit(variant === 'StrictMode' ? h(StrictMode, null, tree) : tree);
+      await until(() => expect(text()).toBe(variant === 'two readers' ? shownText + shownText : shownText));
       await until(() => expect(server.requests).toHaveLength(2));
       await until(() => expect(sent(log)).toHaveLength(1));
       expect(lineOf(sent(log)[0]!)).toMatch(/^query session_todosQuery \(stale: restored\) after \d+$/);

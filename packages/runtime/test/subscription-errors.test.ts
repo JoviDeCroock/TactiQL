@@ -12,11 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { connect } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { steady, until } from './scenarios.ts';
-import './dom.ts';
-
-const react = await import('react');
-const reactDOM = await import('react-dom/client');
-const preact = await import('preact');
+import { frameworks, mount } from './framework-views.ts';
 
 const tick: OperationArtifact = {
   kind: 'subscription',
@@ -82,15 +78,14 @@ afterEach(() => {
   for (const cleanup of clear.splice(0)) cleanup();
 });
 
-describe.each(['react', 'preact'] as const)('%s', (framework) => {
-  const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
-
+describe.each(frameworks)('%s', (framework) => {
   describe.each([
     ['document cache', () => cacheExchange],
     ['Graphcache', () => graphcache()],
   ] as const)('%s', (_cache, cache) => {
     it.each(endings)('%s rejects the pending read and reaches the boundary', async (_name, first, end, message) => {
-      const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
+      const { bindings, h, render, text, unmount } = mount(framework);
+      clear.push(unmount);
       // The component and the iterator each on a client of its own: two streams, each fed the same.
       const sinks: Sink[] = [];
       const make = () =>
@@ -112,40 +107,22 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       function Ticks() {
         const subscribe = bindings.startSubscription() as (...args: unknown[]) => number | undefined;
         const value = subscribe(tick, 'tick');
-        return jsx('p', null, value === undefined ? 'waiting' : String(value));
+        return h('p', null, value === undefined ? 'waiting' : String(value));
       }
-      const container = document.createElement('div');
-      document.body.appendChild(container);
-      const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
-      const tree = jsx(
-        bindings.Provider,
-        { value: client },
-        jsx(
-          bindings.QueryBoundary,
-          { fallback: (error: Error) => jsx('p', null, `failed: ${error.message}`) },
-          jsx(Ticks),
-        ),
-      );
-      if (root) root.render(tree);
-      else preact.render(tree, container);
-      clear.push(() => {
-        if (root) root.unmount();
-        else preact.render(null, container);
-        container.remove();
-      });
+      render(client, h(Ticks));
 
       await until(() => expect(sinks).toHaveLength(1));
       const iterator = (connect(make()).subscription(tick, 'tick') as AsyncIterable<number>)[Symbol.asyncIterator]();
       clear.push(() => void iterator.return?.());
       const reading = iterator.next();
       await until(() => expect(sinks).toHaveLength(2));
-      await until(() => expect(container.textContent).toBe('waiting'));
+      await until(() => expect(text()).toBe('waiting'));
       const send = (result: ExecutionResult) => sinks.forEach((sink) => sink.next(result));
       let pending = reading;
       if (!first) {
         send({ data: { tick: 1 } });
         expect(await reading).toEqual({ value: 1, done: false });
-        await until(() => expect(container.textContent).toBe('1'));
+        await until(() => expect(text()).toBe('1'));
         pending = iterator.next();
       }
       const outcome = pending.then(
@@ -154,13 +131,14 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       );
       for (const sink of sinks) end(sink);
       expect(await outcome).toEqual({ error: message });
-      await until(() => expect(container.textContent).toBe(`failed: ${message}`));
+      await until(() => expect(text()).toBe(`Error: ${message}`));
       // The error was read once: the stream is over after it.
       expect(await iterator.next()).toEqual({ value: undefined, done: true });
     });
 
     it('the end of the stream is not another event: a reducer counts each event once', async () => {
-      const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
+      const { bindings, h, render, text, unmount } = mount(framework);
+      clear.push(unmount);
       const sinks: Sink[] = [];
       const make = () =>
         new Client({
@@ -180,19 +158,9 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       const client = make();
       function Count() {
         const subscribe = bindings.startSubscription() as (...args: unknown[]) => number | undefined;
-        return jsx('p', null, `events: ${subscribe(tick, 'tick', undefined, (count = 0) => count + 1) ?? 0}`);
+        return h('p', null, `events: ${subscribe(tick, 'tick', undefined, (count = 0) => count + 1) ?? 0}`);
       }
-      const container = document.createElement('div');
-      document.body.appendChild(container);
-      const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
-      const tree = jsx(bindings.Provider, { value: client }, jsx(Count));
-      if (root) root.render(tree);
-      else preact.render(tree, container);
-      clear.push(() => {
-        if (root) root.unmount();
-        else preact.render(null, container);
-        container.remove();
-      });
+      render(client, h(Count));
       await until(() => expect(sinks).toHaveLength(1));
       const received: number[] = [];
       const loop = (async () => {
@@ -208,8 +176,8 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       }
       await loop;
       expect(received).toEqual([1, 1]);
-      await until(() => expect(container.textContent).toBe('events: 2'));
-      await steady(() => expect(container.textContent).toBe('events: 2'));
+      await until(() => expect(text()).toBe('events: 2'));
+      await steady(() => expect(text()).toBe('events: 2'));
     });
   });
 });

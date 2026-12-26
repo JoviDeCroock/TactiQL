@@ -12,7 +12,7 @@ import type { OperationArtifact, Pages } from '../src/index.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { createServer, quiet, until } from './scenarios.ts';
-import './dom.ts';
+import { frameworks, mount as mountView } from './framework-views.ts';
 
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
@@ -37,36 +37,15 @@ afterEach(() => {
   for (const cleanup of clear.splice(0)) cleanup();
 });
 
-describe.each(['react', 'preact'] as const)('%s', (framework) => {
-  const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
-  const Suspense = framework === 'react' ? react.Suspense : preactCompat.Suspense;
+describe.each(frameworks)('%s', (framework) => {
   let id = framework === 'react' ? 900 : 1000;
 
-  async function mount() {
-    const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
-    const commit = (tree: any) => (root ? root.render(tree) : preact.render(tree, container));
-    clear.push(() => {
-      if (root) root.unmount();
-      else preact.render(null, container);
-      container.remove();
-    });
-    const text = () => container.textContent;
-    const render = (client: Client, component: any, props: Record<string, unknown> = {}) =>
-      commit(
-        jsx(
-          bindings.Provider,
-          { value: client },
-          jsx(
-            bindings.QueryBoundary,
-            { pending: jsx('p', null, 'Loading'), fallback: jsx('p', null, 'Error') },
-            jsx(Suspense, { fallback: jsx('p', null, 'Loading') }, jsx(component, props)),
-          ),
-        ),
-      );
-    return { bindings, render, text };
+  function mount() {
+    const view = mountView(framework);
+    clear.push(view.unmount);
+    const render = (client: Client, component: unknown, props: Record<string, unknown> = {}) =>
+      view.render(client, view.h(component, props));
+    return { ...view, render };
   }
 
   describe.each([
@@ -74,7 +53,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     ['Graphcache', () => graphcache()],
   ] as const)('%s', (_cache, cache) => {
     it('uses an in-flight preload once when a network-only reader mounts', async () => {
-      const { bindings, render, text } = await mount();
+      const { bindings, h, render, text } = mount();
       const server = createServer(2);
       // The preload's answer waits until the reader has mounted: the test is about the request in flight.
       let release!: () => void;
@@ -84,7 +63,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       const limit = ++id;
       function List() {
         const rows = bindings.startQuery(definition, limit, { requestPolicy: 'network-only' }) as { text: string }[];
-        return jsx('p', null, rows.map((row) => row.text).join(','));
+        return h('p', null, rows.map((row) => row.text).join(','));
       }
       const preloading = connect(client).preload(definition, limit);
       await until(() => expect(server.requests).toHaveLength(1));
@@ -99,7 +78,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     });
 
     it('settles refetch of an unchanged feed', async () => {
-      const { bindings, render, text } = await mount();
+      const { bindings, h, render, text } = mount();
       const server = createServer(2);
       const client = server.client(cache());
       const artifact: OperationArtifact = {
@@ -118,7 +97,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           (query: unknown) => (query as { todoList: Page }).todoList,
           (_page: unknown, offset: unknown) => (offset === 0 ? 1 : null),
         );
-        return jsx(
+        return h(
           'p',
           null,
           (feed.pages as Page[])
@@ -138,13 +117,13 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     });
 
     it('turns polling off and on without remounting', async () => {
-      const { bindings, render, text } = await mount();
+      const { bindings, h, render, text } = mount();
       const server = createServer(1);
       const client = server.client(cache());
       const limit = ++id;
       function List({ pollInterval }: { pollInterval?: number }) {
         const rows = bindings.startQuery(definition, limit, { pollInterval }) as { text: string }[];
-        return jsx('p', null, rows[0]!.text);
+        return h('p', null, rows[0]!.text);
       }
       render(client, List, { pollInterval: 30 });
       await until(() => expect(text()).toBe('t1'));
@@ -161,7 +140,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     });
 
     it('refetches a definition returning a scalar', async () => {
-      const { bindings, render, text } = await mount();
+      const { bindings, h, render, text } = mount();
       const server = createServer(1);
       const client = server.client(cache());
       const limit = ++id;
@@ -174,7 +153,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       function Title() {
         handle = {};
         const result = bindings.startQuery(title, limit, undefined, handle);
-        return jsx('p', null, result);
+        return h('p', null, result);
       }
       render(client, Title);
       await until(() => expect(text()).toBe('t1'));
@@ -184,7 +163,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     });
 
     it('updates isStale on a definition that returns a list during keepPrevious', async () => {
-      const { bindings, render, text } = await mount();
+      const { bindings, h, render, text } = mount();
       const server = createServer(2);
       server.delay = (_number, variables) => (variables.limit === limit + 1 ? 250 : 5);
       const client = server.client(cache());
@@ -192,7 +171,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       id++;
       function List({ limit }: { limit: number }) {
         const rows = bindings.startQuery(definition, limit, { keepPrevious: true }) as { text: string }[];
-        return jsx('p', null, `${rows.map((row) => row.text).join(',')}:${bindings.isStale(rows)}`);
+        return h('p', null, `${rows.map((row) => row.text).join(',')}:${bindings.isStale(rows)}`);
       }
       render(client, List, { limit });
       await until(() => expect(text()).toBe('t1,t2:false'));
@@ -205,7 +184,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
   });
 });
 
-describe.each(['react', 'preact'] as const)('%s server rendering', (framework) => {
+describe.each(frameworks)('%s server rendering', (framework) => {
   it('hydrates a cache-and-network definition without a second network request', async () => {
     const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
     const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
