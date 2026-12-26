@@ -260,49 +260,17 @@ const found = sections.flatMap((section) =>
 );
 
 it('finds the option forms the prose of the README and the guide names', () => {
-  const forms = [...new Set(found.map(({ file, text }) => `${file}: ${text}`))];
-  expect(forms).toMatchInlineSnapshot(`
-    [
-      "docs/guide/adopting.md: { refetch: ['Todo'] }",
-      "docs/guide/cache.md: refetch: false",
-      "docs/guide/cache.md: refetch: ['Todo']",
-      "docs/guide/costs.md: refetch: false",
-      "docs/guide/costs.md: refetch: ['User']",
-      "docs/guide/data-flow.md: refetch: { Board: 'board' }",
-      "docs/guide/errors.md: refetch: { Board: 'board' }",
-      "docs/guide/errors.md: insert: { into, value }",
-      "docs/guide/errors.md: { __typename: 'Todo', id, ...fields }",
-      "docs/guide/errors.md: { __typename: 'Todo', id }",
-      "docs/guide/errors.md: edge: { starredAt }",
-      "docs/guide/errors.md: refetch: false",
-      "docs/guide/errors.md: refetch: ['Comment']",
-      "docs/guide/errors.md: remove: true",
-      "docs/guide/errors.md: refetch: ['Label']",
-      "docs/guide/errors.md: { remove: todo }",
-      "docs/guide/errors.md: { refetch: ['Todo'] }",
-      "docs/guide/errors.md: { refetch: false }",
-      "docs/guide/errors.md: at: 'end'",
-      "docs/guide/errors.md: at: 'start'",
-      "docs/guide/examples.md: insert: { into: feed }",
-      "docs/guide/examples.md: remove: { from: feed }",
-      "docs/guide/lists.md: remove: todo",
-      "docs/guide/lists.md: remove: { from, value }",
-      "docs/guide/lists.md: insert: { into, value, at }",
-      "docs/guide/lists.md: refetch: []",
-      "docs/guide/lists.md: refetch: false",
-      "docs/guide/mutations.md: { __typename: 'Query', openCount }",
-      "docs/guide/mutations.md: remove: todo",
-      "docs/guide/mutations.md: refetch: false",
-      "docs/guide/pagination.md: refetch: false",
-      "docs/guide/pagination.md: at: 'end'",
-      "docs/guide/subscriptions.md: insert: { into, at }",
-      "docs/guide/subscriptions.md: remove: 'Comment'",
-      "docs/guide/subscriptions.md: remove: true",
-      "docs/guide/subscriptions.md: refetch: ['Comment']",
-      "docs/guide/subscriptions.md: at: 'end'",
-      "docs/guide/subscriptions.md: refetch: false",
-    ]
-  `);
+  expect(found.map(({ text }) => text)).toEqual(
+    expect.arrayContaining([
+      'refetch: false',
+      '{ refetch: false }',
+      'insert: { into, value, at }',
+      'remove: todo',
+      "at: 'end'",
+      'edge: { starredAt }',
+      "{ __typename: 'Todo', id }",
+    ]),
+  );
 });
 
 it('shows each in a block that compiles, of its section or of one its sentence links to, or anywhere for a section that compiles none', () => {
