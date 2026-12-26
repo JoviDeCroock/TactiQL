@@ -9,6 +9,7 @@ import { Client, cacheExchange, createRequest, fetchExchange, makeOperation, typ
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
+import { toDocument } from '../src/index.ts';
 import { until } from './scenarios.ts';
 
 const definition: CompiledDefinition = {
@@ -65,7 +66,7 @@ const outcomeOf = (promise: Promise<unknown>) =>
 
 /** Ends the running request of the definition, as an exchange may. */
 function tearDown(client: Client) {
-  const { key, query } = createRequest(definition.artifact.document!, {});
+  const { key, query } = createRequest(toDocument(definition.artifact), {});
   client.reexecuteOperation(
     makeOperation(
       'teardown',
