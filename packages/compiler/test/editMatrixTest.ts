@@ -75,13 +75,6 @@ function checkpoints(
   };
 }
 
-/**
- * The quiet time of a file not measured yet: each file's limit is `compileLimit` of its seconds
- * alone on a quiet machine, which a run of the four files one at a time measures. Until then,
- * this guess stands in.
- */
-export const NOT_YET_MEASURED = 1800;
-
 /** The part of a run split over machines, as `TACTIQL_MATRIX_PART` gives it: whether this one has the item at an index. */
 function part(): (index: number) => boolean {
   const given = process.env.TACTIQL_MATRIX_PART;
@@ -92,7 +85,7 @@ function part(): (index: number) => boolean {
   return (index) => index % of === own - 1;
 }
 
-export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName, quietSeconds: number): void {
+export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName): void {
   afterAll(() => closeMatrixParser());
   it(
     `compiles the ${fixture} fixture after every edit of every module as a cold build does, on ${backend}`,
@@ -138,6 +131,7 @@ export function matrixTest(fixture: 'soundness' | 'app', backend: BackendName, q
       // An error in every project's shared files would leave only absent snapshots to compare.
       expect(counts.snapshots).toBeGreaterThan(0);
     },
-    compileLimit(quietSeconds),
+    // A guess, not a measurement: a run of the four files one at a time on a quiet machine gives each its seconds.
+    compileLimit(1800),
   );
 }

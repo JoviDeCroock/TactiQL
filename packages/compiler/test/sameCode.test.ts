@@ -29,9 +29,7 @@ const SAME: Record<string, readonly [string, string]> = {
   ],
   'the layout of the markup': [
     jsx('<p><b>{todo.text}</b><i>{n}</i></p>'),
-    jsx('(\n    <p>\n      <b>{todo.text}</b>\n      <i>{n}</i>\n    </p>\n  )')
-      .replace('(\n', '')
-      .replace('\n  )', ''),
+    jsx('    <p>\n      <b>{todo.text}</b>\n      <i>{n}</i>\n    </p>'),
   ],
   'the text of a host element': [jsx('<b>{todo.text} left</b>'), jsx('<b>Still {todo.text}, to do</b>')],
   'text where there was none': [jsx('<b></b>'), jsx('<b>none</b>')],
