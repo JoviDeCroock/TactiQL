@@ -28,7 +28,7 @@ export const alive = (pid: number) => {
 /**
  * A port the system has free now (an ephemeral one, as `listen(0)` picks): not a fixed range,
  * which the e2e runs of other checkouts on the same machine use too. Taken between the check
- * and the server's start, `serve` starts again on another.
+ * and the server's start, `serve` of `next/harness.ts` starts again on another.
  */
 export async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
