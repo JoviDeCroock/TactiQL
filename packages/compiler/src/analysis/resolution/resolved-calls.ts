@@ -2,7 +2,7 @@
  * What a call gives back: the data of a function of the project, of a hook, of a built-in of lists and maps, or of a
  * library that returns what it is given.
  */
-import { type FnNode, type Value } from '../analysis-types.ts';
+import { type Value } from '../analysis-types.ts';
 import { lateTargets, lazyValue } from '../analyze-functions.ts';
 import { WRITE_IN_SIGHT } from '../analyze-messages.ts';
 import { EMPTY, RENDER_HOOKS, REPORTED } from '../analyze-tables.ts';
@@ -95,7 +95,7 @@ export function resolveCall(mod: ModuleAnalysis, call: Ast.CallExpression): Valu
   {
     const actions = actionsOf(mod, callee);
     const results = actions?.map((action) => callResult(mod, call, action));
-    if (results?.length && results.every((result) => !!result)) return mergeLost(mod, results as Value[]);
+    if (results?.length && results.every((result) => !!result)) return mergeLost(mod, results);
   }
 
   // A function a call returned (`const add = useAddTodo(); add('x')`): what calling it returns.
@@ -107,7 +107,7 @@ export function resolveCall(mod: ModuleAnalysis, call: Ast.CallExpression): Valu
   // Either of two functions (`(mine ? useViewer : useOther)()`): what either returns.
   if (callee.kind === k.ConditionalExpression) {
     const results = calledFunctions(mod, callee)?.map((fn) => callResult(mod, call, fn));
-    if (results?.length && results.every((result) => !!result)) return mergeLost(mod, results as Value[]);
+    if (results?.length && results.every((result) => !!result)) return mergeLost(mod, results);
   }
   // A callback parameter: what the functions bound to it return.
   const slot = callbackSlot(mod, call);
@@ -121,9 +121,9 @@ export function resolveCall(mod: ModuleAnalysis, call: Ast.CallExpression): Valu
 
   // A function written where it is called (`(() => { switch (x) { ... } })()`): what it returns, read where it is.
   // (Given no schema data: what its parameters get, the call passes; nothing of it is read there.)
-  if (isFunctionLiteral(mod, callee) && !(callee as Ast.FunctionExpression).asteriskToken && (callee as FnNode).parameters.every((parameter) =>
+  if (isFunctionLiteral(mod, callee) && !callee.asteriskToken && callee.parameters.every((parameter) =>
     !carriedAt(mod, parameter).length && !typeHolds(mod, typeAt(mod, parameter)) && !heldTypenames(mod, typeAt(mod, parameter)).length)) {
-    return union(mod, returnsOf(mod, callee as FnNode));
+    return union(mod, returnsOf(mod, callee));
   }
 
   const bound = boundResult(mod, call);
@@ -231,7 +231,7 @@ function boundResult(mod: ModuleAnalysis, call: Ast.CallExpression): Value | und
   const fns = followedFunctions(mod, bound.fn);
   const args = [...bound.args, ...call.arguments];
   const results = fns && !fns.some((fn) => hasOwnThis(mod, fn)) ? fns.map((fn) => callResult(mod, call, fn, args)) : [];
-  if (results.length && results.every((result) => !!result)) return mergeLost(mod, results as Value[]);
+  if (results.length && results.every((result) => !!result)) return mergeLost(mod, results);
   if (!carriedAt(mod, call).length && !typeHolds(mod, typeAt(mod, call))) return EMPTY;
   return {
     targets: EMPTY.targets,
@@ -248,7 +248,7 @@ function valueCalleeResult(mod: ModuleAnalysis, call: Ast.CallExpression): Value
   const values = valueCallees(mod, call);
   if (!values) return undefined;
   const results = values.unknown ? [] : values.fns.map((fn) => callResult(mod, call, implementationOf(mod, fn) ?? fn));
-  if (results.length && results.every((result) => !!result)) return mergeLost(mod, results as Value[]);
+  if (results.length && results.every((result) => !!result)) return mergeLost(mod, results);
   if (!carriedAt(mod, call).length && !typeHolds(mod, typeAt(mod, call))) return EMPTY;
   const text = textOf(mod, call.expression);
   const factory = values.unknown ? contextFactoryWhy(mod, call.expression) : undefined;
@@ -319,7 +319,7 @@ function projectResult(mod: ModuleAnalysis, call: Ast.CallExpression): Value | u
     }
     return {
       targets: EMPTY.targets,
-      why: body && (body as Ast.FunctionDeclaration).asteriskToken
+      why: body && body.asteriskToken
         ? `"${callee}" is a generator, and the compiler does not follow what it yields to where it is read. Have it return a ` +
           'list made with array methods instead (`return rows.map((row) => ...)`), or read the fields where the data is'
         : body

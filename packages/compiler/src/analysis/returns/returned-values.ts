@@ -201,9 +201,9 @@ export function callResult(mod: ModuleAnalysis, call: Ast.CallExpression | Ast.T
   // A summary that finds no data in what the function returns, or loses it, where the body confirms the result holds
   // only the items given (see `heldResult`).
   const held = !args && call.kind === mod.kind.CallExpression && (!summary.length || summary.some((returned) => returned.kind === 'opaque'))
-    ? heldResult(mod, call as Ast.CallExpression, fn) : undefined;
+    ? heldResult(mod, call, fn) : undefined;
   if (held) return held;
-  const beside = !args && call.kind === mod.kind.CallExpression ? besideResult(mod, call as Ast.CallExpression, fn) : undefined;
+  const beside = !args && call.kind === mod.kind.CallExpression ? besideResult(mod, call, fn) : undefined;
   if (beside) return beside;
   if (!summary.length) return undefined;
   return mergeLost(mod, summary.map((returned) => fromReturned(mod, returned, call, fn, [], args)));
@@ -256,7 +256,7 @@ export function resolveTagged(mod: ModuleAnalysis, node: Ast.TaggedTemplateExpre
   const found = functionsCalled(mod, node.tag);
   if (!found.unknown && !found.params.length && found.fns.length) {
     const results = found.fns.map((fn) => callResult(mod, node, implementationOf(mod, fn) ?? fn));
-    if (results.every((result) => !!result)) return mergeLost(mod, results as Value[]);
+    if (results.every((result) => !!result)) return mergeLost(mod, results);
   }
   if (!carriedAt(mod, node).length && !typeHolds(mod, typeAt(mod, node))) return EMPTY;
   return {
@@ -268,15 +268,15 @@ export function resolveTagged(mod: ModuleAnalysis, node: Ast.TaggedTemplateExpre
 
 /** A call's arguments; a tagged template's are its strings, then each substitution. */
 export function writtenArguments(mod: ModuleAnalysis, call: Ast.CallExpression | Ast.TaggedTemplateExpression): readonly Ast.Node[] {
-  if (call.kind !== mod.kind.TaggedTemplateExpression) return (call as Ast.CallExpression).arguments;
-  const template = (call as Ast.TaggedTemplateExpression).template;
-  const spans = template.kind === mod.kind.TemplateExpression ? (template as Ast.TemplateExpression).templateSpans.map((span) => span.expression) : [];
+  if (call.kind !== mod.kind.TaggedTemplateExpression) return call.arguments;
+  const template = call.template;
+  const spans = template.kind === mod.kind.TemplateExpression ? template.templateSpans.map((span) => span.expression) : [];
   return [template, ...spans];
 }
 
 /** What a call runs, as written: its callee, or a tagged template's tag. */
 export function calleeOf(mod: ModuleAnalysis, call: Ast.CallExpression | Ast.TaggedTemplateExpression): Ast.Node {
-  return call.kind === mod.kind.TaggedTemplateExpression ? (call as Ast.TaggedTemplateExpression).tag : (call as Ast.CallExpression).expression;
+  return call.kind === mod.kind.TaggedTemplateExpression ? call.tag : call.expression;
 }
 
 /** (`args`: what `fn`'s parameters get, where the call does not pass them as written: a call of what .bind() made.) */
@@ -425,9 +425,9 @@ export function calledFunctions(mod: ModuleAnalysis, expression: Ast.Node, depth
   for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
     // A spread after the property may replace it.
     if (property.kind === k.SpreadAssignment) value = undefined;
-    else if (nameOfProperty(mod, (property as Ast.PropertyAssignment).name) === target.text) {
-      value = property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
-        : property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+    else if (nameOfProperty(mod, property.name) === target.text) {
+      value = property.kind === k.ShorthandPropertyAssignment ? property.name
+        : property.kind === k.PropertyAssignment ? property.initializer
         : undefined;
     }
   }

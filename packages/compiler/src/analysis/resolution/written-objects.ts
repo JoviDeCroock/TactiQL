@@ -50,18 +50,18 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
   const computed: ComputedMember[] = [];
   for (const property of literal.properties) {
     if (property.kind === k.SpreadAssignment) {
-      const spread = resolve(mod, (property as Ast.SpreadAssignment).expression);
-      if (spread.targets.length) spreads.push({ targets: spread.targets, from: (property as Ast.SpreadAssignment).expression, over: new Set() });
+      const spread = resolve(mod, property.expression);
+      if (spread.targets.length) spreads.push({ targets: spread.targets, from: property.expression, over: new Set() });
       computed.push(...(spread.computed ?? []));
       spreadOver(mod, { members, lazy }, (property as Ast.SpreadAssignment).expression, spread);
       if (spread.param && !param) param = spread.param;
       else if (spread.param) open = true;
       // A spread of an object that can hold no schema data (`{ ...readFilters(url) }`) adds none.
-      else if (!spread.members && !spread.targets.length) open ||= !!spread.why || spreadMayHold(mod, (property as Ast.SpreadAssignment).expression);
+      else if (!spread.members && !spread.targets.length) open ||= !!spread.why || spreadMayHold(mod, property.expression);
       else open ||= !!spread.open;
       continue;
     }
-    const key = (property as Ast.PropertyAssignment).name;
+    const key = property.name;
     const name = nameOfProperty(mod, key);
     if (name === undefined) {
       if (key?.kind !== k.ComputedPropertyName || property.kind !== k.PropertyAssignment) {
@@ -70,8 +70,8 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
       }
       // `{ [key]: todo }`: a key the checker knows (`const key = 'a'`, `[-2]`) names the
       // property; one of several names may be any of them.
-      const expression = (key as Ast.ComputedPropertyName).expression;
-      const initializer = (property as Ast.PropertyAssignment).initializer;
+      const expression = key.expression;
+      const initializer = property.initializer;
       const names = computedNames(mod, expression);
       if (names?.length === 1) {
         lazy.delete(names[0]!);
@@ -81,11 +81,11 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
     }
     lazy.delete(name);
     if (property.kind !== k.GetAccessor && property.kind !== k.SetAccessor) for (const { over } of spreads) over.add(name);
-    if (property.kind === k.PropertyAssignment) members.set(name, [(property as Ast.PropertyAssignment).initializer]);
-    else if (property.kind === k.ShorthandPropertyAssignment) members.set(name, [(property as Ast.ShorthandPropertyAssignment).name]);
+    if (property.kind === k.PropertyAssignment) members.set(name, [property.initializer]);
+    else if (property.kind === k.ShorthandPropertyAssignment) members.set(name, [property.name]);
     else {
       // A getter gives what it returns (`{ ...todo, get author() { return other.author; } }`); a method is code, not data.
-      const returned = property.kind === k.GetAccessor ? returnedExpressions(mod, property as Ast.GetAccessorDeclaration) : undefined;
+      const returned = property.kind === k.GetAccessor ? returnedExpressions(mod, property) : undefined;
       if (returned) members.set(name, returned);
       else members.delete(name);
     }
@@ -146,9 +146,9 @@ export function madeHere(mod: ModuleAnalysis, expression: Ast.Node, depth = 0, k
         element.kind === k.SpreadElement ? madeHere(mod, (element as Ast.SpreadElement).expression, depth + 1, kept) : part(element));
     case k.ObjectLiteralExpression:
       return (node as Ast.ObjectLiteralExpression).properties.every((property) => {
-        if (property.kind === k.SpreadAssignment) return madeHere(mod, (property as Ast.SpreadAssignment).expression, depth + 1, kept);
-        if (property.kind === k.PropertyAssignment) return part((property as Ast.PropertyAssignment).initializer);
-        if (property.kind === k.ShorthandPropertyAssignment) return part((property as Ast.ShorthandPropertyAssignment).name);
+        if (property.kind === k.SpreadAssignment) return madeHere(mod, property.expression, depth + 1, kept);
+        if (property.kind === k.PropertyAssignment) return part(property.initializer);
+        if (property.kind === k.ShorthandPropertyAssignment) return part(property.name);
         return true; // methods and accessors: code
       });
     case k.CallExpression: {
@@ -184,8 +184,8 @@ export function ownObject(mod: ModuleAnalysis, receiver: Ast.Node): true | strin
   /** Why an object literal is not one of plain values; undefined when it is. */
   const plain = (object: Ast.ObjectLiteralExpression): string | undefined => {
     for (const property of object.properties) {
-      const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
-        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+      const value = property.kind === k.PropertyAssignment ? property.initializer
+        : property.kind === k.ShorthandPropertyAssignment ? property.name : undefined;
       if (!value) return `it has \`${shortText(mod, property)}\`, which is no plain value`;
       const type = typeAt(mod, value);
       const parts = type.flags & TypeFlags.Union ? (type as Sync.UnionType).getTypes() : [type];
@@ -330,7 +330,7 @@ function declaredInModule(mod: ModuleAnalysis, handle: Sync.Symbol['declarations
   for (let node: Ast.Node | undefined = handle.resolve(); node; node = node.parent) {
     if (node.kind !== k.ModuleDeclaration) continue;
     const name = (node as Ast.ModuleDeclaration).name;
-    if (name.kind === k.StringLiteral && pattern.test((name as Ast.StringLiteral).text)) return true;
+    if (name.kind === k.StringLiteral && pattern.test(name.text)) return true;
   }
   return false;
 }

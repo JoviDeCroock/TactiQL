@@ -264,7 +264,7 @@ export function prototypeMethodWhy(mod: ModuleAnalysis, node: Ast.Node): string 
   // A class of the project, where the method can be declared instead.
   const declared = declarationOf(mod, owner);
   if (declared?.kind !== k.ClassDeclaration || isExternalPath(declared.getSourceFile().fileName)) return undefined;
-  const parameters = (fn as FnNode).parameters.map((each) => textOf(mod, each)).join(', ');
+  const parameters = fn.parameters.map((each) => textOf(mod, each)).join(', ');
   const method = `${/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)}(${parameters}) { ... }`;
   return `"${textOf(mod, (parameter as Ast.ParameterDeclaration).name)}" is a parameter of the function assigned to ${textOf(mod, target)}, and a call of ` +
     `${textOf(mod, owner)}'s "${name}" is followed to the methods the class declares, not to a function put on its prototype. ` +
@@ -376,7 +376,7 @@ export function callbackPlaceWhy(mod: ModuleAnalysis, node: Ast.Node): string | 
         same(declarationOf(mod, skipOuter(mod, (inner as Ast.CallExpression).expression)), defaulted)) called = inner as Ast.CallExpression;
       else inner.forEachChild(look);
     };
-    if (owner && (owner as FnNode).body) look((owner as FnNode).body!);
+    if (owner && owner.body) look(owner.body!);
     const args = called ? called.arguments.map((argument) => shortText(mod, argument)).join(', ') : name;
     return `"${name}" is a parameter of the default of "${holder}", and a call of "${holder}" is followed to the functions passed for it, ` +
       `not to its default. Declare the default as a function of this module and call it by its name where "${holder}" is not given: ` +
@@ -410,8 +410,8 @@ export function callbackPlaceWhy(mod: ModuleAnalysis, node: Ast.Node): string | 
   const typeText = mod.checker.typeToString(withoutNullish(mod, typed));
   const items = (parent as Ast.ArrayLiteralExpression).elements.map((each) => {
     const item = skipOuter(mod, each);
-    return isFunctionLiteral(mod, item) && (item as Ast.ArrowFunction).parameters.length === 1 && !(item as Ast.ArrowFunction).parameters[0]!.type
-      ? `(${textOf(mod, (item as Ast.ArrowFunction).parameters[0]!.name)}: ${typeText}) => ${shortText(mod, (item as Ast.ArrowFunction).body)}` : shortText(mod, each);
+    return isFunctionLiteral(mod, item) && item.parameters.length === 1 && !item.parameters[0]!.type
+      ? `(${textOf(mod, item.parameters[0]!.name)}: ${typeText}) => ${shortText(mod, item.body)}` : shortText(mod, each);
   });
   return `"${name}" is a parameter of a function in the list written as <${tag} ${prop}>, and a call of an item of "${prop}" is followed to the ` +
     `functions of a list declared in a const of this module, not of one written where it is handed. Declare the list there and hand ` +
@@ -535,7 +535,7 @@ export function parameterMemberWhy(mod: ModuleAnalysis, node: Ast.Node): string 
     let declaration = declarationOf(mod, name);
     if (!declaration || declaration.getSourceFile().fileName !== mod.file) return undefined;
     while (declaration?.kind === k.BindingElement) declaration = declaration.parent?.parent;
-    return declaration?.kind === k.Parameter && declaration.parent && isFnNode(mod, declaration.parent) ? declaration.parent as FnNode : undefined;
+    return declaration?.kind === k.Parameter && declaration.parent && isFnNode(mod, declaration.parent) ? declaration.parent : undefined;
   };
   let fn = parameterOf(root);
   if (!fn) return undefined;
@@ -620,7 +620,7 @@ export function stateFunctionWhy(mod: ModuleAnalysis, node: Ast.Node): string | 
   // The function itself, or what a function given to useState returns (its initializer: `() => (t) => ...`).
   let given: Ast.Node = fn;
   while (given.parent && isWrapper(mod, given.parent)) given = given.parent;
-  if (given.parent && isFunctionLiteral(mod, given.parent) && same((given.parent as Ast.ArrowFunction).body, given)) {
+  if (given.parent && isFunctionLiteral(mod, given.parent) && same(given.parent.body, given)) {
     given = given.parent;
     while (given.parent && isWrapper(mod, given.parent)) given = given.parent;
   }
@@ -629,7 +629,7 @@ export function stateFunctionWhy(mod: ModuleAnalysis, node: Ast.Node): string | 
   let held: Ast.Node = call;
   while (held.parent && isWrapper(mod, held.parent)) held = held.parent;
   const pattern = held.parent?.kind === k.VariableDeclaration ? (held.parent as Ast.VariableDeclaration).name : undefined;
-  const first = pattern?.kind === k.ArrayBindingPattern ? (pattern as Ast.ArrayBindingPattern).elements[0] : undefined;
+  const first = pattern?.kind === k.ArrayBindingPattern ? pattern.elements[0] : undefined;
   const bound = first?.kind === k.BindingElement ? (first as Ast.BindingElement).name : undefined;
   const name = bound?.kind === k.Identifier ? textOf(mod, bound) : 'fn';
   return `"${textOf(mod, parameter.name)}" is a parameter of a function kept in state at ${mod.host.position(call)} (\`${shortText(mod, call)}\`), ` +
@@ -680,7 +680,7 @@ export function chosenFunctionWhy(mod: ModuleAnalysis, node: Ast.Node): string |
     return `${name}(${args})`;
   };
   const chosen = `${textOf(mod, conditional.condition)} ? ${callOf(conditional.whenTrue, 'A')} : ${callOf(conditional.whenFalse, 'B')}`;
-  return `"${textOf(mod, (parameter as Ast.ParameterDeclaration).name)}" is a parameter of one of the two functions "${holder}" chooses between with ` +
+  return `"${textOf(mod, parameter.name)}" is a parameter of one of the two functions "${holder}" chooses between with ` +
     `"${textOf(mod, conditional.condition)} ? ... : ...", and a call of "${holder}" is not followed into a function chosen that way. Give each function a name and call the one chosen where it is chosen: ` +
     `${named.join(' ')} then ${chosen} in place of ${holder}(${args})`;
 }
