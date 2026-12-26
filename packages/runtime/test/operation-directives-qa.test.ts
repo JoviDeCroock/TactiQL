@@ -825,6 +825,7 @@ it(
       preferGetMethod: false,
       directives: CANADA,
     });
+    const log = requestLog(api.client);
     const query = api.live(live.product, live.selected);
     const shown: string[] = [];
     const stop = effect(() => {
@@ -832,8 +833,10 @@ it(
     });
     try {
       await until(() => expect(shown.at(-1)).toBe('CA 10'));
+      log.clear();
       api.setDirectives(US);
       await until(() => expect(fixture.sent).toHaveLength(2));
+      expect(log.lines).toEqual(['query live_productQuery (directives)']);
       api.setDirectives({});
       await until(() => expect(shown.at(-1)).toBe('default 10'));
       held.release();
@@ -843,6 +846,7 @@ it(
       expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US', undefined]);
     } finally {
       held.release();
+      log.stop();
       stop();
       query.dispose();
     }

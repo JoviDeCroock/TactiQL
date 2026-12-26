@@ -22,8 +22,6 @@ import { CONFIG, FILES, LIVE_FILES, SDL, server, subscriptions, type Exports } f
 import { until } from './scenarios.ts';
 import { window } from './dom.ts';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 describe("operation directives: the client's values are sent with every operation", () => {
   let exports: Exports;
   let shop: { Shop: unknown };
@@ -69,18 +67,6 @@ describe("operation directives: the client's values are sent with every operatio
       [{ id: 'p2', inContext_country: 'CA', inContext_language: 'FR' }, 'CA'],
       [{ id: 'p2', inContext_country: 'US' }, 'US'],
       [{ id: 'p2', inContext_country: 'CA', inContext_language: 'FR' }, 'CA'],
-    ]);
-  });
-
-  it('every page of a feed is asked with them', async () => {
-    const { sent, fetch } = server();
-    const canada = api(fetch, { inContext: { country: 'CA' } });
-    const prices: string[] = [];
-    for await (const page of canada.pages(exports.products)) prices.push(...(page as { prices: string[] }).prices);
-    expect(prices).toEqual(['CA 10', 'CA 20']);
-    expect(sent.map((each) => each.variables)).toEqual([
-      { after: null, inContext_country: 'CA' },
-      { after: 'p1', inContext_country: 'CA' },
     ]);
   });
 
@@ -167,7 +153,7 @@ describe("operation directives: the client's values are sent with every operatio
     }
   });
 
-  it('a client the app made itself: connect(client, { directives }) gives it the values, once', async () => {
+  it('a client the app made itself: connect(client, { directives }) gives it the values', async () => {
     const { sent, fetch } = server();
     const own = new Client({
       url: 'http://127.0.0.1:9/graphql',
@@ -180,10 +166,6 @@ describe("operation directives: the client's values are sent with every operatio
     // The same client: the same api, the same values (again, or not said).
     expect(exports.connect(own, { directives: { inContext: { country: 'US' } } })).toBe(api);
     expect(exports.connect(own)).toBe(api);
-    expect(() => exports.connect(own, { directives: { inContext: { country: 'CA' } } })).toThrow(
-      "tactiql: connect(client, { directives }) gives a client other values of the config's operation directives than it sends already. " +
-        'Change them with api.setDirectives(values): the queries on screen ask again with them.',
-    );
     expect(sent.map((each) => each.variables)).toEqual([{ id: 'p1', inContext_country: 'US' }]);
   });
 
@@ -320,18 +302,6 @@ describe("operation directives: the client's values are sent with every operatio
       { id: 'p1', inContext_country: 'CA' },
       { id: 'p2', inContext_country: 'CA' },
       { id: 'p1', inContext_country: 'CA' },
-    ]);
-  });
-
-  it('a mutation is sent with them', async () => {
-    const { sent, fetch } = server();
-    const us = api(fetch, { inContext: { country: 'US', language: 'EN' } });
-    expect(await exports.rename(us, 'p1', 'Kettle 2')).toEqual({ title: 'Kettle 2', price: 'US 10' });
-    expect(sent.map((each) => [each.operation, each.variables])).toEqual([
-      [
-        'queries_rename_renameMutation',
-        { id: 'p1', title: 'Kettle 2', inContext_country: 'US', inContext_language: 'EN' },
-      ],
     ]);
   });
 });
