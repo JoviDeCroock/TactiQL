@@ -20,7 +20,7 @@ import {
   type BackendName,
   type Diagnostic,
 } from '../../compiler/src/index.ts';
-import { fixtureTsconfig } from './compiled-project.ts';
+import { fixtureTsconfig, pointAtSources } from './compiled-project.ts';
 import { setRuntimeGuard } from '../src/index.ts';
 import { mockClientOf, mockLive, type SchemaTable } from '../src/testing.ts';
 import { until } from './scenarios.ts';
@@ -34,7 +34,6 @@ const { act } = await import('preact/test-utils');
 const { errorsOf, isStale, refetch } = await import('../src/signals.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `live-feeds-${process.pid}`);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -254,12 +253,10 @@ async function fresh(built: Built, verify: boolean, exchange?: 'graphcache') {
   const out = join(scratch, `out-${++builds}`);
   mkdirSync(out, { recursive: true });
   for (const [file, text] of built.code) {
-    const resolved = text.replace(
-      /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-      (_match, quote: string, entry: string | undefined) =>
-        `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
+    writeFileSync(
+      join(out, file),
+      (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + pointAtSources(text),
     );
-    writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
   }
   const api = server();
   const g = globalThis as unknown as { __tactiqlExchange?: unknown; __tactiqlFetch: unknown };

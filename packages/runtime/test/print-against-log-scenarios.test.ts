@@ -38,6 +38,7 @@ import {
   type MutationAsk,
   type MutationCache,
 } from '../../compiler/src/index.ts';
+import { writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
 import { createServer, optimisticSDL } from './optimistic.ts';
@@ -52,7 +53,6 @@ const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/print-scenarios');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `print-scenarios-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -77,21 +77,7 @@ async function compile(backend: Backend, out?: string, graphcache = false) {
   try {
     const result = compiler.check();
     const files = readdirSync(join(root, 'src')).filter((file) => /\.tsx?$/.test(file) && !file.startsWith('graphql'));
-    if (out) {
-      mkdirSync(out, { recursive: true });
-      for (const file of ['graphql.ts', ...files]) {
-        const path = join(root, 'src', file);
-        const code =
-          (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-          readFileSync(path, 'utf8');
-        const resolved = code.replace(
-          /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-          (_match, quote: string, entry: string | undefined) =>
-            `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-        );
-        writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-      }
-    }
+    if (out) writeModules(compiler, root, ['graphql.ts', ...files], out);
     const queries = queriesOf(result.operations);
     const rules = new Map<string, Rule>(
       result.operations

@@ -24,6 +24,7 @@ import {
   SchemaModel,
   type LinkedOperation,
 } from '../../compiler/src/index.ts';
+import { writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { quiet, until } from './scenarios.ts';
 import { window } from './dom.ts';
@@ -35,7 +36,6 @@ const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/patch-keys');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `patch-keys-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const keyFields = ['id', 'code'];
@@ -50,19 +50,7 @@ async function compile(out: string) {
   const compiler = await Compiler.create(config);
   try {
     const result = compiler.check();
-    mkdirSync(out, { recursive: true });
-    for (const file of ['graphql.ts', 'Accounts.tsx']) {
-      const path = join(root, 'src', file);
-      const code =
-        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-    }
+    writeModules(compiler, root, ['graphql.ts', 'Accounts.tsx'], out);
     writeFileSync(
       join(out, 'graphql.cache.ts'),
       generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields, schema: false }),

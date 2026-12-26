@@ -17,13 +17,14 @@
  * its end, two a page), read back the forward way. Its page 2 is the mirror's earlier page,
  * the one before `t2`: the same todos 3 and 4, so the same screens.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cacheExchange, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
+import { writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { createServer } from './optimistic.ts';
 import { quiet, until } from './scenarios.ts';
@@ -36,7 +37,6 @@ const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/print-scenarios');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `patch-during-page-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -70,19 +70,7 @@ async function compile(out: string) {
   const compiler = await Compiler.create(config);
   try {
     const { diagnostics } = compiler.check();
-    mkdirSync(out, { recursive: true });
-    for (const file of ['graphql.ts', 'Feed.tsx', 'History.tsx']) {
-      const path = join(root, 'src', file);
-      const code =
-        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-    }
+    writeModules(compiler, root, ['graphql.ts', 'Feed.tsx', 'History.tsx'], out);
     return diagnostics;
   } finally {
     compiler.close();
