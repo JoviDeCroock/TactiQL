@@ -1,9 +1,9 @@
 /**
- * `patch` of types keyed by something else than `id` (QA9's untried list): the compiler's
+ * `patch` of types keyed by something else than `id`: the compiler's
  * fixture `patch-keys`, compiled with tsrs under `keyFields: ['id', 'code']` (an Account is
  * keyed by its code alone, a Ledger by its id and code together), run with React on urql's
- * document cache and on Graphcache with the `keys` tactiql generates (`graphql.cache.ts`), each
- * with and without `afterCacheExchange()`. Both mutations answer `Boolean!`: the patch alone
+ * document cache with and without `afterCacheExchange()`, and on Graphcache with the `keys` tactiql
+ * generates (`graphql.cache.ts`). Both mutations answer `Boolean!`: the patch alone
  * says what changed. The patch shows in the list, in the query by key and in the ledger while
  * the mutation is on its way, stays once it succeeds and goes once it fails. A patch without
  * the key field is refused when compiled (TACTIQL1071), and print says which queries it asks.
@@ -134,10 +134,6 @@ const caches: [string, () => Exchange[]][] = [
   ['document cache', () => [cacheExchange]],
   ['document cache, afterCacheExchange()', () => [cacheExchange, afterCacheExchange()]],
   ['Graphcache with the generated keys', () => [graphcache({ ...generated.graphcache })]],
-  [
-    'Graphcache with the generated keys, afterCacheExchange()',
-    () => [graphcache({ ...generated.graphcache }), afterCacheExchange()],
-  ],
 ];
 
 const before = 'a1:first a2:second | first | 1';

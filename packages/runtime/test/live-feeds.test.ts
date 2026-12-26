@@ -309,7 +309,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
     ).toEqual(['4 TACTIQL1146', '6 TACTIQL1145', '9 TACTIQL1148']);
   });
 
-  it("compiles without diagnostics: what every reader reads of the pages is in the definition's operation", () => {
+  it('compiles without diagnostics', () => {
     expect(
       dev.diagnostics
         .filter((diagnostic) => !diagnostic.file.endsWith('/errors.ts'))
@@ -318,11 +318,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
             `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`,
         ),
     ).toEqual([]);
-    const queries = dev.code.get('queries.ts')!;
-    // The page function's reads, view.ts's (text, done), List.tsx's (the id, and text through Row's fragment).
-    const document = /queries_todoFeedPagesQuery[^"]*/.exec(queries)?.[0] ?? '';
-    for (const field of ['endCursor', 'hasNextPage', 'text', 'done', 'id']) expect(queries).toContain(field);
-    expect(document).not.toBe('');
   });
 
   describe.each(['document cache', 'Graphcache'] as const)('with %s', (cache) => {

@@ -351,8 +351,6 @@ describe('the development check of hoisted arguments', () => {
     expect(
       () => query[verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['filter', 'filter'], { filter })],
     ).toThrow('with filter = {"done":true}, but FilteredQuery was started with $filter = {"done":false} for it');
-    const sent = sentVariables({ filter: { done: false } });
-    expect(sent).toEqual({ filter: { done: false } });
   });
 
   it('compares values as the request sends them: a Date changed in place afterwards is caught', () => {

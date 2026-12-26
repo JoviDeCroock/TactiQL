@@ -373,8 +373,6 @@ describe.each<[BackendName, Direction]>([
 
     describe('optimistic edits of a feed of the definition', () => {
       type Edit = () => unknown;
-      const button = (label: string) => `#${label}`;
-
       it('shows an inserted todo while the mutation runs, then what the server answers', async () => {
         const { Edit } = await load<{ Edit: Edit }>('Edit.tsx');
         const api = await server();
@@ -382,7 +380,7 @@ describe.each<[BackendName, Direction]>([
         await until(() => expect(screen.text()).toBe('t1t3addremove'));
         let release!: () => void;
         api.control.hold = new Promise<void>((resolve) => (release = resolve));
-        await screen.click(button('add'));
+        await screen.click('#add');
         await until(() => expect(screen.text()).toBe('newt1t3addremove'));
         api.control.hold = undefined;
         release();
@@ -411,7 +409,7 @@ describe.each<[BackendName, Direction]>([
         let release!: () => void;
         api.control.hold = new Promise<void>((resolve) => (release = resolve));
         api.control.fail = true;
-        await screen.click(button('add'));
+        await screen.click('#add');
         await until(() => expect(screen.text()).toBe('newt1t3addremove'));
         api.control.hold = undefined;
         release();
@@ -427,7 +425,7 @@ describe.each<[BackendName, Direction]>([
         let release!: () => void;
         api.control.hold = new Promise<void>((resolve) => (release = resolve));
         api.control.fail = true;
-        await screen.click(button('remove'));
+        await screen.click('#remove');
         await until(() => expect(screen.text()).toBe('t3addremove'));
         api.control.hold = undefined;
         release();

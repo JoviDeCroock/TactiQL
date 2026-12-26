@@ -50,7 +50,6 @@ export function Screen() {
   handles.addNoRefetch = (text: string) => mutation.addTodo({ tag: 'a', text }, { insert: { into: query.todos({ tag: 'a' }), value: { id: temporaryId(), text, done: false } }, refetch: false });
   handles.save = (text: string) => mutation.saveTodo({ tag: 'a', text }, { insert: { into: query.todos({ tag: 'a' }), value: { id: temporaryId(), text, done: false } }, refetch: false });
   handles.quickAdd = (text: string) => mutation.quickAdd({ tag: 'a', text }, { insert: { into: query.todos({ tag: 'a' }), value: { id: temporaryId(), text, done: false } } });
-  handles.remove = (i: number) => { const todo = todos[i]!; return mutation.removeTodo({ id: todo.id }, { remove: todo }); };
   handles.removeNoRefetch = (i: number) => { const todo = todos[i]!; return mutation.removeTodo({ id: todo.id }, { remove: todo, refetch: false }); };
   handles.removeByKey = (id: string) => mutation.removeTodo({ id }, { remove: { __typename: 'Todo', id }, refetch: false });
   handles.rename = (i: number, text: string) => { const todo = todos[i]!; return mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } }); };
