@@ -3,21 +3,13 @@
  * request in flight, so a test holds the answer of a refetch, sees `isRefreshing` true, lets it
  * go, and sees it false, on `mockClient()`.
  */
-import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const bindings = await import('../src/react.ts');

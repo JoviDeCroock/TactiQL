@@ -5,22 +5,14 @@
  * subscription fields are async iterables the test feeds, on both bindings.
  */
 import { rmSync } from 'node:fs';
-import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
 import type { SchemaTable } from '../src/mock-client.ts';
 import { mockClientOf, requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = `

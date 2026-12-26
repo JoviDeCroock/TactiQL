@@ -1,4 +1,3 @@
-import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import { connectScenarios } from './connect.ts';
 import { nestedScenarios } from './nested/suite.ts';
@@ -6,16 +5,7 @@ import { policyScenarios } from './policy.ts';
 import type { View } from './scenarios.ts';
 import { scenarios } from './scenarios/suite.ts';
 import { verifyScenarios } from './verify-scenarios.ts';
-
-// react-dom decides whether it can use the DOM when it loads, so the window comes first.
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const {
   Component,

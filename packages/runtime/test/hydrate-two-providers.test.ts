@@ -6,23 +6,15 @@
  * replaces another in time (the successor rule) is in hydrate.test.ts.
  */
 import { createRequest } from '@urql/core';
-import { Window } from 'happy-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import type { HydrationPayload, SentResult } from '../src/hydration.ts';
 import { toDocument } from '../src/index.ts';
 import { resetHydration } from '../src/testing.ts';
+import './dom.ts';
 
 afterEach(resetHydration);
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const React = await import('react');
 const ReactDOM = await import('react-dom/client');

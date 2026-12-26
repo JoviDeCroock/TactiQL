@@ -211,15 +211,7 @@ describe('in the browser', () => {
     // values of its last render in place (a server never runs the browser's), and a render
     // without providers takes them back.
     await renderRequest(createElement('p'));
-    const { Window } = await import('happy-dom');
-    const window = new Window({ url: 'http://localhost/' });
-    for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-      Object.defineProperty(globalThis, key, {
-        value: key === 'window' ? window : window[key],
-        configurable: true,
-        writable: true,
-      });
-    }
+    await import('./dom.ts');
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     React = await import('react');
     ReactDOM = await import('react-dom/client');

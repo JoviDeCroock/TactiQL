@@ -6,7 +6,6 @@
  *
  * React only: Preact's hydration does not compare the first render with the HTML, and tells no hydrating render apart.
  */
-import { Window } from 'happy-dom';
 import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { connect } from '../src/client.ts';
@@ -14,15 +13,8 @@ import { lineOf, requestLog } from '../src/testing.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
 import { createServer, gate, until } from './scenarios.ts';
 import { rename, texts, todos } from './session.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const { renderToString } = await import('react-dom/server');

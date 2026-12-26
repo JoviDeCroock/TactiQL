@@ -17,23 +17,14 @@ import { cacheExchange, Client, fetchExchange, type Exchange } from '@urql/core'
 import { cacheExchange as ownGraphcache } from '@urql/exchange-graphcache';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, graphql } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-// react-dom decides whether it can use the DOM when it loads, so the window comes first.
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Suspense, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');

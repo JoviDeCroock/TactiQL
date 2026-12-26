@@ -1,16 +1,7 @@
-import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import { laterScenarios } from './later/suite.ts';
 import type { View } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const { Component, h, options, render } = await import('preact');
 const { Suspense, memo, lazy } = await import('preact/compat');

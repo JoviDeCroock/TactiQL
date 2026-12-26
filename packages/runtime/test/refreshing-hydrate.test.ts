@@ -5,7 +5,6 @@
  * request log) until its answer is in. React and Preact components and feeds, and a React feed
  * whose page is asked again while it hydrates.
  */
-import { Window } from 'happy-dom';
 import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect } from '../src/signals.ts';
@@ -16,15 +15,8 @@ import { createServer, until } from './scenarios.ts';
 import { texts, todos } from './session.ts';
 import { createDeferServer, gate as deferGate } from './incremental.ts';
 import { todoFeed, todoPage } from './later.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const preact = await import('preact');

@@ -5,20 +5,12 @@
  * nothing installed says which import is missing.
  */
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const h = react.createElement as (...args: any[]) => any;

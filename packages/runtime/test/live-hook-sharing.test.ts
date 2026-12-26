@@ -3,20 +3,12 @@
  */
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { effect } from '@preact/signals-core';
-import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import { connect } from '../src/signals.ts';
 import { createServer, until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const preact = await import('preact');

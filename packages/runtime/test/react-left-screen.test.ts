@@ -1,18 +1,8 @@
 /** A screen that left asks nothing: the scenarios of left-screen.ts in React. */
-import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import type { View } from './scenarios.ts';
 import { leftScreenScenarios } from './left-screen.ts';
-
-// react-dom decides whether it can use the DOM when it loads, so the window comes first.
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const {
   Activity,

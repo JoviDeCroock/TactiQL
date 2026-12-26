@@ -6,22 +6,14 @@
  * network error in the middle of the stream, and a payload with neither data nor errors;
  * React and Preact, urql's document cache and Graphcache.
  */
-import { Window } from 'happy-dom';
 import { Client, cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { steady, until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const preact = await import('preact');

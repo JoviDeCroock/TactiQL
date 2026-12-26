@@ -8,7 +8,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { cacheExchange, Client, fetchExchange, subscriptionExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { createElement as h } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { fingerprintsOf, type DirectiveValues } from '../src/directives.ts';
@@ -21,15 +20,8 @@ import { mockClientOf, requestLog } from '../src/testing.ts';
 import { build, viewOf } from './compiled-project.ts';
 import { CONFIG, FILES, LIVE_FILES, SDL, server, subscriptions, type Exports } from './operation-directives.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("operation directives: the client's values are sent with every operation", () => {

@@ -14,7 +14,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cacheExchange, Client, fetchExchange, subscriptionExchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { createElement as h, useLayoutEffect } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
@@ -22,15 +21,8 @@ import { requestLog } from '../src/testing.ts';
 import { build, viewOf } from './compiled-project.ts';
 import { CONFIG, LIVE_FILES, SDL, server, subscriptions } from './operation-directives.ts';
 import { gate, until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const FILES: Record<string, string> = {

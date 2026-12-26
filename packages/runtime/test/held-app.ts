@@ -5,22 +5,13 @@
  * Preact, with urql's document cache or `normalizedCache()`: `mount(cache, screens)`.
  */
 import { cacheExchange as documentCache, Client, fetchExchange, subscriptionExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { expect } from 'vitest';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { until } from './scenarios.ts';
 import { build, viewOf, type Framework } from './compiled-project.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 export const sdl = `
 type Query {

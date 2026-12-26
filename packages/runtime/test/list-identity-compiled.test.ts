@@ -8,7 +8,6 @@
  * inserted row from its own cache once the answer is in, and asks the lists itself after a new object).
  */
 import { cacheExchange as documentCache, Client, fetchExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, describe, expect, it } from 'vitest';
 import { rmSync } from 'node:fs';
@@ -17,15 +16,8 @@ import { afterCacheExchange } from '../src/index.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
 import { mount } from './held-app.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = `
