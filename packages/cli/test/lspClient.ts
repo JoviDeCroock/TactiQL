@@ -55,6 +55,27 @@ interface Message {
   error?: { code: number; message: string };
 }
 
+/** TodoItem of the todos example. */
+export const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
+/** TodoItem reading `avatar` without calling it: TACTIQL1002, found by the module's own analysis. */
+export const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
+/** TodoItem casting the user to `any` before the call: TACTIQL1160, with a fix that removes the cast. */
+export const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
+/** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, related to Avatar's definition, found only linking. */
+export const SIZED = ITEM.replace(
+  'function Avatar({ user }: { user: User })',
+  'function Avatar({ user, size }: { user: User; size: number })',
+).replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
+/** A component whose field argument is a value of its module that a query elsewhere cannot import: TACTIQL1135 where that query renders it. */
+export const reader = (name: string) =>
+  `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
+export const ENTRY =
+  "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
+export const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
+
+/** The codes of a list of diagnostics. */
+export const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
+
 /** A copy of the todos example to edit, its packages linked, with a JSON config naming the backend. */
 export function copyTodos(root: string, backend: string): string {
   copyProject(todos, root);

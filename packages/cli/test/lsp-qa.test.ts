@@ -11,12 +11,19 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { runner } from '../src/runner.ts';
 import {
   applyEdits,
+  CAST,
+  codes,
   copyExample,
   copyTodos,
+  ENTRY,
+  ITEM,
   LspClient,
   positionAt,
+  reader,
+  RENDERS,
+  SIZED,
   textAt,
-  todos,
+  UNCALLED,
   uriOf,
   writeProjectFile,
   type Diagnostic,
@@ -25,7 +32,6 @@ import {
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-qa-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
 /** TodoItem takes the avatar's size as a prop: its callers that do not pass it (TodoList) get TACTIQL1011. */
 const SIZE_PROP = ITEM.replace(
   'function Avatar({ user }: { user: User })',
@@ -37,21 +43,6 @@ const SIZE_PROP = ITEM.replace(
     'TodoItem({ todo, onToggle, size }: { todo: Todo; onToggle?: (todo: Todo) => void; size: number })',
   )
   .replace('<Avatar user={todo.author} />', '<Avatar user={todo.author} size={size} />');
-/** A component whose field argument is a value of its module that a query elsewhere cannot import: TACTIQL1135 where that query renders it. */
-const reader = (name: string) =>
-  `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
-const ENTRY =
-  "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
-const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
-/** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, related to Avatar's definition, found only linking. */
-const SIZED = ITEM.replace(
-  'function Avatar({ user }: { user: User })',
-  'function Avatar({ user, size }: { user: User; size: number })',
-).replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
-/** TodoItem reading `avatar` without calling it: TACTIQL1002. */
-const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
-/** TodoItem casting the user to `any` before the call: TACTIQL1160. */
-const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
 /** A client made in a module of its own, used by a server component: TACTIQL1186, whose fix edits the component too. */
 const CONNECT = "import { connect } from './graphql';\nexport const qaApi = connect({ url: 'http://127.0.0.1:9' });\n";
 const PAGE =
@@ -68,7 +59,6 @@ type Action = {
   edit?: Edit;
   command?: { title: string; command: string; arguments: unknown[] };
 };
-const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 /** What a published diagnostic and its related locations in the same document cover of a text. */
 const covers = (text: string, diagnostic: Diagnostic, uri: string) => [
   textAt(text, diagnostic.range),

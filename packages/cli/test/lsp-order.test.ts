@@ -12,16 +12,23 @@ import { join } from 'node:path';
 import type { BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { copyTodos, freshDiagnostics, LspClient, positionAt, releaseUntil, todos, uriOf } from './lspClient.ts';
+import {
+  copyTodos,
+  freshDiagnostics,
+  ITEM,
+  LspClient,
+  positionAt,
+  releaseUntil,
+  todos,
+  UNCALLED,
+  uriOf,
+} from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-order-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
 const LIST = readFileSync(join(todos, 'src', 'TodoList.tsx'), 'utf8');
 const REQUEST_CANCELLED = -32800;
-/** TodoItem reading `avatar` without calling it: TACTIQL1002. */
-const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
 
 type Status = { projects: { asked: number; answered: number }[] };
 

@@ -14,10 +14,17 @@ import { runner } from '../src/runner.ts';
 import {
   applyEdits,
   bin,
+  CAST,
+  codes,
   copyTodos,
+  ENTRY,
+  ITEM,
   LspClient,
+  reader,
+  RENDERS,
+  SIZED,
   textAt,
-  todos,
+  UNCALLED,
   uriOf,
   writeProjectFile,
   type Diagnostic,
@@ -26,17 +33,6 @@ import {
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-agree-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
-/** TodoItem reading `avatar` without calling it: TACTIQL1002. */
-const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
-/** TodoItem casting the user to `any` before the call: TACTIQL1160. */
-const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
-/** A component whose field argument is a value of its module that a query elsewhere cannot import: TACTIQL1135 where that query renders it. */
-const reader = (name: string) =>
-  `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
-const ENTRY =
-  "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
-const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
 type TextEdits = { range: Diagnostic['range']; newText: string }[];
 type Edit = {
   documentChanges?: { textDocument: { uri: string; version: number | null }; edits: TextEdits }[];
@@ -52,12 +48,6 @@ const warned = (client: LspClient, from: number) =>
     .slice(from)
     .filter((message) => message.method === 'window/showMessage')
     .map((message) => (message.params as { message: string }).message);
-/** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, found only linking. */
-const SIZED = ITEM.replace(
-  'function Avatar({ user }: { user: User })',
-  'function Avatar({ user, size }: { user: User; size: number })',
-).replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
-const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 const saving = (path: string) => ({ method: 'textDocument/didSave', params: { textDocument: { uri: uriOf(path) } } });
 const watched = (...changes: [string, number][]) => ({
   method: 'workspace/didChangeWatchedFiles',
