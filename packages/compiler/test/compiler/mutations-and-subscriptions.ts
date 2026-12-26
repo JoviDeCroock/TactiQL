@@ -527,7 +527,7 @@ export function mutationsAndSubscriptions(suite: Suite): void {
         }
       }
 
-      mutation passthrough_maybeDone_addTodoMutation($text: String!, $done: Boolean! = true) {
+      mutation passthrough_maybeDone_addTodoMutation($text: String!, $done: Boolean = true) {
         addTodo(done: $done, text: $text) {
           __typename
         }
