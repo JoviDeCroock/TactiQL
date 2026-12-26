@@ -18,7 +18,7 @@ interface Method {
 
 const TEXTS = ['todo 1', 'todo 2', 'todo 3'];
 
-export const METHODS: readonly Method[] = [
+const METHODS: readonly Method[] = [
   {
     name: 'filter',
     expr: 'all.filter((todo) => !todo.done)',
@@ -86,7 +86,7 @@ interface Form {
   take: (result: string) => string;
 }
 
-export const FORMS: readonly Form[] = [
+const FORMS: readonly Form[] = [
   { name: 'const', body: (expr) => `const kept = ${expr};\n  return kept;`, take: (result) => result },
   { name: 'let', body: (expr) => `let kept = ${expr};\n  return kept;`, take: (result) => result },
   { name: 'direct', body: (expr) => `return ${expr};`, take: (result) => result },
@@ -102,7 +102,7 @@ export const FORMS: readonly Form[] = [
   },
 ];
 
-export interface Cell {
+interface Cell {
   id: string;
   code: string;
   expected: unknown;

@@ -25,7 +25,7 @@ interface Child {
 
 const avatar = (size: unknown) => `avatar-${size}`;
 
-export const CHILDREN: readonly Child[] = [
+const CHILDREN: readonly Child[] = [
   {
     name: 'plain',
     kind: 'number',
@@ -91,7 +91,7 @@ interface Passed {
   value?: unknown;
 }
 
-export const PASSED: readonly Passed[] = [
+const PASSED: readonly Passed[] = [
   // Numbers.
   { name: 'literal', kind: 'number', root: 'both', expr: '8', value: 8 },
   { name: 'hoist', kind: 'number', root: 'operation', expr: 'size', value: 5 },
