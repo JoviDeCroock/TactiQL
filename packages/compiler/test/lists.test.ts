@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName } from '../src/checker/backend.ts';
 import { Compiler, eventLines, resolveConfig } from '../src/index.ts';
+import { artifactOf } from './artifacts.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
@@ -45,12 +46,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     by.transform(by === values ? join(small, 'src', name) : file(name))!;
   const operation = (name: string, operationName: string, by = compiler) =>
     transform(name, by).operations.find((candidate) => candidate.name === operationName)!;
-  const artifact = (code: string, name: string) => {
-    const line = code.split('\n')[0]!;
-    const start = line.indexOf(`const $tactiql_${name} = `) + `const $tactiql_${name} = `.length;
-    const end = line.indexOf('};', start) + 1;
-    return JSON.parse(line.slice(start, end)) as Record<string, unknown>;
-  };
 
   it('selects on every keyed object of a result what other queries read, and marks it in print', () => {
     const wrapper = operation('executors/lists.tsx', 'lists_Wrapper_saveTodoMutation');
@@ -132,7 +127,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   it('tells the runtime which objects a result patches, and how to find what an optimistic value names', () => {
     const { code } = transform('executors/lists.tsx');
     const pick = (name: string) => {
-      const { optimistic, entities } = artifact(code!, name);
+      const { optimistic, entities } = artifactOf(code!, name);
       return { optimistic, entities };
     };
     expect(pick('lists_Wrapper_saveTodoMutation')).toMatchInlineSnapshot(`
@@ -261,7 +256,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       `comments: [{ __typename: "Comment", id: temporaryId(), body: 'first', author: { __typename: "User", id: 'u5', name: 'Eve' } }]`,
     );
     // A list of a union has the shape of its items per type, for a list that is still empty.
-    const found = artifact(code!, 'Thread_FoundQuery').nullable as Record<string, unknown>;
+    const found = artifactOf(code!, 'Thread_FoundQuery').nullable as Record<string, unknown>;
     expect(Object.keys(found).filter((path) => path.includes('|'))).toEqual([
       'search_7a447010|Todo',
       'search_7a447010|User',
@@ -296,7 +291,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(diagnostics).toEqual([]);
     // The shape of the list's items gives a field of an interface or union per member: the row is complete or
     // not by what the query selects on its own member, also where the list is still empty.
-    const nullable = artifact(code!, 'RelatedQuery').nullable as Record<string, Record<string, unknown>>;
+    const nullable = artifactOf(code!, 'RelatedQuery').nullable as Record<string, Record<string, unknown>>;
     const [items] = Object.keys(nullable).filter((path) => !path.includes('.'));
     expect(nullable[items!]).toEqual({
       __typename: 0,
@@ -316,7 +311,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     ).toEqual([`${items}.links|Todo`, `${items}.links|User`, `${items}.owner`, `${items}.related`]);
     expect(nullable[`${items}.related`]).toEqual(nullable[items!]!.related);
     // A list whose items may be null has the shape of its items too.
-    expect(Object.values(artifact(code!, 'Related_MaybeQuery').nullable as object)).toEqual([
+    expect(Object.values(artifactOf(code!, 'Related_MaybeQuery').nullable as object)).toEqual([
       { __typename: 0, id: 0, text: 0 },
     ]);
   });
@@ -361,16 +356,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const { code, diagnostics } = transform('patches/RelatedPatch.tsx', values);
     expect(diagnostics).toEqual([]);
     // Each object names its member; the runtime finds it by that member's key fields.
-    expect(artifact(code!, 'RelatedPatch_relate_updateTodoMutation').optimistic).toEqual({
+    expect(artifactOf(code!, 'RelatedPatch_relate_updateTodoMutation').optimistic).toEqual({
       keys: { Todo: ['id'] },
       fields: { related: { keys: { User: ['id'] } }, owner: { keys: { Team: ['id'] } } },
     });
-    expect(artifact(code!, 'RelatedPatch_typed_clearCompletedMutation').optimistic).toEqual({
+    expect(artifactOf(code!, 'RelatedPatch_typed_clearCompletedMutation').optimistic).toEqual({
       keys: {},
       typed: { Todo: { keys: { Todo: ['id'] }, fields: { related: { keys: { Todo: ['id'] } } } } },
     });
     // Where the todo holds null, the object written shows when it has what the query selects on its member.
-    const nullable = artifact(code!, 'RelatedPatchQuery').nullable as Record<string, unknown>;
+    const nullable = artifactOf(code!, 'RelatedPatchQuery').nullable as Record<string, unknown>;
     expect(
       Object.fromEntries(Object.entries(nullable).map(([path, shape]) => [path.replace(/_\w+/, ''), shape])),
     ).toEqual({
@@ -393,7 +388,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const { code, diagnostics } = transform('patches/Bulk.tsx', values);
     expect(diagnostics).toEqual([]);
     // Each callback's literal is the shape of every object its list has; an empty list patches nothing.
-    const typed = ['', '2', '3', '4', '5'].map((at) => artifact(code!, `Bulk_clearCompletedMutation${at}`).optimistic);
+    const typed = ['', '2', '3', '4', '5'].map(
+      (at) => artifactOf(code!, `Bulk_clearCompletedMutation${at}`).optimistic,
+    );
     expect(typed.map((shape) => JSON.stringify(shape))).toEqual([
       ...Array<string>(3).fill('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}'),
       '{"keys":{},"typed":{}}',
@@ -585,7 +582,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     }
   };
   const entitiesOf = (code: string, name: string) =>
-    artifact(code, name).entities as Record<string, { keys: string[] }>;
+    artifactOf(code, name).entities as Record<string, { keys: string[] }>;
 
   it(
     "finds an inserted or removed row by the key the config sets for its type (keys: { Todo: ['text'] })",
@@ -664,13 +661,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   it('takes patch beside any mutation, checked like a typed patch, and the root by its type', () => {
     const { code, diagnostics } = transform('patches/PatchOption.tsx', values);
     expect(diagnostics).toEqual([]);
-    const patch = (name: string) => JSON.stringify(artifact(code!, name).patch);
+    const patch = (name: string) => JSON.stringify(artifactOf(code!, name).patch);
     // An object, with optimistic beside it (the optimistic value keeps its own shape), with insert and with remove.
     expect(patch('PatchOption_updateTodoMutation')).toBe('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}');
     expect(patch('PatchOption_updateTodoMutation2')).toBe(
       '{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}},"Query":{"keys":{"Query":[]}}}}',
     );
-    expect(artifact(code!, 'PatchOption_updateTodoMutation2').optimistic).toEqual({ keys: { Todo: ['id'] } });
+    expect(artifactOf(code!, 'PatchOption_updateTodoMutation2').optimistic).toEqual({ keys: { Todo: ['id'] } });
     expect(patch('PatchOption_addTodoMutation')).toBe('{"keys":{},"typed":{"Query":{"keys":{"Query":[]}}}}');
     // A list, a payload wrapper and a scalar.
     expect(patch('PatchOption_addTodosMutation')).toBe('{"keys":{},"typed":{"Query":{"keys":{"Query":[]}}}}');
@@ -782,11 +779,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(diagnostics).toEqual([]);
     // Both arms are selected: done from one, text from the other; a nested arm's object has its keys.
     expect(operation('choices/Choices.tsx', 'Choices_updateTodoMutation', values).document).toContain('text');
-    expect(artifact(code!, 'Choices_updateTodoMutation4').optimistic).toEqual({
+    expect(artifactOf(code!, 'Choices_updateTodoMutation4').optimistic).toEqual({
       keys: { Todo: ['id'] },
       fields: { author: { keys: { User: ['id'] } } },
     });
-    expect(artifact(code!, 'Choices_clearCompletedMutation2').optimistic).toEqual({
+    expect(artifactOf(code!, 'Choices_clearCompletedMutation2').optimistic).toEqual({
       keys: {},
       typed: { Todo: { keys: { Todo: ['id'] } } },
     });
