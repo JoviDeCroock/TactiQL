@@ -25,7 +25,6 @@ import {
   queryPlaces,
   resolveConfig,
   SchemaModel,
-  type BackendName,
   type LinkedOperation,
 } from '../src/index.ts';
 import { artifactOf } from './artifacts.ts';
@@ -33,12 +32,14 @@ import { artifactOf } from './artifacts.ts';
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'helpdesk');
 const file = (name: string) => join(root, 'src', name);
 
-describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a mutation, on %s', (backend) => {
+// One checker: the rule reads the linked operations and the schema. The analysis under it is
+// compared on both by the feeds, again, later and own-results tests.
+describe('what is asked again after a mutation', () => {
   let compiler: Compiler;
   let operations: readonly LinkedOperation[];
   beforeAll(async () => {
     compiler = await Compiler.create(
-      resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }),
+      resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'shared' }),
     );
     operations = compiler.check().operations;
   });
@@ -153,7 +154,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
 
   it('distinguishes direct ID-only results, including lists, from nested links when predicting refetches', async () => {
     const own = await Compiler.create(
-      resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }),
+      resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'own' }),
     );
     try {
       const mutations = own.transform(file('mutations.tsx'))!.operations;

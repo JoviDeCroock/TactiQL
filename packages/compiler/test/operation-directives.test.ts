@@ -19,7 +19,6 @@ import {
   renderSnapshot,
   resolveConfig,
   snapshotOf,
-  type BackendName,
   type LinkedOperation,
   type TactiqlConfig,
 } from '../src/index.ts';
@@ -34,12 +33,14 @@ const head = (document: string) => document.slice(0, document.indexOf(' {'));
 const IN_CONTEXT = '$inContext_country: CountryCode, $inContext_language: LanguageCode';
 const WRITTEN = '@inContext(country: $inContext_country, language: $inContext_language) @shop(id: $shop_id)';
 
-describe.each<BackendName>(['typescript', 'tsrs'])('operation directives on %s', (backend) => {
+// One checker: what is tested is decided from the config, the schema and the linked operations. The analysis under it is
+// compared on both by the feeds, again, later and own-results tests.
+describe('operation directives', () => {
   let compiler: Compiler;
   let operations: readonly LinkedOperation[];
   const named = (name: string) => operations.find((operation) => operation.name === name)!;
   beforeAll(async () => {
-    compiler = await Compiler.create(config({ backend }));
+    compiler = await Compiler.create(config({ backend: 'typescript' }));
     const result = compiler.check();
     expect(result.diagnostics).toEqual([]);
     operations = result.operations;
