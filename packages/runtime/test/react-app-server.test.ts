@@ -320,6 +320,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
           results.push({ screen: `${screen.file.split('/src/')[1]}#${screen.name}`, errors, html });
         }
       }
+      // Each directory listed has screens to render.
+      expect(dirs.filter((dir) => !results.some((result) => result.screen.startsWith(`${dir}/`)))).toEqual([]);
       expect(results.map((result) => result.screen)).toMatchInlineSnapshot(`
         [
           "context/consumers/Named.tsx#App",
@@ -330,6 +332,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
           "context/narrowed/narrowed.tsx#Filtered",
           "context/narrowed/narrowed.tsx#Guarded",
           "context/narrowed/narrowed.tsx#Abstract",
+          "hooks/aliases.tsx#Aliased",
+          "hooks/aliases.tsx#Property",
+          "hooks/aliases.tsx#Renamed",
+          "hooks/aliases.tsx#Namespace",
+          "hooks/aliases.tsx#Local",
           "pages/Feed.tsx#Offsets",
           "pages/callers.tsx#FeedCaller",
           "pages/callers.tsx#Refreshable",

@@ -303,9 +303,19 @@ export function screenOf(mod: ModuleAnalysis, name: string): { operations: Opera
   if (!fns.length) return undefined;
   const operations = mod.operations.filter((operation) => fns.some((fn) => operation.start >= fn.pos && operation.end <= fn.end));
   const references = new Map<string, { file: string; name: string; definition: boolean }>();
-  const follow = (identifier: Ast.Node) => {
+  // `useMe`, or the `useMe` of `hooks.useMe` (a namespace import, an object of functions).
+  const nameNode = (node: Ast.Node): Ast.Node | undefined =>
+    node.kind === k.Identifier ? node : node.kind === k.PropertyAccessExpression ? (node as Ast.PropertyAccessExpression).name : undefined;
+  const follow = (identifier: Ast.Node, through: readonly Ast.Node[] = []): void => {
     const declaration = declarationOf(mod, identifier);
-    if (!declaration) return;
+    if (!declaration || through.includes(declaration)) return;
+    // Another name of a function: `const useData = useProfile`, `{ useMe: useProfile }` read as `hooks.useMe`.
+    const aliased = (value: Ast.Node): void => {
+      const named = nameNode(skipOuter(mod, value));
+      if (named) follow(named, [...through, declaration]);
+    };
+    if (declaration.kind === k.PropertyAssignment) return aliased((declaration as Ast.PropertyAssignment).initializer);
+    if (declaration.kind === k.ShorthandPropertyAssignment) return aliased((declaration as Ast.ShorthandPropertyAssignment).name);
     const file = declaration.getSourceFile().fileName;
     let target: Ast.Node | undefined = declaration;
     if (declaration.kind === k.VariableDeclaration) {
@@ -323,7 +333,8 @@ export function screenOf(mod: ModuleAnalysis, name: string): { operations: Opera
         return;
       }
       target = isFnNode(mod, init) ? init : undefined;
-      if (target) references.set(`${file}#${variable}`, { file, name: variable, definition: false });
+      if (!target) return aliased(init);
+      references.set(`${file}#${variable}`, { file, name: variable, definition: false });
       return;
     }
     if (isFnNode(mod, declaration)) {
@@ -333,13 +344,14 @@ export function screenOf(mod: ModuleAnalysis, name: string): { operations: Opera
   };
   const walk = (node: Ast.Node): void => {
     if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) {
-      const tag = (node as Ast.JsxOpeningElement).tagName;
-      if (tag.kind === k.Identifier && /^[A-Z]/.test((tag as Ast.Identifier).text)) follow(tag);
+      const tag = nameNode((node as Ast.JsxOpeningElement).tagName);
+      if (tag && (tag !== (node as Ast.JsxOpeningElement).tagName || /^[A-Z]/.test((tag as Ast.Identifier).text))) follow(tag);
     } else if (node.kind === k.CallExpression) {
       const call = node as Ast.CallExpression;
-      const callee = skipOuter(mod, call.expression);
-      if (callee.kind === k.Identifier) follow(callee);
-      for (const argument of call.arguments) if (skipOuter(mod, argument).kind === k.Identifier) follow(skipOuter(mod, argument));
+      for (const each of [call.expression, ...call.arguments]) {
+        const named = nameNode(skipOuter(mod, each));
+        if (named) follow(named);
+      }
     }
     node.forEachChild(walk);
   };

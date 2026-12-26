@@ -68,12 +68,13 @@ export function hooks(suite: Suite): void {
   });
 
   it("adds what callers read to a hook's query through a const, a property of a const object and a conditional", () => {
-    const { diagnostics } = compiler.transform(file('hooks/aliases.tsx'))!;
+    expect(compiler.transform(file('hooks/aliases.tsx'))!.diagnostics).toEqual([]);
+    const { diagnostics } = compiler.transform(file('hooks/changingHooks.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       // A `let`, a property the module assigns, and a hook passed as a prop are not followed.
-      '44:11 TACTIQL1001',
-      '44:29 TACTIQL1001',
-      '49:10 TACTIQL1001',
+      '12:11 TACTIQL1001',
+      '12:29 TACTIQL1001',
+      '17:10 TACTIQL1001',
     ]);
     expect(diagnostics[2]!.message).toContain(
       'Call it where the function is named (for a hook, in the component that passes it)',
