@@ -58,7 +58,6 @@ export function walkUp(compiler: Compiler, start: Ast.Node): HandedOn | undefine
   const sourceFile = start.getSourceFile();
   const transparent = (node: Ast.Node) => node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression ||
     node.kind === k.SatisfiesExpression || node.kind === k.NonNullExpression || node.kind === k.TypeAssertionExpression;
-  const fn = start;
   let node: Ast.Node = start;
   let to: string | undefined;
   /** What it is a member or an item of on the way up, before any call: `an object`, `a list`. */
@@ -80,7 +79,7 @@ export function walkUp(compiler: Compiler, start: Ast.Node): HandedOn | undefine
     if (parent.kind === k.CallExpression || parent.kind === k.NewExpression) {
       const call = parent as Ast.CallExpression;
       // Called in place: the function itself is followed (an IIFE), what a call made of it is called (`wrap(f)(todo)`).
-      if (call.expression === node) return node === fn ? undefined : { to: to ?? 'a call', top: call, callee, names };
+      if (call.expression === node) return node === start ? undefined : { to: to ?? 'a call', top: call, callee, names };
       if (!callee && overwritten(compiler, call, node)) return undefined;
       // Members written onto a class's prototype are run by their name, which the compiler looks up across the project.
       if (!callee && prototypePatch(compiler, call)) return undefined;
@@ -331,7 +330,7 @@ function overwritten(compiler: Compiler, call: Ast.CallExpression, argument: Ast
   if (index < 0 || call.expression.kind !== k.Identifier) return false;
   const name = (call.expression as Ast.Identifier).text;
   const file = call.getSourceFile();
-  const files = [file, ...compiler.callerIndexOfProgram().resolvedImportsOf(file.fileName).flatMap((each) => each.target ? [compiler.sourceFileOf(each.target) ?? []].flat() : [])];
+  const files = [file, ...compiler.callerIndexOfProgram().resolvedImportsOf(file.fileName).flatMap((each) => each.target ? compiler.sourceFileOf(each.target) ?? [] : [])];
   for (const each of files) {
     for (const id of identifiersNamed(compiler, each, name)) {
       const fn = id.parent?.kind === k.FunctionDeclaration ? id.parent as Ast.FunctionDeclaration : undefined;

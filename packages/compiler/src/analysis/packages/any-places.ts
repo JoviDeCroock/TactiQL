@@ -207,8 +207,9 @@ export function checkAnyState(mod: ModuleAnalysis, calls: readonly CallLike[]): 
       // (What an updater returns where the setter takes `any`: the function itself is put there.)
       const place = mod.checker.getContextualType(value as Ast.Expression) ?? (same(value, argument) ? undefined : mod.checker.getContextualType(argument as Ast.Expression));
       if (!place) continue;
-      const indexed = !anyStands(mod, place, typeAt(mod, value)) && anyIndexed(mod, place);
-      if (!indexed && !anyStands(mod, place, typeAt(mod, value))) continue;
+      const stands = anyStands(mod, place, typeAt(mod, value));
+      const indexed = !stands && anyIndexed(mod, place);
+      if (!indexed && !stands) continue;
       mod.anyStateCalls.add(keyOf(call));
       reportAnyState(mod, callee as Ast.Identifier, state, value, data!, indexed);
       break;

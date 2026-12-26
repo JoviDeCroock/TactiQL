@@ -321,8 +321,6 @@ function useOf(mod: ModuleAnalysis, node: Ast.Node): Narrowing | undefined {
     case k.SpreadAssignment:
     case k.ReturnStatement:
     case k.TemplateSpan:
-    case k.AsExpression:
-    case k.SatisfiesExpression:
     case k.ExpressionStatement:
       return 'none';
   }

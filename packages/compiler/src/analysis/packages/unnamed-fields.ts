@@ -2,7 +2,7 @@
  * Data a package may read any field of: when that is so, and what the diagnostic says to hand it instead, a misspelt
  * key included.
  */
-import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullType, type GraphQLField } from 'graphql';
+import { getNamedType, getNullableType, isCompositeType, isListType, type GraphQLField } from 'graphql';
 import type { CallLike, FnNode, Input, SinkContext, Target, Value } from '../analysis-types.ts';
 import { HOOKS_THAT_DO_NOT_THROW, QUIET_ANY_CALLEES, REPORTED, WHOLE_READERS } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
@@ -391,8 +391,8 @@ export function handedObject(mod: ModuleAnalysis, expression: Ast.Node, typename
 }
 
 /** `unseenNote` within a sentence. */
-export function unseenAside(mod: ModuleAnalysis, fix: string, reads = 'it reads'): string {
-  return fix.includes(UNSEEN_FIELD) ? ` (with each field ${reads} in place of ${UNSEEN_FIELD}, which the compiler cannot see)` : '';
+export function unseenAside(fix: string): string {
+  return fix.includes(UNSEEN_FIELD) ? ` (with each field it reads in place of ${UNSEEN_FIELD}, which the compiler cannot see)` : '';
 }
 
 /** For `libraryKeys`: a field of the data's type, to show in a message. */
@@ -438,7 +438,7 @@ export function selectPath(mod: ModuleAnalysis, targets: readonly Target[], type
       else if (at) noFieldKey(mod, types, path, at, written, callee, site);
       return;
     }
-    if (fields.some((field) => field!.args.some((arg) => isNonNullType(arg.type)) || field!.args.length > 0)) {
+    if (fields.some((field) => field!.args.length > 0)) {
       if (mod.reportedKeys.has(`${keyOf(site)}:${name}`)) return;
       mod.reportedKeys.add(`${keyOf(site)}:${name}`);
       reportAt(mod, 'error', codes.slotNotTraceable, site,

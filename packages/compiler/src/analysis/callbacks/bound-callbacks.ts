@@ -450,7 +450,7 @@ export function bindCallbacks(mod: ModuleAnalysis, node: CallLike, inputs: reado
     if (!passed.fns.length) continue;
     const found = mod.host.bindersOf(target, input.index, input.name === undefined ? [] : [input.name]);
     for (const fn of passed.fns) {
-      if (found.fns.some((other) => same(other, fn) && other.getSourceFile().fileName === fn.getSourceFile().fileName)) continue;
+      if (found.fns.some((other) => same(other, fn))) continue;
       // A tag held by a const of the function or module (`const Row = rows[density] ?? Compact`): the component or components it holds,
       // by their names.
       const held = found.overflow ? undefined : heldComponents(mod, callee, node);
@@ -661,7 +661,7 @@ export function functionsRun(mod: ModuleAnalysis, callee: Ast.Node): Passed & { 
 }
 
 /** For `callbacksIn`: a part the compiler cannot see into, the first as `unknown` and each one in `unknowns`. */
-function unseenPart(mod: ModuleAnalysis, out: Passed & { unknown?: Ast.Node }, node: Ast.Node): void {
+function unseenPart(mod: ModuleAnalysis, out: Passed, node: Ast.Node): void {
   out.unknown ??= node;
   if (!(out.unknowns ??= []).includes(node)) out.unknowns.push(node);
 }
@@ -671,7 +671,7 @@ function unseenPart(mod: ModuleAnalysis, out: Passed & { unknown?: Ast.Node }, n
  * function around it that it passes on, the first part the compiler cannot tell (`unknown`), and each such part
  * (`unknowns`: `flag ? made() : madeOther()` has two).
  */
-export function callbacksIn(mod: ModuleAnalysis, expression: Ast.Node, out: Passed & { unknown?: Ast.Node; writes?: Set<Ast.Node> } = { fns: [], params: [] }, depth = 0): Passed & { unknown?: Ast.Node } {
+export function callbacksIn(mod: ModuleAnalysis, expression: Ast.Node, out: Passed & { writes?: Set<Ast.Node> } = { fns: [], params: [] }, depth = 0): Passed {
   const k = mod.kind;
   const node = skipOuter(mod, expression);
   if (isFunctionLiteral(mod, node) || (isFnNode(mod, node) && node.body)) {
