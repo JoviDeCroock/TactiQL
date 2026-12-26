@@ -12,6 +12,7 @@ import { CallerIndex, DEFAULT_READ, isIdentifierName } from '../project/callers.
 import { type Ast } from '../checker/backend.ts';
 import { configFileOf, signalsFix } from '../project/config.ts';
 import { mayImport, type ExportNames } from '../project/import-names.ts';
+import { namespaceUses } from '../project/namespace-names.ts';
 import { type Fix } from '../diagnostics/diagnostics.ts';
 import { sortConsumers } from './compiler-types.ts';
 import { CompilerState } from './compiler-state.ts';
@@ -263,9 +264,13 @@ export abstract class Readers extends CompilerState {
     const home = variable.getSourceFile().fileName;
     const name = variable.name.kind === k.Identifier ? (variable.name as Ast.Identifier).text : undefined;
     const { files, exported } = this.modulesSpelling(variable, name, false, (other) => same(other, variable));
-    return files.filter((file) => {
+    if (!exported.names.size && !exported.whole) return [home];
+    // Under the name of a namespace too: `ns.columns` after `import { ns } from './barrel'`.
+    const spaces = namespaceUses(k, home, (file) => this.callerIndex().importersOf(file), (file) => this.program.getSourceFile(file));
+    const names = { names: new Set([...exported.names, ...spaces.names]), whole: exported.whole };
+    return [...new Set([...files, ...spaces.whole])].filter((file) => {
       const sourceFile = file === home ? undefined : this.program.getSourceFile(file);
-      return !sourceFile || mayImport(k, sourceFile, exported);
+      return !sourceFile || mayImport(k, sourceFile, names);
     }).sort();
   }
 

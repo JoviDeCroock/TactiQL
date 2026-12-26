@@ -7,7 +7,7 @@ import type { Ast } from '../../checker/backend.ts';
 import { ARRAY_MUTATORS, ARRAY_READS, ITEM_RESULTS, OBJECT_MUTATORS, REFLECT_MUTATORS } from '../builtins.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import { namesOf } from './picked-values.ts';
+import { namesOf } from './variable-names.ts';
 import { callbackOf, isExternalCallLike } from '../owners/callbacks-given.ts';
 import { calleeBodies, functionsOf } from '../fragment-arguments.ts';
 import { calleeMember, isFnNode, isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
@@ -22,6 +22,7 @@ import { isPrimitiveValue } from '../module/captures.ts';
 import { unionMembers } from '../packages/row-types.ts';
 import { isExternalCall } from './actions.ts';
 import { hasOwnThis } from '../callbacks/function-values.ts';
+import { exportedAs } from '../ambient-values.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 
 /** One walk of `unreadUse`: how far it is from where it started, and the uses it has seen. */
@@ -248,7 +249,12 @@ function unreadUse(mod: ModuleAnalysis, expression: Ast.Node, depth: number, see
     case k.VariableDeclaration: {
       const variable = parent as Ast.VariableDeclaration;
       if (!same(variable.initializer, node)) return undefined;
-      return isConstName(mod, variable.name) ? unreadThrough(mod, u, variable.name) : parent;
+      if (!isConstName(mod, variable.name)) return parent;
+      const use = unreadThrough(mod, u, variable.name);
+      if (use) return use;
+      // `export const held = { columns }`: other modules may write through it.
+      const exported = variable.name.kind === k.Identifier && variable.parent?.parent?.parent?.kind === k.SourceFile && exportedAs(mod, variable) !== undefined;
+      return exported ? mod.host.listWriter(variable, true) : undefined;
     }
     case k.ForOfStatement: {
       const loop = parent as Ast.ForOfStatement;

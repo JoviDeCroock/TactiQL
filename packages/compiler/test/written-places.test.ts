@@ -34,6 +34,18 @@ const registry = (write: string, comes = 'TACTIQL1055', made = REGISTRY): Progra
   body: 'return <p>{String(registry.text(first))}{String(author(query.other))}</p>;',
   comes,
 });
+const READ_ONLY = 'first{text} other{author{name}}';
+/** A registry of another module, which `writer` imports by `barrel` or as it is. */
+const exported = (writer: string, barrel = '', comes = 'TACTIQL1055'): Program => ({
+  modules: {
+    'registry.ts': `import type { Todo } from './graphql';\nexport ${REGISTRY}`,
+    'barrel.ts': barrel || 'export {};',
+    'writer.ts': `import type { Todo } from './graphql';\nexport ${AUTHOR}\n${writer}`,
+  },
+  before: "import { registry } from './registry';\nimport { author } from './writer';",
+  body: 'return <p>{String(registry.text(first))}{String(author(query.other))}</p>;',
+  comes,
+});
 
 const PROGRAMS: Record<string, Program> = {
   'a default in a pattern in a pattern': {
@@ -68,6 +80,33 @@ const PROGRAMS: Record<string, Program> = {
   'a ref set through a cast': ref('(ref.current as Read) = pick();'),
   'a ref set in what a pattern does not write out': ref('[ref.current] = [pick()].slice();', 'TACTIQL1055'),
   'a ref only read by a pattern': ref('const [now] = [ref.current]; void now;', 'first{text}'),
+
+  'a registry written in a namespace a barrel names': exported(
+    "import { ns } from './barrel';\nns.registry.text = author;",
+    "export * as ns from './registry';",
+  ),
+  'a registry written in a namespace, by a string': exported(
+    "import * as ns from './registry';\nns['registry'].text = author;",
+  ),
+  'a registry taken out of a namespace': exported(
+    "import * as ns from './registry';\nconst { registry } = ns;\nregistry.text = author;",
+  ),
+  'a namespace handed on': exported(
+    "import * as ns from './registry';\nconst set = (all: typeof ns) => { all.registry.text = author; };\nset(ns);",
+  ),
+  'a namespace a barrel exports as its default': exported(
+    "import ns from './barrel';\nns.registry.text = author;",
+    "import * as ns from './registry';\nexport default ns;",
+  ),
+  'a registry written in an object of another module': exported(
+    "import { held } from './barrel';\nheld.registry.text = author;",
+    "import { registry } from './registry';\nexport const held = { registry };",
+  ),
+  'a namespace only read': exported(
+    "import { ns } from './barrel';\nvoid ns.registry.text;\nvoid ns['registry'].text;\nconst { registry } = ns;\nvoid registry.text;",
+    "export * as ns from './registry';",
+    READ_ONLY,
+  ),
 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('every form that writes a place, on %s', (backend) => {

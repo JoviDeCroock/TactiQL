@@ -192,6 +192,10 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       'paths the files of installed packages name: a change of what is installed changes the program and empties it',
     nonlocalReferences: 'a flag of a source file its asker read, recorded where it took the file',
   },
+  'project/namespace-names.ts': {
+    wholeNames:
+      'names in a source file its asker read: `modulesNamingVariable` takes the file, the `importers` dependency',
+  },
   'link/shared-fields.ts': Object.fromEntries(
     ['contributors', 'argumentsBy', 'counts', 'sorted', 'entries'].map((name) => [
       name,
