@@ -215,28 +215,28 @@ export function state(suite: Suite): void {
       ),
     ).toEqual([
       '42:56 TACTIQL1001 keep-the-id',
-      '56:58 TACTIQL1001 keep-the-id',
       '66:45 TACTIQL1001 keep-the-id',
       '18:44 TACTIQL1001 keep-the-id',
       '32:49 TACTIQL1001 keep-the-id',
+      '56:58 TACTIQL1001 keep-the-id',
     ]);
     // Before, a first state holding data made the state that data alone, whatever the reducer returned: nothing was said.
     expect(diagnostics[0]!.message).toContain(
       'its reducer returns `JSON.parse(action.text) as Todo` at keptReducerRefused.tsx:37:20, which is not data of a query the compiler follows here',
     );
-    expect(diagnostics[1]!.message).toContain(
+    expect(diagnostics[4]!.message).toContain(
       'its reducer may change the state in place at keptReducerRefused.tsx:50:3 (`list.push(action.todo)`), which the compiler does not follow (return a new state instead',
     );
-    expect(diagnostics[2]!.message).toContain(
+    expect(diagnostics[1]!.message).toContain(
       '"useReducer" is given an init function at keptReducerRefused.tsx:66:52 (`pickFirst`), whose result the compiler does not follow',
     );
-    expect(diagnostics[3]!.message).toContain(
+    expect(diagnostics[2]!.message).toContain(
       '"dispatch" is handed on at keptReducerRefused.tsx:18:44 (`dispatch`), where what it is given is out of sight (hand on a function that calls it instead',
     );
-    expect(diagnostics[4]!.message).toContain(
+    expect(diagnostics[3]!.message).toContain(
       'its reducer "exportedReducer" is exported, and another module may call it with actions of its own',
     );
-    expect(diagnostics[4]!.message).toContain(
+    expect(diagnostics[3]!.message).toContain(
       "A reducer's state is followed when its reducer is a function of this module handed to this useReducer alone",
     );
   });
@@ -250,7 +250,6 @@ export function state(suite: Suite): void {
         return `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${at ?? ''} ${text ?? ''}`.trim();
       }),
     ).toEqual([
-      '61:44 TACTIQL1001 keptReducerWrites.tsx:62:30 s.list.push(other[0]!)',
       '68:30 TACTIQL1001 keptReducerWrites.tsx:69:30 (ref.current ?? []).push(other[0]!)',
       '75:32 TACTIQL1001 keptReducerWrites.tsx:76:30 ref.current.list.push(other[0]!)',
       // A name bound to a copy in one arm and to the value in the other (here what a ref holds), and the value handed to a tag function.
@@ -265,6 +264,7 @@ export function state(suite: Suite): void {
       '37:46 TACTIQL1001 keptReducerWrites.tsx:32:44 list.push(todo)',
       '45:46 TACTIQL1001 keptReducerWrites.tsx:41:64 Object.assign(state, { picked: action.todo })',
       '53:48 TACTIQL1001 keptReducerWrites.tsx:49:66 (state.list ?? []).push(action.todo)',
+      '61:44 TACTIQL1001 keptReducerWrites.tsx:62:30 s.list.push(other[0]!)',
       '82:44 TACTIQL1001 keptReducerWrites.tsx:84:30 list.push(other[0]!)',
       // useReducer's pair kept whole: dispatch is not followed, so what it is given is said where it is handed.
       '101:58 TACTIQL1007',
