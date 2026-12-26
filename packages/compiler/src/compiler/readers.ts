@@ -117,8 +117,7 @@ export abstract class Readers extends CompilerState {
         for (const { base, start } of analysis.computedReadersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
       }
       this.liveReaders(fn, files, found);
-      const consumers = sortConsumers(found);
-      return consumers;
+      return sortConsumers(found);
     });
   }
 
@@ -137,8 +136,7 @@ export abstract class Readers extends CompilerState {
         if (!analysis) continue;
         for (const { base, start } of analysis.contextReadersOf(declaration)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
       }
-      const readers = sortConsumers(found);
-      return readers;
+      return sortConsumers(found);
     });
   }
 
@@ -197,8 +195,7 @@ export abstract class Readers extends CompilerState {
         const analysis = this.analysisOf(file);
         if (analysis?.providesContext(declaration)) files.add(analysis.file);
       }
-      const providers = [...files].sort();
-      return providers;
+      return [...files].sort();
     });
   }
 

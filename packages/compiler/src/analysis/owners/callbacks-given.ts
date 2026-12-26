@@ -287,14 +287,14 @@ function callbackOfUncached(mod: ModuleAnalysis, fn: CallbackFn): Callback | und
       if (callback) each.push(callback);
     }
     if (!each.length) return undefined;
-    if (each.every((callback) => callback?.sources?.length)) {
+    if (each.every((callback) => callback.sources?.length)) {
       const sources: Ast.Node[] = [];
-      for (const callback of each) for (const source of callback!.sources!) if (!sources.some((other) => same(other, source))) sources.push(source);
+      for (const callback of each) for (const source of callback.sources!) if (!sources.some((other) => same(other, source))) sources.push(source);
       return { sources };
     }
     // Each call calls it itself (a project function taking the list): it owns a fragment, spread where each calls it.
-    if (each.every((callback) => callback?.bound)) return each[0];
-    const why = each.find((callback) => callback?.why)?.why;
+    if (each.every((callback) => callback.bound)) return each[0];
+    const why = each.find((callback) => callback.why)?.why;
     return { why: why ?? `the list or object that holds it is passed to several calls, and not every one of them passes the data it is called with alongside it. Pass it where the data is passed with it at each call` };
   }
   const callback = callbackAt(mod, fn, found);

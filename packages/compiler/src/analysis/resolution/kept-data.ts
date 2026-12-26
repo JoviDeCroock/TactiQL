@@ -416,10 +416,7 @@ function keptRoot(mod: ModuleAnalysis, expression: Ast.Node): Ast.Node | undefin
 
 /** The state or store a diagnostic at `node` is about (see `groupKept`). */
 export function keptHolderOf(mod: ModuleAnalysis, node: Ast.Node): KeptHolder | undefined {
-  const component = classComponentReading(mod, node);
-  if (component) return component;
-  const kept = stateOrStoreOf(mod, node);
-  return kept ?? libraryCallbackReading(mod, node);
+  return classComponentReading(mod, node) ?? stateOrStoreOf(mod, node) ?? libraryCallbackReading(mod, node);
 }
 
 function stateOrStoreOf(mod: ModuleAnalysis, node: Ast.Node): KeptHolder | undefined {
@@ -504,13 +501,12 @@ export function classComponentReading(mod: ModuleAnalysis, node: Ast.Node, depth
     const variable = origin?.parent?.kind === k.VariableDeclaration && same((origin.parent as Ast.VariableDeclaration).initializer, origin) ? origin.parent
       : skipOuter(mod, node).kind === k.Identifier ? declarationOf(mod, skipOuter(mod, node)) : undefined;
     if (!reads && depth < 2 && variable?.kind === k.VariableDeclaration && (variable as Ast.VariableDeclaration).name.kind === k.Identifier) {
-      const declared = variable;
       const name = ((variable as Ast.VariableDeclaration).name as Ast.Identifier).text;
       const visit = (at: Ast.Node): void => {
         if (reads) return;
         const member = at.kind === k.CallExpression ? calleeMember(mod, (at as Ast.CallExpression).expression) : undefined;
         const receiver = member && skipOuter(mod, member.receiver);
-        if (receiver?.kind === k.Identifier && (receiver as Ast.Identifier).text === name && same(declarationOf(mod, receiver), declared) &&
+        if (receiver?.kind === k.Identifier && (receiver as Ast.Identifier).text === name && same(declarationOf(mod, receiver), variable) &&
             ['push', 'unshift', 'add', 'set'].includes(member!.name ?? '')) {
           reads = (at as Ast.CallExpression).arguments.some((argument) => !!classComponentReading(mod, argument, depth + 1));
         }

@@ -626,7 +626,6 @@ function classify(
     });
     const isFetched = field ? fetched(type, field) : type ? typeFetched(type) : false;
     let severity: Severity = 'safe';
-    let note = '';
     const evidence = [
       ...(reads.length ? [count(reads.length, 'read')] : []),
       ...(failed.length ? [count(new Set(failed.map((each) => each.operation)).size, 'request')] : []),
@@ -656,8 +655,6 @@ function classify(
         }
         break;
       case 'argument-added':
-        if (failed.length) severity = 'breaking';
-        break;
       case 'argument-removed':
         if (failed.length) severity = 'breaking';
         break;
@@ -701,7 +698,7 @@ function classify(
         if (failed.length || (sends.length && !change.loosened)) {
           severity = 'breaking';
           typescript = true;
-        } else if (sends.length) severity = 'safe';
+        }
         break;
       case 'field-deprecated':
         if (reads.length || isFetched) severity = 'deprecated';
@@ -709,15 +706,13 @@ function classify(
       case 'directive-removed':
         if (mentions.length || failed.length) severity = 'breaking';
         break;
-      default:
-        break;
     }
     // Never safe over a place the compiler cannot follow that may read the type: it may break.
     const notKnown = severity === 'safe' && ['type-removed', 'type-kind', 'field-removed', 'field-type', 'field-nullable'].includes(kind) ? unknownOf(type) : [];
     if (notKnown.length) severity = 'unknown';
     const written = notKnown.filter((site) => site.writes).length;
     const read = notKnown.length - written;
-    note = severity === 'unknown' ? `may be ${[read ? `read at ${count(read, 'place')}` : '', written ? `written at ${count(written, 'place')}` : ''].filter(Boolean).join(' and ')} the compiler cannot follow`
+    let note = severity === 'unknown' ? `may be ${[read ? `read at ${count(read, 'place')}` : '', written ? `written at ${count(written, 'place')}` : ''].filter(Boolean).join(' and ')} the compiler cannot follow`
       : severity === 'safe' ? (isFetched ? '' : kind.endsWith('-added') ? '' : 'nothing fetches it')
       : [...evidence, ...(sends.length ? [count(sends.length, 'request') + ` sending ${type}`] : [])].join(', ');
     // Without the source, what shows a change that fails no request: the requests that fetch what it changes.
@@ -752,17 +747,9 @@ export function projectImpact(compiler: Compiler, next: GraphQLSchema): ImpactRe
   const checked = compiler.check();
   const index = allFieldReads(compiler);
   const notKnown = notKnownSites(compiler, checked.diagnostics, index);
-  const ir = new Map<string, NonNullable<ReturnType<Compiler['analyze']>>>();
-  const analysisOf = (file: string) => {
-    if (!ir.has(file)) {
-      const analysis = compiler.analyze(file);
-      if (analysis) ir.set(file, analysis);
-    }
-    return ir.get(file);
-  };
   const failing = new Set(checked.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map((diagnostic) => diagnostic.file));
   const requests: ImpactDocument[] = checked.operations.map((operation) => {
-    const analysis = analysisOf(operation.file);
+    const analysis = compiler.analyze(operation.file);
     const start = analysis?.operations.find((each) => each.name === operation.name)?.start;
     const reported = operation.diagnostics.some((diagnostic) => diagnostic.severity === 'error') || failing.has(operation.file) || operation.dependencies.some((file) => failing.has(file));
     return {
@@ -781,7 +768,7 @@ export function projectImpact(compiler: Compiler, next: GraphQLSchema): ImpactRe
   // that returns a scalar (it selects nothing), by type and field.
   const written: { type: string; field: string; mention: FieldMention }[] = [];
   for (const operation of checked.operations) {
-    const analysis = analysisOf(operation.file);
+    const analysis = compiler.analyze(operation.file);
     const own = analysis?.operations.find((each) => each.name === operation.name);
     if (!analysis || !own) continue;
     const call = lineColumn(analysis.sourceText, own.start);
