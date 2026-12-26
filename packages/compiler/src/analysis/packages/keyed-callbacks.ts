@@ -202,8 +202,8 @@ export function forwardedTo(mod: ModuleAnalysis, rest: Ast.ParameterDeclaration,
     target = found;
   }
   if (!target) return undefined;
-  const fns = mod.host.bindersOf(target.owner, target.index, []).fns;
-  return fns.length ? [...fns] : undefined;
+  const { fns, overflow } = mod.host.bindersOf(target.owner, target.index, []);
+  return fns.length && !overflow ? [...fns] : undefined;
 }
 
 /** Whether a written type names a type parameter of `fn` or of a function around it (`Record<K, unknown>`). */

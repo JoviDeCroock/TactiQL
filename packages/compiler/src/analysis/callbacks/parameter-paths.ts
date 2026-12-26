@@ -23,7 +23,7 @@ import { isGenericData, recordSlots } from '../owners/record-slots.ts';
 import { functionsCalled, mayBeProjectFunction } from './function-values.ts';
 import { changedAt } from '../spreads/picked-values.ts';
 import { spreadEach } from './called-values.ts';
-import { argumentsAt, callbacksIn } from './bound-callbacks.ts';
+import { argumentsAt, callbacksIn, reportTooManyHops } from './bound-callbacks.ts';
 import { sink } from '../packages/sinks.ts';
 import { boundOf } from '../places/called-writes.ts';
 import { membersNamed } from './member-writes.ts';
@@ -307,11 +307,13 @@ export function spreadRegistry(mod: ModuleAnalysis, call: Ast.CallExpression, re
   const found = functionsAlong(mod, registry.list, registry.path);
   const fns = [...found.fns];
   let unknown = found.unknown;
+  let far = false;
   // `columns.map((c) => ({ ...c, id: c.title }))`: the functions of the list the callback is given.
   for (const param of found.params) {
     const binders = mod.host.bindersOf(param.fn, param.index, param.path);
     fns.push(...binders.fns);
     unknown ??= binders.unknown;
+    far ||= binders.overflow;
   }
   if (unknown && !mayBeProjectFunction(mod, call.expression)) unknown = undefined;
   if (unknown) {
@@ -332,6 +334,7 @@ export function spreadRegistry(mod: ModuleAnalysis, call: Ast.CallExpression, re
       { recipe: writer ? 'write-holder-out' : 'const-written-list' });
     return;
   }
+  if (far) reportTooManyHops(mod, call.expression);
   spreadFunctions(mod, call, fns, registry.fixed);
 }
 

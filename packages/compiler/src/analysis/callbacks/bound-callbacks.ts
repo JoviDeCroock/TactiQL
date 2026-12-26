@@ -235,6 +235,13 @@ export function pickArgument(mod: ModuleAnalysis, expanded: readonly (Ast.Node |
   return expanded.slice(unknown).map((arg) => ('spread' in arg ? arg.spread : arg));
 }
 
+/** A callback or component handed on through more components or functions than are followed (`Binders.overflow`): TACTIQL1055 where it is called. */
+export function reportTooManyHops(mod: ModuleAnalysis, callee: Ast.Node): void {
+  reportAt(mod, 'error', codes.callbackUnbound, callee,
+    `"${textOf(mod, callee)}" is passed on through more than ${MAX_CALLBACK_HOPS} components or functions before it gets here, which the ` +
+    'compiler does not follow, so what the functions passed for it read cannot be added to the query. Pass the callback on fewer times.', { recipe: 'pass-fewer-times' });
+}
+
 /**
  * `onSelect(todo)`, where `onSelect` is a parameter: the fragments of every function
  * the project binds to it (`<Row onSelect={(t) => ...} />`, found through `bindersOf`)
@@ -243,11 +250,8 @@ export function pickArgument(mod: ModuleAnalysis, expanded: readonly (Ast.Node |
  */
 export function spreadBinders(mod: ModuleAnalysis, call: Ast.CallExpression, param: ParamPath, fixed: readonly number[]): void {
   const binders = mod.host.bindersOf(param.fn, param.index, param.path);
-  if (binders.overflow) {
-    reportAt(mod, 'error', codes.callbackUnbound, call.expression,
-      `"${textOf(mod, call.expression)}" is passed on through more than ${MAX_CALLBACK_HOPS} components or functions before it gets here, which the ` +
-      'compiler does not follow, so what the functions passed for it read cannot be added to the query. Pass the callback on fewer times.', { recipe: 'pass-fewer-times' });
-  } else if (binders.unknown && mayBeProjectFunction(mod, call.expression)) {
+  if (binders.overflow) reportTooManyHops(mod, call.expression);
+  else if (binders.unknown && mayBeProjectFunction(mod, call.expression)) {
     reportUnresolved(mod, call, binders.unknown);
     return;
   }
@@ -320,7 +324,8 @@ export function passCallbacks(mod: ModuleAnalysis, node: CallLike, inputs: reado
     // `useCallback(onSelect, [onSelect])` is the callback itself (see `paramPathOf`).
     if (isCallLike(mod, node) && hookName(mod, skipOuter(mod, node.expression)) === 'useCallback') continue;
     if (!declared || isLoose(mod, withoutNullish(mod, constraintOf(mod, declared)))) continue;
-    const binders = mod.host.bindersOf(param.fn, param.index, param.path).fns;
+    const { fns: binders, overflow } = mod.host.bindersOf(param.fn, param.index, param.path);
+    if (overflow) reportTooManyHops(mod, input.expression);
     if (!binders.length) continue;
     const callee = calleeText(mod, node);
     const label = textOf(mod, input.expression);

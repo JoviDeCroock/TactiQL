@@ -24,7 +24,7 @@ import { outOfSight } from '../writes/opaque-calls.ts';
 import { constraintOf, expectedAt, withoutNullish } from './expected-types.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { mayHoldSchema } from './passed-through.ts';
-import { argumentsAt, functionsRun, passedIn } from './bound-callbacks.ts';
+import { argumentsAt, functionsRun, passedIn, reportTooManyHops } from './bound-callbacks.ts';
 import { calleeBodies } from '../fragment-arguments.ts';
 import { unreadLoader, unreadLoaderWhy } from './loaded-components.ts';
 import { codeLine, foreignText } from '../places/storage.ts';
@@ -33,8 +33,8 @@ import { dataReach } from '../positions/data-reach.ts';
 import { whyAny } from '../positions/untyped-calls.ts';
 import { contextFactoryWhy, untraceable } from '../resolution/untraced-reasons.ts';
 import { primitiveType } from '../module/captures.ts';
-import { mergeLost, resolve } from '../resolution/traced-values.ts';
-import { isGlobalObject, isIterable } from '../spreads/held-values.ts';
+import { mergeLost, resolve, union } from '../resolution/traced-values.ts';
+import { isGlobalObject, isIterable, jsxChildren } from '../spreads/held-values.ts';
 import { isModuleLevel } from '../operations/definition-operations.ts';
 import { libraryHook } from '../hoisting/quiet-code.ts';
 import { memoized } from '../contexts/context-readers.ts';
@@ -101,12 +101,19 @@ export function spreadCallees(mod: ModuleAnalysis, node: CallLike): { fixed: rea
   }
   const fns = [...found.fns];
   let unknown = found.unknown;
+  let far = false;
   for (const param of found.params) {
     const binders = mod.host.bindersOf(param.fn, param.index, param.path);
     fns.push(...binders.fns);
     unknown ??= binders.unknown;
+    far ||= binders.overflow;
   }
   if (unknown && !mayBeProjectFunction(mod, call.expression)) unknown = undefined;
+  if (far && !unknown) {
+    reportTooManyHops(mod, call.expression);
+    spreadFunctions(mod, call, fns, fixed);
+    return { fixed };
+  }
   // The function the checker resolves the call to is the one that runs only where the callee names it (`renderDone(todo)`,
   // an overload, a global a script implements, a method): of any other value (`fns.values().next().value`, an item, what
   // a call returns) it is only the first of the functions the value's type was made from. Following the value found
@@ -197,7 +204,8 @@ function spreadTagged(mod: ModuleAnalysis, node: Ast.JsxSelfClosingElement | Ast
     }
   }
   if (mod.facts.propertySymbol(withoutNullish(mod, typeAt(mod, tag)), 'Provider')) return undefined;
-  if (!carriedAt(mod, node).length && !node.attributes.properties.some((attribute) => {
+  if (!carriedAt(mod, node).length && !jsxChildren(mod, node).some((child) => carriedAt(mod, child).length > 0 || mayHoldSchema(mod, child)) &&
+    !node.attributes.properties.some((attribute) => {
     const expression = attribute.kind === k.JsxSpreadAttribute ? (attribute as Ast.JsxSpreadAttribute).expression
       : (attribute as Ast.JsxAttribute).initializer?.kind === k.JsxExpression ? ((attribute as Ast.JsxAttribute).initializer as Ast.JsxExpression).expression : undefined;
     if (!expression) return false;
@@ -209,11 +217,18 @@ function spreadTagged(mod: ModuleAnalysis, node: Ast.JsxSelfClosingElement | Ast
   const found = functionsRun(mod, tag);
   const fns = [...found.fns];
   let unknown = found.unknown;
+  let far = false;
   for (const param of found.params) {
     const binders = mod.host.bindersOf(param.fn, param.index, param.path);
     fns.push(...binders.fns);
     // A value typed any passed for it (`<Show Read={passAny(A)} />`): any component, not the one the parameter's type names.
     unknown ??= binders.unknown ?? binders.untyped;
+    far ||= binders.overflow;
+  }
+  if (far && !unknown) {
+    reportTooManyHops(mod, node.tagName);
+    spreadEach(mod, node, fns, [0]);
+    return { fixed: [0], tagged: true };
   }
   // A component written for `memo()` or a wrapper the compiler sees through, or one of the project's: as before.
   if (!unknown && fns.length <= 1) {
@@ -552,7 +567,10 @@ function jsxAttributeAt(mod: ModuleAnalysis, node: Ast.JsxSelfClosingElement | A
   return at ?? spread;
 }
 
-/** What a JSX element passes for a path of its props (`['todo']`, `['todo', 'author']`): the last attribute of that name, or what a spread before it holds there. */
+/**
+ * What a JSX element passes for a path of its props (`['todo']`, `['todo', 'author']`): the last attribute of that name, or
+ * what a spread before it holds there; for `children`, what is written between its tags, which replaces an attribute.
+ */
 function jsxPassedAt(mod: ModuleAnalysis, node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement, path: readonly string[]): Value {
   const k = mod.kind;
   const [name, ...rest] = path;
@@ -580,6 +598,8 @@ function jsxPassedAt(mod: ModuleAnalysis, node: Ast.JsxSelfClosingElement | Ast.
     value = resolve(mod, expression);
     at = expression;
   }
+  const children = name === 'children' ? jsxChildren(mod, node) : [];
+  if (children.length) [value, at] = [union(mod, children), children[0]!];
   if (!value || !at) return EMPTY;
   for (const segment of rest) {
     if (value.why && !value.targets.length) break;
