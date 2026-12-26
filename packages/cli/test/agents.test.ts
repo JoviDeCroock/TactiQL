@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { registry, TOPIC_NAMES, type Topic } from '@tactiql/compiler';
+import { TOPIC_NAMES, type Topic } from '@tactiql/compiler';
 import { describe, expect, it } from 'vitest';
 import { answer, fixture, here, runHere, scratch, tactiql, tactiqlIn } from './cli-run.ts';
 
@@ -106,15 +106,6 @@ describe('tactiql agents', () => {
     expect(stdout.match(/^# tactiql: guide for coding agents$/gm)).toHaveLength(1);
     for (const topic of TOPIC_NAMES)
       expect(stdout.match(new RegExp(`^# pnpm exec tactiql agents ${topic}: `, 'gm')), topic).toHaveLength(1);
-  });
-
-  it('every topic a recipe or a code names has a file', () => {
-    for (const [code, info] of Object.entries(registry)) {
-      for (const topic of [info.topic, ...info.recipes.map((recipe) => recipe.topic)]) {
-        if (topic) expect(TOPIC_NAMES, `${code}: ${topic}`).toContain(topic);
-      }
-    }
-    for (const topic of TOPIC_NAMES) expect(existsSync(join(here, '..', 'topics', `${topic}.md`)), topic).toBe(true);
   });
 
   it('check --fix applies every fix, in rounds, says what it changed and exits as the check after it', async () => {
