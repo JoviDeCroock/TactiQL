@@ -411,29 +411,20 @@ export function Page() {
       .filter((diagnostic) => diagnostic.file.endsWith(`/${fileOf(name)}`))
       .map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`);
 
-  it.each(Object.keys(FOLLOWED))('selects what is read of it on what is put in: %s', (name) => {
-    expect(errors(name)).toEqual([]);
-    const document = checked.operations.find(
-      (operation) => operation.file?.endsWith(`/${fileOf(name)}`) && /\btodo\(/.test(operation.document),
-    )!.document;
-    expect(document).toMatch(/\btext\b/);
-  });
+  it.each([...Object.keys(FOLLOWED), ...Object.keys(TAKEN_OUT)])(
+    'selects what is read of it on what is put in: %s',
+    (name) => {
+      expect(errors(name)).toEqual([]);
+      const document = checked.operations.find(
+        (operation) => operation.file?.endsWith(`/${fileOf(name)}`) && /\btodo\(/.test(operation.document),
+      )!.document;
+      expect(document).toMatch(/\btext\b/);
+    },
+  );
 
   it.each(Object.keys(REPORTED))('says so where something else may read it: %s', (name) => {
     expect(errors(name)).toContainEqual(expect.stringMatching(/^TACTIQL1007 /));
   });
-
-  it.each(Object.keys(TAKEN_OUT))(
-    'selects what is read on what another module puts into a list it takes out by %s',
-    (name) => {
-      expect(errors(name)).toEqual([]);
-      expect(
-        checked.operations.find(
-          (operation) => operation.file?.endsWith(`/${fileOf(name)}`) && /\btodo\(/.test(operation.document),
-        )!.document,
-      ).toMatch(/\btext\b/);
-    },
-  );
 
   it.each(Object.keys(TAKEN_OUT_UNSEEN))('says so where another module puts into a list it takes out by %s', (name) => {
     expect(

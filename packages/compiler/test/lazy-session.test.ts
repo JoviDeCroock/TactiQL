@@ -4,7 +4,7 @@
  * changes what the component reads, also one that read nothing before (its module is in
  * the parent's import closure: an `import()` is an import).
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -19,8 +19,6 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 describe.each<BackendName>(['typescript', 'tsrs'])('a session with lazily loaded components on %s', (backend) => {
   it('compiles the parent again when the module its loader loads changes what it reads', async () => {
     const root = join(scratch, backend);
-    rmSync(root, { recursive: true, force: true });
-    mkdirSync(scratch, { recursive: true });
     cpSync(join(here, 'fixtures', 'soundness'), root, { recursive: true });
     const src = (file: string) => join(root, 'src', 'soundness', file);
     let tick = Date.now() / 1000 + 10;

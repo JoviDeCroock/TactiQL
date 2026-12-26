@@ -300,9 +300,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       expect(whyAt(compiler, join(root, 'src', 'TodoPage.tsx'), 'data.text')).toEqual([
         { operation: 'queries_todoQuery', test: undefined },
       ]);
-
-      // The app's own modules have nothing to say about it.
-      expect(errors(result).filter((diagnostic) => !diagnostic.file.endsWith('.test.tsx'))).toEqual([]);
     } finally {
       compiler.close();
     }

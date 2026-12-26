@@ -171,7 +171,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
       .check()
       .diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2001')
       .map((diagnostic) => diagnostic.message);
-    expect(messages.length).toBeGreaterThan(0);
     expect(messages.join('\n')).toMatch(/Operation "a_list_PageQuery" is also produced by src\/(a\/list|a)\.ts\./);
     expect(messages.join('\n')).not.toContain(root);
     // In two directories they are told apart by them: a_list and b_list.

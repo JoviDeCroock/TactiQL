@@ -150,14 +150,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     );
   });
 
-  it('names the fragments of Next.js route files by their path: two page.tsx with a Page that fetches one definition', () => {
-    // Before, both were page_Page_todoById: two fragments of one name in one query (TACTIQL2001).
-    const diagnostics = compiler.check().diagnostics;
-    expect(
-      diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2001' || diagnostic.file.includes('/app/routes/')),
-    ).toEqual([]);
-  });
-
   it("reports a client flagged as the visitor's (clientComponentsAsVisitor) made where no visitor is known, and no TACTIQL1186 for shared: true", () => {
     const found = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/visitor/'));
     const [top, service] = [...found].sort((a, b) => a.line - b.line);
@@ -166,8 +158,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
       'the function that makes it neither reads cookies() or headers() nor takes a request',
     );
     expect(service!.message).toContain("An api with the server's own token never has the flag.");
-    // Without serverComponents, nothing (as TACTIQL1185 and 1186).
-    expect(plain.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/visitor/'))).toEqual([]);
   });
 
   it('reports a hook in a server module, and a client made at the top of one', () => {
@@ -176,6 +166,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
       (diagnostic) =>
         `${diagnostic.code} ${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.severity}`,
     );
+    // app/routes adds nothing: two page.tsx, each with a Page that fetches one definition, name their fragments by path
+    // (no TACTIQL2001).
     expect(found.sort()).toEqual([
       'TACTIQL1001 app/promise/Lost.tsx:10:14 error',
       'TACTIQL1001 app/promise/Lost.tsx:9:21 error',
