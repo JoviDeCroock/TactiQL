@@ -1,6 +1,6 @@
 /**
  * `tactiql lsp --stdio` publishes what `tactiql check` reports for the same texts once a stage has
- * settled: the cases of the second QA round of the language server, each driven over stdio on a
+ * settled, each case driven over stdio on a
  * copy of the todos example, on the backends `backendOf` names.
  */
 import { spawnSync } from 'node:child_process';
@@ -87,7 +87,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
 
-  describe('a file saved with no watched change (QA finding 8)', () => {
+  describe('a file saved with no watched change', () => {
     it.runIf(on('savedBeforeChecked'))(
       'checks what was saved when the save comes before the change was checked',
       { timeout: compileLimit(8) },
@@ -145,7 +145,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     );
 
     it.runIf(on('openedAgainSaved'))(
-      'checks a document opened again and saved at once (QA finding 13)',
+      'checks a document opened again and saved at once',
       { timeout: compileLimit(8) },
       async () => {
         const root = project('reopen');
@@ -171,7 +171,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   });
 
   it.runIf(on('idleUndo'))(
-    'clears at typing idle what a whole check found that the idle check finds again, after an undo (QA finding 3)',
+    'clears at typing idle what a whole check found that the idle check finds again, after an undo',
     { timeout: compileLimit(10) },
     async () => {
       const root = project('undo-after-save');
@@ -207,7 +207,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('schemaChange'))(
-    'checks the whole project again when the schema changes: closed modules get what the new schema makes wrong (QA findings 14 and 15 of the schema)',
+    'checks the whole project again when the schema changes: closed modules get what the new schema makes wrong',
     { timeout: compileLimit(12) },
     async () => {
       const root = project('schema');
@@ -234,7 +234,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('createdRenamed'))(
-    'checks a closed module created or renamed on disk at idle, and the whole project after (QA finding watch-closed-source-idle)',
+    'checks a closed module created or renamed on disk at idle, and the whole project after',
     { timeout: compileLimit(12) },
     async () => {
       const root = project('created');
@@ -292,7 +292,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     }
 
     it.runIf(on('snapshotWritten'))(
-      'clears its problem when the file is written as codegen writes it (QA finding snapshot-watch-clear)',
+      'clears its problem when the file is written as codegen writes it',
       { timeout: compileLimit(10) },
       async () => {
         const { client, snapshot, written } = await stale('snapshot-written');
@@ -309,7 +309,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     );
 
     it.runIf(on('closedFixGuard'))(
-      'does not apply a fix handed out for a closed file once the file has changed (QA finding cached-closed-edit)',
+      'does not apply a fix handed out for a closed file once the file has changed',
       { timeout: compileLimit(10) },
       async () => {
         const { client, snapshot, written } = await stale('snapshot-cached');
@@ -335,7 +335,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     );
 
     it.runIf(on('packageManager'))(
-      'names the commands of the package manager the project has now, after its package.json changes (QA finding runner-after-package-change)',
+      'names the commands of the package manager the project has now, after its package.json changes',
       { timeout: compileLimit(10) },
       async () => {
         const { root, client, snapshot } = await stale('snapshot-runner');
@@ -370,7 +370,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   });
 
   it.runIf(on('byteOrderMark'))(
-    'places a diagnostic and its fix in a text that starts with a byte order mark, open as a buffer or as the file (QA finding of the BOM)',
+    'places a diagnostic and its fix in a text that starts with a byte order mark, open as a buffer or as the file',
     { timeout: compileLimit(10) },
     async () => {
       const root = project('bom');
@@ -407,7 +407,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('relatedMoves'))(
-    'moves a related location in another open document with its edits, before the stage that finds it again (QA finding cross-related-offset)',
+    'moves a related location in another open document with its edits, before the stage that finds it again',
     { timeout: compileLimit(10) },
     async () => {
       const root = project('related-elsewhere');
@@ -440,7 +440,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('editOnLine'))(
-    'drops a diagnostic the idle check finds when an edit is on its line, next to its range (QA finding old-1)',
+    'drops a diagnostic the idle check finds when an edit is on its line, next to its range',
     { timeout: compileLimit(8) },
     async () => {
       const root = project('same-line');
@@ -468,7 +468,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('unversionedFixGuard'))(
-    'does not apply a fix handed out to an editor without versioned edits once the document has changed (QA finding legacy-cached-edit)',
+    'does not apply a fix handed out to an editor without versioned edits once the document has changed',
     { timeout: compileLimit(10) },
     async () => {
       const root = project('legacy');

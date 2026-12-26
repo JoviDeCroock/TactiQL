@@ -189,8 +189,7 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
         changed: ['src/contact.ts'],
         diagnostics: [expect.objectContaining({ code: 'TACTIQL1001', file: 'src/contact.ts' })],
       });
-      // The schema is briefly incomplete while a tool replaces it. Even after
-      // a successful check, a failed reload used to escape the poll callback.
+      // A tool replacing the schema leaves it incomplete for a moment: the watch reports it and goes on.
       const schema = join(watch.root, 'schema.graphql');
       const original = readFileSync(schema);
       writeFileSync(schema, 'type Query {');

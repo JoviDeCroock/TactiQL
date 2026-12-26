@@ -155,7 +155,7 @@ describe('stages', () => {
 });
 
 describe('the publisher', () => {
-  it('places a related location in the text of the document checked now: another URI of the file, of other text, moves it there, or drops it where that text differs inside it (QA19 finding 3)', () => {
+  it('places a related location in the text of the document checked now: another URI of the file, of other text, moves it there, or drops it where that text differs inside it', () => {
     const owner = '/qa/Item.tsx';
     const caller = '/qa/Caller.tsx';
     const item = '<Avatar user={todo.author} />\n';
@@ -282,7 +282,7 @@ describe('framing', () => {
 });
 
 describe('the protocol before and around initialize', () => {
-  it('drops notifications before initialize and after shutdown (QA findings 2 and 5), refuses a second initialize (QA finding 3), and ignores $/ notifications without a log line', async () => {
+  it('drops notifications before initialize and after shutdown, refuses a second initialize, and ignores $/ notifications without a log line', async () => {
     // A project whose config names no schema on disk: were a document taken, its project would start (and fail).
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-proto-')));
     try {

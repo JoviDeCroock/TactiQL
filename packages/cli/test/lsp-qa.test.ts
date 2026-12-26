@@ -1,6 +1,6 @@
 /**
- * `tactiql lsp --stdio` against what `tactiql check` says for the same texts: the cases a QA round
- * found wrong, each driven over stdio on a copy of the todos example, on the backends `backendOf` names.
+ * `tactiql lsp --stdio` against what `tactiql check` says for the same texts, each case driven
+ * over stdio on a copy of the todos example, on the backends `backendOf` names.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -178,7 +178,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
 
     it.runIf(on('relatedEachEdit'))(
-      'moves its related location with each edit, not from where it was first (QA finding 15)',
+      'moves its related location with each edit, not from where it was first',
       { timeout: compileLimit(8) },
       async () => {
         const { client, item, uri, was } = await linked('related');
@@ -200,7 +200,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     );
 
     it.runIf(on('changesInOrder'))(
-      'moves it through each change of one notification, in order (QA finding 14)',
+      'moves it through each change of one notification, in order',
       { timeout: compileLimit(8) },
       async () => {
         const { client, uri, was } = await linked('changes');
@@ -252,7 +252,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
 
   describe('an open document', () => {
     it.runIf(on('diskUnderBuffer'))(
-      'is what the checker reads when its file changes on disk and the editor keeps its text (QA finding 17)',
+      'is what the checker reads when its file changes on disk and the editor keeps its text',
       { timeout: compileLimit(8) },
       async () => {
         const root = project('disk');
@@ -279,7 +279,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     );
 
     it.runIf(on('reopenedAsFile'))(
-      'opened again with the text of its file is checked as the file, not as the text it had (QA finding 4)',
+      'opened again with the text of its file is checked as the file, not as the text it had',
       { timeout: compileLimit(8) },
       async () => {
         const root = project('reopen');
@@ -302,7 +302,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     );
 
     it.runIf(on('twoUris'))(
-      'under two URIs of one file: the one opened or changed last is checked; the other has its diagnostics while its text is the same (QA finding 12)',
+      'under two URIs of one file: the one opened or changed last is checked; the other has its diagnostics while its text is the same',
       { timeout: compileLimit(8) },
       async () => {
         const root = project('aliases');
@@ -339,7 +339,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
   });
 
   it.runIf(on('closedFileFix'))(
-    'offers a fix that edits a closed file only while the file is the text the fix was made for (QA finding 7)',
+    'offers a fix that edits a closed file only while the file is the text the fix was made for',
     { timeout: compileLimit(16) },
     async () => {
       const root = copyExample('next', join(scratch, `${backend}-closed-fix`));
@@ -393,7 +393,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
   );
 
   it.runIf(on('fullStage'))(
-    'publishes in its full stage what tactiql check reports: a stale operations snapshot, with its fix, which writes it as codegen does, from the problems list too (QA finding 8)',
+    'publishes in its full stage what tactiql check reports: a stale operations snapshot, with its fix, which writes it as codegen does, from the problems list too',
     { timeout: compileLimit(16) },
     async () => {
       const root = project('snapshot');
@@ -449,7 +449,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
   );
 
   it.runIf(on('outsideTsconfig'))(
-    'starts its project again when a tsconfig it extends from outside its root changes, and asks the editor to watch that file (QA finding 10)',
+    'starts its project again when a tsconfig it extends from outside its root changes, and asks the editor to watch that file',
     { timeout: compileLimit(16) },
     async () => {
       const root = copyTodos(join(scratch, `${backend}-outside`, 'app'), backend);
