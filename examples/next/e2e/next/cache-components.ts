@@ -160,9 +160,8 @@ export function cacheComponents(bundler: Bundler): void {
     const server = await serve('start', bundler, distDir);
     // What Next.js's router sends for a per-link prefetch at runtime (`next-router-prefetch: 2`):
     // happy-dom reports no link in view, so the test sends it.
-    const tree = ['', { children: ['e2e', { children: ['member-prefetched', { children: ['__PAGE__', {}] }] }] }, null, 'refetch'];
     const ask = async (member: string, prefetch: boolean) => {
-      const headers: Record<string, string> = { cookie: `member=${member}`, rsc: '1', 'next-router-state-tree': encodeURIComponent(JSON.stringify(tree)) };
+      const headers: Record<string, string> = { cookie: `member=${member}`, rsc: '1', 'next-router-state-tree': routerTree('member-prefetched') };
       if (prefetch) headers['next-router-prefetch'] = '2';
       const response = await fetch(`${server.url}/e2e/member-prefetched`, { headers });
       return { status: response.status, body: await response.text() };
@@ -200,9 +199,8 @@ export function cacheComponents(bundler: Bundler): void {
     const server = await serve('start', bundler, distDir);
     const browser = newBrowser();
     const prefetch = async (route: string, member: string) => {
-      const tree = ['', { children: ['e2e', { children: [route, { children: ['__PAGE__', {}] }] }] }, null, 'refetch'];
       const response = await fetch(`${server.url}/e2e/${route}`, {
-        headers: { cookie: `member=${member}`, rsc: '1', 'next-router-state-tree': encodeURIComponent(JSON.stringify(tree)), 'next-router-prefetch': '2' },
+        headers: { cookie: `member=${member}`, rsc: '1', 'next-router-state-tree': routerTree(route), 'next-router-prefetch': '2' },
       });
       return { status: response.status, body: await response.text() };
     };
