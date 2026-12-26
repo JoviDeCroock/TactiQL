@@ -14,11 +14,11 @@ import { rollup } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
-import { tactiql } from '../src/index.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
 import tactiqlRollup from '../src/rollup.ts';
 import { addManifestConflict } from '../../compiler/test/manifestConflict.ts';
 import { makeProject, scratch, sources, write } from '../../vite-plugin/test/served.ts';
+import { webpackModel } from './webpack-model.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, '..', '..', 'cli', 'bin', 'tactiql.js');
@@ -133,18 +133,7 @@ describe('the persisted manifest', () => {
 
     // webpack: its loader compiles two modules, then the build emits.
     rmSync(join(root, 'persisted-operations.json'), { force: true });
-    const plugin = tactiql.raw({ root }, { framework: 'webpack' }) as unknown as {
-      buildStart(this: object): Promise<void>;
-      transform: { handler(this: object, code: string, id: string): unknown };
-      webpack(compiler: object): void;
-    };
-    const taps = new Map<string, () => void>();
-    const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-    plugin.webpack({
-      context: root,
-      options: { mode: 'production' },
-      hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
-    });
+    const { plugin, taps } = webpackModel(root, { root }, { mode: 'production' });
     await plugin.buildStart.call({ addWatchFile() {} });
     const context = {
       addWatchFile() {},

@@ -21,6 +21,7 @@ import { tactiql } from '../src/index.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 import { fixtureProject } from '../../vite-plugin/test/fixture-project.ts';
+import { webpackModel } from './webpack-model.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-unplugin-')));
@@ -316,19 +317,8 @@ describe('webpack and Rspack', () => {
   it('webpack: a module depends on the modules and schema its output does; one with operations, or that a module it does not know of can change, is not cached', async () => {
     const root = fixtureProject(join(scratch, 'webpack-cache'));
     linkRuntime(root);
-    const plugin = tactiql.raw({ config: { schema: 'schema.graphql' } }, { framework: 'webpack' }) as unknown as {
-      buildStart(this: object): Promise<void>;
-      transform: { handler(this: object, code: string, id: string): unknown };
-      webpack(compiler: object): void;
-    };
     // The compiler's hooks the plugin taps: `done` ends the session after a build.
-    const taps = new Map<string, () => void>();
-    const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-    plugin.webpack({
-      context: root,
-      options: { mode: 'development' },
-      hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
-    });
+    const { plugin, taps } = webpackModel(root, { config: { schema: 'schema.graphql' } });
     await plugin.buildStart.call({ addWatchFile() {} });
     // What outside the root an output depends on: the linked runtime's declarations (its real path is outside
     // node_modules), so a watcher compiles again when a new build of the runtime changes them, and its package.json,
