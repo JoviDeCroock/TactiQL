@@ -19,10 +19,6 @@ import { pureCall, pureOperands } from './pure-calls.ts';
 import { changedInCallback } from './callback-locals.ts';
 import { keyRunsGetter, pathRunsGetter } from './quiet-code.ts';
 
-// ---------------------------------------------------------------------------
-// Hoisting: expressions that become operation variables
-// ---------------------------------------------------------------------------
-
 /**
  * Whether an expression can be evaluated where the query starts: it must be free of
  * side effects (no calls or assignments) and only use bindings that exist by then,

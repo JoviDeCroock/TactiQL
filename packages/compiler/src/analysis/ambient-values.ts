@@ -19,10 +19,6 @@ import { isModuleLevel } from './operations/definition-operations.ts';
 import { nameOfProperty } from './module-syntax.ts';
 import { outOfSight } from './writes/opaque-calls.ts';
 
-// ---------------------------------------------------------------------------
-// Ambient values: what every operation can compute for itself
-// ---------------------------------------------------------------------------
-
 /**
  * A value in a fragment (or a read merged into a hook's or definition's query) that
  * every operation including it can compute where its query starts, the same as at the

@@ -30,10 +30,6 @@ import { isNullish } from '../contexts/context-readers.ts';
 import { shortText } from '../provenance.ts';
 import { returned } from './returned-values.ts';
 
-// ---------------------------------------------------------------------------
-// Return summaries: what calls of project functions give back
-// ---------------------------------------------------------------------------
-
 /**
  * The schema types a type is a copy of (`TypeFacts.copyOf`: `{ ...todo, extra: 1 }`, what a helper or a `map` callback
  * makes so), or a list or union of such. The checker's type of a copy is the data's (`direct`), so it is followed as the
