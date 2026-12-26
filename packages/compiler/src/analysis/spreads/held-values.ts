@@ -11,7 +11,7 @@ import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { calleeMember, isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { computedNames } from '../places/passed-arguments.ts';
-import { returnedExpressions } from './returned-items.ts';
+import { returnedExpressions, spreadItems } from './returned-items.ts';
 import { isNullish } from '../contexts/context-readers.ts';
 import { classMember, classesOf } from '../places/called-classes.ts';
 import { writtenMembers } from '../callbacks/member-writes.ts';
@@ -490,10 +490,15 @@ function derivedElements(mod: ModuleAnalysis, call: Ast.CallExpression, depth: n
   if (member.name === 'keys' && !call.arguments.length) return none;
   if (SAME_ELEMENTS.has(member.name)) {
     let state = propertyValues(mod, member.receiver, ELEMENT, depth + 1);
-    if (member.name === 'concat') {
-      for (const arg of call.arguments) {
-        state = merge(state, isListValue(mod, arg) ? propertyValues(mod, arg, ELEMENT, depth + 1) : { ...none, values: [arg] });
-      }
+    // What it adds: `list.concat(more, item)`, `list.toSpliced(0, 1, item, ...items)`.
+    const spliced = member.name === 'toSpliced';
+    if (!spliced && member.name !== 'concat') return state;
+    const args = call.arguments.flatMap((arg) => arg.kind === mod.kind.SpreadElement ? spreadItems(mod, (arg as Ast.SpreadElement).expression) ?? [arg] : [arg]);
+    for (const [index, arg] of args.entries()) {
+      if (arg.kind === mod.kind.SpreadElement) {
+        state = merge(state, spliced && index > 1 ? propertyValues(mod, (arg as Ast.SpreadElement).expression, ELEMENT, depth + 1) : { ...none, unknown: arg });
+      } else if (spliced ? index > 1 : !isListValue(mod, arg)) state = merge(state, { ...none, values: [arg] });
+      else if (!spliced) state = merge(state, propertyValues(mod, arg, ELEMENT, depth + 1));
     }
     return state;
   }

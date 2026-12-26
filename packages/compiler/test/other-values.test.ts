@@ -21,6 +21,8 @@ const middle = (call: string, comes = 'list{text}'): Program =>
     comes,
     'const mid = (a: Todo, b: Todo, c: Todo) => b;\nconst last = (a: Todo, b: Todo, c: Todo) => c;',
   );
+const reads = (list: string, comes = 'first{author{name} text}'): Program =>
+  body(`return <p>{${list}.map((read) => read(first)).join()}</p>;`, comes);
 const reducer = (declared: string, comes: string): Program =>
   body(
     'const [state, dispatch] = useReducer(reducer, { picked: null } as State); return <p onClick={() => dispatch({ todo: first })}>{state.picked?.text}</p>;',
@@ -33,6 +35,10 @@ const PROGRAMS: Record<string, Program> = {
   'an argument in a spread of two': middle('mid(...pair, first)'),
   'an argument in a spread after one': middle('mid(first, ...pair)'),
   'an argument in a list written there': middle('mid(...[list[0]!, list[1]!], first)'),
+
+  'a function toSpliced puts in': reads('[readText].toSpliced(0, 0, pick())'),
+  'functions toSpliced puts in from a list': reads('[readText].toSpliced(0, 0, ...[pick()])'),
+  'toSpliced that only takes out': reads('[readText, readText].toSpliced(0, 1)', 'first{text}'),
 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('either of two values, on %s', (backend) => {
