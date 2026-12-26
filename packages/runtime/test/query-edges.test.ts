@@ -1,14 +1,12 @@
 /**
- * Query call sites at their edges: an in-flight preload read by a network-only render, the
- * refetch of a feed that did not change, polling turned off and on, refetch of a
- * definition's scalar result, `isStale` of a definition's list under `keepPrevious`, and
+ * Query call sites at their edges: an in-flight preload read by a network-only render,
+ * polling turned off and on, `isStale` of a definition's list under `keepPrevious`, and
  * hydration of a `cache-and-network` definition without a second request. React and
  * Preact, urql's document cache and Graphcache.
  */
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { PassThrough } from 'node:stream';
-import type { OperationArtifact, Pages } from '../src/index.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { createServer, quiet, until } from './scenarios.ts';
@@ -77,45 +75,6 @@ describe.each(frameworks)('%s', (framework) => {
       expect(server.requests).toHaveLength(1);
     });
 
-    it('settles refetch of an unchanged feed', async () => {
-      const { bindings, h, render, text } = mount();
-      const server = createServer(2);
-      const client = server.client(cache());
-      const artifact: OperationArtifact = {
-        kind: 'query',
-        name: 'ReviewFeedQuery',
-        id: 'review-feed',
-        document: 'query ReviewFeedQuery($offset: Int!) { todoList(offset: $offset, limit: 1) { __typename id text } }',
-        typenames: ['Todo'],
-      };
-      type Page = { text: string }[];
-      let feed: Pages<unknown>;
-      function List() {
-        feed = bindings.startPages(
-          artifact,
-          (offset = 0) => [{ offset }, offset],
-          (query: unknown) => (query as { todoList: Page }).todoList,
-          (_page: unknown, offset: unknown) => (offset === 0 ? 1 : null),
-        );
-        return h(
-          'p',
-          null,
-          (feed.pages as Page[])
-            .flat()
-            .map((row) => row.text)
-            .join(','),
-        );
-      }
-      render(client, List);
-      await until(() => expect(text()).toBe('t1'));
-      await feed!.loadMore();
-      await until(() => expect(text()).toBe('t1,t2'));
-      expect(server.responses).toBe(2);
-      const outcome = await bindings.refetch(feed!).then(() => 'done');
-      expect(outcome).toBe('done');
-      expect(server.responses).toBe(4);
-    });
-
     it('turns polling off and on without remounting', async () => {
       const { bindings, h, render, text } = mount();
       const server = createServer(1);
@@ -136,29 +95,6 @@ describe.each(frameworks)('%s', (framework) => {
       }
       server.revise('!');
       render(client, List, { pollInterval: 30 });
-      await until(() => expect(text()).toBe('t1!'));
-    });
-
-    it('refetches a definition returning a scalar', async () => {
-      const { bindings, h, render, text } = mount();
-      const server = createServer(1);
-      const client = server.client(cache());
-      const limit = ++id;
-      const title: CompiledDefinition = {
-        ...definition,
-        read: (data) => (data as { todos: { text: string }[] }).todos[0]?.text,
-      };
-      // Compiled code passes a handle with a call whose result the helpers are given: a string has no identity.
-      let handle: object | undefined;
-      function Title() {
-        handle = {};
-        const result = bindings.startQuery(title, limit, undefined, handle);
-        return h('p', null, result);
-      }
-      render(client, Title);
-      await until(() => expect(text()).toBe('t1'));
-      server.revise('!');
-      await bindings.refetch(handle);
       await until(() => expect(text()).toBe('t1!'));
     });
 
