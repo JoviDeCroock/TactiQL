@@ -285,7 +285,7 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
     writeFileSync(
       script,
       [
-        `import { writeFileSync } from 'node:fs';`,
+        `import { renameSync, writeFileSync } from 'node:fs';`,
         `const build = process.ppid;`,
         `process.stdout.write('started');`,
         `while (process.ppid === build) await new Promise((resolve) => setTimeout(resolve, 20));`,
@@ -294,7 +294,9 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
         `const options = ${JSON.stringify(options)};`,
         `let error;`,
         `try { await compileShared({ file, code: 'export const plain = 1;\\n', given: options, options, current: true, production: true }); } catch (thrown) { error = thrown.message; }`,
-        `writeFileSync(${JSON.stringify(said)}, JSON.stringify({ parent: process.ppid, error }));`,
+        // Under its name only once it is whole: the test reads it as soon as it is there.
+        `writeFileSync(${JSON.stringify(`${said}.part`)}, JSON.stringify({ parent: process.ppid, error }));`,
+        `renameSync(${JSON.stringify(`${said}.part`)}, ${JSON.stringify(said)});`,
         `process.exit(0);`,
       ].join('\n'),
     );
