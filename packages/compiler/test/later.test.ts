@@ -655,7 +655,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])("<Later> and the schema's @de
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'tactiql-later-'));
     cpSync(join(root, 'tsconfig.json'), join(dir, 'tsconfig.json'));
-    for (const file of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts'])
+    for (const file of ['jsx.d.ts', 'modules.d.ts', 'runtime.d.ts'])
       cpSync(join(root, 'src', file), join(dir, 'src', file));
     cpSync(module('page'), join(dir, 'src', 'later', 'page.tsx'));
     writeFileSync(
