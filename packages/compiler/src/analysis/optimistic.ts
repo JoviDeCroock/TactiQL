@@ -36,7 +36,7 @@ import {
 import type { SchemaModel } from '../schema/schema.ts';
 import type { Lazy } from '../checker/text-reads.ts';
 import { members } from './mutation-options.ts';
-import { type Clash, mergeShapes } from './optimistic-shapes.ts';
+import { mergeShapes, type Merging, ofTypes } from './optimistic-shapes.ts';
 import { valueField } from './optimistic-values.ts';
 
 /** What the analysis of a module lends the optimistic literal's analysis. */
@@ -255,7 +255,7 @@ function typedPatch(
     if (writes) writtenFields(host, literal as Ast.ObjectLiteralExpression, type.name, shape, writes);
     // The same type twice (or an object named twice): one shape with what each of them writes.
     const before = typed[type.name];
-    typed[type.name] = before ? mergeShapes([before, shape], clashAt(host, item, where)) : shape;
+    typed[type.name] = before ? mergeShapes([before, shape], mergingAt(host, item, where)) : shape;
   }
   return ok ? { keys: {}, typed } : undefined;
 }
@@ -358,7 +358,7 @@ export function objectShape(host: OptimisticHost, value: Ast.Node, type: string,
       if (shape) shapes.push(shape);
       else ok = false;
     }
-    return ok ? mergeShapes(shapes, clashAt(host, value, where)) : undefined;
+    return ok ? mergeShapes(shapes, mergingAt(host, value, where)) : undefined;
   }
   const node = host.skipOuter(value);
   if (node.kind !== k.ObjectLiteralExpression) {
@@ -633,14 +633,17 @@ function pathShape(
       else ok = false;
     }
   }
-  return ok ? shape : undefined;
+  return ok ? ofTypes(shape, types) : undefined;
 }
 
-/** Reports a field that the arms of `value`, objects of two types, hold as different things: one shape cannot say both. */
-export function clashAt(host: OptimisticHost, value: Ast.Node, where: string): Clash {
-  return (field) => host.report(codes.optimisticList, value,
-    `"${field}" in ${where} is an object with key fields on one of the types written here and a value of its object on another, ` +
-    `so nothing tells which of them to look for on screen. Leave "${field}" out of one of them: it shows the new value when the mutation returns.`, 'field');
+/** How the shapes of `value`'s arms are merged: a field that is one thing in a value and another in the next is reported, one shape cannot say both. */
+export function mergingAt(host: OptimisticHost, value: Ast.Node, where: string): Merging {
+  return {
+    schema: host.schema,
+    clash: (field) => host.report(codes.optimisticList, value,
+      `"${field}" in ${where} is an object with key fields on one of the types written here and a value of its object on another, ` +
+      `so nothing tells which of them to look for on screen. Leave "${field}" out of one of them: it shows the new value when the mutation returns.`, 'field'),
+  };
 }
 
 /** The host of an optimistic value on a mutation's result, which may write values (not a `patch`). */

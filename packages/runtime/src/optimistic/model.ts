@@ -26,6 +26,8 @@ export interface OptimisticShape {
   readonly fields?: Readonly<Record<string, OptimisticShape>>;
   /** On a mutation that returns a scalar: the shape of each object the literal names, by its `__typename`. */
   readonly typed?: Readonly<Record<string, OptimisticShape>>;
+  /** Of a value whose arms are types that one shape cannot say (`owner` is a User on one and a Team on the other): the shape of each, by the `__typename` written. */
+  readonly members?: Readonly<Record<string, OptimisticShape>>;
   /**
    * Lists of objects written from the list itself (`todo.labels.filter(...)`), with their items' key
    * fields by typename: references to objects on screen, which each query shows from its own items.

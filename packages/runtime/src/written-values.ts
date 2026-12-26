@@ -301,6 +301,10 @@ class Parts extends Written {
  */
 function collect(literal: unknown, source: unknown, shape: OptimisticShape, out: Map<string, Entity>): string | undefined {
   if (!isObject(literal) || !isObject(source)) return undefined;
+  if (shape.members) {
+    const own = shape.members[String(literal.__typename)];
+    return own && collect(literal, source, own, out);
+  }
   const names = Object.keys(shape.keys);
   if (!names.length) {
     // A payload without key fields: only the way to the objects inside it. Where the

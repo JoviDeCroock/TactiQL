@@ -104,9 +104,14 @@ describe.each<BackendName>(['tsrs', 'typescript'])('the shape of several literal
     });
   });
 
-  it('reports a field that is an object with key fields on one type and a value on the other, and nothing else', () => {
-    expect(result.diagnostics.map((each) => `${each.file.split('/').pop()} ${each.code} ${each.message}`)).toEqual([
-      expect.stringMatching(/^Clash\.ts TACTIQL1074 "place" in change\(\) is an object with key fields on one/),
-    ]);
+  it('has the shape of each type apart where a field of one name is an object with key fields on one and a value on the other', () => {
+    expect(result.diagnostics).toEqual([]);
+    expect(shapes.Clash).toMatchObject({
+      keys: {},
+      members: {
+        Issue: { keys: itemKeys('Issue'), values: { place: {} } },
+        Task: { keys: itemKeys('Task'), fields: { place: { keys: itemKeys('Room') } } },
+      },
+    });
   });
 });

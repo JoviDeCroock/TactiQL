@@ -700,6 +700,8 @@ export interface OptimisticShape {
   keys: Record<string, readonly string[]>;
   fields?: Record<string, OptimisticShape>;
   typed?: Record<string, OptimisticShape>;
+  /** Of a value whose arms are types that one shape cannot say (`owner` is a User on one and a Team on the other): the shape of each, by the `__typename` written. */
+  members?: Record<string, OptimisticShape>;
   /** Lists of objects written from the list itself (`todo.labels.filter(...)`): references, with their items' key fields by typename. */
   lists?: Record<string, Record<string, readonly string[]>>;
   /**

@@ -9,7 +9,7 @@ import type { Ast } from '../checker/backend.ts';
 import { codes } from '../diagnostics/diagnostics.ts';
 import { createSelectionSet, type DataSource, type OptimisticValue, type SelectionSet, type ValuePlain, type WrittenObject } from '../ir.ts';
 import type { Lazy } from '../checker/text-reads.ts';
-import { alternatives, clashAt, inlineSet, keylessType, type ListOptionsHost, objectShape, type OptimisticHost, returnedExpressions } from './optimistic.ts';
+import { alternatives, mergingAt, inlineSet, keylessType, type ListOptionsHost, objectShape, type OptimisticHost, returnedExpressions } from './optimistic.ts';
 import { mergeValues } from './optimistic-shapes.ts';
 
 /** What a field of an object written in an optimistic value is: per type of the object, its definition and the set it is selected in. */
@@ -108,7 +108,7 @@ export function valueField(
               } else {
                 const part = partObject(host, one, named.name, targets, at, check, perSet);
                 // Each arm of a condition writes fields of its own.
-                if (part) Object.assign(out, mergeValues({ values: out.values, fields: out.fields }, part, clashAt(host, value, where), name));
+                if (part) Object.assign(out, mergeValues({ values: out.values, fields: out.fields }, part, mergingAt(host, value, where), name));
                 else ok = false;
               }
             } else {
