@@ -367,7 +367,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 ## Commands
 
 With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `diagnostics`, `durationMs`, and its own fields) and nothing on stderr unless it failed (exit code 2).
-`tactiql agents commands` lists each command's fields and what `why`'s kinds mean.
+`tactiql agents commands` lists each command's fields, what `why`'s kinds mean and a diagnostic's shape.
 
 ```
 check [files...]           what the files fetch, their errors, the topics they use; --fix: apply every fix; --watch
@@ -381,8 +381,6 @@ agents [topic]             this guide, or one topic (--topics, --all)
 transform [files...]       the compiled modules (--out-dir <dir> | --stdout)
 codegen | persist | init   the generated module; the persisted operations; what an app needs to start
 ```
-
-A diagnostic: `{ code, severity, title, message, help, recipe?, topic?, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
 
 ## Rules by code (`tactiql explain <code>`: the explanation, and a recipe for each cause)
 
