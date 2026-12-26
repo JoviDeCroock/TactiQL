@@ -18,7 +18,7 @@ export function Shown({ id }: { id: string }) {
   return todo && <div>{todo.text}{todo.done && <Author todo={todo} />}</div>;
 }
 
-/** Either object (QA10 #5): the key of the one the expression gives. */
+/** Either object: the key of the one the expression gives. */
 function EitherAuthor({ primary, secondary }: { primary: Todo | null; secondary: Todo }) {
   const more = startQuery(primary ?? secondary);
   return <span>{more.author?.name ?? 'nobody'}</span>;

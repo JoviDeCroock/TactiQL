@@ -2,7 +2,7 @@ import { useEffect, useReducer, useState } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
 // A state of this component typed with any where the data it is given goes: what is read of it is read untyped, so a
-// field read through it would not be fetched. Each is TACTIQL1160 with the state's type to write; each was silent.
+// field read through it would not be fetched. Each is TACTIQL1160 with the state's type to write.
 export function AnyStatePicked() {
   const todos = startQuery().todos({ limit: 2 });
   const [picked, setPicked] = useState<any>(null);

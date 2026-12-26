@@ -179,8 +179,7 @@ export function guards(suite: Suite): void {
   });
 
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {
-    // The review's false rejections, its snippets that compiled already, and more of the
-    // same kind. Each runs with the development check on, which compares every argument at
+    // Each runs with the development check on, which compares every argument at
     // the read with the value sent: none differs.
     const box = () => ({ n: 1 });
     const args: Record<string, unknown[]> = {

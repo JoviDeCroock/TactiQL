@@ -13,7 +13,7 @@ export function PatchRefetch({ refetch }: { refetch: false | readonly ('Todo' | 
   const mutation = startMutation();
   return [
     query.openCount,
-    // QA #19: nothing is asked again; the patch shows until a later request answers.
+    // Nothing is asked again; the patch shows until a later request answers.
     () => mutation.clearCompleted({ refetch: false, patch: { __typename: 'Query', openCount: 2 } }),
     // No type: nothing is asked again either.
     () => mutation.clearCompleted({ refetch: [], patch: { __typename: 'Query', openCount: 3 } }),

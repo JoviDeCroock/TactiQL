@@ -3,7 +3,7 @@ import fp from 'lodash/fp';
 import { startQuery } from '../graphql';
 
 // The fix of each TACTIQL1352 below hands the library a plain object that keeps the path the code names, where it is,
-// and null where the data has null: { author: todo.author && { name: todo.author.name } } (QA20a).
+// and null where the data has null: { author: todo.author && { name: todo.author.name } }.
 export function FixGetPathConst() {
   const todo = startQuery().todo({ id: '1' })!;
   const path = ['author', 'name'] as const;

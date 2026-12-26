@@ -1,5 +1,5 @@
 // A ring across two modules whose only write is in this one: found from either entry, whichever module is
-// transformed first (QA12, which passed: kept as a test). See crossModuleRingPeer.ts.
+// transformed first. See crossModuleRingPeer.ts.
 import { startQuery } from '../graphql';
 import { peer } from './crossModuleRingPeer';
 

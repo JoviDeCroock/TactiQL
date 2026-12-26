@@ -1,7 +1,7 @@
 // @ts-nocheck: each member below is read off the promise a mutation's call returns, which TypeScript refuses too (TS2339).
 import { startMutation, useAction } from '../graphql';
 
-// AN's audit: the action returns `.author` of the promise; its caller reads `made?.name`.
+// The action returns `.author` of the promise; its caller reads `made?.name`.
 function useAddDone() {
   const mutation = startMutation();
   return useAction((text: string) => mutation.addTodo({ text, done: true }).author);

@@ -1,8 +1,8 @@
 import { startQuery } from '../graphql';
 import { increment } from './checkHelpers';
 
-// The review's bound functions (reviewCaught.ts compiled them, and the development
-// check threw at the read): `bind` is followed, so the function runs with what it is
+// Bound functions that write what an argument of the query is read from:
+// `bind` is followed, so the function runs with what it is
 // bound to first. Each is TACTIQL1004 at the read.
 
 type Item = { n: number };

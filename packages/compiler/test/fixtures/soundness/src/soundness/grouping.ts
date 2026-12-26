@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// Grouping idioms (review F8): a Map or record of lists filled in a loop and read back. Each
+// Grouping idioms: a Map or record of lists filled in a loop and read back. Each
 // runs against the server with the guard on.
 
 export function MapSpreadForOf() {

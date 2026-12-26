@@ -1,7 +1,7 @@
 import { signal } from '@preact/signals';
 import { startQuery } from '../graphql';
 
-// A module-level signal read with `.peek()` as a guard (review item 11): computed where the
+// A module-level signal read with `.peek()` as a guard: computed where the
 // query starts and an `@include`, like `.value`.
 export const showDescription = signal(true);
 

@@ -48,7 +48,7 @@ const shapes: Shape[] = [];
 const add = (id: string, shape: string, runtime: Shape['runtime'], flagged: string[], files: Record<string, string>, note?: string) =>
   shapes.push({ id, shape, files, flagged, runtime, ...(note ? { note } : {}) });
 
-// --- rendered and called directly (what was always followed) -------------------------------
+// --- rendered and called directly -------------------------------
 add('c01', 'a component the page renders', 'error', ['app/c01/Hook.tsx:4'], {
   'app/c01/Hook.tsx': hook('app/c01/Hook.tsx', 'Hook01'),
   'app/c01/page.tsx': `import { Hook01 } from './Hook';\nexport default function Page() { return <Hook01 />; }\n`,
@@ -84,7 +84,7 @@ add('c44', 'a render prop', 'error', ['app/c44/Hook.tsx:4'], {
   'app/c44/page.tsx': `import { Hook44 } from './Hook';\nimport { List } from './List';\nexport default function Page() { return <List render={() => <Hook44 />} />; }\n`,
 });
 
-// --- route files by their place (item 1) -----------------------------------------------------
+// --- route files by their place -----------------------------------------------------
 add('c13', 'a route group: (group)/page.tsx', 'error', ['app/(group)/c13/Hook.tsx:4'], {
   'app/(group)/c13/Hook.tsx': hook('app/(group)/c13/Hook.tsx', 'Hook13'),
   'app/(group)/c13/page.tsx': `import { Hook13 } from './Hook';\nexport default function Page() { return <Hook13 />; }\n`,
@@ -160,7 +160,7 @@ add('c75', 'a metadata image: opengraph-image.tsx', 'error', ['app/c75/useTitles
   'app/c75/page.tsx': `export default function Page() { return <p>c75</p>; }\n`,
 }, 'when /c75/opengraph-image is requested');
 
-// --- re-exports (item 2) -----------------------------------------------------------------------
+// --- re-exports -----------------------------------------------------------------------
 add('c02', 'the page re-exports its component: export { default } from', 'error', ['app/c02/Impl.tsx:4'], {
   'app/c02/Impl.tsx': hook('app/c02/Impl.tsx', 'Hook02'),
   'app/c02/page.tsx': `export { default } from './Impl';\n`,
@@ -188,7 +188,7 @@ add('c53', 'an imported handler exported under another name', 'error', ['app/c53
   'app/c53/route.ts': `import { handle } from './handlers';\nexport { handle as GET };\n`,
 });
 
-// --- server actions (item 3) -------------------------------------------------------------------
+// --- server actions -------------------------------------------------------------------
 add('c42', "a 'use server' module only a client component imports", 'error', ['app/c42/useTitles.ts:4'], {
   'app/c42/useTitles.ts': useTitles('app/c42/useTitles.ts', 'useTitles42'),
   'app/c42/actions.ts': `'use server';\nimport { useTitles42 } from './useTitles';\nexport async function save() { return useTitles42(); }\n`,
@@ -213,7 +213,7 @@ add('c77', "an inline 'use server' function in a module only a client component 
   'app/c77/page.tsx': `import { Button } from './Button';\nexport default function Page() { return <Button />; }\n`,
 }, "Next.js refuses it: inline 'use server' in a module client components import is a compile error; React runs such a function on the server, so it is reported");
 
-// --- lazy loading (item 4) ---------------------------------------------------------------------
+// --- lazy loading ---------------------------------------------------------------------
 add('c05', 'await import() in an async page', 'error', ['app/c05/Hook.tsx:4'], {
   'app/c05/Hook.tsx': hook('app/c05/Hook.tsx', 'Hook05'),
   'app/c05/page.tsx': `export default async function Page() {\n  const { Hook05 } = await import('./Hook');\n  return <Hook05 />;\n}\n`,
@@ -235,7 +235,7 @@ add('c58', 'a module awaited whole: <mod.Hook />', 'error', ['app/c58/Hook.tsx:4
   'app/c58/page.tsx': `export default async function Page() {\n  const mod = await import('./Hook');\n  return <mod.Hook58 />;\n}\n`,
 });
 
-// --- functions reached as values (item 5) ----------------------------------------------------
+// --- functions reached as values ----------------------------------------------------
 add('c07', 'a component passed as a prop, rendered by the component it is passed to', 'error', ['app/c07/Hook.tsx:4'], {
   'app/c07/Hook.tsx': hook('app/c07/Hook.tsx', 'Hook07'),
   'app/c07/Shell.tsx': `import type { ComponentType } from 'react';\nexport function Shell({ slot: Slot }: { slot: ComponentType }) { return <div><Slot /></div>; }\n`,
@@ -293,7 +293,7 @@ add('c64', 'a component handed to a library function that calls it: items.map(Ro
   'app/c64/page.tsx': `import { Row } from './Row';\nexport default function Page() { return <ul>{['a', 'b'].map(Row)}</ul>; }\n`,
 });
 
-// --- client-only code, left alone (item 7) ---------------------------------------------------
+// --- client-only code, left alone ---------------------------------------------------
 add('c23', 'a shared module: the server calls its helper, only a client component renders its hook component', 'renders', [], {
   'app/c23/shared.tsx': `${hook('app/c23/shared.tsx', 'Hook23')}export function label() { return 'c23'; }\n`,
   'app/c23/Client.tsx': `'use client';\nimport { Hook23 } from './shared';\nexport function Client() { return <Hook23 />; }\n`,

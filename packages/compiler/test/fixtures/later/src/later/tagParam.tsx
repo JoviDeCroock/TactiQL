@@ -10,7 +10,7 @@ function Done({ todo }: { todo: Todo }) {
 
 const readers = [Comments, Done];
 
-/** The tag inside <Later> is a parameter: each component it may be is a part (AN's finding). */
+/** The tag inside <Later> is a parameter: each component it may be is a part. */
 export function EachReader({ id }: { id: string }) {
   const todo = startQuery().todo({ id });
   if (!todo) return null;

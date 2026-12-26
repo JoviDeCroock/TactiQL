@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// Factories picked by a condition (QA pass 8, #7): the function the call returns is any of theirs.
+// Factories picked by a condition: the function the call returns is any of theirs.
 const qaPickA = () => (todo: Todo) => todo.text;
 const qaPickB = () => (todo: Todo) => String(todo.done);
 const qaPickC = () => (todo: Todo) => todo.author?.name ?? 'nobody';

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
-// The owner's selection (feedback of Dec 11, #4): set and read in this component only, so it compiles.
+// Set and read in this component only, so it compiles.
 export function Selected() {
   const todos = startQuery().todos({ limit: 3 });
   const [selected, setSelected] = useState<Todo | null>(null);

@@ -17,7 +17,7 @@ export function Related() {
   const mutation = startMutation();
   const todos = query.todos({ limit: 31 });
   const viewer = query.viewer;
-  // A literal of one member (p6-empty-abstract-insert), an empty list of the union, no owner.
+  // A literal of one member, an empty list of the union, no owner.
   const add = () =>
     mutation.addTodo({ text: 'new' }, {
       insert: { into: query.todos({ limit: 31 }), value: { id: temporaryId(), related: { __typename: 'User', id: 'u2', name: 'New user' }, links: [], owner: null } },

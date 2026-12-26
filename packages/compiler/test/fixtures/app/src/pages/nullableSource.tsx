@@ -1,6 +1,6 @@
 import { startPages, startQuery, type User } from '../graphql';
 
-// A nested feed's source that may be missing (review F18): TACTIQL1235 names it and its type.
+// A nested feed's source that may be missing: TACTIQL1235 names it and its type.
 export function MaybeViewer() {
   const viewer = startQuery().viewer;
   const feed = startPages(

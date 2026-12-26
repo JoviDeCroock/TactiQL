@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// Class members of every spelling, called with data: each selects what it reads (F08).
+// Class members of every spelling, called with data: each selects what it reads.
 class TextField {
   render = (todo: Todo) => todo.text;
 }
