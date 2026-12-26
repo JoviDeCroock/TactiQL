@@ -7,12 +7,13 @@ import { gql, type Client, type OperationResult } from '@urql/core';
 import { normalizedCache as graphcacheExchange } from '../src/graphcache.ts';
 import { pipe, subscribe } from 'wonka';
 import { describe, expect, it } from 'vitest';
-import { SchemaModel, generateGraphcacheModule, schemaTable } from '../../compiler/src/index.ts';
+import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { mockClientOf, networkError, type SchemaTable } from '../src/testing.ts';
+import { graphcacheModule } from './graphcache-module.ts';
 import { until } from './scenarios.ts';
 
-export const SDL = `
+const SDL = `
   scalar DateTime
   interface Event { id: ID! at: DateTime }
   type Opened implements Event { id: ID! at: DateTime title: String }
@@ -29,7 +30,7 @@ export const SDL = `
   type Mutation { approveDraft(draftId: ID!): Draft }
   type Subscription { draftChanged(projectId: ID!): Draft! }
 `;
-export const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;
+const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;
 
 const screen = gql`query ProjectScreenQuery($id: ID!, $details: Boolean!) {
   viewer { __typename id project_a1: project(id: $id) { __typename id name description @include(if: $details)
@@ -281,7 +282,7 @@ describe('mockClient', () => {
     // `name: String!` nulls the project (`project: Project`, nullable).
     const nonNull = await run(failing('name'), screen, { id: 'p1', details: false });
     expect(nonNull.data.viewer).toEqual({ __typename: 'User', id: 'u1', project_a1: null });
-    // The thrown error once: not also "the fixture has null there" (QA round 7, finding 5).
+    // The thrown error once: not also "the fixture has null there".
     expect(nonNull.error!.graphQLErrors.map((error) => [error.path, error.message])).toEqual([
       [['viewer', 'project_a1', 'name'], 'name is down'],
     ]);
@@ -314,7 +315,6 @@ describe('mockClient', () => {
   });
 
   it('turns a null the fixture gives a non-null field into an error at its path, as a server does', async () => {
-    // Before, the null propagated without an error: the request failed with "neither data nor errors".
     const named = mockClientOf(table, { query: { viewer: { id: 'u1', project: { ...project('p1'), name: null } } } });
     const nonNull = await run(named, screen, { id: 'p1', details: false });
     expect(nonNull.data.viewer).toEqual({ __typename: 'User', id: 'u1', project_a1: null });
@@ -559,11 +559,7 @@ describe('mockClient', () => {
   });
 
   it('runs behind Graphcache with the generated options, and connect(client)', async () => {
-    const code = generateGraphcacheModule(SchemaModel.fromSDL(SDL), { keyFields: ['id'], schema: false });
-    const { stripTypeScriptTypes } = await import('node:module');
-    const options = (
-      await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)
-    ).graphcache;
+    const options = await graphcacheModule(SDL);
     const client = mockClientOf(table, fixture, { exchanges: [graphcacheExchange(options)] });
     const first = await run(client, screen, { id: 'p1', details: false });
     expect(first.data.viewer.project_a1.name).toBe('tactiql');
@@ -606,11 +602,7 @@ describe('mockClient', () => {
       type Query { widgets: [Widget!]! counters: [Counter!]! flags: [Flag!]! }
       type Mutation { renameWidget(slug: String!): Widget! renameCounter(number: Int!): Counter! renameFlag(on: Boolean!): Flag! }
     `);
-    const code = generateGraphcacheModule(model, { keyFields: ['slug', 'number', 'on'], schema: false });
-    const { stripTypeScriptTypes } = await import('node:module');
-    const options = (
-      await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)
-    ).graphcache;
+    const options = await graphcacheModule(model, ['slug', 'number', 'on']);
     const client = mockClientOf(
       schemaTable(model) as SchemaTable,
       {

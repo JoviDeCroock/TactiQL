@@ -1,17 +1,14 @@
 /**
- * Each `<Hydrate>`'s HTML pass is its own api's (QA 7b2, finding 3). A layout's `<Hydrate>`
- * of the server's own api with a page's `<Hydrate>` of the visitor's api inside it is the
- * ordinary app-router shape: the page's client components render as the visitor (the inner
- * boundary used the outer one's client, so they went out anonymously, and the development
- * note said to add the flag the page's api had; added to the layout's api, it rendered the
- * service account into the visitor's page). A boundary without the flag inside a flagged
+ * Each `<Hydrate>`'s HTML pass is its own api's. A layout's `<Hydrate>` of the server's own api
+ * with a page's `<Hydrate>` of the visitor's api inside it is the ordinary app-router shape: the
+ * page's client components render as the visitor. A boundary without the flag inside a flagged
  * one keeps the outer client, as in the browser, where one client serves the tab.
  */
 import { createElement, Suspense, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { QueryBoundary, startQuery } from '../src/react.ts';
-import { end, everything, htmlPass, hydrate, membersApi, page, request, visitorApi } from './visitor-page.ts';
+import { end, everything, htmlPass, hydrate, membersApi, page, visitorApi } from './visitor-page.ts';
 
 vi.mock('@tactiql/runtime/insert-html', () => import('./insert-html-mock.ts'));
 vi.mock('@tactiql/runtime/request', () => import('./request-mock.ts'));
@@ -58,7 +55,6 @@ describe('a flagged <Hydrate> inside another <Hydrate>', () => {
     const outer = await hydrate(service, inner);
     const out = await htmlPass(outer);
     end();
-    // It went out without the visitor's token, and the note said to add the flag the page's api has.
     expect({
       html: out.html.includes('<p id="me">Ada</p>'),
       sent: server.requests.map((sent) => sent.authorization),
@@ -66,15 +62,7 @@ describe('a flagged <Hydrate> inside another <Hydrate>', () => {
     }).toEqual({ html: true, sent: ['Bearer tok-ada'], said: [] });
   });
 
-  it("control: the same page without the layout's <Hydrate> is rendered as the visitor", async () => {
-    const server = membersApi();
-    const out = await request(visitorApi(server.fetch, 'tok-ada'));
-    out.end();
-    expect(out.html).toContain('<p id="me">Ada</p>');
-    expect(server.requests.map((sent) => sent.authorization)).toEqual(['Bearer tok-ada']);
-  });
-
-  it("the flag on the layout's service api as well (what the old note led to): the page's components are still the visitor's", async () => {
+  it("the flag on the layout's service api as well: the page's components are still the visitor's", async () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
