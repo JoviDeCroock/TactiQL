@@ -12,9 +12,7 @@
  * for any `from` and `value`; `...` or `…` for any value), a string or a boolean as written, a
  * name (`todo`, `feed`) for any value read from data, a longer expression as written.
  *
- * FORMS lists what the reader can check this test finds. NOT_SHOWN lists the forms no block shows
- * yet, by file: a form the prose adds without a block fails here, and so does a form of NOT_SHOWN
- * a block now shows (take it off the list).
+ * A form no block shows fails here.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize, relative } from 'node:path';
@@ -26,11 +24,6 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 /** What inline code names an option form: an option of a mutation, a subscription or the config, or an object by its type. */
 const FORM =
   /^\{?\s*(context|optimistic|patch|refetch|remove|insert|into|from|value|edge|at|pause)\??:\s|^\{\s*__typename:/;
-/** Inline code that reads as a form and is not one: the request log's words for a reason (`refetch: retry`, `refetch: ['Ticket'] names Ticket`), a type (`{ value: Row }`). */
-const NOT_OPTIONS = new Set(['refetch: retry', "refetch: ['Ticket'] names Ticket", '{ value: Row }']);
-
-/** The forms no compiled block shows yet, by file. */
-const NOT_SHOWN: Record<string, readonly string[]> = {};
 
 // A tolerant reader of values: enough of TypeScript's expression syntax to tell an object, an
 // array, a string, a boolean or another expression apart, and an object's keys.
@@ -256,7 +249,7 @@ function sentenceAt(prose: string, at: number): string {
 
 const found = sections.flatMap((section) =>
   [...section.prose.matchAll(/`([^`\n]+)`/g)]
-    .filter((match) => FORM.test(match[1]!) && !NOT_OPTIONS.has(match[1]!))
+    .filter((match) => FORM.test(match[1]!))
     .map((match) => ({
       ...section,
       text: match[1]!,
@@ -320,7 +313,7 @@ it('shows each in a block that compiles, of its section or of one its sentence l
     const list = (missing[file] ??= []);
     if (!list.includes(text)) list.push(text);
   }
-  expect(missing).toEqual(NOT_SHOWN);
+  expect(missing).toEqual({});
 });
 
 it('reads a form by its shape', () => {
