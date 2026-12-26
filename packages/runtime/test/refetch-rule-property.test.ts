@@ -14,6 +14,7 @@ import { expect, it } from 'vitest';
 import { compactPlaces, queryPlaces } from '../../compiler/src/link/query-places.ts';
 import { nullableShapes } from '../../compiler/src/analysis/nullable-shapes.ts';
 import { SchemaModel } from '../../compiler/src/schema/schema.ts';
+import { random } from '../../compiler/test/random.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { verdictFor } from '../src/optimistic.ts';
 import { installMutations } from '../src/mutations.ts';
@@ -37,21 +38,6 @@ interface State {
   status: string;
   assignee: string | null;
   members: Record<string, { name: string; manager: string | null }>;
-}
-
-/** A small generator with a fixed seed (mulberry32). */
-function random(seed: number) {
-  let a = seed;
-  const next = () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    chance: (p: number) => next() < p,
-    pick: <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]!,
-  };
 }
 
 const MEMBERS = ['m1', 'm2', 'm3', 'm4'];

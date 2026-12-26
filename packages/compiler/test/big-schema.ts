@@ -6,18 +6,7 @@
  * `Board` without a key holds a page of the timeline, and `@defer` is declared: a feed read again
  * by its parent's path (a route) and a deferred part at the union, as `<Later>` asks for them.
  */
-
-/** mulberry32: the same seed, the same schema. */
-function random(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { generator } from './random.ts';
 
 const PARTS = [
   'Added',
@@ -105,7 +94,7 @@ export interface BigSchema {
 }
 
 export function bigSchema(seed = 1): BigSchema {
-  const next = random(seed);
+  const next = generator(seed);
   const pick = <T>(list: readonly T[]) => list[Math.floor(next() * list.length)]!;
   const names = new Set<string>();
   const unique = (make: () => string) => {
