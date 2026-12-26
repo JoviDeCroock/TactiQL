@@ -149,3 +149,29 @@ export function bigSchema(seed = 1): BigSchema {
     types: (sdl.match(/^(type|interface|union|enum|input|scalar) /gm) ?? []).length,
   };
 }
+
+/** Four small operations at the schema's abstract positions, `mutation` being the schema's own. */
+export const shapes = (mutation: string) => `import { startMutation, startQuery } from './graphql';
+
+// A Node position, read by __typename.
+export function nodeTitle(id: string) {
+  const node = startQuery().node({ id });
+  return node?.__typename === 'Issue' ? node.title : node?.id;
+}
+
+// A union of 40 Node types, read by __typename.
+export function timeline(number: number) {
+  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.__typename);
+}
+
+// A mutation whose payload returns the Node it acted on.
+export function act() {
+  const mutation = startMutation();
+  return async (subjectId: string) => (await mutation.${mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
+}
+
+// An interface below each of the union's 40 types, in a list: a shape per member of each.
+export function timelineActors(number: number) {
+  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
+}
+`;

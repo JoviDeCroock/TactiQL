@@ -22,34 +22,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, staleGeneratedFiles, type ResolvedConfig } from '../src/index.ts';
 import { codegenModules, codegenWork } from '../src/schema/generated-record.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { bigSchema } from './big-schema.ts';
+import { bigSchema, shapes } from './big-schema.ts';
 
 const schema = bigSchema();
-
-const SHAPES = `import { startMutation, startQuery } from './graphql';
-
-// A Node position, read by __typename.
-export function nodeTitle(id: string) {
-  const node = startQuery().node({ id });
-  return node?.__typename === 'Issue' ? node.title : node?.id;
-}
-
-// A union of 40 Node types, read by __typename.
-export function timeline(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.__typename);
-}
-
-// A mutation whose payload returns the Node it acted on.
-export function act() {
-  const mutation = startMutation();
-  return async (subjectId: string) => (await mutation.${schema.mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
-}
-
-// An interface below each of the union's 40 types, in a list: a shape per member of each.
-export function timelineActors(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
-}
-`;
 
 // A feed of the union on an object without a key, whose later pages are a route of the query that
 // shows it; and the union in a deferred part, whose retry asks the part again.
@@ -102,7 +77,7 @@ beforeAll(() => {
       include: ['src'],
     }),
   );
-  writeFileSync(join(root, 'src', 'shapes.ts'), SHAPES);
+  writeFileSync(join(root, 'src', 'shapes.ts'), shapes(schema.mutation));
   writeFileSync(join(root, 'src', 'routes.tsx'), ROUTES);
   config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' });
 });
