@@ -12,7 +12,7 @@ Coding agents: [AGENTS.md](AGENTS.md) has the rules for working in this reposito
 
 | Command | Runs |
 | --- | --- |
-| `pnpm test:ci` | every check of CI on GitHub's machines, for the commit you are on: before a merge without a pull request (a pull request runs the same). It pushes the commit to a branch `ci/<commit>`, says how each job ended, prints the log of one that failed and removes the branch. About four minutes, and nothing runs here |
+| `pnpm test:ci` | every check of CI on GitHub's machines, for the commit you are on: before a merge without a pull request (a pull request runs the same). It pushes the commit to a branch `ci/<commit>`, says how each job ended, prints the log of one that failed and removes the branch. When a run of that commit is going or has ended, it shows that one; `--again` starts another. About four minutes, and nothing runs here |
 | `pnpm test` | the type check, then every test, on this machine: twenty minutes and more |
 | `pnpm test:changed [base]` | the quick tests a change since `base` (default `origin/main`) can break, after a build: of all it selects, the quickest that take a minute together on a quiet machine, and the test files the change edits. It names those it leaves to CI; `--all` runs them here too. It selects the test files changed, the tests importing a changed module, the tests reading a changed fixture, example, README, guide or doc by path (also through a helper, or by a name they build the path from), the tests reading a changed source module as text (they join their package's `src` directory and name it), and the CLI and config contract tests every time. `--list` prints what it would run, and why; `--audit`, the files a change to which runs no test; `--changed=a,b` takes those files as the change in place of git's |
 | `pnpm test:compiler` | the compiler's tests (no build needed: they import its sources) |
@@ -63,9 +63,9 @@ test runs on one of them. A new test needs nothing. When one shard takes much
 longer than the others, record the times of a green run and commit them:
 `node scripts/ci/timings.ts <run id>`.
 
-A push to `main` runs nothing again when `pnpm test:ci` passed for the same commit in the
+A push to `main` runs nothing again when `pnpm test:ci` or a pull request passed for the same commit in the
 last 24 hours (`scripts/ci/passed.ts`). A commit rebased after its run is another commit and
-runs in full. To test such a commit once more, run `pnpm test:ci` on it.
+runs in full. To test such a commit once more, run `pnpm test:ci --again` on it.
 
 To run the checks on your machine, run them one at a time if you share a checkout.
 The Next.js tests temporarily edit routes that the other tests read.

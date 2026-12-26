@@ -1,6 +1,6 @@
 /** When main skips CI because `pnpm test:ci` ran it (scripts/ci/passed.ts): never on less than a full green run. */
 import { describe, expect, it } from 'vitest';
-import { type CommitRun, type RunJob, saysGreen } from '../../../scripts/ci/passed.ts';
+import { type CommitRun, type RunJob, runToFollow, saysGreen } from '../../../scripts/ci/passed.ts';
 
 const now = Date.parse('2026-12-26T12:00:00Z');
 const run: CommitRun = {
@@ -23,9 +23,15 @@ const jobs: RunJob[] = [
 describe('a run that says a commit is good', () => {
   it('is a green one of `pnpm test:ci`', () => expect(saysGreen(run, jobs, 'commit', now)).toBe(true));
 
+  it('is also one of a pull request into main', () => {
+    const pull = { ...run, event: 'pull_request', head_branch: 'feature', pull_requests: [{ base: { ref: 'main' } }] };
+    expect(saysGreen(pull, jobs, 'commit', now)).toBe(true);
+  });
+
   it.each<[string, Partial<CommitRun>]>([
     ['of another commit', { head_sha: 'other' }],
-    ['of a pull request, which tests a merge', { event: 'pull_request' }],
+    ['of a pull request that is closed', { event: 'pull_request', pull_requests: [] }],
+    ['of a pull request into a branch', { event: 'pull_request', pull_requests: [{ base: { ref: 'other' } }] }],
     ['of main, which may have skipped its jobs', { head_branch: 'main' }],
     ['that failed', { conclusion: 'failure' }],
     ['that has not ended', { status: 'in_progress', conclusion: null }],
@@ -36,4 +42,20 @@ describe('a run that says a commit is good', () => {
     ['with a skipped check', [...jobs, { name: 'Next.js 1', conclusion: 'skipped' }]],
     ['with no check at all', jobs.slice(0, 1)],
   ])('is not one %s', (_, others) => expect(saysGreen(run, others, 'commit', now)).toBe(false));
+});
+
+describe('the run that `pnpm test:ci` shows in place of a new one', () => {
+  const pull = { ...run, event: 'pull_request', head_branch: 'feature' };
+
+  it.each<[string, CommitRun, boolean]>([
+    ['one that is going', { ...run, status: 'in_progress', conclusion: null }, false],
+    ['one that failed', { ...run, conclusion: 'failure' }, false],
+    ['one of a pull request that has all of main', pull, true],
+  ])('is %s', (_, found, merged) => expect(runToFollow([found], merged)).toBe(found));
+
+  it.each<[string, CommitRun]>([
+    ['one of a pull request that main moved past', pull],
+    ['one that was cancelled', { ...run, conclusion: 'cancelled' }],
+    ['one of main, which may have skipped its jobs', { ...run, head_branch: 'main' }],
+  ])('is not %s', (_, found) => expect(runToFollow([found], false)).toBeUndefined());
 });
