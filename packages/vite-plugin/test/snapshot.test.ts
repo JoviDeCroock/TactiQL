@@ -10,16 +10,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession } from '@tactiql/compiler';
 import { build, createServer, type ViteDevServer } from 'vite';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
 import { edit, fixtureProject } from './fixture-project.ts';
+import { startedSessions } from './started-sessions.ts';
 import { viteWatch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves the runtime.
 const scratch = join(here, '.scratch', `snapshot-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+afterEach(() => vi.restoreAllMocks());
 const SNAPSHOT = 'tactiql.operations.graphql';
 
 /** The Vitest fixture, with the snapshot asked for in its config. */
@@ -59,23 +61,17 @@ function serve(root: string): Promise<ViteDevServer> {
 describe('the operations snapshot in development', { timeout: compileLimit(1) }, () => {
   it('the dev server writes it at start and after a reader changes, a step at a time between requests', async () => {
     const root = project('dev');
-    let session: BuildSession | undefined;
-    const start = BuildSession.prototype.start;
-    BuildSession.prototype.start = function (this: BuildSession, ...args: Parameters<BuildSession['start']>) {
-      session = this;
-      return start.apply(this, args);
-    };
-    const server = await serve(root).finally(() => {
-      BuildSession.prototype.start = start;
-    });
+    const sessions = startedSessions();
+    const server = await serve(root);
+    const session = sessions[0]!;
     // The server's requests over HTTP, as a browser sends them: how many steps of the write ran while each was in flight.
     const during: number[] = [];
     let arrived: (() => void) | undefined;
     const http = createHttpServer((request, response) => {
-      const at = session!.snapshotSlices;
-      expect(session!.snapshotPending).toBe(true);
+      const at = session.snapshotSlices;
+      expect(session.snapshotPending).toBe(true);
       arrived?.();
-      response.once('finish', () => during.push(session!.snapshotSlices - at));
+      response.once('finish', () => during.push(session.snapshotSlices - at));
       server.middlewares(request, response);
     });
     await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
@@ -85,11 +81,11 @@ describe('the operations snapshot in development', { timeout: compileLimit(1) },
       // A request while the first write is under way (a hold of the test's own keeps it under way until the request
       // comes): the plugin holds the write from then until the answer, so no step runs in between.
       await lookUntil(
-        () => session!.snapshotSlices,
-        (slices) => slices > 0 && session!.snapshotPending,
+        () => session.snapshotSlices,
+        (slices) => slices > 0 && session.snapshotPending,
         { timeout: 60_000, every: 1 },
       );
-      arrived = session!.hold();
+      arrived = session.hold();
       const response = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/src/contact.ts?during`);
       expect(response.status).toBe(200);
       expect(await response.text()).toContain('viewerContact');

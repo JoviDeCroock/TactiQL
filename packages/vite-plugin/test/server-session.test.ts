@@ -7,11 +7,11 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BuildSession } from '@tactiql/compiler';
 import { createServer, type HotUpdateOptions, type Plugin } from 'vite';
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
+import { startedSessions } from './started-sessions.ts';
 
 const scratch = join(dirname(fileURLToPath(import.meta.url)), '.scratch', `server-session-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -40,20 +40,6 @@ function project(name: string): string {
     writeFileSync(join(root, file), text);
   }
   return root;
-}
-
-/** The sessions started since. */
-function startedSessions(): BuildSession[] {
-  const sessions: BuildSession[] = [];
-  const start = BuildSession.prototype.start;
-  vi.spyOn(BuildSession.prototype, 'start').mockImplementation(function (
-    this: BuildSession,
-    ...args: Parameters<BuildSession['start']>
-  ) {
-    sessions.push(this);
-    return start.apply(this, args);
-  });
-  return sessions;
 }
 
 const serve = (root: string, plugin: Plugin) =>
