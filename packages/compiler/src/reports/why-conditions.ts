@@ -37,21 +37,20 @@ export function conditionsAlong(document: string, path: readonly string[], cache
     else if (definition.kind === Kind.OPERATION_DEFINITION) root ??= definition.selectionSet;
   }
   if (!root) return undefined;
-  type Condition = ConditionAt;
   /** Where the walk is: the printed fragment it is in (none: the operation), and the response keys from its root. */
   type Place = { fragment?: string; keys: readonly string[] };
-  const of = (directives: readonly DirectiveNode[] | undefined, place: Place, spread?: string): Condition[] =>
+  const of = (directives: readonly DirectiveNode[] | undefined, place: Place, spread?: string): ConditionAt[] =>
     (directives ?? []).flatMap((directive) => {
       const name = directive.name.value;
       const value = directive.arguments?.find((argument) => argument.name.value === 'if')?.value;
       if ((name !== 'include' && name !== 'skip') || value?.kind !== Kind.VARIABLE) return [];
       return [{ variable: value.name.value, include: name === 'include', ...place, ...(spread ? { spread } : {}) }];
     });
-  let frontier: { set: SelectionSetNode; conditions: Condition[]; place: Place }[] = [{ set: root, conditions: [], place: { keys: [] } }];
-  const found: Condition[][] = [];
+  let frontier: { set: SelectionSetNode; conditions: ConditionAt[]; place: Place }[] = [{ set: root, conditions: [], place: { keys: [] } }];
+  const found: ConditionAt[][] = [];
   for (let index = 0; index < path.length; index++) {
     const next: typeof frontier = [];
-    const visit = (set: SelectionSetNode, conditions: Condition[], place: Place, seen: ReadonlySet<string>) => {
+    const visit = (set: SelectionSetNode, conditions: ConditionAt[], place: Place, seen: ReadonlySet<string>) => {
       for (const selection of set.selections) {
         if (selection.kind === Kind.FIELD) {
           const key = (selection.alias ?? selection.name).value;
@@ -77,7 +76,7 @@ export function conditionsAlong(document: string, path: readonly string[], cache
   if (!found.length) return undefined;
   // Selected without a condition somewhere: always fetched.
   if (found.some((conditions) => !conditions.length)) return [];
-  const unique = new Map<string, Condition[]>();
+  const unique = new Map<string, ConditionAt[]>();
   for (const conditions of found) {
     const distinct = [...new Map(conditions.map((condition) => [`${condition.include}:${condition.variable}`, condition])).values()];
     unique.set(JSON.stringify(distinct), distinct);

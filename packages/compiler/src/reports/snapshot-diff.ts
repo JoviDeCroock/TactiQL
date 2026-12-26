@@ -447,7 +447,7 @@ function repeated(flat: Map<string, Flat>, other: Map<string, Flat>, key: string
   });
 }
 
-function diffOperation(before: SnapshotOperation, after: SnapshotOperation, existed: (query: string) => boolean = () => true): Change[] {
+function diffOperation(before: SnapshotOperation, after: SnapshotOperation, existed: (query: string) => boolean): Change[] {
   const old = flatten(before);
   const now = flatten(after);
   const changes: Change[] = [];
@@ -519,8 +519,8 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
   for (const [key, flat] of now) {
     const was = oldMoved.get(key);
     if (!was) continue;
-    const wasWhen = directivesOf(was.field.text) || was.field.notes.find((note) => note.startsWith('when ')) || '';
-    const isWhen = directivesOf(flat.field.text) || flat.field.notes.find((note) => note.startsWith('when ')) || '';
+    const wasWhen = conditionOf(was.field);
+    const isWhen = conditionOf(flat.field);
     if (wasWhen === isWhen) continue;
     const lists = perItem(flat.field);
     changes.push({

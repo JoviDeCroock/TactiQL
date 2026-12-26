@@ -113,7 +113,7 @@ export function feedNote(feed: NonNullable<AfterMutation['feed']>): { readonly m
 }
 
 /** `Ticket` → `the ticket`, for the line `asked again when it holds the ticket`. */
-const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.slice(1)}`;
+export const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.slice(1)}`;
 
 /** The condition on a type the result holds only where its data has one; the request log's `skipped` says `the result names no Member` otherwise. */
 const resultNames = (type: string) => `when the result names ${withArticle(type)}`;

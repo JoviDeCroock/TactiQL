@@ -160,7 +160,7 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
   if (subscription) {
     // Each subscription field yields one event, then waits: what a screen shows once one came in.
     const events = new Map<string, Value>();
-    for (const [field, value] of subscription) events.set(field, { kind: 'leaf', text: `async function* () { yield ${print({ ...value, list: value.list }, '    ')}; }`, list: 0 });
+    for (const [field, value] of subscription) events.set(field, { kind: 'leaf', text: `async function* () { yield ${print(value, '    ')}; }`, list: 0 });
     top.set('subscription', { kind: 'object', fields: events, list: 0 });
   }
   const clients = moduleClients(compiler, started.map((operation) => operation.file));

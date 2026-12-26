@@ -103,7 +103,7 @@ function againWords(compiler: Compiler, ir: OperationIR, spread: string, element
   // It reads it again already: what it reads of the object itself is the parent's, read it from what that returns.
   const already = compiler.analyze(fragment.file)?.keyedQueries().find((query) => query.fragments.includes(fragment.name));
   if (already) {
-    return `have ${component} read those from what ${'startQuery'}(${already.text}) in it returns instead of from ${parameter}: ` +
+    return `have ${component} read those from what startQuery(${already.text}) in it returns instead of from ${parameter}: ` +
       `that is a request of its own, sent only where it is shown`;
   }
   const way = askedAgain(compiler.schema, fragment.on, compiler.refetchFieldOf(fragment.on));
