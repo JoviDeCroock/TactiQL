@@ -3,7 +3,8 @@
  * fails the comments on request): the HTML streams the first part, then the part, as does a
  * navigation's payload; prefetches; a part that fails shows the `<Later>`'s fallback; redirect(),
  * notFound() and after() leave nothing open; and a list whose rows each ask, all at once. The
- * pages, and these checks, are those of `next start` and of `next dev`; in a tab: `later-tab.ts`.
+ * pages are those of `next start` and of `next dev`; in a tab: `later-tab.ts`, which on `next start`
+ * also covers what `streamsTheFirstPartFirst` and `navigationStreams` check on `next dev`.
  */
 import { Browser } from 'happy-dom';
 import { expect } from 'vitest';
@@ -53,9 +54,9 @@ export async function answersInParts(server: Server): Promise<void> {
  * the title and the pending fallback are in the HTML within ten times the page's complete render
  * (warm), counted from the first payload the server sent.
  */
-export async function streamsTheFirstPartFirst(server: Server, pages: readonly LaterPage[] = LATER_PAGES): Promise<void> {
+export async function streamsTheFirstPartFirst(server: Server): Promise<void> {
   const streamed: Record<string, string> = {};
-  for (const later of pages) {
+  for (const later of LATER_PAGES) {
     await (await fetch(server.url + later.path)).text();
     const started = Date.now();
     expect(await (await fetch(server.url + later.path)).text(), later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li>`);
@@ -78,7 +79,7 @@ export async function streamsTheFirstPartFirst(server: Server, pages: readonly L
     }
     expect(await page.done, later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li>`);
   }
-  expect(streamed).toEqual(Object.fromEntries(pages.map((later) => [later.path, 'first part, then the part'])));
+  expect(streamed).toEqual(Object.fromEntries(LATER_PAGES.map((later) => [later.path, 'first part, then the part'])));
 }
 
 /**
