@@ -86,6 +86,14 @@ export function chainOf(mod: ModuleAnalysis, expression: Ast.Node): { root: Ast.
   return { root: node, steps };
 }
 
+/** The parameter of `fn`, and the path into it, an expression names (see `ownParamPath`). */
+function namedParamPath(mod: ModuleAnalysis, expression: Ast.Node, fn: FnNode): { index: number; path: readonly string[] } | undefined {
+  const k = mod.kind;
+  const node = skipOuter(mod, expression);
+  if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return undefined;
+  return ownParamPath(mod, node, fn);
+}
+
 /**
  * The parameters (and paths into them) a function may call before it returns: directly,
  * or by handing them to an array method or a project function that does (any of those
@@ -95,19 +103,14 @@ export function callsNowIn(mod: ModuleAnalysis, fn: FnNode): { index: number; pa
   const k = mod.kind;
   if (!fn.body || (fn as Ast.FunctionDeclaration).asteriskToken) return [];
   const out: { index: number; path: readonly string[] }[] = [];
-  const slot = (expression: Ast.Node) => {
-    const node = skipOuter(mod, expression);
-    if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return undefined;
-    return ownParamPath(mod, node, fn);
-  };
   const visit = (node: Ast.Node) => {
     if (isFunctionBoundary(mod, node)) return;
     if (node.kind === k.CallExpression && !afterSuspension(mod, fn, node)) {
       const call = node as Ast.CallExpression;
-      const own = slot(call.expression);
+      const own = namedParamPath(mod, call.expression, fn);
       if (own) out.push(own);
       call.arguments.forEach((arg, index) => {
-        const passed = slot(arg);
+        const passed = namedParamPath(mod, arg, fn);
         if (!passed) return;
         const member = calleeMember(mod, call.expression);
         const now = (member && ARRAY_CALLBACKS.has(member.name ?? '') && isListValue(mod, member.receiver)) || (() => {
@@ -138,11 +141,6 @@ export function runsIn(mod: ModuleAnalysis, fn: FnNode, pending: Set<string>): H
     const id = JSON.stringify(run);
     if (!out.has(id)) out.set(id, run);
   };
-  const own = (expression: Ast.Node) => {
-    const node = skipOuter(mod, expression);
-    if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return undefined;
-    return ownParamPath(mod, node, fn);
-  };
   // What a value passed is, as callers of `fn` can name it.
   const handed = (arg: Ast.Node | undefined, path: readonly string[] = []): HandedArg | undefined => {
     if (!arg || arg.kind === k.SpreadElement) return undefined;
@@ -165,7 +163,7 @@ export function runsIn(mod: ModuleAnalysis, fn: FnNode, pending: Set<string>): H
     if (node.kind === k.TaggedTemplateExpression) {
       // `done\`${box}\``: the strings, then each substitution.
       const tagged = node as Ast.TaggedTemplateExpression;
-      const called = own(tagged.tag);
+      const called = namedParamPath(mod, tagged.tag, fn);
       const values = tagged.template.kind === k.TemplateExpression ? (tagged.template as Ast.TemplateExpression).templateSpans.map((span) => span.expression) : [];
       if (called) push({ ...called, args: [undefined, ...passedAll(values)], ...(laterAt(tagged) ? { later: true as const } : {}) });
     }
@@ -174,11 +172,11 @@ export function runsIn(mod: ModuleAnalysis, fn: FnNode, pending: Set<string>): H
       const later = laterAt(call) ? { later: true as const } : {};
       const args = call.arguments ?? [];
       const invoked = invokedBy(mod, call);
-      const called = invoked ? own(invoked.fn) : node.kind === k.CallExpression ? own(call.expression) : undefined;
+      const called = invoked ? namedParamPath(mod, invoked.fn, fn) : node.kind === k.CallExpression ? namedParamPath(mod, call.expression, fn) : undefined;
       if (called) push({ ...called, args: invoked ? (invoked.args ? passedAll(invoked.args) : []) : passedAll(args), ...later });
       const spread = args.findIndex((arg) => arg.kind === k.SpreadElement);
       args.forEach((arg, index) => {
-        const passed = spread >= 0 && index >= spread ? undefined : own(arg);
+        const passed = spread >= 0 && index >= spread ? undefined : namedParamPath(mod, arg, fn);
         if (!passed) return;
         const member = calleeMember(mod, call.expression);
         if (index === 0 && member && ARRAY_CALLBACKS.has(member.name ?? '') && isListValue(mod, member.receiver)) {
