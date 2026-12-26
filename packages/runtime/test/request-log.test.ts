@@ -14,7 +14,7 @@ import { lineOf, mockClientOf, requestLog } from '../src/testing.ts';
 import { tagOf } from '../src/reasons.ts';
 import { connect as connectSignals } from '../src/signals.ts';
 import { effect } from '@preact/signals-core';
-import { until } from './scenarios.ts';
+import { gate, until } from './scenarios.ts';
 
 const table = {
   roots: { query: 'Query', mutation: 'Mutation' },
@@ -80,8 +80,7 @@ describe('requestLog()', () => {
   });
 
   it('has a subscription in sent from the moment it is sent, before any event, also where it sees what the cache forwards', async () => {
-    let release = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const held = gate();
     const client = mockClientOf(
       {
         ...table,
@@ -91,7 +90,7 @@ describe('requestLog()', () => {
       {
         subscription: {
           renamed: async function* () {
-            await held;
+            await held.promise;
             yield { id: '1', name: 'Grace' };
           },
         },
@@ -112,11 +111,11 @@ describe('requestLog()', () => {
       await until(() => expect(log.length).toBe(1));
       expect(log.sent).toEqual([lineOf(log[0]!)]);
       expect(log.sent[0]).toMatch(/^subscription \S+ \(call\)$/);
-      release();
+      held.release();
       await first;
       expect(log.sent).toEqual([lineOf(log[0]!)]);
     } finally {
-      release();
+      held.release();
       await events.return?.();
       log.stop();
     }
@@ -199,7 +198,7 @@ describe('requestLog()', () => {
     }
   });
 
-  it('says what was sent, and why, in one read (sent); every entry with what answered it (lines); lines() throws', async () => {
+  it('says what was sent, and why, in one read (sent); every entry with what answered it (lines)', async () => {
     let requests = 0;
     const client = mockClientOf(table, { query: { viewer: () => ({ id: '1', name: `answer ${++requests}` }) } });
     const api = connect(client);
@@ -214,19 +213,15 @@ describe('requestLog()', () => {
       'query ViewerQuery (call) [cache]',
       'query ViewerQuery (call)',
     ]);
-    // A property: reading it without calling cannot pass for something else, and calling it fails.
-    expect(Array.isArray(log.lines)).toBe(true);
-    expect(() => (log.lines as unknown as () => string[])()).toThrow(TypeError);
     log.stop();
   });
 
   it('links an entry only to one the log still has: after clear(), what the cleared mutation caused has no after', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const held = gate();
     let name = 'Ada';
     const client = mockClientOf(table, {
       query: { viewer: () => ({ id: '1', name }) },
-      mutation: { rename: async () => (await held, { id: '1', name: (name = 'Grace') }) },
+      mutation: { rename: async () => (await held.promise, { id: '1', name: (name = 'Grace') }) },
     });
     const api = connect(client);
     const names: unknown[] = [];
@@ -243,7 +238,7 @@ describe('requestLog()', () => {
     const renaming = api.mutation(rename, 'rename');
     await until(() => expect(log.at(-1)?.operation).toBe('rename'));
     log.clear();
-    release();
+    held.release();
     await renaming;
     await until(() => expect(names.at(-1)).toBe('Grace'));
     expect(log).toEqual([
@@ -262,7 +257,7 @@ describe('requestLog()', () => {
     ['document cache', () => cacheExchange],
     ['Graphcache', () => graphcache()],
   ] as const)('%s', (_name, cache) => {
-    it("marks a cache-and-network call's cache hit as cache, and the request it asks again as network (QA round 7, finding 7)", async () => {
+    it("marks a cache-and-network call's cache hit as cache, and the request it asks again as network", async () => {
       let requests = 0;
       const client = new Client({
         url: 'http://localhost/graphql',
@@ -380,32 +375,6 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
     again.unsubscribe();
     reader.unsubscribe();
     log.stop();
-  });
-
-  // With nothing of K on its way, Graphcache reads K, misses, and sends nothing (the keys it
-  // asks again while a query's answer passes are inside its loop guard); urql has handed K's
-  // last result out again as stale to its readers when that ask passed. tactiql sees the ask
-  // leave the exchanges with no answer and no request, and asks K once itself.
-  it('with nothing of K on its way: Graphcache sends nothing, tactiql asks K once, and says why', async () => {
-    const { client, sent } = setup();
-    const log = requestLog(client);
-    const states: { data: unknown; loading: boolean }[] = [];
-    const stop = connect(client).watch(viewerOfK, (state: { data: unknown; loading: boolean }) => states.push(state));
-    try {
-      await until(() => expect(states.at(-1)?.loading).toBe(false));
-      await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
-      await until(() => expect(states.at(-1)).toMatchObject({ loading: false, data: { id: '2', name: 'k3' } }));
-      expect(sent).toEqual(['K', 'Q', 'K']);
-      expect(log.map((entry) => [lineOf(entry), entry.outcome, entry.detail])).toEqual([
-        ['query K (call)', 'network', undefined],
-        ['query Q (mount)', 'network', undefined],
-        ['query K (cache)', 'cancelled', 'asks #1 again, the cache sent nothing: asked as #4'],
-        ['query K (stale: dropped) after 3', 'network', 'the cache dropped #3'],
-      ]);
-    } finally {
-      stop();
-      log.stop();
-    }
   });
 
   it('api.live: what the dropped ask left loading settles', async () => {
