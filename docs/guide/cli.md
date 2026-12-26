@@ -94,6 +94,11 @@ there, such as `# key`.
 | `--json --fields` | One row per field, with every reason it is there |
 | `--opportunities` | Compares queries: which ask for the same root field with the same arguments, and which readers of a shared definition add a list |
 
+For a list that only some readers use, `--opportunities` shows the file, line and column of
+the list read. Follow the fragment names from the reader of the shared definition to the
+component that needs the list. A separate definition can skip that list on other screens,
+but opening both screens can cost another request.
+
 Treat `--opportunities` as advice. The same `$id` can hold different values in two calls, so check
 the values, the loading and error boundaries and the cache policy before you merge two requests.
 
@@ -401,7 +406,8 @@ condition and `lost` for an untraced read. Start with these. For `why Type.field
 
 - `transform`: `files: [{ file, compiled, dependencies, dependents, output?, map? }]`.
 - `print --opportunities`: `opportunities` with `sharedRoots` and `readerLists`. It is left out when
-  an operation did not compile.
+  an operation did not compile. Each entry in `readerLists` includes `sites` with the `file`,
+  `line`, `column`, `kind`, optional `function` and fragment chain (`via`) of each read of the list itself.
 - `usage`: `fetched`, `unused`, `deprecated`, `notKnown` and `incomplete`.
 - `impact`: `against`, `counts`, `changes`, `safe`, `current` and `incomplete`.
 - `diff`: [its own shape](costs.md#the-json-of-tactiql-diff).

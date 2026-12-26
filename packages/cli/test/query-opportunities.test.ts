@@ -35,8 +35,35 @@ it(
       otherReaders: ['TodoPage_todoDetails'],
     };
     expect(report.opportunities.readerLists).toEqual([
-      { ...reader, field: 'TodoConnection.edges', path: expect.stringMatching(/\.author\.todoPages_\w+\.edges$/) },
-      { ...reader, field: 'Todo.comments(first: 5)', path: expect.stringMatching(/\.comments_\w+$/) },
+      {
+        ...reader,
+        sites: [
+          {
+            file: 'src/TodoDetails.tsx',
+            line: 39,
+            column: 44,
+            kind: 'read',
+            via: ['TodoDetails_todoDetails', 'TodoDetails_AuthorTodos_author'],
+          },
+        ],
+        field: 'TodoConnection.edges',
+        path: expect.stringMatching(/\.author\.todoPages_\w+\.edges$/),
+      },
+      {
+        ...reader,
+        sites: [
+          {
+            file: 'src/TodoDetails.tsx',
+            line: 17,
+            column: 15,
+            kind: 'read',
+            function: 'TodoDetails',
+            via: reader.readBy,
+          },
+        ],
+        field: 'Todo.comments(first: 5)',
+        path: expect.stringMatching(/\.comments_\w+$/),
+      },
     ]);
   },
   compileLimit(8),
@@ -52,6 +79,9 @@ it(
     const text = print('details_todoDetailsQuery', 'pageQueries_todoCommentsQuery', '--opportunities');
     expect(text).toContain(
       'ask for todo(id: $id). Consider sharing a definition if the values, timing, cache policy and error boundaries agree.',
+    );
+    expect(text).toContain(
+      'src/TodoDetails.tsx:39:44  read via TodoDetails_todoDetails -> TodoDetails_AuthorTodos_author',
     );
     expect(text).toContain(
       'fetches Todo.comments(first: 5) for TodoPage_todoDetails because TodoDetails_todoDetails reads it',
@@ -124,6 +154,16 @@ it(
         path: expect.stringMatching(/^todo_\w+\.comments_\w+$/),
         field: 'Todo.comments(first: 5)',
         readBy: ['Comments_details_todo'],
+        sites: [
+          {
+            file: 'src/Comments.tsx',
+            line: 6,
+            column: 22,
+            kind: 'read',
+            function: 'Comments',
+            via: ['Comments_details_todo'],
+          },
+        ],
         otherReaders: ['Byline_details_author', 'Title_details_todo'],
       },
     ]);
