@@ -172,19 +172,20 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
     compileLimit(1),
   );
 
+  // Up to 4000 calls in 600 functions: each call's reads are merged into the hook's query.
+  const bulk = (count: number) => ({
+    'Owner.ts': HOOK,
+    'Bulk.ts': `import { useData } from './Owner';\n${Array.from(
+      { length: count },
+      (_, n) =>
+        `export function f${n}() { return [${Array.from({ length: n % 3 ? 7 : 6 }, () => 'useData().text').join(', ')}]; }`,
+    ).join('\n')}\n`,
+  });
+
   it('compiles a module with thousands of calls of a hook in linear time', async () => {
-    // Up to 4000 calls in 600 functions: each call's reads are merged into the hook's query.
-    const files = (count: number) => ({
-      'Owner.ts': HOOK,
-      'Bulk.ts': `import { useData } from './Owner';\n${Array.from(
-        { length: count },
-        (_, n) =>
-          `export function f${n}() { return [${Array.from({ length: n % 3 ? 7 : 6 }, () => 'useData().text').join(', ')}]; }`,
-      ).join('\n')}\n`,
-    });
     const growing = await growth(
       'cpu',
-      files,
+      bulk,
       300,
       (compiler, root) => {
         compiler.transform(join(root, 'src', 'Owner.ts'));
@@ -208,16 +209,8 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
     // at each of the operation's spreads (one per call), and each lookup asks whether a file
     // is a test. A module's key plan is walked once per snapshot, and a file is matched
     // against the `tests` globs once: the same at 200 calls as at 4000.
-    const files = (count: number) => ({
-      'Owner.ts': HOOK,
-      'Bulk.ts': `import { useData } from './Owner';\n${Array.from(
-        { length: count },
-        (_, n) =>
-          `export function f${n}() { return [${Array.from({ length: n % 3 ? 7 : 6 }, () => 'useData().text').join(', ')}]; }`,
-      ).join('\n')}\n`,
-    });
     const work = async (count: number) => {
-      const { root, compiler } = await compilerFor(files(count));
+      const { root, compiler } = await compilerFor(bulk(count));
       try {
         compiler.transform(join(root, 'src', 'Owner.ts'));
         compiler.transform(join(root, 'src', 'Bulk.ts'));
@@ -356,8 +349,8 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
           `export function Site() { return startQuery().todos({ limit: 1 }).map((todo) => [${calls}]); }\n`,
       };
     };
-    const requests = async (factories: false) => {
-      const { root, compiler } = await compilerFor(files(factories)(200));
+    const requests = async () => {
+      const { root, compiler } = await compilerFor(files(false)(200));
       try {
         const counter = countRequests(compiler);
         const site = compiler.transform(join(root, 'src', 'site.ts'))!;
@@ -369,7 +362,7 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
         compiler.close();
       }
     };
-    const plain = await requests(false);
+    const plain = await requests();
     // The factories at 200 are the larger size the growth compares.
     const growing = await growth(
       'requests',
@@ -486,14 +479,9 @@ export function List${n}() {
     for (let n = 0; n < 20; n++) files[`util${n}.ts`] = helpers;
     const { root, compiler } = await compilerFor(files);
     try {
-      let requests = 0;
-      const transport = (
-        compiler as unknown as { api: { client: { transport: { requestSync: (...args: unknown[]) => unknown } } } }
-      ).api.client.transport;
-      const send = transport.requestSync.bind(transport);
-      transport.requestSync = (...args: unknown[]) => (requests++, send(...args));
+      const counter = countRequests(compiler);
       for (let n = 0; n < 20; n++) compiler.analyze(join(root, 'src', `util${n}.ts`));
-      expect(requests / 20).toBeLessThan(15);
+      expect(counter.requests / 20).toBeLessThan(15);
     } finally {
       compiler.close();
     }
