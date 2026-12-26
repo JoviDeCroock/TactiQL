@@ -217,7 +217,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
   typeText: string; list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input; read?: Ast.Node | undefined }): boolean {
   const { expression, typenames, targets, lead, name, list, fn, call, input } = at;
   const typed = `${typenames.join(' | ')}${list ? '[]' : ''}`;
-  const instead = at.fix ? `hand it the fields it needs as a plain object: ${at.fix}${unseenAside(mod, at.fix)}` : 'hand it plain objects of the fields it needs';
+  const instead = at.fix ? `hand it the fields it needs as a plain object: ${at.fix}${unseenAside(at.fix)}` : 'hand it plain objects of the fields it needs';
   let said = false;
   let selected = false;
   // What the body reads of the data (narrowed by `in`, cast): selected, as a read of a parameter typed so would be.

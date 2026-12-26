@@ -332,10 +332,10 @@ export function checkUndeclaredProps(mod: ModuleAnalysis, calls: readonly CallLi
       const component = isCallLike(mod, node) && /(^|\.)createElement$/.test(textOf(mod, callee)) && node.arguments?.[0] &&
         skipOuter(mod, node.arguments[0]).kind === mod.kind.Identifier ? textOf(mod, skipOuter(mod, node.arguments[0])) : undefined;
       const props = !isCallLike(mod, node) || component !== undefined;
+      const name = component ?? shortText(mod, callee);
+      const where = props ? `<${name}>, whose props have no "${input.name}"` : `${name}(), whose parameter has no "${input.name}"`;
       const spreadOf = (input as { spreadOf?: Ast.Node }).spreadOf;
       if (spreadOf) {
-        const name = component ?? shortText(mod, callee);
-        const where = props ? `<${name}>, whose props have no "${input.name}"` : `${name}(), whose parameter has no "${input.name}"`;
         reportAt(mod, 'error', codes.typedAny, spreadOf,
           `"${input.name}" is schema data spread from "${shortText(mod, spreadOf)}" into ${where}: inside ${name} it is not schema data to the type ` +
             `checker, so what ${name} reads of it cannot be followed back to the query and is not fetched. Add "${input.name}" to ` +
@@ -346,8 +346,6 @@ export function checkUndeclaredProps(mod: ModuleAnalysis, calls: readonly CallLi
       const at = input.expression.parent?.kind === mod.kind.JsxExpression ? input.expression.parent.parent!.kind === mod.kind.JsxAttribute
         ? (input.expression.parent.parent as Ast.JsxAttribute).name : input.expression : input.expression.parent?.kind === mod.kind.PropertyAssignment
         ? (input.expression.parent as Ast.PropertyAssignment).name : input.expression;
-      const name = component ?? shortText(mod, callee);
-      const where = props ? `<${name}>, whose props have no "${input.name}"` : `${name}(), whose parameter has no "${input.name}"`;
       reportAt(mod, 'error', codes.typedAny, at,
         `"${input.name}" is handed to ${where}: inside ${name} it is not schema data to the type checker, so what ${name} reads of it ` +
           `cannot be followed back to the query and is not fetched. Add "${input.name}" to ${props ? 'its props' : 'its parameter'}, ` +

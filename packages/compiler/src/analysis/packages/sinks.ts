@@ -418,13 +418,12 @@ export function sink(mod: ModuleAnalysis, expression: Ast.Node, expected: Sync.T
   // (`object | null` is as loose as `object`.)
   const bare = withoutNull(mod, expected);
   const container = looseContainer(mod, bare);
-  const { TypeFlags: Flags } = mod.host.backend.sync;
-  const object = !!(constraintOf(mod, bare).flags & Flags.NonPrimitive);
+  const { TypeFlags } = mod.host.backend.sync;
+  const object = !!(constraintOf(mod, bare).flags & TypeFlags.NonPrimitive);
   if (isLoose(mod, expected) || container || object) {
     // `JSON.stringify(todos)`, `Response.json(data)`: whatever the place reads, it reads
     // all of it. Remembered, to warn when nothing selects a field of it (see `checkSerialized`). `object` says as
     // little of what is read as `unknown` does, and so does a Map or Set of them (`Map<string, unknown>`).
-    const { TypeFlags } = mod.host.backend.sync;
     const made = skipOuter(mod, expression);
     if (container && made.kind === mod.kind.NewExpression && isContainer(mod, made)) {
       // `holder.map = new Map([[todo.id, todo]])`: what it is made with is put in a place typed so.

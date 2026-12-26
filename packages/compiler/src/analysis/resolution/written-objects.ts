@@ -307,7 +307,7 @@ export function isMockValue(mod: ModuleAnalysis, expression: Ast.Node, depth = 0
   // (A list of none is one the code may fill: not a fixture.)
   if (node.kind === k.ArrayLiteralExpression) {
     return (node as Ast.ArrayLiteralExpression).elements.length > 0 && (node as Ast.ArrayLiteralExpression).elements.every((element) =>
-      isMockValue(mod, element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element, depth + 1));
+      isMockValue(mod, element, depth + 1));
   }
   if (node.kind !== k.Identifier || depth > 8) return false;
   const declaration = declarationOf(mod, node);
