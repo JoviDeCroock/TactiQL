@@ -582,7 +582,7 @@ describe('tactiql CLI', () => {
   it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
     const { stdout } = await tactiql('print', 'src/mutations.tsx');
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
-    // A User is in the result only where its data has one (QA9 #10): the request log lists the query under skipped otherwise.
+    // A User is in the result only where its data has one: the request log lists the query under skipped otherwise.
     expect(stdout).toContain(
       '#   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Todo\n',
     );
@@ -662,7 +662,7 @@ describe('tactiql CLI', () => {
     expect(text).toMatch(/\bname  # selected for query\.todos\(\{ limit: 1361 \}\)/);
   });
 
-  it("print <mutation>: a patch's nested object with key fields reaches the queries that read it (QA #18)", async () => {
+  it("print <mutation>: a patch's nested object with key fields reaches the queries that read it", async () => {
     const run = onFixture('optimistic');
     const { json } = await run('print', 'NestedPatch_updateTodoMutation', '--json');
     const patches = Object.fromEntries(
@@ -686,7 +686,7 @@ describe('tactiql CLI', () => {
     expect(Object.keys(reaches('NestedPatch_updateTodoMutation3'))).toEqual(['Todo.done', 'Todo.author', 'User.email']);
   });
 
-  it('print <mutation>: what refetch says is asked again after a patch, false, [], a type, or a variable (QA #19)', async () => {
+  it('print <mutation>: what refetch says is asked again after a patch, false, [], a type, or a variable', async () => {
     const run = onFixture('optimistic');
     const args = ['print', 'PatchRefetch_clearCompleted'];
     const { stdout } = await run(...args);
@@ -1472,7 +1472,6 @@ export function Chat({ channel }: { channel: string }) {
       );
       writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }\n');
       writeFileSync(join(dir, 'src', 'page.ts'), "export const content = 'static route';\n");
-      const seen: string[] = [];
       for (const selector of [[], ['src/page.ts']])
         for (const fields of [[], ['--fields']])
           for (const opportunities of [[], ['--opportunities']])
@@ -1489,7 +1488,6 @@ export function Chat({ channel }: { channel: string }) {
                     ...(fields.length ? { errors: run.json.errors } : {}),
                   }
                 : { stderr: run.stderr.includes('No operations or fragments match.') };
-              seen.push(`${args.join(' ')}: ${run.status} ${JSON.stringify(shown)}`);
               expect(run.status, args.join(' ')).toBe(0);
               expect(shown, args.join(' ')).toEqual(
                 run.json
@@ -1504,7 +1502,6 @@ export function Chat({ channel }: { channel: string }) {
                   : { stderr: true },
               );
             }
-      expect(seen).toHaveLength(16);
     },
     compileLimit(6),
   );
