@@ -34,6 +34,12 @@ const NEXT = /^Next\.js (?!inputs$)/;
 /** How long a run counts. The runners' image, Node.js 22.x and npm change without a commit here. */
 const HOURS = 24;
 
+/** Whether a run is of a pull request into main, not one stacked on another branch: that one tested a merge with its base. */
+const intoMain = ({ event, pull_requests }: CommitRun) =>
+  event === 'pull_request' && !!pull_requests?.some(({ base }) => base.ref === 'main');
+
+const isRecent = ({ created_at }: CommitRun, now: number) => now - Date.parse(created_at) < HOURS * 3_600_000;
+
 /**
  * Whether a run says that a commit is good, asked for a commit that is on main. Every job must have succeeded, or be
  * one of Next.js's that had passed already: the conclusion of a run is also `success` when jobs were skipped. The run
@@ -44,24 +50,25 @@ export function saysGreen(run: CommitRun, jobs: readonly RunJob[], commit: strin
   const checks = jobs.filter(({ name }) => name !== ASKS);
   return (
     run.head_sha === commit &&
-    ((run.event === 'push' && run.head_branch.startsWith('ci/')) ||
-      (run.event === 'pull_request' && !!run.pull_requests?.some(({ base }) => base.ref === 'main'))) &&
+    ((run.event === 'push' && run.head_branch.startsWith('ci/')) || intoMain(run)) &&
     run.conclusion === 'success' &&
-    now - Date.parse(run.created_at) < HOURS * 3_600_000 &&
+    isRecent(run, now) &&
     checks.length > 0 &&
     checks.every(({ name, conclusion }) => conclusion === 'success' || (conclusion === 'skipped' && NEXT.test(name)))
   );
 }
 
 /**
- * The run that `pnpm test:ci` would repeat for a commit: one that is going or ended by itself, of a branch of ci/, or of
- * a pull request when `merged` says that its merge with main is the commit's own tree. The newest first in `runs`.
+ * The run that `pnpm test:ci` would repeat for a commit: one that is going or ended by itself in the last day, of a
+ * branch of ci/, or of a pull request into main when `merged` says that its merge with main is the commit's own tree.
+ * The newest first in `runs`.
  */
-export const runToFollow = (runs: readonly CommitRun[], merged: boolean): CommitRun | undefined =>
+export const runToFollow = (runs: readonly CommitRun[], merged: boolean, now = Date.now()): CommitRun | undefined =>
   runs.find(
-    ({ event, head_branch, status, conclusion }) =>
-      ((event === 'push' && head_branch.startsWith('ci/')) || (event === 'pull_request' && merged)) &&
-      (status !== 'completed' || conclusion === 'success' || conclusion === 'failure'),
+    (run) =>
+      ((run.event === 'push' && run.head_branch.startsWith('ci/')) || (merged && intoMain(run))) &&
+      (run.status !== 'completed' ||
+        ((run.conclusion === 'success' || run.conclusion === 'failure') && isRecent(run, now))),
   );
 
 const ask = (path: string) =>

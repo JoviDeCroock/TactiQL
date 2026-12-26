@@ -1,4 +1,6 @@
 /** When main skips CI because `pnpm test:ci` ran it (scripts/ci/passed.ts): never on less than a full green run. */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type CommitRun, type RunJob, runToFollow, saysGreen } from '../../../scripts/ci/passed.ts';
 
@@ -54,17 +56,35 @@ describe('a run that says a commit is good', () => {
 });
 
 describe('the run that `pnpm test:ci` shows in place of a new one', () => {
-  const pull = { ...run, event: 'pull_request', head_branch: 'feature' };
+  const into = (ref: string) => ({
+    ...run,
+    event: 'pull_request',
+    head_branch: 'feature',
+    pull_requests: [{ base: { ref } }],
+  });
 
   it.each<[string, CommitRun, boolean]>([
     ['one that is going', { ...run, status: 'in_progress', conclusion: null }, false],
     ['one that failed', { ...run, conclusion: 'failure' }, false],
-    ['one of a pull request that has all of main', pull, true],
-  ])('is %s', (_, found, merged) => expect(runToFollow([found], merged)).toBe(found));
+    ['one of a pull request that has all of main', into('main'), true],
+  ])('is %s', (_, found, merged) => expect(runToFollow([found], merged, now)).toBe(found));
 
-  it.each<[string, CommitRun]>([
-    ['one of a pull request that main moved past', pull],
-    ['one that was cancelled', { ...run, conclusion: 'cancelled' }],
-    ['one of main, which may have skipped its jobs', { ...run, head_branch: 'main' }],
-  ])('is not %s', (_, found) => expect(runToFollow([found], false)).toBeUndefined());
+  it.each<[string, CommitRun, boolean]>([
+    ['one of a pull request that main moved past', into('main'), false],
+    ['one of a pull request stacked on another branch', into('other'), true],
+    ['one that was cancelled', { ...run, conclusion: 'cancelled' }, true],
+    ['one from the day before', { ...run, created_at: '2026-12-25T11:00:00Z' }, true],
+    ['one of main, which may have skipped its jobs', { ...run, head_branch: 'main' }, true],
+  ])('is not %s', (_, found, merged) => expect(runToFollow([found], merged, now)).toBeUndefined());
+});
+
+it('every job of ci.yml that waits for another says when it runs: off main GitHub skips it else, as `tested` is', () => {
+  const workflow = readFileSync(join(import.meta.dirname, '../../../.github/workflows/ci.yml'), 'utf8');
+  const jobs = workflow
+    .slice(workflow.indexOf('\njobs:\n'))
+    .split(/\n(?= {2}[\w-]+:\n)/)
+    .slice(1);
+  const waiting = jobs.filter((job) => /^ {4}needs:/m.test(job));
+  expect(waiting.length).toBeGreaterThan(5);
+  expect(waiting.filter((job) => !/^ {4}if: .*!cancelled\(\)/m.test(job))).toEqual([]);
 });

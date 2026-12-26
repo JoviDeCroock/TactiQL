@@ -122,11 +122,14 @@ Releases are made with [Changesets](https://github.com/changesets/changesets) an
 2. When changesets reach `main`, the workflow opens a pull request, "Version Packages". It sets the
    next version in all six packages, writes their changelogs and deletes the changesets. More
    changesets on `main` update it. Leave it open until you want a release.
-3. Merge it. The workflow runs `pnpm test:release`, stages the archives that passed on npm, and
+3. Run `pnpm test:matrix:ci` on `main`. It answers at once when nothing the edit matrix is for
+   changed since it passed: merges no longer wait for the matrix, so the release does.
+4. Merge the pull request. The workflow runs `pnpm test:release`, stages the archives that passed on npm, and
    makes a tag and a GitHub release for each package.
-4. A staged version cannot be installed yet. The run's summary lists an `npm stage approve <id>`
-   for each package: run them in that order, with your second factor. `npm stage list` shows what
-   is waiting.
+5. A staged version cannot be installed yet. The run's summary lists an `npm stage approve <id>`
+   for each package: run them in that order, with your second factor. The packages need each other
+   at the same version, so installs fail until the last one is approved. `npm stage list` shows
+   what is waiting.
 
 A prerelease goes to the `next` tag on npm, any other version to `latest`. For release candidates,
 run `pnpm changeset pre enter rc` and commit the file it writes; `pnpm changeset pre exit` ends that.
