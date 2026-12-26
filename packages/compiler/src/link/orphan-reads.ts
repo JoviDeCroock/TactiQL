@@ -19,7 +19,7 @@ import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { ReadProvenance } from '../analysis/analysis-results.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
-import type { FragmentIR, RootIR } from '../ir.ts';
+import type { FragmentIR, RootIR, SpreadNode } from '../ir.ts';
 import { walkSelectionSets } from '../ir.ts';
 import { boundWithin, declaredName, declaredNames, exported, identifiersNamed, importedFromPackage, isFunction, leftmost, namesIn, ownNames, statementAt, topStatement } from './orphan-names.ts';
 import { calleeDeclarations, connectedFiles, errorStatements } from './orphan-errors.ts';
@@ -163,6 +163,25 @@ export function orphanReads(
     }
     return map;
   };
+  // Where each fragment is spread, by its key: one walk of the project's selections, not one per fragment.
+  let spreadAt: Map<string, { root: RootIR; file: string; spread: SpreadNode }[]> | undefined;
+  const placesOf = (key: string) => {
+    if (!spreadAt) {
+      spreadAt = new Map();
+      for (const { file, operations, fragments } of byFile.values()) {
+        for (const root of [...operations, ...fragments.values()]) {
+          walkSelectionSets(root.set, (set) => {
+            for (const spread of set.spreads.values()) {
+              const places = spreadAt!.get(keyOf(spread));
+              if (places) places.push({ root, file, spread });
+              else spreadAt!.set(keyOf(spread), [{ root, file, spread }]);
+            }
+          });
+        }
+      }
+    }
+    return spreadAt.get(key) ?? [];
+  };
   for (const [key, { fragment, analysis }] of byKey) {
     if (!reached.has(key) || fragment.consumer || compiler.testOnly(fragment.file)) continue;
     if (origins.some((origin) => origin.key === key)) continue;
@@ -171,16 +190,9 @@ export function orphanReads(
     const declared = declaredName(compiler, fn);
     if (!declared || (fn.kind !== k.FunctionDeclaration && fn.parent?.kind !== k.VariableDeclaration)) continue;
     // Spread somewhere other than at a call of it by name: a hand-over the compiler follows, which may be this one.
-    const followedElsewhere: RootIR[] = [];
-    for (const each of byFile.values()) {
-      for (const root of [...each.operations, ...each.fragments.values()]) {
-        walkSelectionSets(root.set, (set) => {
-          for (const spread of set.spreads.values()) {
-            if (keyOf(spread) === key && !calledByName(compiler, each.file, spread, declared.text)) followedElsewhere.push(root);
-          }
-        });
-      }
-    }
+    const followedElsewhere = placesOf(key)
+      .filter(({ file, spread }) => !calledByName(compiler, file, spread, declared.text))
+      .map(({ root }) => root);
     for (const use of valueUses(compiler, compiler.sourceFileOf(fragment.file)!, declared, usedIn)) {
       if (use.pos >= fn.pos && use.end <= fn.end) continue;
       const handed = walkUp(compiler, use);
