@@ -4,6 +4,7 @@
  */
 import { getNamedType, isCompositeType, isEnumType, isInputObjectType, isInterfaceType, isObjectType, isScalarType, isUnionType } from 'graphql';
 import { identityFields } from '../analysis/optimistic.ts';
+import { compareNames } from '../shared/compare-names.ts';
 import { operationDirectivesOf } from './directives.ts';
 import type { SchemaModel } from './schema.ts';
 import { BUILTIN_SCALARS, doc, isOptionalInput, TypeText } from './type-text.ts';
@@ -254,7 +255,7 @@ class SchemaModuleText extends TypeText {
     const { model, options } = this;
     const types = Object.values(model.schema.getTypeMap())
       .filter((type) => !type.name.startsWith('__'))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => compareNames(a.name, b.name));
 
     for (const type of types) {
       if (isScalarType(type)) {

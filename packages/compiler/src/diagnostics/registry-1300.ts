@@ -608,9 +608,9 @@ export const registry1300 = {
       {
         id: 'install-runtime',
         when: 'The generated module\'s imports of @tactiql/runtime do not resolve',
-        title: 'Install @tactiql/runtime in the package of the generated module (the version of tactiql)',
-        before: 'pnpm add -D tactiql',
-        after: 'pnpm add -D tactiql\npnpm add @tactiql/runtime',
+        title: 'Install @tactiql/runtime in the package of the generated module (the version of @tactiql/cli)',
+        before: 'pnpm add -D @tactiql/cli',
+        after: 'pnpm add -D @tactiql/cli\npnpm add @tactiql/runtime',
       },
       {
         id: 'import-generated',

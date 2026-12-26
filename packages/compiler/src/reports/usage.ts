@@ -12,6 +12,7 @@ import type { Compiler } from '../compiler/compiler.ts';
 import { isTestModule } from '../project/config.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { nearestTypeNames } from '../shared/nearest-names.ts';
+import { compareNames } from '../shared/compare-names.ts';
 import { allFieldReads, type FieldRead } from './reads.ts';
 
 /** A field the app's operations fetch. */
@@ -83,7 +84,7 @@ export class UnknownType extends Error {
 }
 
 const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
-const byCoordinate = <T extends { type: string; field: string }>(a: T, b: T) => a.type.localeCompare(b.type) || a.field.localeCompare(b.field);
+const byCoordinate = <T extends { type: string; field: string }>(a: T, b: T) => compareNames(a.type, b.type) || compareNames(a.field, b.field);
 
 /**
  * Where schema data goes that the compiler cannot follow, outside tests: each lost read, and each place data is handed

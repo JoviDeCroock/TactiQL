@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import {
+  compareNames,
   manifestImpact,
   projectImpact,
   SchemaModel,
@@ -215,7 +216,7 @@ export async function impactCommand(
       addSource(context, entries, source, several);
     }
   }
-  entries = new Map([...entries].sort(([, a], [, b]) => RANK[a.severity] - RANK[b.severity] || a.impact.change.coordinate.localeCompare(b.impact.change.coordinate)));
+  entries = new Map([...entries].sort(([, a], [, b]) => RANK[a.severity] - RANK[b.severity] || compareNames(a.impact.change.coordinate, b.impact.change.coordinate)));
 
   const all = [...entries.values()];
   const counts = { breaking: 0, unknown: 0, meaning: 0, deprecated: 0, safe: 0 };

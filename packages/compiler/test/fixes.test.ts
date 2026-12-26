@@ -109,9 +109,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
           "import { api as shared } from './page';\nimport { todoById } from '../../queries';\n\n" +
             'export async function Use({ id }: { id: string }) {\n  return <p>{(await shared.fetch(todoById, id))?.text}</p>;\n}\n',
         );
+        // A module of server actions: its directive stays the first statement.
+        writeFileSync(
+          join(root, 'src', 'app', 'bad', 'actions.ts'),
+          "// Saves.\n'use server';\nimport { connect } from '../../graphql';\nimport { todoById } from '../../queries';\n\n" +
+            "const own = connect({ url: 'http://localhost/graphql' });\n" +
+            'export async function save(id: string) {\n  return (await own.fetch(todoById, id))?.text;\n}\n',
+        );
       },
     );
-    expect(show(fixable)).toEqual(['app/bad/page.tsx:7:20 TACTIQL1186']);
+    expect(show(fixable).sort()).toEqual(['app/bad/actions.ts:6:13 TACTIQL1186', 'app/bad/page.tsx:7:20 TACTIQL1186']);
+    expect(readFileSync(join(root, 'src', 'app', 'bad', 'actions.ts'), 'utf8')).toMatch(
+      /^\/\/ Saves\.\n'use server';\nimport \{ cache \} from 'react';\nimport \{ connect \}/,
+    );
     const page = readFileSync(join(root, 'src', 'app', 'bad', 'page.tsx'), 'utf8');
     expect(page).toMatch(/^import \{ cache \} from 'react';\n/);
     expect(page).toContain("export const api = cache(() => connect({ url: 'http://localhost/graphql' }));");

@@ -45,6 +45,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { Compiler } from '../compiler/compiler.ts';
+import { compareNames } from '../shared/compare-names.ts';
 import { fieldReads, allFieldReads, type FieldRead } from './reads.ts';
 import { notKnownSites, type NotKnownSite } from './usage.ts';
 
@@ -458,8 +459,10 @@ function changeOf(failure: Failure, changes: readonly SchemaChange[]): SchemaCha
     const found = find(['input-field-added'], `${match[1]}.${match[2]}`);
     if (found) return found;
   }
-  if ((match = /^Field "(\w+)" is not defined by type "(\w+)"/.exec(message))) {
-    const found = find(['input-field-removed'], `${match[2]}.${match[1]}`);
+  // (`Expected value of type "I" not to include unknown field "b"` in graphql 17; `Field "b" is not defined by type "I"` before.)
+  const unknown = /^Expected value of type "(\w+)!?" not to include unknown field "(\w+)"/.exec(message)?.slice(1) ?? /^Field "(\w+)" is not defined by type "(\w+)"/.exec(message)?.slice(1).reverse();
+  if (unknown) {
+    const found = find(['input-field-removed'], unknown.join('.'));
     if (found) return found;
   }
   if ((match = /^Fragment (?:"\w+" )?cannot be spread here as objects of type "(\w+)" can never be of type "(\w+)"/.exec(message))) {
@@ -737,7 +740,7 @@ function classify(
       sends: severity === 'safe' ? [] : sends,
     });
   }
-  return impacts.sort((a, b) => RANK[a.severity] - RANK[b.severity] || a.change.coordinate.localeCompare(b.change.coordinate) || a.change.kind.localeCompare(b.change.kind));
+  return impacts.sort((a, b) => RANK[a.severity] - RANK[b.severity] || compareNames(a.change.coordinate, b.change.coordinate) || compareNames(a.change.kind, b.change.kind));
 }
 
 /** Line and column (1-based) of an offset in a text. */

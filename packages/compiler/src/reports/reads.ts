@@ -22,6 +22,7 @@ import type { RootIR, SelectionSet } from '../ir.ts';
 import { within } from '../checker/text-reads.ts';
 import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from '../shared/nearest-names.ts';
+import { compareNames } from '../shared/compare-names.ts';
 import { formatConditions } from './why-conditions.ts';
 import { plainSchemaReadAt, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
@@ -663,7 +664,7 @@ export function fieldReads(compiler: Compiler, coordinate: string): FieldRead[] 
   return [...types].flatMap((each) => index.get(`${each}.${field}`) ?? []).sort(byPlace);
 }
 
-const byPlace = (a: FieldRead, b: FieldRead) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at || a.on.localeCompare(b.on));
+const byPlace = (a: FieldRead, b: FieldRead) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at || compareNames(a.on, b.on));
 
 /** What `readsAt` gives: the fields a position names, and every read of them in the project. */
 export interface ReadsAt {

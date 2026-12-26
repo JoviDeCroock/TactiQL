@@ -19,7 +19,7 @@ import type { TypeFacts } from '../checker/facts.ts';
 import { inBuildDirectory, routeKindOf, type NextRoutes, type RouteKind } from './next.ts';
 import { frameMethods, type ReadFrame } from '../checker/text-reads.ts';
 import { ServerRun } from './server-run.ts';
-import { ServerSyntax, type ModuleInfo } from './server-syntax.ts';
+import { directiveText, ServerSyntax, type ModuleInfo } from './server-syntax.ts';
 
 export interface ServerHost {
   readonly backend: Backend;
@@ -126,9 +126,8 @@ export class ServerGraph extends ServerSyntax {
   /** The module's directive: a `'use client'` or `'use server'` string at the top. */
   directiveOf(sourceFile: Ast.SourceFile): ModuleInfo['directive'] {
     for (const statement of sourceFile.statements) {
-      const expression = (statement as Ast.ExpressionStatement).expression;
-      if (statement.kind !== this.kind.ExpressionStatement || expression.kind !== this.kind.StringLiteral) break;
-      const text = (expression as Ast.StringLiteral).text;
+      const text = directiveText(this.kind, statement);
+      if (text === undefined) break;
       if (text === 'use client' || text === 'use server') return text;
     }
     return undefined;
@@ -542,7 +541,12 @@ export class ServerGraph extends ServerSyntax {
     } else if (sourceFile.text.match(/\bcache\b/)) {
       return undefined; // another `cache` in the module: the author names it
     } else {
-      edits.push({ file: sourceFile.fileName, start: 0, end: 0, text: "import { cache } from 'react';\n" });
+      // After the directives: `'use server'` below an import is no directive.
+      const end = sourceFile.statements.findIndex((statement) => directiveText(this.kind, statement) === undefined);
+      const directive = sourceFile.statements[end - 1];
+      edits.push(directive
+        ? { file: sourceFile.fileName, start: directive.end, end: directive.end, text: "\nimport { cache } from 'react';" }
+        : { file: sourceFile.fileName, start: 0, end: 0, text: "import { cache } from 'react';\n" });
     }
     return { description: 'Make a client per request with React\'s cache()', edits };
   }

@@ -28,6 +28,12 @@ export interface Use {
   object?: Ast.Node | undefined;
 }
 
+/** The text of a directive (`'use server'`), when the statement is one; it is one only before every other statement. */
+export function directiveText(kind: typeof Ast.SyntaxKind, statement: Ast.Node): string | undefined {
+  const expression = statement.kind === kind.ExpressionStatement ? (statement as Ast.ExpressionStatement).expression : undefined;
+  return expression?.kind === kind.StringLiteral ? (expression as Ast.StringLiteral).text : undefined;
+}
+
 /** A top-level declaration: a function, a variable, a class, or `export default ...`. */
 type Unit = Ast.Node;
 

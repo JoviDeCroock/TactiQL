@@ -10,6 +10,7 @@ export { companionPath, finiteKeysNotes, generateGraphcacheModule, generateTesti
 export type { GraphcacheOptions, SchemaTableData } from './schema/companions.ts';
 export { BuildSession } from './build.ts';
 export { stripsDocuments } from './build/options.ts';
+export { compareNames } from './shared/compare-names.ts';
 export { fileStamp } from './shared/files-on-disk.ts';
 export { writeManifestFile } from './project/manifest-file.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build/options.ts';
