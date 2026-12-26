@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+/**
+ * Whether every check of CI has passed for a commit already: `pnpm test:ci` ran them on a branch `ci/<commit>`
+ * before the commit was pushed to main. The job `tested` of ci.yml asks it, and main then runs nothing again.
+ *
+ *     node scripts/ci/passed.ts <commit>
+ */
+import { execFileSync } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+
+export interface CommitRun {
+  id: number;
+  html_url: string;
+  event: string;
+  head_branch: string;
+  head_sha: string;
+  status: string;
+  conclusion: string | null;
+  created_at: string;
+}
+export interface RunJob {
+  name: string;
+  conclusion: string | null;
+}
+
+/** The job that asks, as ci.yml names it. It runs on main only, so a run on another branch has it as skipped. */
+const ASKS = 'Tested before';
+
+/** How long a run counts. The runners' image, Node.js 22.x and npm change without a commit here. */
+const HOURS = 24;
+
+/**
+ * Whether a run says that a commit is good. Every job must have succeeded: the conclusion of a run is also
+ * `success` when jobs were skipped. A pull request's run tests a merge with main, so it does not count.
+ */
+export function saysGreen(run: CommitRun, jobs: readonly RunJob[], commit: string, now = Date.now()): boolean {
+  const checks = jobs.filter(({ name }) => name !== ASKS);
+  return (
+    run.head_sha === commit &&
+    run.event === 'push' &&
+    run.head_branch.startsWith('ci/') &&
+    run.conclusion === 'success' &&
+    now - Date.parse(run.created_at) < HOURS * 3_600_000 &&
+    checks.length > 0 &&
+    checks.every(({ conclusion }) => conclusion === 'success')
+  );
+}
+
+const ask = (path: string) =>
+  JSON.parse(execFileSync('gh', ['api', `repos/{owner}/{repo}/actions/${path}`], { encoding: 'utf8' })) as unknown;
+
+/** The runs of ci.yml for a commit, the newest first. */
+export const runsOf = (commit: string) =>
+  (ask(`workflows/ci.yml/runs?head_sha=${commit}&per_page=100`) as { workflow_runs: CommitRun[] }).workflow_runs;
+
+export const jobsOf = (run: CommitRun) => (ask(`runs/${run.id}/jobs?per_page=100`) as { jobs: RunJob[] }).jobs;
+
+if (import.meta.main) {
+  const commit = process.argv[2]!;
+  const green = runsOf(commit).find((run) => run.conclusion === 'success' && saysGreen(run, jobsOf(run), commit));
+  console.log(green ? `Every check passed for ${commit}: ${green.html_url}` : `No green run for ${commit}`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `green=${Boolean(green)}\n`);
+}
