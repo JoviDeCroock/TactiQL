@@ -17,6 +17,7 @@
  */
 import {
   getNamedType,
+  getNullableType,
   isEnumType,
   isInputObjectType,
   isInterfaceType,
@@ -43,6 +44,7 @@ import {
   type GraphQLSchema,
   type GraphQLType,
   type SelectionSetNode,
+  type TypeNode,
 } from 'graphql';
 import type { Compiler } from '../compiler/compiler.ts';
 import { compareNames } from '../shared/compare-names.ts';
@@ -161,13 +163,12 @@ export interface ImpactDocument {
   reported?: true;
 }
 
-const typeString = (type: GraphQLType) => String(type);
-const strip = (type: GraphQLType) => (isNonNullType(type) ? type.ofType : type);
+const namedTypeOf = (type: TypeNode): string => (type.kind === Kind.NAMED_TYPE ? type.name.value : namedTypeOf(type.type));
 
 /** An output type's change, as a client reading it sees it. */
 function outputChange(before: GraphQLType, after: GraphQLType): 'same' | 'nullable' | 'non-null' | 'type' {
-  if (typeString(before) === typeString(after)) return 'same';
-  if (typeString(strip(before)) === typeString(strip(after))) return isNonNullType(before) ? 'nullable' : 'non-null';
+  if (String(before) === String(after)) return 'same';
+  if (String(getNullableType(before)) === String(getNullableType(after))) return isNonNullType(before) ? 'nullable' : 'non-null';
   return 'type';
 }
 
@@ -216,16 +217,16 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
         const changed = nextFields[field.name];
         if (!changed) {
           // One field of the type gone and one added with its type: a rename, most likely (two of either: no guess).
-          const candidates = Object.values(nextFields).filter((each) => !fields[each.name] && typeString(each.type) === typeString(field.type));
-          const gone = Object.values(fields).filter((each) => !nextFields[each.name] && typeString(each.type) === typeString(field.type));
-          const rename = candidates.length === 1 && gone.length === 1 ? ` (${type.name}.${candidates[0]!.name} added, ${typeString(field.type)}: a rename?)` : '';
+          const candidates = Object.values(nextFields).filter((each) => !fields[each.name] && String(each.type) === String(field.type));
+          const gone = Object.values(fields).filter((each) => !nextFields[each.name] && String(each.type) === String(field.type));
+          const rename = candidates.length === 1 && gone.length === 1 ? ` (${type.name}.${candidates[0]!.name} added, ${String(field.type)}: a rename?)` : '';
           changes.push({ kind: 'field-removed', coordinate, type: type.name, field: field.name, description: `${coordinate} removed${rename}` });
           continue;
         }
         const output = outputChange(field.type, changed.type);
-        if (output === 'type') changes.push({ kind: 'field-type', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${typeString(field.type)} → ${typeString(changed.type)}` });
-        if (output === 'nullable') changes.push({ kind: 'field-nullable', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${typeString(field.type)} → ${typeString(changed.type)}, may be null` });
-        if (output === 'non-null') changes.push({ kind: 'field-non-null', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${typeString(field.type)} → ${typeString(changed.type)}` });
+        if (output === 'type') changes.push({ kind: 'field-type', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${String(field.type)} → ${String(changed.type)}` });
+        if (output === 'nullable') changes.push({ kind: 'field-nullable', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${String(field.type)} → ${String(changed.type)}, may be null` });
+        if (output === 'non-null') changes.push({ kind: 'field-non-null', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${String(field.type)} → ${String(changed.type)}` });
         if (field.deprecationReason == null && changed.deprecationReason != null) {
           changes.push({ kind: 'field-deprecated', coordinate, type: type.name, field: field.name, description: `${coordinate} deprecated: ${changed.deprecationReason}` });
         }
@@ -237,9 +238,9 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
             changes.push({ ...base, kind: 'argument-removed', description: `${at} removed` });
             continue;
           }
-          if (typeString(argument.type) !== typeString(nextArgument.type)) {
+          if (String(argument.type) !== String(nextArgument.type)) {
             const loosened = accepts(nextArgument.type, argument.type);
-            changes.push({ ...base, kind: 'argument-type', description: `${at}: ${typeString(argument.type)} → ${typeString(nextArgument.type)}`, ...(loosened ? { loosened: true as const } : {}) });
+            changes.push({ ...base, kind: 'argument-type', description: `${at}: ${String(argument.type)} → ${String(nextArgument.type)}`, ...(loosened ? { loosened: true as const } : {}) });
           }
           const was = defaultOf(argument);
           const is = defaultOf(nextArgument);
@@ -251,7 +252,7 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
           const required = isNonNullType(argument.type) && defaultOf(argument) === undefined;
           changes.push({
             kind: 'argument-added', coordinate: at, type: type.name, field: field.name, argument: argument.name,
-            description: `${at} added${required ? `, required (${typeString(argument.type)})` : ''}`, ...(required ? { required: true as const } : {}),
+            description: `${at} added${required ? `, required (${String(argument.type)})` : ''}`, ...(required ? { required: true as const } : {}),
           });
         }
       }
@@ -283,9 +284,9 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
         const coordinate = `${type.name}.${field.name}`;
         const changed = nextFields[field.name];
         if (!changed) changes.push({ kind: 'input-field-removed', coordinate, type: type.name, field: field.name, description: `${coordinate} removed` });
-        else if (typeString(field.type) !== typeString(changed.type)) {
+        else if (String(field.type) !== String(changed.type)) {
           const loosened = accepts(changed.type, field.type);
-          changes.push({ kind: 'input-field-type', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${typeString(field.type)} → ${typeString(changed.type)}`, ...(loosened ? { loosened: true as const } : {}) });
+          changes.push({ kind: 'input-field-type', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${String(field.type)} → ${String(changed.type)}`, ...(loosened ? { loosened: true as const } : {}) });
         }
       }
       for (const field of Object.values(nextFields)) {
@@ -293,7 +294,7 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
         const required = isNonNullType(field.type) && defaultOf(field) === undefined;
         changes.push({
           kind: 'input-field-added', coordinate: `${type.name}.${field.name}`, type: type.name, field: field.name,
-          description: `${type.name}.${field.name} added${required ? `, required (${typeString(field.type)})` : ''}`, ...(required ? { required: true as const } : {}),
+          description: `${type.name}.${field.name} added${required ? `, required (${String(field.type)})` : ''}`, ...(required ? { required: true as const } : {}),
         });
       }
     }
@@ -395,9 +396,7 @@ function mapDocument(schema: GraphQLSchema, document: DocumentNode): DocumentMap
         const type = schema.getType(name);
         if (isInputObjectType(type)) for (const field of Object.values(type.getFields())) reach(getNamedType(field.type)!.name);
       };
-      let type = variable.type;
-      while (type.kind !== Kind.NAMED_TYPE) type = type.type;
-      reach(type.name.value);
+      reach(namedTypeOf(variable.type));
       carries.set(variable.variable.name.value, found);
     }
   }
@@ -425,7 +424,7 @@ function failuresOf(schema: GraphQLSchema, request: ImpactDocument, map: Documen
     const field = node ? map.owner.get(node) : undefined;
     const argument = node ? map.argumentOf.get(node) : undefined;
     const named = node?.kind === Kind.NAMED_TYPE ? node.name.value
-      : node?.kind === Kind.VARIABLE_DEFINITION ? (() => { let type = node.type; while (type.kind !== Kind.NAMED_TYPE) type = type.type; return type.name.value; })()
+      : node?.kind === Kind.VARIABLE_DEFINITION ? namedTypeOf(node.type)
       : (node?.kind === Kind.INLINE_FRAGMENT || node?.kind === Kind.FRAGMENT_DEFINITION) ? node.typeCondition?.name.value : undefined;
     const paths = field ? map.paths.get(field) ?? [[]] : [[]];
     // graphql's suggestion names a field of the schema at hand: the same failure against the current and the next schema
@@ -555,11 +554,7 @@ function classify(
   // What the requests select, by coordinate, and the abstract types they select through.
   const selected = new Map<string, string[][]>();
   for (const map of maps.values()) for (const [coordinate, args] of map.selects) (selected.get(coordinate) ?? selected.set(coordinate, []).get(coordinate)!).push(...args);
-  const fetched = (type: string, field: string) => {
-    const named = current.getType(type);
-    const related = isObjectType(named) ? named.getInterfaces().map((each) => each.name) : isInterfaceType(named) ? current.getPossibleTypes(named).map((each) => each.name) : [];
-    return [type, ...related].some((each) => selected.has(`${each}.${field}`));
-  };
+  const fetched = (type: string, field: string) => [type, ...related(type)].some((each) => selected.has(`${each}.${field}`));
   const typeFetched = (type: string) => [...selected.keys()].some((each) => each.startsWith(`${type}.`)) ||
     [...selected.keys()].some((each) => {
       const [parent, field] = each.split('.') as [string, string];
