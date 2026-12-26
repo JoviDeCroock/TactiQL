@@ -630,7 +630,7 @@ export function followHanded(mod: ModuleAnalysis, node: CallLike, input: Input, 
       const named = parameter.name.kind === mod.kind.Identifier ? shortText(mod, parameter.name) : `#${index + 1}`;
       const literal = isFunctionLiteral(mod, skipOuter(mod, input.expression));
       const name = literal ? 'the function' : `"${shortText(mod, input.expression)}"`;
-      if (effects && sayLoose(mod, effects, { expression, typenames, targets: rows, name, typeText: mod.checker.typeToString(own), list: items, fn,
+      if (effects && sayLoose(mod, effects, { expression, typenames, targets: rows, name, list: items, fn,
         lead: `"${caller}" calls ${literal ? 'the function it is given' : name} with ${typenames.join(' | ')} data at its parameter "${named}", typed ${mod.checker.typeToString(own)}` })) continue;
     }
     if (isLoose(mod, own)) {

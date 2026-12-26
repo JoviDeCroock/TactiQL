@@ -63,7 +63,7 @@ export function checkLooseUse(mod: ModuleAnalysis, node: Ast.Node, given: Ast.No
   const effects = looseUseOf(mod, fn, node);
   const typenames = [...new Set(targets.map((target) => target.set.type))];
   const followed = sayLoose(mod, effects, { expression: node, typenames, targets, lead,
-    name: functionName(mod, fn) ?? 'this function', typeText, list: false, fn });
+    name: functionName(mod, fn) ?? 'this function', list: false, fn });
   // A named function that returns this data directly has its own consumers.
   const returns = effects.transfers.some((value) => !carriedAt(mod, value).length);
   const linked = returns && functionName(mod, fn) && summaryOf(mod, fn).some((item) => item.kind === 'query' || item.kind === 'slot');
@@ -180,7 +180,7 @@ export function followLoose(mod: ModuleAnalysis, input: Input, context: SinkCont
       : `{ ${shown.map((field) => `${field}: ${isPlainOperand(mod, inner) ? base : `(${base})`}.${field}`).join(', ')} }`;
     said = sayLoose(mod, effects, { expression: input.expression, typenames, targets,
       lead: `"${data}" ${itself ? 'is' : 'holds'} ${typenames.join(' | ')} data handed to ${callee} as ${place}, typed ${typeText}`,
-      name: callee, typeText, list: list && itself, fn, ...(fix ? { fix } : {}), ...(call && context.node.kind === mod.kind.CallExpression ? { call: context.node as Ast.CallExpression, input } : {}) }) || said;
+      name: callee, list: list && itself, fn, ...(fix ? { fix } : {}), ...(call && context.node.kind === mod.kind.CallExpression ? { call: context.node as Ast.CallExpression, input } : {}) }) || said;
   }
   return said;
 }
@@ -214,7 +214,7 @@ export function looseLiterals(mod: ModuleAnalysis, node: Ast.CallExpression | As
  * when it selected or said something.
  */
 export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression: Ast.Node; typenames: readonly string[]; targets: readonly Target[]; lead: string; name: string;
-  typeText: string; list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input; read?: Ast.Node | undefined }): boolean {
+  list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input; read?: Ast.Node | undefined }): boolean {
   const { expression, typenames, targets, lead, name, list, fn, call, input } = at;
   const typed = `${typenames.join(' | ')}${list ? '[]' : ''}`;
   const instead = at.fix ? `hand it the fields it needs as a plain object: ${at.fix}${unseenAside(at.fix)}` : 'hand it plain objects of the fields it needs';
