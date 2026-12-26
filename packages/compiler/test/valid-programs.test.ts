@@ -44,6 +44,27 @@ export function stubWithMocks() {
 declare function styled(tag: (props: { to: { pathname: string } }) => React.ReactNode): React.FC<{ to: any }>;
 const Link = styled(({ to }) => <a href={to.pathname} />);
 export const Copied = ({ to }: { to: { pathname: string } }) => <Link to={{ ...to }} />;
+
+// Shared parts of an app: styles, handlers and a ref handed on to a component a library made.
+declare function made<P>(tag: React.ComponentType<P> | string, options: { shown(): boolean }): (parts: TemplateStringsArray) => React.FC<any>;
+const Box = made('div', { shown: () => true })\`padding: 0;\`;
+type Handlers = { name: string; required?: boolean; onBlur?: React.FocusEventHandler; onChange(event: { target: { value: string } }): void };
+export const Avatar = (props: Record<string, unknown> & { src?: string; style?: React.CSSProperties }) => (
+  <Box style={{ ...props.style, backgroundImage: props.src ? \`url(\${props.src})\` : undefined, color: props.color as string | undefined }} />
+);
+export const Zone = ({ name, required, onBlur, onChange, ...props }: Handlers & { label: string }) => <Box {...{ name, required, onBlur, ...props }} onChange={onChange} />;
+declare function Popper(props: { children(given: { style: React.CSSProperties; ref: React.Ref<any> }): React.ReactNode }): React.ReactNode;
+export const Popup = () => <Popper>{({ style, ref }) => <Box {...{ style, ref }} />}</Popper>;
+export class Search extends React.Component<{ button?: React.CSSProperties }> {
+  render() { return <Box style={{ color: '#323334', ...this.props.button }} />; }
+}
+declare function initial(): object;
+type Payee = { name: string | null; location?: { country: string; structured?: { city?: string } } | null };
+const split = (name: string) => ({ first: name.split(' ')[0], last: name.split(' ')[1] });
+export const form = (payee: Payee, alone: boolean) => {
+  const signer = split(payee.name ?? '');
+  return Object.assign(initial(), { signer, location: { ...payee.location, zip: \`\${payee.name}\` }, ...(alone ? { tax: 'one' } : { tax: payee.name || '' }) });
+};
 `;
 
 const LOST = `import * as React from 'react';
@@ -59,6 +80,15 @@ const page: { state?: unknown } = {};
 export function FromContext() { Object.assign(page, { state: { shared: React.useContext(Shared) } }); return null; }
 declare function useLoaded(): any;
 export function FromHook() { Object.assign(page, { state: { loaded: useLoaded() } }); return null; }
+declare function made(tag: string): (parts: TemplateStringsArray) => React.FC<any>;
+const Box = made('div')\`padding: 0;\`;
+type Named = { text: string };
+export function Structural() { const row: Named = startQuery().todos({ limit: 1 })[0]!; return <Box options={{ row }} />; }
+export function Cast() { const first: unknown = startQuery().todos({ limit: 1 })[0]; return <Box options={{ first: first as string }} />; }
+export function Reader() { const read = (todo: Todo) => todo.text; return <Box options={{ read }} />; }
+export function Hidden({ row }: { row: { held?: unknown } }) { return <Box options={{ ...row }} />; }
+export function Whole({ rows }: { rows: { first?: Todo } }) { return <Box options={{ ...rows }} />; }
+export function Giver() { const first = startQuery().todos({ limit: 1 })[0]; return <i><Hidden row={{ held: first }} /><Whole rows={{ first }} /></i>; }
 `;
 
 /** Values for `limit` of a query guarded by what only its answer tells: each tests what it reads itself. */
@@ -125,6 +155,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('valid programs on %s', (back
     expect(said('Lost.tsx').sort()).toEqual([
       '11 TACTIQL1007',
       '13 TACTIQL1007',
+      // Handed to a component a library made: typed by some fields, cast to a string, taken by a function, below a type that says nothing.
+      '17 TACTIQL1055',
+      '18 TACTIQL1001',
+      '18 TACTIQL1055',
+      '19 TACTIQL1055',
+      '20 TACTIQL1055',
+      '21 TACTIQL1055',
+      '22 TACTIQL1007',
+      '22 TACTIQL1096',
       '4 TACTIQL1160',
       '5 TACTIQL1160',
       '6 TACTIQL1160',

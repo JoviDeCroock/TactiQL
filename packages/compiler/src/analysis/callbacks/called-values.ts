@@ -28,6 +28,7 @@ import { calleeBodies } from '../fragment-arguments.ts';
 import { unreadLoader, unreadLoaderWhy } from './loaded-components.ts';
 import { codeLine, foreignText } from '../places/storage.ts';
 import { shortText } from '../provenance.ts';
+import { dataReach } from '../positions/data-reach.ts';
 import { whyAny } from '../positions/untyped-calls.ts';
 import { contextFactoryWhy, untraceable } from '../resolution/untraced-reasons.ts';
 import { primitiveType } from '../module/captures.ts';
@@ -386,16 +387,31 @@ function plainFunction(mod: ModuleAnalysis, fn: Ast.Node): boolean {
   return [...signature.parameters.map((_, index) => mod.facts.parameterType(signature, index)), ...given].every((type) => primitiveType(mod, type));
 }
 
-/** Whether a value spread (`{ ...to }`, `{...messages.title}`) is an object of primitives by its type, and holds no data. */
-function onlyPrimitives(mod: ModuleAnalysis, spread: Ast.Node): boolean {
-  if (spread.kind !== mod.kind.Identifier && spread.kind !== mod.kind.PropertyAccessExpression) return false;
-  const type = typeAt(mod, spread);
-  if (!(type.flags & mod.host.backend.sync.TypeFlags.Object) || mod.checker.getIndexInfosOfType(type).length ||
-    carriedAt(mod, spread).length || mayHoldSchema(mod, spread)) return false;
-  const found = resolve(mod, spread);
-  if (found.targets.length || found.why) return false;
-  const properties = mod.checker.getPropertiesOfType(type);
-  return properties.length > 0 && mod.facts.typesOfSymbols(properties).every((field) => primitiveType(mod, field));
+/** `props.color as string`: a value typed `unknown` that the code says is a primitive, and that is no data known here. */
+function plainCast(mod: ModuleAnalysis, expression: Ast.Node): boolean {
+  const k = mod.kind;
+  let node = expression;
+  while (node.kind === k.ParenthesizedExpression) node = (node as Ast.ParenthesizedExpression).expression;
+  if (node.kind !== k.AsExpression || !primitiveType(mod, typeAt(mod, node))) return false;
+  const found = resolve(mod, (node as Ast.AsExpression).expression);
+  return !found.targets.length && !found.members;
+}
+
+/**
+ * Whether a value holds no data by its type (`{ ...to }`, `{...messages.title}`, `style: props.style`, `onBlur`): no member of
+ * it, at any depth, is data or may hide some, and no data is known to be typed so (`const row: { text: string } = todo`).
+ */
+function holdsNone(mod: ModuleAnalysis, value: Ast.Node): boolean {
+  const { TypeFlags } = mod.host.backend.sync;
+  const type = typeAt(mod, value);
+  if (type.flags & (TypeFlags.Any | TypeFlags.Unknown) || dataReach(mod, type) !== 'nothing') return false;
+  // (A function is handed data by whoever calls it, and what one typed any gives may be data.)
+  for (const signature of mod.facts.callSignaturesOf(withoutNullish(mod, type))) {
+    if (mod.checker.getReturnTypeOfSignature(signature).flags & TypeFlags.Any) return false;
+    if (signature.parameters.some((_, index) => dataReach(mod, mod.facts.parameterType(signature, index)) === 'data')) return false;
+  }
+  const found = resolve(mod, value);
+  return !found.targets.length && !found.why && !found.members;
 }
 
 /**
@@ -458,11 +474,12 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
       const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
         : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
         : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
-      if (value && property.kind === k.SpreadAssignment && onlyPrimitives(mod, skipOuter(mod, value))) return true;
+      if (value && property.kind === k.SpreadAssignment && holdsNone(mod, skipOuter(mod, value))) return true;
       return value ? plainPropLiteral(mod, value, depth + 1) : property.kind === k.MethodDeclaration && plainFunction(mod, property);
     });
   }
   if (!depth) return false;
+  if (plainCast(mod, expression)) return true;
   // A label such as <Message {...messages.title} /> is itself a value.
   // An unknown component can inspect its props, so check those too.
   if (node.kind === k.JsxSelfClosingElement) return (node as Ast.JsxSelfClosingElement).attributes.properties.every((attribute) => {
@@ -474,7 +491,7 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
     }
     const spread = skipOuter(mod, (attribute as Ast.JsxSpreadAttribute).expression);
     if (spread.kind === k.ObjectLiteralExpression) return plainPropLiteral(mod, spread, depth + 1);
-    return onlyPrimitives(mod, spread);
+    return holdsNone(mod, spread);
   });
   if (node.kind === k.ArrayLiteralExpression) return (node as Ast.ArrayLiteralExpression).elements.every(
     (element) => element.kind !== k.SpreadElement && plainPropLiteral(mod, element, depth + 1));
@@ -497,7 +514,7 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
     }
     return plainFunction(mod, fn);
   }
-  if (primitiveOnly(mod, node) || primitiveType(mod, typeAt(mod, node)) || madeOutside(mod, node)) return true;
+  if (primitiveOnly(mod, node) || primitiveType(mod, typeAt(mod, node)) || madeOutside(mod, node) || holdsNone(mod, node)) return true;
   if (node.kind !== k.Identifier) return false;
   const declaration = declarationOf(mod, node);
   if (!declaration || declaration.getSourceFile().fileName !== mod.file || declaration.kind !== k.VariableDeclaration) return false;
