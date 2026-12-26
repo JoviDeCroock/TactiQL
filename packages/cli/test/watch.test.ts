@@ -30,6 +30,13 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const BROKEN =
   "import type { User } from './graphql';\n\ndeclare function loadUser(): User;\n\nexport function untraceable() {\n  return loadUser().name;\n}\n";
 
+/** Replaces a file in one step: a write in place empties it first, and a poll in between reports that too. */
+function replaceFile(path: string, data: string | Buffer): void {
+  const beside = join(scratch, 'replacing');
+  writeFileSync(beside, data);
+  renameSync(beside, path);
+}
+
 /** A watch running in a copy of the fixture, and what it printed. */
 function watching(name: string, json: boolean, options: readonly string[] = [], prepare?: (root: string) => void) {
   const root = join(scratch, name);
@@ -161,9 +168,9 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
       expect(first).toMatchObject({ ok: true, changed: [] });
       // A save of the same bytes: its time changes, what it holds does not. No line.
       const contact = join(watch.root, 'src', 'contact.ts');
-      writeFileSync(contact, readFileSync(contact));
+      replaceFile(contact, readFileSync(contact));
       // An existing module edited: only its time says so.
-      writeFileSync(contact, BROKEN);
+      replaceFile(contact, BROKEN);
       const at = await watch.until(() => {
         const index = watch.lines().findIndex((line) => !line.ok);
         return index < 0 ? undefined : index;
