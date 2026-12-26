@@ -396,17 +396,7 @@ export function firstPartHas(document: string, path: readonly string[], label?: 
   return inside.length ? inside.every((selection) => atOnce(outside, selection)) : outside.some((selection) => selection.path === key);
 }
 
-/**
- * The labels of parts that bring nothing the first part does not: every field of the deferred
- * fragment (deeply) is also selected outside it on the same object whenever the part is, so it is
- * there at once. (`open ? <Later><Title /></Later> : <Title />` selects it under `$not_open` outside
- * and `$open` inside: the part is not empty.)
- */
-export function emptyParts(document: string): string[] {
-  return emptyPartsOf(document).map((part) => part.label);
-}
-
-/** A part that brings nothing the first part does not (see `emptyParts`), with what it selects and who selects it outside. */
+/** A part that brings nothing the first part does not (see `emptyPartsOf`), with what it selects and who selects it outside. */
 export interface EmptyPart {
   readonly label: string;
   /** Its fields but `__typename`: the response path, the field's name, whether it is a key field of its type, and the fragment that selects it outside (undefined: the operation itself). */
@@ -414,7 +404,10 @@ export interface EmptyPart {
 }
 
 /**
- * `emptyParts`, with each part's fields: what a message says of it (QA12 #6, #7). `keysOf` gives a type's key fields.
+ * The parts that bring nothing the first part does not: every field of the deferred
+ * fragment (deeply) is also selected outside it on the same object whenever the part is, so it is
+ * there at once. (`open ? <Later><Title /></Later> : <Title />` selects it under `$not_open` outside
+ * and `$open` inside: the part is not empty.) With each part's fields, for a message; `keysOf` gives a type's key fields.
  * `askedBy` names the `startQuery(object)` that asks by a field a fragment reads (its key): the child needs it to start
  * its request, so it belongs to the first part under any `keyFields` setting, as a key field does (QA13 #14).
  */

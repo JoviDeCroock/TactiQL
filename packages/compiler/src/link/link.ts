@@ -367,7 +367,7 @@ export class Linker {
 
   /**
    * `skip`: labels of `<Later>` parts spread without `@defer`: the first part has every field they select
-   * (see `emptyParts` in later.ts), so a part of their own would cost a payload for nothing.
+   * (see `emptyPartsOf` in later.ts), so a part of their own would cost a payload for nothing.
    */
   link(operation: OperationIR, mode: FragmentArgumentsMode, skip?: ReadonlySet<string>): LinkResult {
     return new OperationLink(this, operation, mode, skip).run();
