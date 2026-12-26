@@ -31,7 +31,6 @@ export function subscriptionEvents(suite: CacheSuite): void {
     Events,
     start,
     text,
-    list,
     plain,
     ALL,
     caches,
@@ -61,7 +60,7 @@ export function subscriptionEvents(suite: CacheSuite): void {
     transport.push({ id: 't3', done: true });
     expect(await next).toEqual({ done: false, value: { __typename: 'Todo', id: 't3', done: true } });
     await until(() => expect(server.requests.filter((request) => request.operation === 'TodosQuery')).toHaveLength(2));
-    await until(() => expect(list()).toBe('t1:o t2:x t3:x t4:o t5:o'));
+    await until(() => expect(text()).toBe('t1:o t2:x t3:x t4:o t5:oevent t3:x'));
     await stream.return!();
   });
 

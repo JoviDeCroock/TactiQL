@@ -166,8 +166,7 @@ export function requestsAfterMutations(
 
   // An exchange between the cache and the network that hands each answer on a task later, as
   // an auth, retry or persisted-queries exchange can: the answer still counts for its request,
-  // sent after the mutation, and the list is not asked again (it was, once its body had been
-  // read a task before the answer came out).
+  // sent after the mutation, and the list is not asked again.
   for (const phase of ['unmounted', 'never mounted'] as const) {
     it(`one request for a ${phase} list after a mutation, its answer handed on a task late (${label})`, async () => {
       suite.run++;

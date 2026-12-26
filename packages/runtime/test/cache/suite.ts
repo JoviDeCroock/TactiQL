@@ -188,7 +188,6 @@ function createCacheSuite(
     return client;
   };
   const text = () => view.text();
-  const list = () => /^[^f]*?((?:\S+:[ox] ?)+)/.exec(text())?.[1]?.trim() ?? '';
   const plain = (client: Client) => overlayCount(client) === 0;
   const after = (server: ReturnType<typeof createServer>, operation: string, answered: number) =>
     server.requests.filter((request) => request.operation === operation && request.after >= answered);
@@ -222,7 +221,6 @@ function createCacheSuite(
     Events,
     start,
     text,
-    list,
     plain,
     after,
     ALL,

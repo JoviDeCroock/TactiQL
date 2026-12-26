@@ -118,7 +118,7 @@ export function refetchRule(suite: CacheSuite): void {
       ]);
       // refetch(feed) asks every page, as before.
       log.clear();
-      await (bindings as unknown as { refetch(target: unknown): Promise<void> }).refetch(seen.feed);
+      await bindings.refetch(seen.feed);
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
       log.stop();
     });
@@ -238,8 +238,6 @@ export function refetchRule(suite: CacheSuite): void {
       (log.find((entry) => entry.kind === 'mutation')!.skipped ?? [])
         .filter((entry) => entry.operation === 'ListQuery')
         .map((entry) => entry.rule);
-    const refetch = (target: unknown) =>
-      (bindings as unknown as { refetch(target: unknown): Promise<void> }).refetch(target);
 
     it('leaves the query alone when the result changes only a field its stableUnder names, of an item its list holds', async () => {
       const { server, log } = await loaded(cacheExchange, listStable);
@@ -290,7 +288,7 @@ export function refetchRule(suite: CacheSuite): void {
       // The server's list leaves done todos out: what stableUnder said it does not do.
       const all = server.todos;
       server.todos = all.filter((todo) => !todo.done);
-      await refetch(seen.list);
+      await bindings.refetch(seen.list);
       await until(() => expect(text()).toBe('list t1:o t2:o t4:o t5:o'));
       const said = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('stableUnder'));
       expect(said).toHaveLength(1);
@@ -301,7 +299,7 @@ export function refetchRule(suite: CacheSuite): void {
       expect(said[0]).toContain('its filter or order depends on done. Take it out of stableUnder.');
       // Said once: the answer after it is not checked again.
       server.todos = all;
-      await refetch(seen.list);
+      await bindings.refetch(seen.list);
       await until(() => expect(text()).toBe('list t1:o t2:o t3:x t4:o t5:o'));
       expect(warn.mock.calls.filter((call) => String(call[0]).includes('stableUnder'))).toHaveLength(1);
       log.stop();
@@ -312,7 +310,7 @@ export function refetchRule(suite: CacheSuite): void {
       const { server, log } = await loaded(cacheExchange, listStable);
       await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
       await until(() => expect(text()).toBe('list t1:o t2:o t3:x t4:o t5:o'));
-      await refetch(seen.list);
+      await bindings.refetch(seen.list);
       await until(() => expect(after(server, 'ListQuery', 1)).toHaveLength(1));
       await sleep(40);
       expect(warn.mock.calls.filter((call) => String(call[0]).includes('stableUnder'))).toEqual([]);
