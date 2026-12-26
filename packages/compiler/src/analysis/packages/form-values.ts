@@ -34,6 +34,7 @@ import { mayCarry, writtenAnew } from '../resolution/object-members.ts';
 import { keyExample, selectPath, selectWritten, unseenFields, unseenNote } from './unnamed-fields.ts';
 import { isPlainOperand } from './sinks.ts';
 import { outermost } from '../owners/comparators.ts';
+import { mayBeObject } from '../places/defaults.ts';
 
 /**
  * Whether a call of a package makes a form of the data it is given or later takes (react-hook-form's `useForm`): a
@@ -141,14 +142,6 @@ function formHolds(mod: ModuleAnalysis, type: Sync.Type, depth: number, seen: Se
   if (mod.facts.isList(own) || mod.checker.isTupleType(own)) return listItemTypes(mod, own).some((item) => formHolds(mod, item, depth + 1, seen));
   if (mod.checker.getIndexInfosOfType(own).some((info) => formHolds(mod, info.valueType, depth + 1, seen))) return true;
   return mod.checker.getPropertiesOfType(own).some((property) => formHolds(mod, mod.checker.getTypeOfSymbol(property), depth + 1, seen));
-}
-
-/** Whether a type holds no object: strings, numbers, booleans, null and undefined, and unions of them. */
-function plainType(mod: ModuleAnalysis, type: Sync.Type): boolean {
-  const { TypeFlags } = mod.host.backend.sync;
-  const loose = TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.NonPrimitive |
-    TypeFlags.IndexedAccess | TypeFlags.Conditional | TypeFlags.Substitution;
-  return unionMembers(mod, [type]).every((member) => !(member.flags & loose));
 }
 
 /**
@@ -395,7 +388,7 @@ function formUse(mod: ModuleAnalysis, node: Ast.Node, path: readonly string[], u
     // A value the form gives back (`formState.defaultValues`), or one that holds no data (`formState.isDirty`): read as
     // the ordinary rules say (see `formValue`).
     if (steps.length && !mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, at))).length &&
-      (plainType(mod, typeAt(mod, at)) || dataTypenames(mod, withoutNullish(mod, typeAt(mod, at))).length)) return;
+      (!mayBeObject(mod, typeAt(mod, at)) || dataTypenames(mod, withoutNullish(mod, typeAt(mod, at))).length)) return;
     const parent = at.parent;
     if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, at) &&
       (parent as Ast.PropertyAccessExpression).name.kind === k.Identifier &&

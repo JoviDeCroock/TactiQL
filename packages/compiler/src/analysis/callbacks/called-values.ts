@@ -34,7 +34,7 @@ import { whyAny } from '../positions/untyped-calls.ts';
 import { contextFactoryWhy, untraceable } from '../resolution/untraced-reasons.ts';
 import { primitiveType } from '../module/captures.ts';
 import { mergeLost, resolve, union } from '../resolution/traced-values.ts';
-import { isGlobalObject, isIterable, jsxChildren } from '../spreads/held-values.ts';
+import { isGlobalObject, isIterable, jsxAttributes, jsxChildren } from '../spreads/held-values.ts';
 import { isModuleLevel } from '../operations/definition-operations.ts';
 import { libraryHook } from '../hoisting/quiet-code.ts';
 import { memoized } from '../contexts/context-readers.ts';
@@ -551,20 +551,9 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
 
 /** The expression a JSX element passes a prop in: its last attribute of that name, else the last spread (`{...props}`). */
 function jsxAttributeAt(mod: ModuleAnalysis, node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement, name: string | undefined): Ast.Node | undefined {
-  const k = mod.kind;
   if (name === undefined) return undefined;
-  let at: Ast.Node | undefined;
-  let spread: Ast.Node | undefined;
-  for (const attribute of node.attributes.properties) {
-    if (attribute.kind === k.JsxSpreadAttribute) {
-      spread = (attribute as Ast.JsxSpreadAttribute).expression;
-      continue;
-    }
-    const { name: attributeName, initializer } = attribute as Ast.JsxAttribute;
-    if (attributeName.kind !== k.Identifier || (attributeName as Ast.Identifier).text !== name) continue;
-    if (initializer?.kind === k.JsxExpression && (initializer as Ast.JsxExpression).expression) at = (initializer as Ast.JsxExpression).expression;
-  }
-  return at ?? spread;
+  const spread = node.attributes.properties.findLast((each) => each.kind === mod.kind.JsxSpreadAttribute);
+  return jsxAttributes(mod, node).get(name) ?? (spread as Ast.JsxSpreadAttribute | undefined)?.expression;
 }
 
 /**
