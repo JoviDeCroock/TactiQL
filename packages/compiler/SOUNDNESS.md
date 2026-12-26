@@ -938,6 +938,12 @@ analysis.
 | `storedGetters` | 3 | nodes | the constructor parameter or assignment that initializes a field, or the parameter a factory returns as a property |
 | `getterAliases` | 1 | nodes | whether a receiver with no declared member of that name is a function declaration or is initialized with a function |
 | `looseRelations` | 2 | mixed | the declaration the checker's signature of a call in the walk of data typed loosely names: whether it returns a type predicate (nodes), and whether it is the standard library's (path) |
+| `looseMember` | 1 | path | where a member typed `unknown` is declared, to tell the same member in two places: file and place, no text |
+| `namedMember` | 1 | path | the same, of a parameter a constructor keeps as a member, or a private member |
+| `keptByConstructor` | 1 | nodes | the body of a class's constructor given data it takes typed loosely: which members it keeps it in |
+| `membersInUncached` | 1 | path |  |
+| `toPackage` | 1 | path |  |
+| `isProvider` | 1 | path |  |
 | `unwrittenParameter` | 1 | own | whether a key or a callback a generic helper uses is a parameter of that helper |
 | `enumeratesArgument` | 2 | mixed | whether the callee a library call resolves to is declared outside the project (path), and its declaration, for its generic signature (type) |
 | `libraryCopyUncached` | 2 | mixed | whether the callee a library call resolves to is declared outside the project (path), and its declaration, for its generic signature (type) |

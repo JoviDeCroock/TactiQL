@@ -137,6 +137,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       'objectNames',
       'carriedNames',
       'dataReaches',
+      'hiddenInMembers',
       'dataless',
       'held',
       'executorKinds',
@@ -204,6 +205,10 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     ]),
   ),
   'schema/schema.ts': { possible: 'the schema' },
+  'analysis/packages/unnamed-members.ts': {
+    heldMembers:
+      'which members a type of the checker holds, by the list of members one check looks for, and gone with it',
+  },
   'compiler/new-notes.ts': { byModule: "a build session's: the text of the notes it handed out" },
   'reports/snapshot/tracker.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
   'build.ts': Object.fromEntries(

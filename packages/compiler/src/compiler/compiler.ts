@@ -247,11 +247,14 @@ export class Compiler extends Transforms implements AnalysisHost {
       }
     }
     const visited = new Set<string>();
+    const outside: ModuleAnalysis[] = [];
     for (let index = 0; index < queue.length; index++) {
       this.checkpoint();
       if (whole && !whole.has(queue[index]!)) {
         const module = this.analysisOf(queue[index]!);
-        if (module) diagnostics.push(...this.textDiagnostics(module, parsed!, this.config.persisted?.stripDocuments ?? false));
+        if (!module) continue;
+        outside.push(module);
+        diagnostics.push(...this.textDiagnostics(module, parsed!, this.config.persisted?.stripDocuments ?? false));
         continue;
       }
       const analysis = this.analyze(queue[index]!);
@@ -283,7 +286,7 @@ export class Compiler extends Transforms implements AnalysisHost {
     // frame of its own: what it reads of the modules' text is the whole check's, which is not kept past their texts.
     if (whole) {
       const checked = [...visited].flatMap((file) => this.analyses.get(file) ?? []);
-      diagnostics.push(...within(ownFrame(), () => orphanReads(this, checked, [...operations, ...stubs], diagnostics)));
+      diagnostics.push(...within(ownFrame(), () => orphanReads(this, checked, [...operations, ...stubs], diagnostics, undefined, outside)));
     }
     const graphcache = this.graphcacheDiagnostic();
     if (graphcache) diagnostics.push(enrich(graphcache));

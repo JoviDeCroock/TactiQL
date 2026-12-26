@@ -58,6 +58,8 @@ export class TypeFacts {
   private carriedNames = new Map<number, readonly string[]>();
   /** Whether schema data can be found below a type (see `dataReach`). */
   readonly dataReaches = new Map<number, 'nothing' | 'unknown' | 'data'>();
+  /** Whether all a type hides it hides in members of names of their own (see `hidesInMembers`), by type. */
+  readonly hiddenInMembers = new Map<number, boolean>();
   /** Types no data can be found below, which may still say nothing of what they hold. */
   readonly dataless = new Set<number>();
   private held = new Map<number, readonly Sync.Type[]>();

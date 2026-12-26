@@ -35,6 +35,8 @@ export function orphanReads(
   diagnostics: readonly Diagnostic[],
   /** Look for the uses of a function some query does include in these modules only. */
   usedIn?: ReadonlySet<string>,
+  /** The modules no type of schema data reaches (see `schemaModules`), which may still take it out of a member typed `unknown`. */
+  outside: readonly ModuleAnalysis[] = [],
 ): Diagnostic[] {
   const k = compiler.backend.ast.SyntaxKind;
   const byKey = new Map<string, { fragment: FragmentIR; analysis: ModuleAnalysis }>();
@@ -82,7 +84,7 @@ export function orphanReads(
     origins.push({ key, handed, fn });
   }
 
-  const out: Diagnostic[] = [...elementReads(analyses), ...looseMembers(analyses)];
+  const out: Diagnostic[] = [...elementReads(analyses), ...looseMembers(analyses, outside)];
   const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
   const errorsAt = new Map<string, Ast.Node[]>();
   /**
@@ -298,15 +300,16 @@ function elementReads(analyses: readonly ModuleAnalysis[]): Diagnostic[] {
 }
 
 /** Data one module puts into a member typed `unknown` that another takes out of it (see `unnamed-members.ts`). */
-function looseMembers(analyses: readonly ModuleAnalysis[]): Diagnostic[] {
-  const names = new Set(analyses.flatMap((analysis) => [...analysis.looseNames()]));
+function looseMembers(analyses: readonly ModuleAnalysis[], outside: readonly ModuleAnalysis[]): Diagnostic[] {
+  const every = [...analyses, ...outside];
+  const names = new Set(every.flatMap((analysis) => [...analysis.looseNames()]));
   if (!names.size) return [];
   const put = analyses.map((analysis) => ({ analysis, ...analysis.looseGifts(names) }));
   const typed = new Set(put.flatMap((each) => [...each.typed]));
   const gifts = put.map(({ analysis, gifts: own }) => ({ analysis, given: typed.size ? [...own, ...analysis.widenedGifts(typed)] : own })).filter(({ given }) => given.length);
   if (!gifts.length) return [];
   const all = gifts.flatMap(({ given }) => given);
-  const uses = usesOfGifts(all, (members) => analyses.flatMap((analysis) => analysis.looseUses(members)));
+  const uses = usesOfGifts(all, (members) => every.flatMap((analysis) => analysis.looseUses(members)));
   return gifts.flatMap(({ analysis, given }) => analysis.looseMemberErrors(given, uses)
     .filter((error) => !analysis.diagnostics.some((said) => said.code === error.code && said.start === error.start)));
 }

@@ -11,7 +11,7 @@ export function anyPlaces(suite: Suite): void {
     const reported = compile('heldInUnknownMembers.tsx').diagnostics.filter((d) => d.severity === 'error');
     expect(reported.map((d) => `${d.line} ${d.code}[${d.recipe}]`)).toEqual([
       '11 TACTIQL1007[type-the-member]',
-      '31 TACTIQL1007[type-the-member]',
+      '32 TACTIQL1007[type-the-member]',
     ]);
   });
 

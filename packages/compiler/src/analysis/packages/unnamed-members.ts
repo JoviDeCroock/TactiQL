@@ -63,43 +63,91 @@ const declaredAt = (handle: Sync.NodeHandle) => `${handle.path}#${handle.index}`
 
 const sameMember = (one: LooseMember, other: LooseMember) => one.name === other.name && one.declared.some((each) => other.declared.includes(each));
 
-/** The names of members that may hold data without a type for it: declared so in this module, or cast where they are read. */
+/**
+ * The names of members that may hold data without a type for it: declared so in this module, or cast where they are read
+ * (a member a package declares). A type of a name is told by the syntax where this module declares it, and asked of the
+ * checker once where it does not.
+ */
 export function looseNames(mod: ModuleAnalysis): ReadonlySet<string> {
   if (mod.namesOfLoose) return mod.namesOfLoose;
   const k = mod.kind;
   const out = new Set<string>();
+  const members: { name: string; type: Ast.Node }[] = [];
+  const parameters = new Set<string>();
+  /** The types this module declares: an alias's own, undefined for one with members of its own. */
+  const declared = new Map<string, Ast.Node | undefined>();
+  const bound = new Set<string>();
+  const cast = new Set<string>();
   const nameOf = (node: Ast.Node | undefined) => (node && (node.kind === k.Identifier || node.kind === k.PrivateIdentifier || node.kind === k.StringLiteral) ? (node as Ast.Identifier).text : undefined);
-  /** `unknown`, `object`, `{}`, `Record<string, unknown>`, a type parameter; also beside `null` or `undefined`. */
-  const says = (type: Ast.Node | undefined): boolean => {
-    if (!type) return false;
-    if (type.kind === k.UnknownKeyword || type.kind === k.ObjectKeyword) return true;
-    if (type.kind === k.TypeLiteral) return (type as Ast.TypeLiteralNode).members.every((member) => member.kind === k.IndexSignature);
-    if (type.kind === k.UnionType) return (type as Ast.UnionTypeNode).types.some(says);
-    if (type.kind === k.ArrayType) return says((type as Ast.ArrayTypeNode).elementType);
-    if (type.kind === k.TypeOperator) return says((type as Ast.TypeOperatorNode).type);
-    if (type.kind === k.ParenthesizedType) return says((type as Ast.ParenthesizedTypeNode).type);
-    // (A name of a type the module declares, or a type parameter: the checker is asked of the member.)
-    return type.kind === k.TypeReference;
-  };
   const visit = (node: Ast.Node): void => {
-    if (node.kind === k.PropertySignature || node.kind === k.PropertyDeclaration || (node.kind === k.Parameter && !!(node as Ast.ParameterDeclaration).modifiers?.length)) {
-      const member = node as Ast.PropertySignatureDeclaration;
-      const name = nameOf(member.name);
-      if (name && says(member.type)) out.add(name);
-    } else if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) {
-      const read = skipOuter(mod, (node as Ast.AsExpression).expression);
-      const name = memberRead(mod, read);
-      if (name !== undefined) out.add(name);
-    } else if (node.kind === k.BindingElement) {
-      const element = node as Ast.BindingElement;
-      const name = nameOf(element.propertyName ?? element.name);
-      if (name && !element.dotDotDotToken && element.parent.kind === k.ObjectBindingPattern && LOOSE_CAST.test(mod.sourceFile.text)) out.add(name);
+    switch (node.kind) {
+      case k.PropertySignature: case k.PropertyDeclaration: case k.Parameter: {
+        const { name, type, modifiers } = node as Ast.ParameterDeclaration;
+        const own = nameOf(name);
+        if (own && type && (node.kind !== k.Parameter || modifiers?.length)) members.push({ name: own, type });
+        break;
+      }
+      case k.TypeParameter: parameters.add((node as Ast.TypeParameterDeclaration).name.text); break;
+      case k.TypeAliasDeclaration: declared.set((node as Ast.TypeAliasDeclaration).name.text, (node as Ast.TypeAliasDeclaration).type); break;
+      case k.InterfaceDeclaration: case k.EnumDeclaration: declared.set((node as Ast.InterfaceDeclaration).name.text, undefined); break;
+      case k.ClassDeclaration: if ((node as Ast.ClassDeclaration).name) declared.set((node as Ast.ClassDeclaration).name!.text, undefined); break;
+      case k.AsExpression: case k.TypeAssertionExpression: {
+        if (PLAIN_TYPES.some((kind) => (node as Ast.AsExpression).type.kind === k[kind])) break;
+        const read = skipOuter(mod, (node as Ast.AsExpression).expression);
+        const name = read.kind === k.Identifier ? (read as Ast.Identifier).text : memberRead(mod, read);
+        if (name !== undefined) (read.kind === k.Identifier ? cast : out).add(name);
+        break;
+      }
+      case k.BindingElement: {
+        const { propertyName, name, dotDotDotToken } = node as Ast.BindingElement;
+        const own = nameOf(name);
+        const key = nameOf(propertyName ?? name);
+        if (own && key && !dotDotDotToken && node.parent.kind === k.ObjectBindingPattern) bound.add(`${own}\0${key}`);
+        break;
+      }
     }
     node.forEachChild(visit);
   };
   visit(mod.sourceFile);
+  const asked = new Map<string, boolean>();
+  /** `unknown`, `object`, `{}`, `Record<string, unknown>`, a list of such, a type parameter; also beside `null` or `undefined`. */
+  const says = (type: Ast.Node | undefined, depth: number): boolean => {
+    if (!type) return false;
+    if (depth > 6 || type.kind === k.UnknownKeyword || type.kind === k.ObjectKeyword) return true;
+    switch (type.kind) {
+      case k.TypeLiteral: return (type as Ast.TypeLiteralNode).members.every((member) => member.kind === k.IndexSignature && says((member as Ast.IndexSignatureDeclaration).type, depth + 1));
+      case k.UnionType: return (type as Ast.UnionTypeNode).types.some((each) => says(each, depth + 1));
+      case k.ArrayType: return says((type as Ast.ArrayTypeNode).elementType, depth + 1);
+      case k.TypeOperator: return says((type as Ast.TypeOperatorNode).type, depth + 1);
+      case k.ParenthesizedType: return says((type as Ast.ParenthesizedTypeNode).type, depth + 1);
+      case k.TypeReference: {
+        const { typeName, typeArguments } = type as Ast.TypeReferenceNode;
+        const name = typeName.kind === k.Identifier ? (typeName as Ast.Identifier).text : undefined;
+        if (name !== undefined && parameters.has(name)) return true;
+        if (name !== undefined && declared.has(name)) return says(declared.get(name), depth + 1) || !!typeArguments?.some((each) => says(each, depth + 1));
+        if (name !== undefined && OF_ARGUMENTS.has(name)) return !!typeArguments?.some((each) => says(each, depth + 1));
+        const text = type.getText(mod.sourceFile);
+        let answer = asked.get(text);
+        if (answer === undefined) asked.set(text, answer = hidesData(mod, typeAt(mod, type), 0));
+        return answer;
+      }
+      case k.IndexedAccessType: case k.ConditionalType: case k.MappedType: case k.IntersectionType: case k.TypeQuery: return hidesData(mod, typeAt(mod, type), 0);
+      default: return false;
+    }
+  };
+  for (const { name, type } of members) if (!out.has(name) && says(type, 0)) out.add(name);
+  for (const each of bound) {
+    const [name, key] = each.split('\0') as [string, string];
+    if (cast.has(name)) out.add(key);
+  }
   return mod.namesOfLoose = out;
 }
+
+/** Types of the language that hold what their arguments say. */
+const OF_ARGUMENTS: ReadonlySet<string> = new Set(['Array', 'ReadonlyArray', 'Record', 'Partial', 'Required', 'Readonly', 'NonNullable']);
+
+/** Types a cast to reads no field with. */
+const PLAIN_TYPES = ['StringKeyword', 'NumberKeyword', 'BooleanKeyword', 'NeverKeyword', 'LiteralType'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
 
 /** The name a member is read or written by (`loc.state`, `loc['state']`). */
 function memberRead(mod: ModuleAnalysis, node: Ast.Node): string | undefined {
@@ -109,9 +157,6 @@ function memberRead(mod: ModuleAnalysis, node: Ast.Node): string | undefined {
   const key = (node as Ast.ElementAccessExpression).argumentExpression;
   return key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral ? (key as Ast.StringLiteral).text : undefined;
 }
-
-/** Whether a module's text casts or narrows a name at all. */
-const LOOSE_CAST = /\bas\b|\bin\b/;
 
 /**
  * Whether a member's type may hide data below no name of its own: `unknown` and the like (see `looselyTyped`), a list of
@@ -140,10 +185,22 @@ export function hidesInMembers(mod: ModuleAnalysis, type: Sync.Type, depth = 0):
   const own = withoutNullish(mod, type);
   const reach = own.flags & (TypeFlags.Any | TypeFlags.Unknown) ? undefined : dataReach(mod, own);
   if (reach !== 'unknown') return reach === 'nothing';
-  if (depth > 3) return false;
+  const known = mod.facts.hiddenInMembers.get(own.id);
+  if (known !== undefined) return known;
+  const hidden = depth < 3 && hiddenInNamed(mod, own, depth);
+  mod.facts.hiddenInMembers.set(own.id, hidden);
+  return hidden;
+}
+
+/** How many members a type may have for each to be looked at: a location or an options object, not the props of a design system. */
+const MEMBERS = 40;
+
+function hiddenInNamed(mod: ModuleAnalysis, own: Sync.Type, depth: number): boolean {
+  const { TypeFlags } = mod.host.backend.sync;
   if (own.flags & (TypeFlags.Union | TypeFlags.Intersection)) return (own as Sync.UnionOrIntersectionType).getTypes().every((member) => hidesInMembers(mod, member, depth + 1));
   if (!(own.flags & TypeFlags.Object) || mod.facts.isList(own) || mod.facts.callSignaturesOf(own).length || mod.checker.getIndexInfosOfType(own).length) return false;
-  return mod.checker.getPropertiesOfType(own).every(({ name }) => {
+  const properties = mod.checker.getPropertiesOfType(own);
+  return properties.length <= MEMBERS && properties.every(({ name }) => {
     const member = mod.facts.propertyType(own, name);
     return !!member && !(member.flags & TypeFlags.Any) && (hidesData(mod, member, 0) || hidesInMembers(mod, member, depth + 1));
   });
@@ -169,10 +226,20 @@ export function looseGifts(mod: ModuleAnalysis, names: ReadonlySet<string>): Loo
   const k = mod.kind;
   const out: LooseGift[] = [];
   const typed = new Set<string>();
-  const dataOf = (value: Ast.Node): string[] => {
+  const writtenIn = (property: Ast.Node): Ast.Node | undefined => property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+    : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+    : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
+  const dataOf = (value: Ast.Node): readonly string[] => {
     const plain = skipOuter(mod, value);
     if (PLAIN.some((kind) => plain.kind === k[kind])) return [];
-    return [...new Set([...carriedAt(mod, value), ...dataIn(mod, typeAt(mod, value)), ...looseData(mod, value)])];
+    // (An object or a list written out holds what is written in it: its own type is not asked for.)
+    const within = plain.kind === k.ObjectLiteralExpression ? (plain as Ast.ObjectLiteralExpression).properties.map(writtenIn)
+      : plain.kind === k.ArrayLiteralExpression ? [...(plain as Ast.ArrayLiteralExpression).elements].map((each) => (each.kind === k.SpreadElement ? (each as Ast.SpreadElement).expression : each)) : undefined;
+    if (within) return [...new Set(within.flatMap((each) => (each ? dataOf(each) : [])))];
+    // (Asked for this module's own check and again for the project's.)
+    let known = mod.dataPut.get(value);
+    if (!known) mod.dataPut.set(value, known = [...new Set([...carriedAt(mod, value), ...dataIn(mod, typeAt(mod, value)), ...looseData(mod, value)])]);
+    return known;
   };
   const give = (value: Ast.Node, name: string, memberOf: () => (LooseMember & { typed: string }) | undefined): void => {
     const typenames = mod.followedLoosely.has(value) ? [] : dataOf(value);

@@ -409,6 +409,8 @@ export class ModuleAnalysis {
   /** Data handed to a place typed loosely that `followLoose` followed, and what the walk saw put into an object there. */
   readonly followedLoosely = new Set<Ast.Node>();
   readonly keptLoosely: LooseGift[] = [];
+  /** The schema types of values of this module put into members of a loose name, by the value. */
+  readonly dataPut = new Map<Ast.Node, readonly string[]>();
   /** `genericEffects` by function, parameter and whether the data is its items; null while it is being walked. */
   genericSummaries = new Map<string, Effects | null>();
   /** Fixtures passed to fragment parameters (see `FixtureSite`). */
