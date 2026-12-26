@@ -37,6 +37,7 @@ import {
 } from 'graphql';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from '../ir.ts';
+import { quote } from '../shared/literal.ts';
 import { modulesNamingFunction } from './scope.ts';
 
 /**
@@ -573,8 +574,6 @@ function splitTop(text: string, separators: string): string[] {
   return pieces.filter(Boolean);
 }
 
-const quote = (text: string) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
-
 /**
  * Prints a value, on one line when it fits in 100 columns, else a field per line. An object
  * with `args` is a function of them (see `printFunction`); a field named as an argument of
@@ -590,7 +589,7 @@ export function print(value: Value, indent: string, echo: ReadonlySet<string> = 
   let text: string;
   if (value.kind === 'leaf') text = value.text;
   else {
-    const entries = [...value.fields].map(([key, field]) => [key, field] as const);
+    const entries = [...value.fields];
     const entry = (key: string, field: Value, at: string) =>
       echo.has(key) && field.kind === 'leaf' && !field.list ? key : `${key}: ${print(field, at)}`;
     const comments = entries.map(([key, field]) => (field.kind === 'object' && field.args ? perValue(key, field, field.args) : undefined));
