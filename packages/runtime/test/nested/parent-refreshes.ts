@@ -335,6 +335,7 @@ export function parentRefreshes(
       [false, true],
       [undefined, false],
     ] as const) {
+      if (!strict && !view.StrictMode) continue; // The first row already ran it.
       it(`${cacheName}: an item removed from ${where} of a nested feed${refetchOption === false ? ' (refetch: false)' : ''}${strict ? '' : ' outside StrictMode'} never shows again`, async () => {
         const server = createServer();
         const client = server.client(exchange());
