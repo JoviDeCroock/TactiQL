@@ -6,6 +6,27 @@ import { registry, TOPIC_NAMES, type Topic } from '@tactiql/compiler';
 import { describe, expect, it } from 'vitest';
 import { answer, fixture, here, runHere, scratch, tactiql, tactiqlIn } from './cli-run.ts';
 
+/** A project with the schema of one of the compiler's fixtures, a tsconfig and the runtime's types, and what writes a file of it. */
+function scratchProject(prefix: string, schemaOf: string) {
+  const dir = mkdtempSync(join(scratch, prefix));
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  };
+  cpSync(join(fixture, '..', schemaOf, 'schema.graphql'), join(dir, 'schema.graphql'));
+  const compilerOptions = {
+    strict: true,
+    module: 'esnext',
+    moduleResolution: 'bundler',
+    jsx: 'preserve',
+    noEmit: true,
+    types: [],
+  };
+  write('tsconfig.json', JSON.stringify({ compilerOptions, include: ['src'] }));
+  write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+  return { dir, write };
+}
+
 describe('tactiql agents', () => {
   it('prints the guide with a row for every documented code, and stays short', async () => {
     const { stdout, status } = await tactiql('agents');
@@ -114,28 +135,8 @@ describe('tactiql agents', () => {
     // Three problems with a fix: a method taken off the api (TACTIQL1120), api.live() without signals
     // (TACTIQL1147, a fix of the config file), a client made at the top of a server module (TACTIQL1186,
     // whose fix calls it in every module). The client in held.ts only has a fix once fetch is called on it.
-    const dir = mkdtempSync(join(scratch, 'fix-'));
-    const write = (file: string, text: string) => {
-      mkdirSync(dirname(join(dir, file)), { recursive: true });
-      writeFileSync(join(dir, file), text);
-    };
+    const { dir, write } = scratchProject('fix-', 'rsc');
     const read = (file: string) => readFileSync(join(dir, file), 'utf8');
-    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write(
-      'tsconfig.json',
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'preserve',
-          noEmit: true,
-          types: [],
-        },
-        include: ['src'],
-      }),
-    );
-    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
     write(
       'tactiql.config.json',
       '{\n  "schema": "schema.graphql",\n  "keyFields": false,\n  "serverComponents": true\n}\n',
@@ -200,20 +201,7 @@ describe('tactiql agents', () => {
   });
 
   it('check --fix leaves a suggested fix (TACTIQL1019) unapplied, says what it would write, and exits as the check after it', async () => {
-    const dir = mkdtempSync(join(scratch, 'suggested-'));
-    const write = (file: string, text: string) => {
-      mkdirSync(dirname(join(dir, file)), { recursive: true });
-      writeFileSync(join(dir, file), text);
-    };
-    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write(
-      'tsconfig.json',
-      JSON.stringify({
-        compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', noEmit: true, types: [] },
-        include: ['src'],
-      }),
-    );
-    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+    const { dir, write } = scratchProject('suggested-', 'rsc');
     write('tactiql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false\n}\n');
     const list =
       "import { startQuery } from './graphql';\n\ntype Iteratee<T> = ((row: T) => unknown) | string;\n" +
@@ -562,27 +550,7 @@ describe('tactiql init: what it leaves for coding agents', () => {
 describe('tactiql check: the topics of the agents guide', () => {
   /** A project with one module per thing `check` points at, and modules that use none. */
   async function topicsProject(): Promise<string> {
-    const dir = mkdtempSync(join(scratch, 'topics-'));
-    const write = (file: string, text: string) => {
-      mkdirSync(dirname(join(dir, file)), { recursive: true });
-      writeFileSync(join(dir, file), text);
-    };
-    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write(
-      'tsconfig.json',
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'preserve',
-          noEmit: true,
-          types: [],
-        },
-        include: ['src'],
-      }),
-    );
-    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+    const { dir, write } = scratchProject('topics-', 'rsc');
     write(
       'tactiql.config.json',
       JSON.stringify({ schema: 'schema.graphql', keyFields: false, serverComponents: true }),
@@ -662,27 +630,7 @@ describe('tactiql check: the topics of the agents guide', () => {
 
   it('names again for a module with startQuery(object), later-parts for one whose operation has a part another module defers', async () => {
     // What only the compiled operations tell: the object's type makes startQuery(todo) a read by key, the <Later> is in another module.
-    const dir = mkdtempSync(join(scratch, 'compiled-topics-'));
-    const write = (file: string, text: string) => {
-      mkdirSync(dirname(join(dir, file)), { recursive: true });
-      writeFileSync(join(dir, file), text);
-    };
-    cpSync(join(fixture, '..', 'later', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write(
-      'tsconfig.json',
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'preserve',
-          noEmit: true,
-          types: [],
-        },
-        include: ['src'],
-      }),
-    );
-    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+    const { dir, write } = scratchProject('compiled-topics-', 'later');
     write('tactiql.config.json', JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
     write(
       'src/Details.tsx',
