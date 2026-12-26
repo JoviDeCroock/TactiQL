@@ -13,7 +13,7 @@ import { compactArtifact, TypeLists, writeArtifact } from '../src/link/compact.t
 import { Compiler, loadConfig, resolveConfig, type ResolvedConfig } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { artifactsIn } from './artifacts.ts';
-import { bigSchema } from './big-schema.ts';
+import { bigSchema, shapes } from './big-schema.ts';
 import { copyFixture } from './projectRuntime.ts';
 
 const examples = join(import.meta.dirname, '..', '..', '..', 'examples');
@@ -135,25 +135,7 @@ describe('compact artifacts expand to the artifacts they replace', () => {
     async () => {
       const schema = bigSchema();
       const root = bigProject(schema.sdl);
-      writeFileSync(
-        join(root, 'src', 'shapes.ts'),
-        `import { startMutation, startQuery } from './graphql';
-export function nodeTitle(id: string) {
-  const node = startQuery().node({ id });
-  return node?.__typename === 'Issue' ? node.title : node?.id;
-}
-export function timeline(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.__typename);
-}
-export function act() {
-  const mutation = startMutation();
-  return async (subjectId: string) => (await mutation.${schema.mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
-}
-export function timelineActors(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
-}
-`,
-      );
+      writeFileSync(join(root, 'src', 'shapes.ts'), shapes(schema.mutation));
       const artifacts = await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
       const { compacted } = roundTrip(artifacts);
       expect(compacted).toBe(4);

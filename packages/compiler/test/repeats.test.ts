@@ -51,7 +51,7 @@ import {
 } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { artifactsIn } from './artifacts.ts';
-import { bigSchema } from './big-schema.ts';
+import { bigSchema, shapes } from './big-schema.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const examples = join(import.meta.dirname, '..', '..', '..', 'examples');
@@ -211,22 +211,7 @@ describe('a document writes each field once and asks for what it did', () => {
       const schema = bigSchema();
       const { changed, bytes, oracle } = await compare(
         project(schema.sdl, {
-          'shapes.ts': `import { startMutation, startQuery } from './graphql';
-export function nodeTitle(id: string) {
-  const node = startQuery().node({ id });
-  return node?.__typename === 'Issue' ? node.title : node?.id;
-}
-export function timeline(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.__typename);
-}
-export function timelineActors(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
-}
-export function act() {
-  const mutation = startMutation();
-  return async (subjectId: string) => (await mutation.${schema.mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
-}
-`,
+          'shapes.ts': shapes(schema.mutation),
         }),
       );
       // The `Node` position read by `__typename` wrote `__typename id` again for each of its 300 types.
