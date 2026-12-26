@@ -25,6 +25,7 @@ import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { pipe, subscribe } from 'wonka';
 import { expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { random } from '../../compiler/test/random.ts';
 import type { CompiledDefinition, CompiledFeedDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { afterCacheExchange, tagOf } from '../src/reasons.ts';
@@ -86,21 +87,6 @@ const mark: OperationArtifact = {
   typenames: ['Todo'],
   patch: { keys: {}, typed: { Todo: { keys: { Todo: ['id'] } } } },
 };
-
-/** A small generator with a fixed seed (mulberry32). */
-function random(seed: number) {
-  let a = seed;
-  const next = () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    chance: (p: number) => next() < p,
-    pick: <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]!,
-  };
-}
 
 /** `v3#7`: the state after three mutations, as request 7 found it. */
 const parse = (text: string | undefined) => {

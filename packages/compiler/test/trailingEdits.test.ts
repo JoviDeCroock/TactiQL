@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests, generate } from '../bench/app.ts';
 import { BuildSession, type BackendName } from '../src/index.ts';
+import { generator } from './random.ts';
 
 const STEPS = Number(process.env.TACTIQL_TRAILING_STEPS ?? 24);
 const SEED = Number(process.env.TACTIQL_TRAILING_SEED ?? 20261222);
@@ -23,18 +24,6 @@ const roots: string[] = [];
 afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
-
-/** A small deterministic generator (mulberry32). */
-function random(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 interface Kind {
   readonly name: string;
@@ -142,7 +131,7 @@ describe('a change at the end of a file', () => {
         const handed = new Map<string, string>();
         for (const file of session.compiler!.sourceFiles())
           handed.set(file, shown(root, session.transform(file, readFileSync(file, 'utf8'))));
-        const next = random(SEED + (backend === 'tsrs' ? 1 : 0));
+        const next = generator(SEED + (backend === 'tsrs' ? 1 : 0));
         const atEnd = { quiet: 0, reported: 0 };
         let noCode = 0;
         for (let step = 0; step < STEPS; step++) {
