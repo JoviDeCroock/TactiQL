@@ -23,7 +23,7 @@ import { Client, cacheExchange, fetchExchange, subscriptionExchange, type Exchan
 import { buildSchema, execute, parse } from 'graphql';
 import { pipe, subscribe } from 'wonka';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { OperationArtifact } from '../src/index.ts';
+import { afterCacheExchange, type OperationArtifact } from '../src/index.ts';
 import { gate, steady, until, type View } from './scenarios.ts';
 import { requestLog } from '../src/testing.ts';
 
@@ -134,7 +134,7 @@ function createServer() {
       });
       return new Client({
         url: 'http://localhost/graphql',
-        exchanges: [cacheExchange, events, fetchExchange],
+        exchanges: [cacheExchange, afterCacheExchange(), events, fetchExchange],
         fetch,
         preferGetMethod: false,
       });
@@ -488,13 +488,8 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       await until(() => expect(view.text()).toBe('kept: Gracemoved: Graceelsewhere'));
       await until(() => expect(trace.filter((step) => step === 'passive')).toHaveLength(2));
       await until(() => expect(open()).toBe(1));
-      // t1, which the commit left, is not asked again; t2, which both show, is. (Preact asks t2 a
-      // second time, the moved call site's own load of its new variables while the mutation's ask
-      // of t2 is on its way: another wasted request, not this one.)
-      await steady(() => {
-        expect(queried(server, from)).not.toContain(T1);
-        expect(queried(server, from)).toContain(T2);
-      });
+      // t1, which the commit left, is not asked again; t2, which both show, is, once.
+      await steady(() => expect(queried(server, from)).toEqual([T2]));
     });
   });
 

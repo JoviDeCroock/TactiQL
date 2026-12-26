@@ -6,12 +6,14 @@ import { cacheExchange, type Client, type Exchange, type ExchangeIO, fetchExchan
 import { filter, map, merge, onPush, pipe, share } from 'wonka';
 import { away as awayFrom } from '../directives.ts';
 import { optimisticForwarded, superseded } from '../ledger.ts';
-import { nameOf, type RequestTag, type Tag, tag, tagging, type Tagging, tagOf } from '../reasons.ts';
+import { nameOf, type RequestReason, type RequestTag, type Tag, tag, tagging, type Tagging, tagOf } from '../reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
 /** Clients made with `afterCacheExchange()` (the exchange is made as the client is). */
 export const observing = new WeakSet<Client>();
+/** Why a call site reads a query for itself, not to have it asked again. */
+const READS: ReadonlySet<RequestReason | undefined> = new Set<RequestReason>(['mount', 'arguments', 'directives', 'client']);
 /** The exchange's mark, so that `connect(options)` does not add a second one. */
 const AFTER_CACHE = Symbol.for('tactiql.afterCache');
 
@@ -236,8 +238,8 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, no
     refilled.add(result);
     return result;
   };
-  // A reader's own read (`mount`) the cache missed while the key's ask for the latest mutation
-  // is on its way: that answer is the reader's too (urql hands a query's results out by key).
+  // A reader's own read (it mounted, or its variables, directive values or client changed: `READS`)
+  // the cache missed while the key's ask for the latest mutation is on its way: that answer is the reader's too (urql hands a query's results out by key).
   // The reader's call site committed before urql's hook subscribed and the mutation's result
   // landed in between: urql let the read through as the ask went out (it handed the key's last
   // result out again as stale), and Graphcache, which counts the key a miss until the answer, would
@@ -245,7 +247,7 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, no
   const waits = (operation: Operation) => {
     if (operation.kind !== 'query' || operation.context.requestPolicy !== 'cache-first' || !acts()) return false;
     const state = tagging.get(client);
-    return !!state?.askedForMutation.has(operation.key) && tagOf(operation)?.reason === 'mount';
+    return !!state?.askedForMutation.has(operation.key) && READS.has(tagOf(operation)?.reason);
   };
   return (operations$) => {
     const shared = pipe(operations$, onPush(refill), share);
