@@ -77,7 +77,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   };
 
   it("selects what a column reads of a row through the table's own types, on TanStack Table 8 and 9", () => {
-    expect(fields('sweepV8.tsx')).toEqual({
+    const v8 = fields('sweepV8.tsx');
+    expect(v8).toEqual({
       Header: ['text'],
       Footer: ['done'],
       ValueOfKey: ['text'],
@@ -92,19 +93,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     });
     // The value of an object column read in its cell, and rows given back as sub-rows: not followed, TACTIQL1001.
     expect(errors('sweepV8.tsx')).toEqual(['24:67 TACTIQL1001', '67:114 TACTIQL1001']);
-    expect(fields('sweepV9.tsx')).toEqual({
-      Header: ['text'],
-      Footer: ['done'],
-      ValueOfKey: ['text'],
-      ObjectValue: ['author'],
-      RowValueByString: ['done'],
-      Display: ['done'],
-      Meta: ['text'],
-      FilterFn: ['done'],
-      SortingFn: ['text'],
-      RowId: [],
-      SubRows: ['author', 'todos'],
-    });
+    expect(fields('sweepV9.tsx')).toEqual(v8);
     // Columns a helper makes at module level (`column.columns([...])`, `column.display(...)`) are followed: no code hands
     // the helper data, so it holds none (was: taken for a list that keeps data, TACTIQL1001 local-list and TACTIQL1013).
     expect(errors('sweepV9.tsx')).toEqual(['26:82 TACTIQL1001', '69:78 TACTIQL1001']);
@@ -126,7 +115,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
       ChosenColumns: ['done', 'text'],
     });
     expect(errors('tableV8.tsx')).toEqual(['50:46 TACTIQL1001']);
-    expect(fields('tableV9.tsx')).toEqual({ ...v8, HelperFn: [] });
+    expect(fields('tableV9.tsx')).toEqual(v8);
     // `<table.FlexRender cell={cell} />` renders what the table was given, whose columns are followed where it is made: no
     // diagnostic of its own (was TACTIQL1055, "may be any component").
     expect(errors('tableV9.tsx')).toEqual(['52:61 TACTIQL1001']);

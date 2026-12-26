@@ -23,9 +23,9 @@ export function containers(suite: Suite): void {
     // Was: only the key fields, the text and done read from the container never selected.
     expect(compile('typedContainers.ts').diagnostics).toEqual([]);
     for (const fn of ['AnnotatedMap', 'FromEntries', 'GroupBy']) {
-      expect((await run('typedContainers.ts', fn)).value).toEqual([expect.any(String), expect.any(String)]);
+      expect((await run('typedContainers.ts', fn)).value).toEqual(['todo 1', 'todo 2']);
     }
-    expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([expect.any(Boolean), expect.any(Boolean)]);
+    expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([false, true]);
   });
 
   it('reports data cast to never on its way into Object.groupBy, at the cast, with a fix that runs', async () => {

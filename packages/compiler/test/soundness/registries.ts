@@ -203,13 +203,7 @@ export function registries(suite: Suite): void {
         (diagnostic) =>
           `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.recipe}`,
       ),
-    ).toEqual(
-      [
-        '10:91 error TACTIQL1129 undefined',
-        '10:91 error TACTIQL1129 undefined',
-        '18:78 warning TACTIQL1276 provide',
-      ].map((line) => line.replace(' undefined', ` ${inserts[0]!.recipe}`)),
-    );
+    ).toEqual(['10:91 error TACTIQL1129 fill', '10:91 error TACTIQL1129 fill', '18:78 warning TACTIQL1276 provide']);
     expect(inserts[0]!.message).toContain(
       'has no "author", which feedContextReaders_Authors_useFeedContext_pages (feedContextReaders.tsx:19) reads on each Todo of that list',
     );

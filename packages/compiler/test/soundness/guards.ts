@@ -375,10 +375,9 @@ export function guards(suite: Suite): void {
     expect((await run('pathWrites.ts', 'OtherProvenIndex', rows(), 2)).value).toBe(1);
     expect((await run('pathWrites.ts', 'OtherMappedEntry', rows(), 1)).value).toBe(1);
     expect((await run('pathWrites.ts', 'EventTiming', { limit: 2 }, {})).value).toBe(2);
-    // An unknown index that is the one read after all: the development check says so at the read.
-    await expect(run('pathWrites.ts', 'OtherNumericIndex', rows(), 0)).resolves.toBeDefined();
-    await expect(run('pathWrites.ts', 'OtherMappedEntry', rows(), 0)).resolves.toBeDefined();
-    // Where a path does lead from the write to the read, it is still an error.
+    // Index 0 is guarded in the source: nothing is written and the check stays quiet.
+    expect((await run('pathWrites.ts', 'OtherNumericIndex', rows(), 0)).value).toBe(1);
+    expect((await run('pathWrites.ts', 'OtherMappedEntry', rows(), 0)).value).toBe(1);
     // A `break` that leaves what the read is in, from a block, a switch or a loop the read is in, and on.
     expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, true)).value).toBe(0);
     expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, false)).value).toBe(2);
