@@ -1,6 +1,6 @@
 {
   "name": "@tactiql/runtime",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Runtime for tactiql compiled operations, built on urql",
   "keywords": [
     "graphql",
