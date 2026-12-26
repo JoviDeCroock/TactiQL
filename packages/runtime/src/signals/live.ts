@@ -3,7 +3,7 @@
  * while nothing observes them and request while something does.
  */
 import { batch, computed, effect, type ReadonlySignal, Signal, untracked } from '@preact/signals-core';
-import { type Client, type CombinedError, createRequest, type OperationResult } from '@urql/core';
+import { type Client, type CombinedError, createRequest, type OperationResult, stringifyVariables } from '@urql/core';
 import { abortableResult, answerOf, cachePartial, carried, type CompiledDefinition, type CompiledFeedDefinition, consumePreload, definitionVariables, emptyRoot, failedWith, isDefinition, isFeedDefinition, networkAnswer, onNetworkAnswer, onPreload, preloaded, readCache, registerTarget, requestPolicyOf, sameShape, skippedBy, type Target, untilAborted } from '../client.ts';
 import { errorEntries, NO_ERRORS, queryError } from '../errors.ts';
 import { guardData, liveMocks, markStale, type MockedState, sentVariables } from '../guard.ts';
@@ -743,9 +743,12 @@ export function followClient(clients: ReadonlySignal<Client | null>, client: Cli
   };
 }
 
-/** The names of the variables that differ between two requests (`arguments`, as for components). */
+/**
+ * The names of the variables that differ between two requests (`arguments`, as for components), as urql's request key
+ * tells them apart: an input object with its fields in another order is the same one.
+ */
 export function changedNames(before: Record<string, unknown>, now: Record<string, unknown>): string[] {
-  return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((name) => JSON.stringify(before[name]) !== JSON.stringify(now[name]));
+  return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((name) => stringifyVariables(before[name]) !== stringifyVariables(now[name]));
 }
 
 /** `[arg, options]` of a call that takes the definition's argument only when it has one. */
