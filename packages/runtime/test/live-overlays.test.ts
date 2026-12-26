@@ -26,6 +26,11 @@ import {
 } from './optimistic.ts';
 import { until } from './scenarios.ts';
 
+const caches = [
+  ['document cache', () => cacheExchange],
+  ['Graphcache', () => graphcache()],
+] as const;
+
 describe('api.live(): kept data shows the overlays pending now', () => {
   type Row = { id: string; done: boolean };
   const rows: CompiledDefinition = {
@@ -64,10 +69,6 @@ describe('api.live(): kept data shows the overlays pending now', () => {
     typenames: ['Todo'],
     entities: { Todo: { keys: ['id'], fields: ['done'] } },
   };
-  const caches = [
-    ['document cache', () => cacheExchange],
-    ['Graphcache', () => graphcache()],
-  ] as const;
 
   /**
    * A live query of `t1` shown, a pending optimistic toggle of it, then something that keeps
@@ -305,10 +306,6 @@ describe('a response requested before a mutation settled', () => {
     entities: { Todo: { keys: ['id'], fields: ['done'] } },
     optimistic: { keys: { Todo: ['id'] } },
   };
-  const caches = [
-    ['document cache', () => cacheExchange],
-    ['Graphcache', () => graphcache()],
-  ] as const;
   /**
    * A response whose body arrives a while after its headers, as over a real network (the
    * Next.js server's requests to its own route): urql delivers the answer once it is all in.
@@ -476,15 +473,7 @@ describe('api.live(): two overlapping edits answered in reverse', () => {
     entities: { Todo: { keys: ['id'], fields: ['done'] } },
     optimistic: { keys: { Todo: ['id'] } },
   };
-  const gate = () => {
-    let release!: () => void;
-    const wait = new Promise<void>((resolve) => (release = resolve));
-    return { wait, release };
-  };
-  describe.each([
-    ['document cache', () => cacheExchange],
-    ['Graphcache', () => graphcache()],
-  ] as const)('%s', (cacheName, cache) => {
+  describe.each(caches)('%s', (cacheName, cache) => {
     it.each([
       ['run as called, the default refetch', undefined, false],
       ['run as called, refetch: false', false, false],
@@ -506,7 +495,7 @@ describe('api.live(): two overlapping edits answered in reverse', () => {
           if (input.operationName === edit.name) {
             const index = orders.push(input.variables.done) - 1;
             if (!runOnReply) serverValue = input.variables.done;
-            await replies[index]!.wait;
+            await replies[index]!.promise;
             if (runOnReply) serverValue = input.variables.done;
             return Response.json({ data: { setDone: todo(input.variables.done) } });
           }

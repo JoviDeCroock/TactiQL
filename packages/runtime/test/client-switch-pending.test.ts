@@ -7,7 +7,7 @@ import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { overlayCount } from '../src/optimistic.ts';
-import { until } from './scenarios.ts';
+import { gate, until } from './scenarios.ts';
 import { frameworks, mount } from './framework-views.ts';
 
 const artifact: OperationArtifact = {
@@ -27,14 +27,6 @@ const edit: OperationArtifact = {
   entities: { Todo: { keys: ['id'], fields: ['text'] } },
   optimistic: { keys: { Todo: ['id'] } },
 };
-
-function gate() {
-  let release!: () => void;
-  const wait = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { wait, release };
-}
 
 describe.each(frameworks)('%s', (framework) => {
   describe.each(['next', 'previous'] as const)('%s', (direction) => {
@@ -59,12 +51,12 @@ describe.each(frameworks)('%s', (framework) => {
               const input = JSON.parse(String(init?.body)) as { operationName: string; variables: { offset: number } };
               if (input.operationName === edit.name) {
                 requests.push('mutation');
-                await mutationReply.wait;
+                await mutationReply.promise;
                 return Response.json({ data: { editTodo: todo(0, 'A saved') } });
               }
               const offset = input.variables.offset;
               requests.push(String(offset));
-              if (name === 'A' && offset === 1) await pageReply.wait;
+              if (name === 'A' && offset === 1) await pageReply.promise;
               return Response.json({ data: { todos: [todo(offset, `${name}${offset}`)] } });
             },
           });
