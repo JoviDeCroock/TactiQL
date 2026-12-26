@@ -77,7 +77,7 @@ compiler's own page on both caches, in React and Preact.
 
 ## A part asked alone
 
-The compiler gives a part a `retry` operation (`<label>_retry`) when its object can be asked by its key (`node(id:)`, or the config's `refetch` field for its type) and the part is in no list; `tactiql print` says which way each part's retry asks. The code: `retryParts` and `askPart` in `src/parts.ts`, `answerWith` in `src/hydration.ts`.
+The compiler gives a part a `retry` operation (`<label>_retry`) when its object can be asked by its key (`node(id:)`, or the config's `refetch` field for its type) and the part is in no list; `tactiql print` says which way each part's retry asks. The code: `retryParts` and `askPart` in `src/parts.ts`, `answerWith` in `src/hydration/restore.ts`.
 
 - A client of `connect()` whose queries pass through a cache (document cache, Graphcache): the retry sends the part's operation alone, `network-only`, with the query's variables it takes and the object's key (`part` in the request log, `cause.name` the label); the `<Later>` is `pending` until it is given. — later/retry-alone.ts › a part's retry asked alone › asks the part alone (document cache, Graphcache)
 - The answer is merged at the part's place into the query's latest result, the part's errors replaced by the retry's, and given to the query as the network's answer (`answerWith`, through the cache, which keeps it; `carried`, which sets the key's errors and tells call sites that hold their result): mounting again reads it from the cache, also after the reader left before the answer. — › answered after its reader left (document cache, Graphcache)
