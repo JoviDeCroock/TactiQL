@@ -50,7 +50,7 @@ export interface OptimisticValue {
 }
 
 /** What the compiler lists per typename for patching results: key fields, and the fields a result's object patches. */
-export type EntityFields = Readonly<Record<string, { readonly keys: readonly string[]; readonly fields: readonly string[] }>>;
+export type EntityFields = Readonly<Record<string, { readonly keys: readonly string[]; readonly fields: readonly string[]; readonly objects?: readonly string[] }>>;
 
 /**
  * What a query selects under a nullable object field, by response key: 0 for a leaf or a list, the shape below for an object.

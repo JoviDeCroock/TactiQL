@@ -31,7 +31,7 @@ export const entityKey = (typename: string, values: readonly unknown[]) => `${ty
  * The objects with key fields in a result (`fields` lists what the operation selects on
  * each type that patches): each with the fields the result has of those. A field holding
  * another such object points at it; one holding an object without key fields, or a list
- * of objects, is not patched (only the objects inside it are).
+ * of objects, is not patched (only the objects inside it are) unless the compiler says the result has all of it.
  */
 export function collectResult(data: unknown, fields: EntityFields, out: Map<string, Entity>, direct?: Set<string>): string | undefined {
   if (Array.isArray(data)) {
@@ -60,9 +60,9 @@ export function collectResult(data: unknown, fields: EntityFields, out: Map<stri
     if (child !== undefined) entity.fields.set(name, new Ref(child));
     else if (value === null || !(isObject(value) || (Array.isArray(value) && value.some((item) => isObject(item) || Array.isArray(item))))) {
       entity.fields.set(name, value);
-    } else if (wholeList(value, fields)) {
-      // A list of objects without keys the compiler lists as carried (every query reads no
-      // more of its items than the result has): written whole, in place of the query's.
+    } else if (wholeList(value, fields) || type!.objects?.includes(name)) {
+      // A list of objects without keys (or in an event, one such object) the compiler lists as carried (every
+      // query reads no more of it than the result has): written whole, in place of the query's.
       entity.fields.set(name, value);
     }
   }

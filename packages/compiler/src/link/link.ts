@@ -244,14 +244,15 @@ export interface LinkResult {
   /**
    * For a mutation or subscription: the objects with key fields its result can hold, by
    * typename, with their key fields and the fields without arguments it selects on them
-   * (lists of objects left out). The runtime writes them on the same objects on screen.
+   * (lists of objects left out). The runtime writes them on the same objects on screen; `objects`: a
+   * subscription's fields that hold an object without key fields, which it writes whole (see `eventValues`).
    */
-  entities: Record<string, { keys: readonly string[]; fields: readonly string[] }> | undefined;
+  entities: Record<string, { keys: readonly string[]; fields: readonly string[]; objects?: readonly string[] }> | undefined;
   /** The document with comments on what was selected for the cache or for other queries; when anything was. */
   annotated: string | undefined;
   /**
    * A subscription: what queries read of the objects its event holds that the event cannot
-   * bring (`User.avatar`, a field with arguments; a list of objects with key fields; what they
+   * bring (`User.avatar`, a field with arguments; a list of objects with key fields; an object without key fields it cannot carry whole; what they
    * read on the members of an interface the event does not narrow to), sorted.
    */
   unbrought?: string[] | undefined;

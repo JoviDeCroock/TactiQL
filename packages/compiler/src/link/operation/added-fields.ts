@@ -2,10 +2,11 @@
  * Fields linking adds beside those the code reads: keys and typenames for the cache, optimistic values, pages.
  */
 import { getNamedType, getNullableType, isAbstractType, isCompositeType, isInterfaceType, isListType, isNonNullType, isObjectType, type GraphQLInterfaceType, type GraphQLObjectType, type GraphQLOutputType } from 'graphql';
-import { createSelectionSet, walkSelectionSets, type Argument, type ArgValue, type FieldNode, type FragmentIR, type SelectionSet } from '../../ir.ts';
+import { createSelectionSet, walkSelectionSets, type Argument, type FieldNode, type FragmentIR, type SelectionSet } from '../../ir.ts';
 import { printArguments } from '../../shared/print.ts';
 import { cloneSet, hash } from '../link-functions.ts';
 import type { LinkResult } from '../link.ts';
+import { carriesReads, type EventReads, eventValues, isRead, isVariable } from './event-values.ts';
 import { LinkState } from './link-state.ts';
 
 export abstract class AddedFields extends LinkState {
@@ -165,13 +166,12 @@ export abstract class AddedFields extends LinkState {
     }
     // A subscription's event asks nothing again: what it carries is all a screen gets of an
     // object it moves a link to. Below the links it adds, it carries what queries read there
-    // too, at every level, and a list of objects without keys whole (see `optimisticValues`).
+    // too, at every level, and a list or an object without keys whole (see `optimisticValues`).
     const event = this.operation.operation === 'subscription';
-    const varies = (value: ArgValue): boolean =>
-      value.kind === 'variable' || (value.kind === 'list' && value.items.some(varies)) || (value.kind === 'object' && value.fields.some((field) => varies(field.value)));
-    const keylessList = (type: GraphQLOutputType) => {
+    const reads = this.eventReads();
+    const keyless = (type: GraphQLOutputType) => {
       const named = getNamedType(type);
-      return isListType(getNullableType(type)) && isCompositeType(named) && !keyedTypes(named.name).length;
+      return isCompositeType(named) && !keyedTypes(named.name).length;
     };
     const collect = (sets: readonly SelectionSet[]) => {
       const candidates: { set: SelectionSet; name: string; child: string | undefined }[] = [];
@@ -203,7 +203,7 @@ export abstract class AddedFields extends LinkState {
               if (!entry.includes('(')) continue;
               const field = entry.slice(0, entry.indexOf('('));
               const args = this.host.argumentsRead?.(owner, entry);
-              const printed = args && !args.some((arg) => varies(arg.value)) ? printArguments(args) : undefined;
+              const printed = args && !args.some((arg) => isVariable(arg.value)) ? printArguments(args) : undefined;
               if (printed !== undefined && [...set.fields.values()].some((node) => node.name === field && printArguments(node.args) === printed)) continue;
               this.unbrought.add(`${set.type}.${field}`);
             }
@@ -223,8 +223,9 @@ export abstract class AddedFields extends LinkState {
           const named = getNamedType(definition.type);
           if (!isCompositeType(named)) candidates.push({ set, name, child: undefined });
           else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) candidates.push({ set, name, child: named.name });
-          else if (event && keylessList(definition.type)) candidates.push({ set, name, child: named.name });
-          else if (event && isListType(getNullableType(definition.type))) this.unbrought.add(`${set.type}.${name}`);
+          else if (event && keyless(definition.type) && (isListType(getNullableType(definition.type)) || carriesReads(reads, named.name))) {
+            candidates.push({ set, name, child: named.name });
+          } else if (event) this.unbrought.add(`${set.type}.${name}`);
         }
       }
 
@@ -262,6 +263,28 @@ export abstract class AddedFields extends LinkState {
     return noted;
   }
 
+  /** What the project reads on each type, each answer kept as what this link depends on (`sharedReads`). */
+  private eventReads(): EventReads {
+    const { schema, readsOn } = this.host;
+    const consulted = this.sharedReads ??= new Map<string, readonly string[]>();
+    return {
+      schema,
+      keysOf: (type) => this.host.keyFields?.(type) ?? [],
+      argumentsRead: (owner, entry) => this.host.argumentsRead?.(owner, entry),
+      entriesOf: (type) => {
+        const object = schema.getType(type);
+        const own = [type, ...(isObjectType(object) ? object.getInterfaces().map((each) => each.name) : [])];
+        const out: { owner: string; entry: string }[] = [];
+        for (const owner of own) {
+          let entries = consulted.get(`${owner}()`);
+          if (!entries) consulted.set(`${owner}()`, (entries = readsOn?.(owner) ?? []));
+          for (const entry of entries) out.push({ owner, entry });
+        }
+        return out;
+      },
+    };
+  }
+
   /**
    * What a field an optimistic value writes whole (`FieldNode.whole`) selects: below a list or
    * object, every field the project's queries and fragments read on its type (and the types
@@ -275,27 +298,13 @@ export abstract class AddedFields extends LinkState {
    * A subscription's event asks nothing again, so what it carries is all a screen gets: a list of
    * objects without arguments that the event selects is filled the same way, as if a value wrote
    * it whole, and listed in `entities` where every read below it is carried; the runtime then
-   * writes it in place of a query's, as it does a mutation's (its `wholeList`).
+   * writes it in place of a query's, as it does a mutation's (its `wholeList`). So is an object
+   * without key fields that queries read there, where the event can carry all of it (`objects`).
    */
   protected optimisticValues(root: SelectionSet): void {
-    const { schema } = this.host;
-    const readsOn = this.host.readsOn;
-    if (!readsOn) return;
-    const consulted = this.sharedReads ??= new Map<string, readonly string[]>();
-    const entriesOf = (type: string) => {
-      const object = schema.getType(type);
-      const own = [type, ...(isObjectType(object) ? object.getInterfaces().map((each) => each.name) : [])];
-      const out: { owner: string; entry: string }[] = [];
-      for (const owner of own) {
-        let entries = consulted.get(`${owner}()`);
-        if (!entries) consulted.set(`${owner}()`, (entries = readsOn(owner)));
-        for (const entry of entries) out.push({ owner, entry });
-      }
-      return out;
-    };
-    const keysOf = (type: string) => this.host.keyFields?.(type) ?? [];
-    const variable = (value: ArgValue): boolean =>
-      value.kind === 'variable' || (value.kind === 'list' && value.items.some(variable)) || (value.kind === 'object' && value.fields.some((field) => variable(field.value)));
+    if (!this.host.readsOn) return;
+    const reads = this.eventReads();
+    const { schema, entriesOf, keysOf } = reads;
     /** The sets of `name` of a type read with arguments: the literal ones, and whether one has a variable. */
     const argumentSets = (type: string, name: string) => {
       const sets: Argument[][] = [];
@@ -304,7 +313,7 @@ export abstract class AddedFields extends LinkState {
         if (!entry.startsWith(`${name}(`)) continue;
         const args = this.host.argumentsRead?.(owner, entry);
         if (!args) continue;
-        if (args.some((arg) => variable(arg.value))) varies = true;
+        if (args.some((arg) => isVariable(arg.value))) varies = true;
         else if (!sets.some((each) => printArguments(each) === printArguments(args))) sets.push([...args]);
       }
       return { sets, varies };
@@ -327,7 +336,9 @@ export abstract class AddedFields extends LinkState {
     /** What the project reads below a set of a type, selected in it; false when a read there takes a variable argument. */
     const fill = (set: SelectionSet, seen: ReadonlySet<string>): boolean => {
       const type = schema.getType(set.type);
-      if (!type || seen.has(set.type)) return true;
+      if (!type) return true;
+      // An object inside one of its own type: how deep a query reads it is not known here.
+      if (seen.has(set.type)) return false;
       const inner = new Set([...seen, set.type]);
       let carried = true;
       const members = isAbstractType(type) ? schema.getPossibleTypes(type).map((each) => each.name) : [set.type];
@@ -359,16 +370,18 @@ export abstract class AddedFields extends LinkState {
     /**
      * A list of objects without key fields and without arguments that an event selects on an
      * object with key fields: written whole, like an optimistic value's (see above). A list of
-     * objects with key fields is not: the patch writes its items by key, never the list.
+     * objects with key fields is not: the patch writes its items by key, never the list. An object without
+     * key fields is, where queries read it and the event can carry all they read below it.
      */
-    const eventList = (owner: string, field: FieldNode) => {
+    const eventValue = (owner: string, field: FieldNode) => {
       if (!event || field.args.length || field.key !== field.name || !field.set || !keysOf(owner).length) return false;
       const definition = fieldOf(owner, field.name);
-      if (!definition || definition.args.length || !isListType(getNullableType(definition.type))) return false;
+      if (!definition || definition.args.length) return false;
       const named = schema.getType(getNamedType(definition.type).name);
       if (!named || !isCompositeType(named)) return false;
       const items = isAbstractType(named) ? schema.getPossibleTypes(named).map((each) => each.name) : [named.name];
-      return !items.some((item) => keysOf(item).length);
+      if (items.some((item) => keysOf(item).length)) return false;
+      return isListType(getNullableType(definition.type)) || (isRead(reads, owner, field.name) && carriesReads(reads, named.name));
     };
     const visit = (set: SelectionSet): void => {
       for (const field of [...set.fields.values()]) {
@@ -398,7 +411,7 @@ export abstract class AddedFields extends LinkState {
             continue;
           }
           if (field.set && fill(field.set, new Set())) this.carriedWhole.add(field);
-        } else if (eventList(set.type, field) && fill(field.set!, new Set())) this.carriedWhole.add(field);
+        } else if (eventValue(set.type, field) && fill(field.set!, new Set())) this.carriedWhole.add(field);
         if (field.set) visit(field.set);
       }
       for (const inline of set.inline.values()) visit(inline);
@@ -409,7 +422,9 @@ export abstract class AddedFields extends LinkState {
   /** The objects with key fields a result can hold, by typename (see `LinkResult.entities`). */
   protected entities(root: SelectionSet): LinkResult['entities'] {
     const { schema } = this.host;
-    const out: Record<string, { keys: string[]; fields: Set<string> }> = {};
+    const out: Record<string, { keys: string[]; fields: Set<string>; objects: Set<string> }> = {};
+    const event = this.operation.operation === 'subscription' ? eventValues(this.eventReads(), root, this.inlineFragments, this.carriedWhole) : undefined;
+    for (const place of event?.unbrought ?? []) this.unbrought.add(place);
     const visit = (set: SelectionSet) => {
       const type = schema.getType(set.type);
       if (!type) return;
@@ -418,13 +433,16 @@ export abstract class AddedFields extends LinkState {
         const keys = this.host.keyFields?.(name) ?? [];
         const object = objectType(name);
         if (!keys.length || !object) continue;
-        const entry = (out[name] ??= { keys: [...keys], fields: new Set() });
+        const entry = (out[name] ??= { keys: [...keys], fields: new Set(), objects: new Set() });
         for (const field of set.fields.values()) {
           const definition = object.getFields()[field.name];
           if (!definition || field.args.length || field.key !== field.name || field.name.startsWith('__')) continue;
           // A list an optimistic value writes whole, every read below which the result carries (see `optimisticValues`).
-          if (isCompositeType(getNamedType(definition.type)) && isListType(getNullableType(definition.type)) && !this.carriedWhole.has(field)) continue;
+          const whole = event ? event.written.has(`${name}.${field.name}`) : this.carriedWhole.has(field);
+          const list = isListType(getNullableType(definition.type));
+          if (isCompositeType(getNamedType(definition.type)) && list && !whole) continue;
           entry.fields.add(field.name);
+          if (event && whole && !list) entry.objects.add(field.name);
         }
       }
     };
@@ -436,7 +454,10 @@ export abstract class AddedFields extends LinkState {
     for (const fragment of this.inlineFragments.values()) walkSelectionSets(fragment.set, visit);
     const names = Object.keys(out).sort();
     if (!names.length) return undefined;
-    return Object.fromEntries(names.map((name) => [name, { keys: out[name]!.keys, fields: [...out[name]!.fields].sort() }]));
+    return Object.fromEntries(names.map((name) => {
+      const { keys, fields, objects } = out[name]!;
+      return [name, { keys, fields: [...fields].sort(), ...(objects.size ? { objects: [...objects].sort() } : {}) }];
+    }));
   }
 
   /**

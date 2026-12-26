@@ -107,9 +107,10 @@ export interface OperationArtifact {
   /**
    * Set on a mutation or subscription whose result has objects with key fields, and on
    * a mutation called with `remove` or `insert`: per typename, the key fields and the
-   * fields (response keys, without arguments) a result's object patches on screen.
+   * fields (response keys, without arguments) a result's object patches on screen. `objects`: those of a
+   * subscription's fields that hold an object without key fields with all any query reads of it, written whole.
    */
-  entities?: Readonly<Record<string, { readonly keys: readonly string[]; readonly fields: readonly string[] }>>;
+  entities?: Readonly<Record<string, { readonly keys: readonly string[]; readonly fields: readonly string[]; readonly objects?: readonly string[] }>>;
   /**
    * Set on a mutation called with `insert`: by the type of the list's items, where the result
    * holds the object the insert is confirmed by (response keys: `[['createThread', 'thread']]`).

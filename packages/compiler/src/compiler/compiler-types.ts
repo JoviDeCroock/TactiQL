@@ -154,7 +154,7 @@ export interface LinkedOperation {
    * A mutation or subscription: the objects with key fields its result can hold, by
    * typename: their key fields, and the fields it writes on the same objects on screen.
    */
-  entities?: Readonly<Record<string, { keys: readonly string[]; fields: readonly string[] }>> | undefined;
+  entities?: Readonly<Record<string, { keys: readonly string[]; fields: readonly string[]; objects?: readonly string[] }>> | undefined;
   /** `document` with comments on the fields selected for the cache or for other queries, for `tactiql print`. */
   annotated?: string | undefined;
   /**
@@ -782,7 +782,7 @@ export function mergeEntities(
   options: OperationIR['entities'],
 ): LinkedOperation['entities'] {
   if (!options) return result;
-  const out: Record<string, { keys: readonly string[]; fields: readonly string[] }> = { ...result };
+  const out: Record<string, { keys: readonly string[]; fields: readonly string[]; objects?: readonly string[] }> = { ...result };
   for (const [name, entry] of Object.entries(options)) out[name] ??= entry;
   return Object.fromEntries(Object.keys(out).sort().map((name) => [name, out[name]!]));
 }
