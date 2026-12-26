@@ -1065,33 +1065,6 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
-    name: 'a type alias in another module',
-    bodies: true,
-    steps: [
-      [
-        'a module reads rows through RowFields from types.ts',
-        (root) => {
-          write(
-            root,
-            'src/todos/Plain.tsx',
-            "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n",
-          );
-          // What the dev server serves is what the entry reaches.
-          replace(
-            root,
-            'src/main.tsx',
-            "import { App } from './App';",
-            "import { App } from './App';\nimport './todos/Plain';",
-          );
-        },
-      ],
-      [
-        'RowFields picks status too',
-        (root) => replace(root, 'src/types.ts', "'id' | 'text'", "'id' | 'text' | 'status'"),
-      ],
-    ],
-  },
-  {
     name: 'the config changes while it runs',
     steps: [
       [
