@@ -121,7 +121,7 @@ export function withFills(mod: ModuleAnalysis, value: Value, name: Ast.Node, ini
 /**
  * A binding of a list, Map, Set or record the code gets some other way than by writing it out (`todos.filter(...)`,
  * `copyOf(todos)`, `useMemo(() => [...todos], [todos])`), typed so that it can be filled, where the module puts something
- * into one of its name. (What else may read it, `putElsewhere` in package-forms.ts says.)
+ * into one of its name. (What else may read it, `putElsewhere` in filled-containers.ts says.)
  */
 function filledHere(mod: ModuleAnalysis, name: Ast.Identifier): boolean {
   const key = name.text + '\0';
@@ -822,7 +822,6 @@ function fillCall(mod: ModuleAnalysis, f: FillSearch, node: Ast.Node, parent: As
     // A package's object handed to code out of sight with what it holds (`addAll(box, rows)`), or that gives it back or
     // keeps it (`useRef(box)`, `keep(box)`, `list.push(box)`): what goes into it there is not followed.
     if (typedBy) {
-      const callee = skipOuter(mod, (parent as Ast.CallExpression).expression);
       const itself = [withoutNullish(mod, typeAt(mod, node))];
       if ((parent as Ast.CallExpression).arguments?.some((arg) => !same(arg, node) && takesIn(mod, typeAt(mod, arg), typedBy, true, 0) !== 'none') ||
           takesIn(mod, typeAt(mod, parent), itself, true, 0) !== 'none' ||

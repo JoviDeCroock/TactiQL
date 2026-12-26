@@ -247,8 +247,8 @@ export function returnsSchemaData(mod: ModuleAnalysis, call: Ast.CallExpression)
 }
 
 /**
- * What a tagged template evaluates to: what its tag returns, as a call's result (QA13 #7, #8: `tag\`${generic\`${todo}\`}\``
- * selected only `__typename`): each function the tag may be, given the strings and then each substitution. A tag the
+ * What a tagged template evaluates to: what its tag returns, as a call's result (also of a generic tag within another,
+ * `tag\`${generic\`${todo}\`}\``): each function the tag may be, given the strings and then each substitution. A tag the
  * compiler cannot follow to its functions returns what it cannot trace.
  */
 export function resolveTagged(mod: ModuleAnalysis, node: Ast.TaggedTemplateExpression): Value {
