@@ -915,7 +915,7 @@ an imported component, that M hands a value to. Then the references resolved are
 nodes, and M's analysis has read that file's text: a **nodes** read, by the definition above,
 though no row counts it. `columnsChangedElsewhere.tsx` in the soundness fixture project is one:
 whether its columns get TACTIQL1055 depends on what `ColumnAdder` and `addColumn`, in another
-module, do with them (`propUse` and `through`). `usesOf` crosses files in many fixtures
+module, do with them (`propUse` and `unreadThrough`). `usesOf` crosses files in many fixtures
 (`dataGridErrors.tsx` into `dataGridColumns.ts`). That file is in the import closure of M or of
 a module it reached, so `depends.files` covers its text, and today `update` drops every
 analysis.

@@ -607,8 +607,7 @@ export type Narrowing = 'none' | 'calls' | 'any';
 /** The writes of a member name onto values of one type, in any module (see `AnalysisHost.writesByType`). */
 export interface WritesOfType {
   readonly values: readonly Ast.Node[];
-  readonly loose?: readonly Ast.Node[];
-  readonly unknown?: Ast.Node;
+  readonly loose: readonly Ast.Node[];
 }
 
 /** What a callee names (see `calleeTarget`). */

@@ -326,8 +326,7 @@ export function computedOver(mod: ModuleAnalysis, fn: FnNode, expression: Ast.No
   const k = mod.kind;
   // An operand that is itself an operation is written in parentheses; a name or literal is not.
   const compound = (node: Ast.Node) => {
-    let inner = skipOuter(mod, node);
-    while (inner.kind === k.ParenthesizedExpression) inner = skipOuter(mod, (inner as Ast.ParenthesizedExpression).expression);
+    const inner = skipOuter(mod, node);
     return inner.kind === k.BinaryExpression || inner.kind === k.ConditionalExpression || inner.kind === k.PrefixUnaryExpression;
   };
   const operand = (node: Ast.Node, depth: number): boolean => {
@@ -340,7 +339,6 @@ export function computedOver(mod: ModuleAnalysis, fn: FnNode, expression: Ast.No
   const visit = (expression: Ast.Node, depth: number): boolean => {
     if (depth > 32) return fail(expression);
     const node = skipOuter(mod, expression);
-    if (node.kind === k.ParenthesizedExpression) return visit((node as Ast.ParenthesizedExpression).expression, depth + 1);
     const literal = isLiteralish(mod, node) || node.kind === k.PrefixUnaryExpression || node.kind === k.BinaryExpression || node.kind === k.TemplateExpression
       ? undefined : fold(mod, node, 0);
     if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression) {
@@ -470,7 +468,6 @@ export function computedOver(mod: ModuleAnalysis, fn: FnNode, expression: Ast.No
   const project = (expression: Ast.Node, name: string, depth: number): boolean => {
     if (depth > 32) return fail(expression);
     const node = skipOuter(mod, expression);
-    if (node.kind === k.ParenthesizedExpression) return project((node as Ast.ParenthesizedExpression).expression, name, depth + 1);
     if (node.kind === k.ConditionalExpression) {
       const conditional = node as Ast.ConditionalExpression;
       if (!operand(conditional.condition, depth + 1)) return false;

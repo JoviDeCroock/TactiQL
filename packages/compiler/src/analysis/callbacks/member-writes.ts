@@ -622,7 +622,7 @@ export function writtenMembers(mod: ModuleAnalysis, instance: Ast.NewExpression,
   });
   const out: PropertyValues = { ...none };
   for (const { entry, classes, declared, onPrototype } of scoped) {
-    const loose = byType.loose?.some((member) => same(member, entry.member));
+    const loose = byType.loose.some((member) => same(member, entry.member));
     const applies = classes ? classes.length > 0 && chain.some((cls) => same(cls, classes[0]!))
       : declared ? !!binding && same(declared, binding)
       : loose || byType.values.some((member) => same(member, entry.member));

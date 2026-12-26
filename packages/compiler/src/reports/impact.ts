@@ -454,7 +454,7 @@ function changeOf(failure: Failure, changes: readonly SchemaChange[]): SchemaCha
     const found = find(['enum-value-removed'], `${match[2]}.${match[1]}`);
     if (found) return found;
   }
-  if ((match = /^Field "(\w+)\.(\w+)" of required type "[^"]+" was not provided/.exec(message) ?? /^Expected value of type "(\w+)!?" to include required field "(\w+)"/.exec(message))) {
+  if ((match = /^Expected value of type "(\w+)!?" to include required field "(\w+)"/.exec(message))) {
     const found = find(['input-field-added'], `${match[1]}.${match[2]}`);
     if (found) return found;
   }
@@ -473,8 +473,7 @@ function changeOf(failure: Failure, changes: readonly SchemaChange[]): SchemaCha
     if (found) return found;
   }
   if (failure.coordinate) {
-    // (`Argument "Query.search(first:)" of type "Int!" is required` in graphql 17; `Field "search" argument "first" ...` before.)
-    const argument = failure.argument ?? /[Aa]rgument "(?:[\w.]+\()?(\w+)(?::\))?" of type "[^"]+" is required/.exec(message)?.[1];
+    const argument = failure.argument ?? /^Argument "[\w.]+\((\w+):\)" of type "[^"]+" is required/.exec(message)?.[1];
     if (argument) {
       const found = find(['argument-added', 'argument-removed', 'argument-type'], `${failure.coordinate}(${argument}:)`);
       if (found) return found;

@@ -24,12 +24,7 @@ export function codegenFingerprint(): string {
   const hash = createHash('sha256');
   const here = dirname(fileURLToPath(import.meta.url));
   for (const [file, text] of codegenModules()) hash.update(`${relative(here, file)}\n${text}\n`);
-  let introspection = '';
-  try {
-    introspection = (createRequire(import.meta.url)('@urql/introspection/package.json') as { version: string }).version;
-  } catch {
-    // Not installed: the companion that uses it is not generated either.
-  }
+  const { version: introspection } = createRequire(import.meta.url)('@urql/introspection/package.json') as { version: string };
   hash.update(`graphql ${graphqlVersion}\n@urql/introspection ${introspection}\n`);
   fingerprint = hash.digest('hex');
   return fingerprint;

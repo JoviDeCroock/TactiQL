@@ -389,12 +389,6 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   const json = JSON.stringify;
   const verb = option === 'insert' ? 'insert into' : 'remove from';
   const code = option === 'insert' ? codes.insertTarget : codes.removeTarget;
-  if (!host.isFeed(host.typeAt(target))) {
-    host.report(code, named,
-      `"${host.text(named)}" is not what startPages() returned, so ${where} cannot ${verb} it: remove: { from: feed, value } names a feed; ` +
-        'to hide the object from every list, write remove: value.', option === 'insert' ? 'derived' : 'feed');
-    return undefined;
-  }
   const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
   const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
   const element = connection?.node ?? (carried.length === 1 ? carried[0] : abstractOf(host, carried));

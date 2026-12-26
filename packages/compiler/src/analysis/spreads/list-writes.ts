@@ -478,7 +478,7 @@ function unreadProp(mod: ModuleAnalysis, u: UnreadWalk, node: Ast.Node, parent: 
     return undefined;
   }
   if (!props) return undefined;
-  return propUse(mod, props, (prop as Ast.Identifier).text, (name: Ast.Node) => unreadThrough(mod, u, name), (node: Ast.Node) => unreadNext(mod, u, node)) ;
+  return propUse(mod, u, props, (prop as Ast.Identifier).text);
 }
 
 /** For `unreadUse`: the value returned, by a callback or a function of the project. */
@@ -489,7 +489,7 @@ function unreadReturned(mod: ModuleAnalysis, u: UnreadWalk, parent: Ast.Node): A
   while (fn && !isFunctionBoundary(mod, fn)) fn = fn.parent;
   if (fn && isFnNode(mod, fn) && !callbackOf(mod, fn)) {
     // `return columns` of a function of the project: into the result at each call of it (see `Compiler.returnedUse`).
-    return mod.host.returnedUse(fn) ?? undefined;
+    return mod.host.returnedUse(fn);
   }
   if (!fn || !isFunctionLiteral(mod, fn)) return parent;
   let outer: Ast.Node = fn;
@@ -510,15 +510,14 @@ export function resultUse(mod: ModuleAnalysis, call: Ast.CallExpression): Ast.No
 }
 
 /** Where a component's prop `name` is used other than as a read (see `unreadUse`): through `props.name`, or what a pattern binds for it. */
-function propUse(mod: ModuleAnalysis, props: Ast.ParameterDeclaration, name: string, through: (name: Ast.Node) => Ast.Node | undefined,
-  next: (node: Ast.Node) => Ast.Node | undefined): Ast.Node | undefined {
+function propUse(mod: ModuleAnalysis, u: UnreadWalk, props: Ast.ParameterDeclaration, name: string): Ast.Node | undefined {
   const k = mod.kind;
   if (props.name.kind === k.ObjectBindingPattern) {
     for (const element of (props.name as Ast.ObjectBindingPattern).elements) {
       if (element.dotDotDotToken) return element;
       const key = element.propertyName ?? element.name ? nameOfProperty(mod, (element.propertyName ?? element.name)!) : undefined;
       if (key === undefined) return element;
-      if (key === name) return element.name ? through(element.name) : element;
+      if (key === name) return element.name ? unreadThrough(mod, u, element.name) : element;
     }
     return undefined;
   }
@@ -535,7 +534,7 @@ function propUse(mod: ModuleAnalysis, props: Ast.ParameterDeclaration, name: str
       const key = calleeMember(mod, access)?.name;
       if (key === undefined) return access;
       if (key !== name) continue;
-      const use = next(access);
+      const use = unreadNext(mod, u, access);
       if (use) return use;
       continue;
     }
