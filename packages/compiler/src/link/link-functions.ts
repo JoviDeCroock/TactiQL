@@ -162,9 +162,6 @@ export interface Flat {
   readonly spreads: { node: SpreadNode; via: SpreadNode | undefined }[];
 }
 
-/** Everything that ends up in one response object. */
-type ResponseObject = Flat;
-
 function flatten(set: SelectionSet, fragments: ReadonlyMap<string, FragmentIR>, memo: Map<SelectionSet, Flat>): Flat {
   const known = memo.get(set);
   if (known) return known;
@@ -213,9 +210,9 @@ export function visitObjects(
   groups: readonly { set: SelectionSet; via: SpreadNode | undefined }[],
   fragments: ReadonlyMap<string, FragmentIR>,
   memo: Map<SelectionSet, Flat>,
-  visit: (object: ResponseObject) => void,
+  visit: (object: Flat) => void,
 ): void {
-  const object: ResponseObject = { fields: new Map(), spreads: [] };
+  const object: Flat = { fields: new Map(), spreads: [] };
   for (const { set, via } of groups) {
     const flat = flatten(set, fragments, memo);
     for (const [key, list] of flat.fields) {
@@ -465,10 +462,14 @@ export function leafText(passed: PassedValue | undefined, leaf: ComputedArgument
 
 /**
  * The value of a computation of literals. Its text is the compiler's own: literals and
- * operators that run no code of the program (see `ComputedArgument`).
+ * operators that run no code of the program (see `ComputedArgument`). Undefined when it throws.
  */
 export function evaluate(text: string): unknown {
-  return new Function(`"use strict"; return (${text});`)() as unknown;
+  try {
+    return new Function(`"use strict"; return (${text});`)() as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 export function substitute(value: ArgValue, env: Env | undefined): ArgValue | undefined {

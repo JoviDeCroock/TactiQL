@@ -310,13 +310,8 @@ export abstract class AmbientBindings extends LinkProblems {
     }
     const text = computed.template.map((part) => (typeof part === 'number' ? texts[part]! : part)).join('');
     const type = this.linker.inputType(arg.type);
-    if (texts.length === leaves.length && leaves.every(({ passed }) => passed?.kind !== 'hoist')) {
-      let value: unknown;
-      try {
-        value = evaluate(text);
-      } catch {
-        value = undefined;
-      }
+    if (leaves.every(({ passed }) => passed?.kind !== 'hoist')) {
+      const value = evaluate(text);
       const printed = value === undefined ? undefined : literalToValue(value as JsLiteral, type);
       if (printed) return printed;
       if (value === undefined && !arg.type.endsWith('!')) return undefined;
