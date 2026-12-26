@@ -71,8 +71,22 @@ function isRendering(): boolean {
 }
 
 const subscribeNever = () => () => {};
-const notHydrating = () => false;
-const hydratingHTML = () => true;
+// Layout effects never run on the server, where React 18 warns about them.
+const useCommit = typeof document === 'undefined' ? useEffect : useLayoutEffect;
+
+/**
+ * Whether this render hydrates the server's HTML, or runs on the server: React reads the server snapshot then. The
+ * component keeps that answer as its snapshot. One that went back to false once hydrated had React render the component
+ * again at once, which is an update to each `Suspense` below that waits to be hydrated: React 18 throws its server HTML
+ * away (#421), React 19 renders the component once more for each. Who shows something else after the hydrating render
+ * asks for one itself.
+ */
+function useHydrating(): boolean {
+  const [kept] = useState(() => ({ server: false, committed: false }));
+  const server = useSyncExternalStore(subscribeNever, () => kept.server, () => (kept.server = true));
+  useCommit(() => void (kept.committed = true), [kept]);
+  return server && !kept.committed;
+}
 
 /**
  * The client of the Provider above, or a tactiql error naming the fix (urql's own `useClient`
@@ -93,11 +107,9 @@ const bindings = createBindings({
   useClient,
   useState,
   useEffect,
-  // Layout effects never run on the server, where React 18 warns about them.
-  useLayoutEffect: typeof document === 'undefined' ? useEffect : useLayoutEffect,
+  useLayoutEffect: useCommit,
   isRendering,
-  // React reads the server snapshot while it hydrates the server's HTML, and on the server.
-  useHydrating: () => useSyncExternalStore(subscribeNever, notHydrating, hydratingHTML),
+  useHydrating,
   // `<Later>` suspends on a server that streams, and `<Hydrate>` sends each part with its HTML.
   streamsOnServer: true,
 });
@@ -186,8 +198,7 @@ const failedPart = (error: Error): Error => (partFailures.add(error), error);
 function PartsGate({ parts, pending, left, fallback, retry, children }: { parts: readonly LaterPart[] | undefined; pending: ReactNode; left: (client: Client) => boolean; fallback: QueryBoundaryProps['fallback']; retry: () => void; children?: ReactNode }) {
   const status = laterStatus(parts, left);
   const [, changed] = useState(0);
-  // A server's render, or the browser's hydration of it (React reads the server snapshot then).
-  const serverHTML = useSyncExternalStore(subscribeNever, notHydrating, hydratingHTML);
+  const serverHTML = useHydrating();
   const [kept] = useState(() => ({ inPlace: false }));
   useEffect(() => {
     if (status.status !== 'pending') return;

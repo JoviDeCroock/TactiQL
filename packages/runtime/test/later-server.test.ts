@@ -1288,12 +1288,9 @@ describe('in the browser, from a server that streams', () => {
       );
       expect(server.requests).toEqual([]);
       expect(errors).toEqual([]);
-      // The client component's rest came before its part's HTML (the payload sends it first): its
-      // call site rendered the failure while the boundary waited for that HTML, so React renders the
-      // boundary anew, and the failure reaches the <Later>, which shows the same fallback.
-      expect(caught.map((error) => (error as Error).message)).toEqual([
-        'TodoPageQuery failed at todo.comments: the comments of t1 failed',
-      ]);
+      // Its call site is not rendered again while the boundary waits for its part's HTML, so React hydrates the
+      // fallback that is in it: nothing is thrown a second time.
+      expect(caught).toEqual([]);
       await unmount();
     } finally {
       state = 'complete';

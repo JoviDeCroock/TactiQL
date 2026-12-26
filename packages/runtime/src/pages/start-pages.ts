@@ -125,9 +125,9 @@ export const startPages = (
     return () => {};
   }, [current, rendered]);
   // A render that hydrated handed out the list as the server rendered it: what the tab has pending (a mutation called
-  // before the hydration rendered) shows in the render right after the commit.
+  // before the hydration rendered) shows in the render right after the commit, and so does that its pages are asked again.
   host.useLayoutEffect(() => {
-    if (rendered.asServer) setVersion((version) => version + 1);
+    if (rendered.asServer || (hydratingHTML && rendered.complete && !feed.skipped && refreshingPages(current))) setVersion((version) => version + 1);
     return () => {};
   }, [rendered]);
   // A nested feed's page one is the parent's data of the render committed last.

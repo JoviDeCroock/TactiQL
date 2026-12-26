@@ -1258,9 +1258,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }, [site, client, key, held, parts]);
     // Hydrating, the render hands out the data as the server rendered it: the first render matches its HTML. A value
     // pending in the tab (a mutation called before the hydration rendered, an event) shows in the render right after
-    // that commit.
+    // that commit, and so does that the data is asked again (`isRefreshing`).
     useLayoutEffect(() => {
-      if (hydratingHTML && optimism.patch(client, good.key, good.data, artifact.nullable) !== site.handed) site.update();
+      if (hydratingHTML && (refreshingKey(client, good.key) || optimism.patch(client, good.key, good.data, artifact.nullable) !== site.handed)) site.update();
       return () => {};
     }, [hydratingHTML]);
     const patched = hydratingHTML ? good.data : optimism.patch(client, good.key, good.data, artifact.nullable);

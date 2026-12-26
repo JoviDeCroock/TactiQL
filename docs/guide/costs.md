@@ -247,7 +247,7 @@ build of a small app, compared with the app under "On top of", without React or 
 | Lists | `insert` or `remove` in a call | 8.1 | Mutations and events |
 | Parts that come later | `<Later>` (`@defer`) | 4.3 | Queries |
 | Fields types return differently | a field that the types of a union or interface return with different types | 0.5 | Queries |
-| Feeds | `startPages()`, `definePages()` | 10.7 | Queries |
+| Feeds | `startPages()`, `definePages()` | 10.8 | Queries |
 | Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 27.2 | Queries |
 | Server rendering | `<Hydrate>` | 6.0 | Queries on connect() |
 | Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 17.7 | urql alone |
