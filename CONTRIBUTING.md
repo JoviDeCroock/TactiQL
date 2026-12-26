@@ -101,8 +101,8 @@ The Next.js tests temporarily edit routes that the other tests read.
   the last part arrives. CI runs the checks against the apps it already built.
 
 Keep the six public packages on one version. When changing the checker, update
-the pinned `tsrs` dependency in the root and compiler together and test both
-backends. Pack from a clean checkout. To pack without installing the test app,
+the pinned `tsrs` dependency of the compiler and test both backends. Pack from a
+clean checkout. To pack without installing the test app,
 run `pnpm pack:release`. This rebuilds every package from source and checks the
 tarballs for matching dependencies, entry points, generated files and licenses.
 If a previous build left files from deleted modules in a package’s `dist`,
