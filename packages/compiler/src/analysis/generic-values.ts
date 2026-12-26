@@ -15,15 +15,20 @@ export type Role = 'item' | 'list' | 'box' | 'pairs' | 'pair';
 /** Methods of a list that hand each item to their callback's first parameter. */
 export const ITEM_CALLBACKS = new Set(['forEach', 'map', 'flatMap', 'filter', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every', 'sort', 'toSorted']);
 /** Methods of a list whose result is a list of its items. */
-export const LIST_RESULTS = new Set(['filter', 'slice', 'concat', 'toSorted', 'toReversed', 'sort', 'reverse', 'values']);
+export const LIST_RESULTS = new Set(['filter', 'slice', 'concat', 'toSorted', 'toReversed', 'sort', 'reverse', 'values', 'splice', 'toSpliced', 'with', 'fill', 'copyWithin']);
 /** Methods of a list whose result is one of its items. */
-export const ITEM_RESULTS = new Set(['find', 'findLast', 'at']);
+export const ITEM_RESULTS = new Set(['find', 'findLast', 'at', 'pop', 'shift']);
 /** Methods of a list that read no item. */
 export const NO_ITEM = new Set(['some', 'every', 'findIndex', 'findLastIndex', 'forEach', 'keys', 'indexOf', 'lastIndexOf', 'includes', 'join']);
 /** Methods that put their arguments into the container they are called on. */
 export const FILLERS = new Set(['push', 'unshift', 'set', 'add']);
+/** Methods that put their arguments from this position on into the list they are called on, or into the copy they return. */
+export const INSERTS: Readonly<Record<string, { from: number; copy: boolean }>> = {
+  splice: { from: 2, copy: false }, toSpliced: { from: 2, copy: true }, with: { from: 1, copy: true }, fill: { from: 0, copy: false },
+};
 /** Methods of a container whose result holds what it holds. */
-export const BOX_RESULTS = new Set(['get', 'at', 'values', 'entries', 'keys', 'find', 'findLast', 'filter', 'slice', 'concat', 'flat']);
+export const BOX_RESULTS = new Set(['get', 'at', 'values', 'entries', 'keys', 'find', 'findLast', 'filter', 'slice', 'concat', 'flat',
+  'pop', 'shift', 'splice', 'toSpliced', 'with', 'fill', 'copyWithin', 'reverse', 'toReversed', 'sort', 'toSorted']);
 /** Methods of a container that hand nothing it holds on. */
 export const BOX_QUIET = new Set(['has', 'delete', 'clear', 'includes', 'indexOf']);
 /** Built-ins that make a container of what their first argument iterates. */
@@ -122,7 +127,9 @@ export abstract class GenericValues {
       for (const [index, element] of (name as Ast.ArrayBindingPattern).elements.entries()) {
         if (element.kind !== k.BindingElement) continue;
         const binding = element as Ast.BindingElement;
-        if (binding.initializer || !binding.name) return this.fail(binding, 'a default stands in for an item');
+        // (`const [, second] = items`. A default, `const [first = other] = items`, is a value beside the data.)
+        if (!binding.name) continue;
+        if (binding.initializer) this.putIn.push(binding.initializer);
         // `const [first, ...rest] = items`; `for (const [index, item] of items.entries())`.
         if (role === 'pair') {
           if (index === 1 && !binding.dotDotDotToken) this.bind(binding.name, 'item', binding);
@@ -136,8 +143,10 @@ export abstract class GenericValues {
       for (const element of (name as Ast.ArrayBindingPattern | Ast.ObjectBindingPattern).elements) {
         if (element.kind !== k.BindingElement) continue;
         const binding = element as Ast.BindingElement;
-        if (binding.initializer || !binding.name) return this.fail(binding, 'a default stands in for a part of the container');
-        this.bind(binding.name, 'box', binding);
+        if (!binding.name) continue;
+        if (binding.initializer) this.putIn.push(binding.initializer);
+        // (`[index, item]` of an entry: the index holds no object.)
+        if (binding.name.kind !== k.Identifier || !relations.holdsNothing(binding.name)) this.bind(binding.name, 'box', binding);
       }
       return;
     }
@@ -146,10 +155,15 @@ export abstract class GenericValues {
       for (const element of (name as Ast.ObjectBindingPattern).elements) {
         const binding = element as Ast.BindingElement;
         // `const { [key]: value } = item`: a read by that key.
-        if (binding.propertyName?.kind === k.ComputedPropertyName && !binding.dotDotDotToken && !binding.initializer && binding.name?.kind === k.Identifier) {
+        if (binding.propertyName?.kind === k.ComputedPropertyName && !binding.dotDotDotToken && binding.name?.kind === k.Identifier) {
           const step = this.keyOf((binding.propertyName as Ast.ComputedPropertyName).expression);
           if (!step) return this.fail(binding, 'it takes the item apart by a key the compiler cannot tell', 'key');
           reads.push({ path: [step], at: binding });
+          continue;
+        }
+        // `const { id, ...rest } = item`: a copy of the item's other fields, read as the item is.
+        if (binding.dotDotDotToken && binding.name) {
+          this.bind(binding.name, 'item', binding);
           continue;
         }
         const property = binding.propertyName ?? binding.name;
@@ -178,10 +192,9 @@ export abstract class GenericValues {
 
   /** The other elements of a list literal the data is put in: values beside it, checked when the walk is done. */
   protected besideIn(literal: Ast.ArrayLiteralExpression, own: Ast.Node): void {
-    const { k, putIn } = this;
+    const { putIn } = this;
     for (const element of literal.elements) {
-      if (element === own) continue;
-      putIn.push(element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element);
+      if (element !== own) putIn.push(element);
     }
   }
 
@@ -205,6 +218,8 @@ export abstract class GenericValues {
     const { k, relations, seen, callbacks } = this;
     const node = this.skipOuter(target);
     if (depth > DEPTH) return this.fail(at, 'it puts it into a container too deep to follow');
+    // (`[...items].fill(item)`: a list made right there.)
+    if (this.fresh(node)) return this.push(node, 'box');
     if (node.kind === k.Identifier) {
       // A container already followed (the accumulator of `reduce`, started as a new container).
       if (seen.has(`${this.key(node)}:box`)) return;
@@ -216,7 +231,7 @@ export abstract class GenericValues {
         return this.bind(reducer.callback.parameters[0]!.name, 'box', reducer.callback.parameters[0]!);
       }
       const declaration = this.declarationIn(node as Ast.Identifier);
-      if (!declaration) return this.escapeInto(node as Ast.Identifier, at);
+      if (!declaration) return this.intoVariable(node as Ast.Identifier, at, depth);
       const initializer = declaration.initializer && this.skipOuter(declaration.initializer);
       if (!initializer) return this.fail(at, `it puts it into "${(node as Ast.Identifier).text}"`);
       // `const bucket = out.get(key)`: what `out` holds.
@@ -253,6 +268,64 @@ export abstract class GenericValues {
     const root = this.rootName(node);
     if (root && !this.declaredInside(root)) return this.escapeInto(root, at);
     this.fail(at, 'it puts it into a value this function does not make');
+  }
+
+  /** The variable or parameter of this function a name is, declared as one name (`let x`, `(x) =>`), not a part of a pattern. */
+  protected ownBinding(name: Ast.Identifier): Ast.VariableDeclaration | Ast.ParameterDeclaration | undefined {
+    const { k, fn, relations } = this;
+    for (const use of [name, ...relations.uses(name)]) {
+      const parent = use.parent;
+      if ((parent?.kind !== k.VariableDeclaration && parent?.kind !== k.Parameter) || (parent as Ast.VariableDeclaration).name !== use) continue;
+      for (let up: Ast.Node | undefined = parent; up; up = up.parent) if (up === fn) return parent as Ast.VariableDeclaration | Ast.ParameterDeclaration;
+    }
+    return undefined;
+  }
+
+  /**
+   * An item or a container assigned to a name (`x = items[0]`, `for (x of items)`): every use of that variable may be it, as
+   * may what else the variable is given, which is a value beside the data.
+   */
+  protected assign(name: Ast.Identifier, role: Role, at: Ast.Node): void {
+    if (!this.declaredInside(name)) {
+      return this.fail(at, `it stores it in "${name.text}", which is declared outside the function`, 'escape', { store: name.text });
+    }
+    const declared = this.ownBinding(name);
+    if (!declared) return this.fail(at, 'it is assigned to a part of a pattern');
+    if (declared.kind === this.k.Parameter) this.putIn.push(declared.name!);
+    else if (declared.initializer) this.putIn.push(declared.initializer);
+    this.bind(declared.name!, role, declared);
+  }
+
+  /** What an assignment pattern takes of a list or a container (`[a, b] = items`, `[all[0], all[1]] = [all[1], all[0]]`). */
+  protected assignParts(pattern: Ast.ArrayLiteralExpression, role: Role, at: Ast.Node): void {
+    const { k } = this;
+    for (const element of pattern.elements) {
+      if (element.kind === k.OmittedExpression) continue;
+      const rest = element.kind === k.SpreadElement;
+      let target = this.skipOuter(rest ? (element as Ast.SpreadElement).expression : element);
+      if (target.kind === k.BinaryExpression && (target as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken) {
+        this.putIn.push((target as Ast.BinaryExpression).right);
+        target = this.skipOuter((target as Ast.BinaryExpression).left);
+      }
+      if (target.kind === k.Identifier) this.assign(target as Ast.Identifier, role === 'list' && !rest ? 'item' : role, at);
+      else if (target.kind === k.ElementAccessExpression || target.kind === k.PropertyAccessExpression) this.into((target as Ast.ElementAccessExpression).expression, at);
+      else this.fail(at, 'it takes the value apart');
+    }
+  }
+
+  /** `into` for a variable that can be assigned (`let out = []`): into each container it is given. */
+  private intoVariable(name: Ast.Identifier, at: Ast.Node, depth: number): void {
+    const { k, relations } = this;
+    const declared = this.ownBinding(name);
+    if (declared?.kind !== k.VariableDeclaration) return this.escapeInto(name, at);
+    this.bind(declared.name!, 'box', declared);
+    const values: (Ast.Node | undefined)[] = [declared.initializer];
+    for (const use of relations.uses(declared.name as Ast.Identifier)) {
+      const parent = use.parent;
+      if (parent?.kind === k.ForOfStatement && (parent as Ast.ForOfStatement).initializer === use) return this.fail(at, `it puts it into "${name.text}"`);
+      if (parent?.kind === k.BinaryExpression && this.written(use)) values.push((parent as Ast.BinaryExpression).right);
+    }
+    for (const value of values) if (value && !this.fresh(value) && !relations.holdsNothing(value)) this.into(value, at, depth + 1);
   }
 
   /**
@@ -328,9 +401,10 @@ export abstract class GenericValues {
       for (const [index, element] of (parameter.name as Ast.ArrayBindingPattern).elements.entries()) {
         if (element.kind !== k.BindingElement) continue;
         const binding = element as Ast.BindingElement;
-        if (binding.dotDotDotToken || binding.initializer || !binding.name) return this.fail(binding, apart, 'unfollowed');
+        if (!binding.name) continue;
+        if (binding.dotDotDotToken || binding.initializer) return this.fail(binding, apart, 'unfollowed');
         if (from + index < count) this.bind(binding.name, 'item', binding);
-        else if (from + index > count) return this.fail(binding, 'the callback is given the list');
+        else if (from + index > count) this.bind(binding.name, 'list', binding);
       }
       return;
     }
@@ -346,7 +420,7 @@ export abstract class GenericValues {
       }
       const at = from + Number(names[0]);
       if (at < count) this.push(parent!, 'item');
-      else if (at > count) this.fail(parent!, 'the callback is given the list');
+      else if (at > count) this.push(parent!, 'list');
     }
   }
 

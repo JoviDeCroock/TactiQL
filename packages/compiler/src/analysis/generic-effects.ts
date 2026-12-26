@@ -77,6 +77,8 @@ export interface Unresolved {
   readonly typed?: string;
   /** The walk stopped short here (a chain of calls deeper than it follows, more uses than it visits): a summary that holds this is not kept. */
   readonly capped?: boolean;
+  /** A use of the function that makes the data (`make` of `make: () => T`), not of what it returns. */
+  readonly maker?: boolean;
 }
 
 export interface Effects {

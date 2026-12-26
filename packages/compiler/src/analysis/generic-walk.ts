@@ -5,7 +5,7 @@
  */
 import type { Ast } from '../checker/backend.ts';
 import type { EffectKey, Effects, UnresolvedKind } from './generic-effects.ts';
-import { BOX_QUIET, BOX_RESULTS, CONTAINER_OF, FILLERS, GenericValues, ITEM_CALLBACKS, ITEM_RESULTS, LIST_RESULTS, NO_ITEM, type Role, VISITS, WHOLE } from './generic-values.ts';
+import { BOX_QUIET, BOX_RESULTS, CONTAINER_OF, FILLERS, GenericValues, INSERTS, ITEM_CALLBACKS, ITEM_RESULTS, LIST_RESULTS, NO_ITEM, type Role, VISITS, WHOLE } from './generic-values.ts';
 
 export class GenericWalk extends GenericValues {
   /** A use of an item, a list or a container: what reads it, where it goes. */
@@ -15,7 +15,7 @@ export class GenericWalk extends GenericValues {
     while (use.parent && this.isWrapper(use.parent)) use = use.parent;
     const parent = use.parent;
     if (!parent) return this.fail(use, 'it is used where the compiler cannot see');
-    if (this.written(use)) return this.fail(use, 'it is assigned');
+    if (this.written(use)) return this.overwritten(use, role);
     switch (parent.kind) {
       case k.PropertyAccessExpression: {
         const access = parent as Ast.PropertyAccessExpression;
@@ -75,39 +75,45 @@ export class GenericWalk extends GenericValues {
       case k.VariableDeclaration: {
         const declaration = parent as Ast.VariableDeclaration;
         if (declaration.initializer !== use) break;
-        if (!relations.isConst(declaration.name)) return this.fail(use, 'it is kept in a variable that can be assigned');
         if (role === 'pairs' && declaration.name.kind !== k.Identifier) break;
         return this.bind(declaration.name, role, declaration);
       }
       case k.ForOfStatement: {
         const loop = parent as Ast.ForOfStatement;
-        if (loop.expression !== use || role === 'item' || role === 'pair') break;
         const initializer = loop.initializer;
+        // (`for (x of others)`, with `x` a variable that also holds the data.)
+        if (initializer === use) return void putIn.push(loop.expression);
+        if (loop.expression !== use || role === 'item' || role === 'pair') break;
+        const each = role === 'list' ? 'item' : role === 'pairs' ? 'pair' : 'box';
+        if (initializer.kind === k.Identifier) return this.assign(initializer as Ast.Identifier, each, use);
         if (initializer.kind !== k.VariableDeclarationList) return this.fail(use, 'its items are assigned to a variable declared elsewhere');
         const declared = (initializer as Ast.VariableDeclarationList).declarations[0];
         if (!declared) break;
-        if (role === 'pairs' && declared.name.kind !== k.ArrayBindingPattern) break;
-        return this.bind(declared.name, role === 'list' ? 'item' : role === 'pairs' ? 'pair' : 'box', declared);
+        return this.bind(declared.name, each, declared);
       }
       case k.SpreadElement: {
         // `[...items]`: a new list of the same items; what else it holds is beside them (`[...items, extra]`).
         const literal = parent.parent;
-        // `kept.push(...items)` of a `kept` declared outside the function, or of `this`: its items put where the call cannot
-        // see them, as `kept.push(item)` puts one. (Into a container of its own, left to the analysis before this one.)
-        if (role === 'list' && (literal?.kind === k.CallExpression || literal?.kind === k.NewExpression)) {
+        // `kept.push(...items)`: its items put into `kept`, as `kept.push(item)` puts one.
+        if ((role === 'list' || role === 'box') && (literal?.kind === k.CallExpression || literal?.kind === k.NewExpression)) {
           const builtin = relations.builtin(literal as Ast.CallExpression | Ast.NewExpression);
-          let base = builtin?.receiver && this.skipOuter(builtin.receiver);
-          while (base && (base.kind === k.PropertyAccessExpression || base.kind === k.ElementAccessExpression)) {
-            base = this.skipOuter((base as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).expression);
+          if (builtin?.receiver && FILLERS.has(builtin.name)) return this.into(builtin.receiver, parent);
+          // (`Array.of(...items)`, `out.concat(...lists)`: a list that holds them.)
+          if (builtin?.name === 'Array.of' || (builtin?.receiver && builtin.name === 'concat')) {
+            putIn.push(...(builtin.receiver ? [builtin.receiver] : []),
+              ...((literal as Ast.CallExpression).arguments ?? []).filter((each: Ast.Node) => each !== parent));
+            return this.push(literal, 'box');
           }
-          const outside = !!base && (base.kind === k.ThisKeyword || (base.kind === k.Identifier && !this.declarationIn(base as Ast.Identifier)));
-          if (builtin?.receiver && FILLERS.has(builtin.name) && outside) return this.into(builtin.receiver, parent);
           break;
         }
         if (role === 'item' || role === 'pair' || literal?.kind !== k.ArrayLiteralExpression) break;
         this.besideIn(literal as Ast.ArrayLiteralExpression, parent);
         return this.push(literal, role === 'list' ? 'list' : 'box');
       }
+      case k.BindingElement:
+        // `const [first = other] = items`: the default, where it is not given.
+        if ((parent as Ast.BindingElement).initializer === use) return this.bind((parent as Ast.BindingElement).name!, role, parent);
+        break;
       case k.ArrayLiteralExpression:
         // `[item]`: a container of it, followed where it goes.
         return this.push(parent, 'box');
@@ -146,16 +152,31 @@ export class GenericWalk extends GenericValues {
             this.into((left as Ast.ElementAccessExpression | Ast.PropertyAccessExpression).expression, use);
             return this.push(binary, role);
           }
-          // `previous = row`, with `previous` declared outside the function: a store the call cannot see.
-          if (left.kind === k.Identifier && !this.declaredInside(left as Ast.Identifier)) {
-            return this.fail(use, `it stores it in "${(left as Ast.Identifier).text}", which is declared outside the function`, 'escape', { store: (left as Ast.Identifier).text });
+          // (`previous = row`, with `previous` declared outside the function: a store the call cannot see.)
+          if (left.kind === k.Identifier) {
+            this.assign(left as Ast.Identifier, role, use);
+            return this.push(binary, role);
           }
+          if (left.kind === k.ArrayLiteralExpression && (role === 'list' || role === 'box')) return this.assignParts(left as Ast.ArrayLiteralExpression, role, use);
         }
+        // `x ??= item`: the variable, and what the assignment gives.
+        if ((operator === k.QuestionQuestionEqualsToken || operator === k.BarBarEqualsToken || operator === k.AmpersandAmpersandEqualsToken) && binary.right === use) {
+          const left = this.skipOuter(binary.left);
+          if (left.kind === k.Identifier) this.assign(left as Ast.Identifier, role, use);
+          else if (left.kind === k.ElementAccessExpression || left.kind === k.PropertyAccessExpression) this.into((left as Ast.ElementAccessExpression).expression, use);
+          else break;
+          return this.push(binary, role);
+        }
+        // (`(log(), item)`.)
+        if (operator === k.CommaToken) return binary.right === use ? this.push(binary, role) : undefined;
         break;
       }
       case k.PrefixUnaryExpression:
         if ((parent as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) return;
         break;
+      case k.AwaitExpression:
+        return this.push(parent, role);
+      case k.TemplateSpan:
       case k.TypeOfExpression:
       case k.VoidExpression:
       case k.ExpressionStatement:
@@ -182,9 +203,44 @@ export class GenericWalk extends GenericValues {
     this.fail(use, 'it is used in a way the compiler does not follow');
   }
 
+  /** A variable or a pattern that holds the data, where it is given something else (`x = other`, `[a, b] = [b, a]`). */
+  private overwritten(use: Ast.Node, role: Role): void {
+    const { k, putIn } = this;
+    const binary = use.parent as Ast.BinaryExpression;
+    const operator = binary.kind === k.BinaryExpression ? binary.operatorToken.kind : undefined;
+    const maybe = operator === k.QuestionQuestionEqualsToken || operator === k.BarBarEqualsToken || operator === k.AmpersandAmpersandEqualsToken;
+    if (operator !== k.EqualsToken && !maybe) return this.fail(use, 'it is assigned');
+    // (A pattern: what each part of it is given is followed from the right side.)
+    if (use.kind !== k.ArrayLiteralExpression) putIn.push(binary.right);
+    if (maybe) this.push(binary, role);
+  }
+
+  /** The functions of a callback argument, each parameter bound: the items (or what the container holds), then the list. */
+  private callback(call: Ast.CallExpression, name: string, fns: readonly (Ast.ArrowFunction | Ast.FunctionExpression)[], role: 'list' | 'box'): void {
+    const { relations, callbacks } = this;
+    const sorts = name === 'sort' || name === 'toSorted';
+    for (const one of fns) {
+      callbacks.set(one, { call, method: name });
+      for (const [index, parameter] of one.parameters.entries()) {
+        if (role === 'list') {
+          const count = sorts ? 2 : 1;
+          if (parameter.dotDotDotToken) {
+            this.restArguments(parameter, index, count);
+            break;
+          }
+          if (index < count) this.bind(parameter.name, 'item', parameter);
+          // (The list itself.)
+          else if (index === 2) this.bind(parameter.name, 'list', parameter);
+        } else if (parameter.dotDotDotToken) this.fail(parameter, 'it takes apart the arguments of the callback', 'unfollowed');
+        // (A Map's `(value, key, map)`, a Set's `(value, value, set)`, a list's `(item, index, list)`: a key may be an item too.)
+        else if (parameter.name.kind !== this.k.Identifier || !relations.holdsNothing(parameter.name)) this.bind(parameter.name, 'box', parameter);
+      }
+    }
+  }
+
   /** `receiver.name(...)` with the receiver a list or a container. */
   private method(call: Ast.CallExpression, name: string, role: Role) {
-    const { fn, relations, callbacks, putIn } = this;
+    const { fn, relations, putIn } = this;
     const builtin = relations.builtin(call);
     if (builtin?.name !== name) return this.fail(call, `"${name}" is not a built-in method the compiler knows`);
     if (role === 'pairs' || role === 'pair') return this.fail(call, 'it calls a method of the entries');
@@ -194,52 +250,27 @@ export class GenericWalk extends GenericValues {
         return;
       }
       if (BOX_QUIET.has(name)) return;
-      if (name === 'forEach' || name === 'map' || name === 'filter' || name === 'find' || name === 'some' || name === 'every' || name === 'flatMap') {
-        const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
-        if (!callback || !this.isFunction(callback)) return this.fail(call, `it hands what the container holds to "${name}"`);
-        callbacks.set(callback, { call, method: name });
-        for (const [index, each] of callback.parameters.entries()) if (index === 0) this.bind(each.name, 'box', each);
-        if (name === 'filter' || name === 'find') this.push(call, 'box');
+      if (ITEM_CALLBACKS.has(name)) {
+        const each = this.callbackFns(call.arguments[0]);
+        if (each) this.callback(call, name, each, 'box');
+        else if (call.arguments.length && !relations.builtinValue(this.skipOuter(call.arguments[0]!), 'Boolean')) return this.fail(call, `it hands what the container holds to "${name}"`);
+        if (BOX_RESULTS.has(name)) this.push(call, 'box');
         return;
       }
+      if (name === 'reduce' || name === 'reduceRight') return this.reduce(call, name, 'box');
+      const inserted = INSERTS[name];
+      if (inserted) putIn.push(...call.arguments.slice(inserted.from));
       if (BOX_RESULTS.has(name)) return this.push(call, 'box');
       return this.fail(call, `it calls "${name}" of a container of the items`);
     }
     // A list of the items.
     if (name === 'entries') return this.push(call, 'pairs');
-    if (name === 'reduce' || name === 'reduceRight') {
-      // `items.reduce((out, item) => ..., {})`: an accumulator that starts as a new container (or as no object) holds the
-      // items put into it; one that starts as the first item is an item.
-      const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
-      if (!callback || !this.isFunction(callback)) return this.fail(call, `"${name}" is handed a function the compiler does not follow`);
-      const start = call.arguments[1];
-      const rest = callback.parameters.find((each) => each.dotDotDotToken);
-      if (rest) return this.fail(rest, 'it takes apart the arguments of the callback', 'unfollowed');
-      const [accumulator, item, , list] = callback.parameters;
-      if (list) return this.fail(list, 'the callback is given the list');
-      if (start && !this.fresh(this.skipOuter(start)) && !relations.holdsNothing(start)) return this.fail(start, 'its accumulator starts as a value the compiler does not follow');
-      callbacks.set(callback, { call, method: 'reduce' });
-      if (item) this.bind(item.name, 'item', item);
-      if (accumulator && (!start || this.fresh(this.skipOuter(start)))) this.bind(accumulator.name, start ? 'box' : 'item', accumulator);
-      return;
-    }
+    if (name === 'reduce' || name === 'reduceRight') return this.reduce(call, name, 'item');
     if (ITEM_CALLBACKS.has(name)) {
       const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
       const each = this.callbackFns(call.arguments[0]);
       if (each) {
-        for (const one of each) {
-          callbacks.set(one, { call, method: name });
-          const count = name === 'sort' || name === 'toSorted' ? 2 : 1;
-          for (const [index, parameter] of one.parameters.entries()) {
-            if (parameter.dotDotDotToken) {
-              this.restArguments(parameter, index, count);
-              break;
-            }
-            if (index < count) this.bind(parameter.name, 'item', parameter);
-            // (The list itself, as the third parameter, is not followed.)
-            else if (index === 2) return this.fail(parameter, 'the callback is given the list');
-          }
-        }
+        this.callback(call, name, each, 'list');
       } else if (!(name === 'filter' && callback && relations.builtinValue(callback, 'Boolean')) && !((name === 'sort' || name === 'toSorted') && !callback) &&
           !(callback && name !== 'sort' && name !== 'toSorted' && relations.typedCallback(fn, callback, 0))) {
         return this.fail(call, `"${name}" is handed a function the compiler does not follow`);
@@ -249,10 +280,36 @@ export class GenericWalk extends GenericValues {
       return;
     }
     if (name === 'concat') putIn.push(...call.arguments);
+    const inserted = INSERTS[name];
+    if (inserted) putIn.push(...call.arguments.slice(inserted.from));
     if (LIST_RESULTS.has(name)) return this.push(call, 'list');
     if (ITEM_RESULTS.has(name)) return this.push(call, 'item');
     if (NO_ITEM.has(name)) return;
     this.fail(call, `it calls "${name}" of the list`);
+  }
+
+  /**
+   * `items.reduce((out, item) => ..., {})`: an accumulator that starts as a new container (or as no object) holds the items
+   * put into it; one that starts as the first item is an item, and one that starts as another value is that value.
+   */
+  private reduce(call: Ast.CallExpression, name: string, role: 'item' | 'box'): void {
+    const { relations, callbacks, putIn } = this;
+    const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
+    if (!callback || !this.isFunction(callback)) return this.fail(call, `"${name}" is handed a function the compiler does not follow`);
+    const start = call.arguments[1];
+    const [accumulator, item, , list] = callback.parameters;
+    if (callback.parameters.some((each) => !!each.dotDotDotToken)) return this.fail(call, 'it takes apart the arguments of the callback', 'unfollowed');
+    const fresh = !!start && this.fresh(this.skipOuter(start));
+    const nothing = !!start && !fresh && relations.holdsNothing(start);
+    // (`reduce((a, b) => b, items[0])`: an item where the data says so, by the type the accumulator has.)
+    const started = !!start && !fresh && !nothing;
+    const same = started && !!accumulator && relations.isItem(accumulator.name);
+    if (started && !same) return this.fail(start, 'its accumulator starts as a value the compiler does not follow');
+    if (same) putIn.push(start);
+    callbacks.set(callback, { call, method: 'reduce' });
+    if (item && (item.name.kind !== this.k.Identifier || role === 'item' || !relations.holdsNothing(item.name))) this.bind(item.name, role, item);
+    if (list) this.bind(list.name, role === 'item' ? 'list' : 'box', list);
+    if (accumulator && (!start || fresh || same)) this.bind(accumulator.name, fresh ? 'box' : role, accumulator);
   }
 
   /** An item, a list or a container handed to a call. */
@@ -266,12 +323,19 @@ export class GenericWalk extends GenericValues {
         // `out.set(key, item)`: the key of a Map is kept too, but the walk follows only what is put into the container.
         return this.into(builtin.receiver, use);
       }
-      // `keys.reduce((out, key) => ..., { ...item })`: the accumulator starts as the container.
-      if ((builtin.name === 'reduce' || builtin.name === 'reduceRight') && builtin.receiver && index === 1 && role === 'box') {
+      // `out.splice(0, 0, item)`, `out.with(0, item)`: into the list, or into the copy it returns.
+      const inserted = builtin.receiver ? INSERTS[builtin.name] : undefined;
+      if (inserted && index >= inserted.from) {
+        if (!inserted.copy) return this.into(builtin.receiver!, use);
+        putIn.push(builtin.receiver!, ...(call.arguments ?? []).slice(inserted.from).filter((each: Ast.Node) => each !== use));
+        return this.push(call, 'box');
+      }
+      // `keys.reduce((out, key) => ..., { ...item })`: the accumulator starts as the container (or as the item).
+      if ((builtin.name === 'reduce' || builtin.name === 'reduceRight') && builtin.receiver && index === 1 && (role === 'box' || role === 'item')) {
         const callback = call.arguments?.[0] && this.skipOuter(call.arguments[0]);
         if (!callback || !this.isFunction(callback) || !callback.parameters[0]) return this.fail(call, `"${builtin.name}" is handed a function the compiler does not follow`);
         callbacks.set(callback, { call: call as Ast.CallExpression, method: 'reduce' });
-        return this.bind(callback.parameters[0].name, 'box', callback.parameters[0]);
+        return this.bind(callback.parameters[0].name, role, callback.parameters[0]);
       }
       if (builtin.name === 'Object.hasOwn' && index === 0 && role === 'item' && call.arguments?.[1]) return this.presence(call.arguments[1], call);
       // `Reflect.get(item, key)`: `item[key]`.
@@ -289,9 +353,24 @@ export class GenericWalk extends GenericValues {
         return this.fail(use, `it hands it to ${whole.reader}`, 'whole', whole);
       }
       if (whole?.lists && index === 0 && role === 'list' && builtin.name === 'Object.keys') return;
+      // `Object.groupBy(items, (item) => ...)`: lists of the items, by key.
+      if ((builtin.name === 'Object.groupBy' || builtin.name === 'Map.groupBy') && index === 0 && role === 'list') {
+        const each = this.callbackFns(call.arguments?.[1]);
+        if (!each) return this.fail(call, `"${builtin.name}" is handed a function the compiler does not follow`);
+        this.callback(call as Ast.CallExpression, 'groupBy', each, 'list');
+        return this.push(call, 'box');
+      }
       if (CONTAINER_OF.has(builtin.name) && index === 0 && (role === 'list' || role === 'box')) {
-        const mapper = call.arguments?.[1] && this.skipOuter(call.arguments[1]);
-        if (builtin.name === 'Array.from' && mapper) return this.fail(call, '"Array.from" maps the items');
+        const mapper = builtin.name === 'Array.from' ? call.arguments?.[1] : undefined;
+        if (mapper) {
+          const each = this.callbackFns(mapper);
+          if (!each) return this.fail(call, '"Array.from" is handed a function the compiler does not follow');
+          for (const one of each) {
+            callbacks.set(one, { call: call as Ast.CallExpression, method: 'map' });
+            if (one.parameters[0]) this.bind(one.parameters[0].name, role === 'list' ? 'item' : 'box', one.parameters[0]);
+          }
+          return;
+        }
         return this.push(call, builtin.name === 'Array.from' && role === 'list' ? 'list' : 'box');
       }
       if (relations.loose && role !== 'pairs' && role !== 'pair') {
@@ -464,7 +543,8 @@ export class GenericWalk extends GenericValues {
       }
     }
     if (known.size > 64) this.fail(fn, 'it calls itself with too many keys to follow', 'unfollowed');
-    for (const value of putIn) {
+    for (const put of putIn) {
+      const value = put.kind === k.SpreadElement ? (put as Ast.SpreadElement).expression : put;
       const node = this.skipOuter(value);
       const held = (['item', 'list', 'box', 'read'] as const).some((role) => seen.has(`${this.key(value)}:${role}`) || seen.has(`${this.key(node)}:${role}`));
       const empty = (node.kind === k.ArrayLiteralExpression && !(node as Ast.ArrayLiteralExpression).elements.length) ||

@@ -13,7 +13,7 @@ import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { followedFunctions, functionsCalled } from '../callbacks/function-values.ts';
 import { implementationOf } from '../fragment-arguments.ts';
-import { listItemTypes, typeMentions } from './row-types.ts';
+import { listItemTypes, typeMentions, unionMembers } from './row-types.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
 import { packageCode } from '../spreads/returned-items.ts';
@@ -23,7 +23,7 @@ import { memberSlotsOf } from '../callbacks/feed-callbacks.ts';
 import { shortText } from '../provenance.ts';
 import { boundKey, genericEffects } from './generic-summaries.ts';
 import { mentionsTypeParameter } from '../resolution/loose-values.ts';
-import { builtinCalled, reportUnboundKey, untracedProjection } from './sinks.ts';
+import { builtinCalled, reportUnboundKey, sink, untracedProjection } from './sinks.ts';
 import { usesOf } from '../argument-sites.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { namesItsFunction } from './keyed-callbacks.ts';
@@ -64,11 +64,26 @@ export function genericFlow(mod: ModuleAnalysis, fn: FnNode, index: number, rest
   }
   const parameter = fn.parameters[index];
   if (!parameter || parameter.dotDotDotToken || parameter.name.kind !== mod.kind.Identifier || !fn.typeParameters?.length) return undefined;
-  const own = (type: Sync.Type) => type.isTypeParameter() && fn.typeParameters!.some((declared) => typeAt(mod, declared.name).id === type.id);
-  const type = withoutNullish(mod, typeAt(mod, parameter));
-  if (own(type)) return { index, items: false };
-  const items = mod.facts.isList(type) ? listItemTypes(mod, type) : [];
-  return items.length === 1 && own(withoutNullish(mod, items[0]!)) ? { index, items: true } : undefined;
+  const data = ownData(mod, fn, typeAt(mod, parameter));
+  return data && { index, items: data.items };
+}
+
+/**
+ * The type parameter of a function that a type of its declaration is, or is a list of, also beside values that hold no data
+ * (`T | false`, `readonly T[] | undefined`, `(T | null)[]`, `T | { error: string }`).
+ */
+export function ownData(mod: ModuleAnalysis, fn: FnNode, type: Sync.Type): { items: boolean; item: Sync.Type } | undefined {
+  const own = (each: Sync.Type) => each.isTypeParameter() && !!fn.typeParameters?.some((declared) => typeAt(mod, declared.name).id === each.id);
+  const members = unionMembers(mod, [type]);
+  const item = members.find(own);
+  if (item) return { items: false, item };
+  for (const list of members) {
+    const items = mod.facts.isList(list) ? listItemTypes(mod, list) : [];
+    const each = items.length === 1 ? unionMembers(mod, items).find(own) : undefined;
+    // (`[T, number]`: which of a tuple is the data is not followed.)
+    if (each && mod.facts.typeArguments(list).every((part) => unionMembers(mod, [part]).some(own))) return { items: true, item: each };
+  }
+  return undefined;
 }
 
 /**
@@ -92,8 +107,9 @@ function calledFlowUncached(mod: ModuleAnalysis, fn: FnNode, index: number): { i
   const parameter = fn.parameters[index];
   if (!fn.body || !parameter || parameter.dotDotDotToken || parameter.name.kind !== mod.kind.Identifier || !fn.typeParameters?.length ||
       isExternalPath(fn.getSourceFile().fileName)) return undefined;
-  const own = (type: Sync.Type) => type.isTypeParameter() && fn.typeParameters!.some((declared) => typeAt(mod, declared.name).id === type.id);
   const type = withoutNullish(mod, typeAt(mod, parameter));
+  // (A list's or tuple's own methods, `toReversed()`, are no functions the caller gives.)
+  if (mod.facts.isList(type)) return undefined;
   const members = mod.facts.callSignaturesOf(type).length ? [undefined] : mod.checker.getPropertiesOfType(type).map((property) => property.name);
   for (const member of members) {
     for (const how of ['call', 'await'] as const) {
@@ -102,9 +118,8 @@ function calledFlowUncached(mod: ModuleAnalysis, fn: FnNode, index: number): { i
       // What is awaited is what the call returns: a member that is not called with no arguments is awaited by none.
       if (!returned && how === 'call') break;
       if (!returned) continue;
-      if (own(returned)) return { index, items: false, called };
-      const items = mod.facts.isList(returned) ? listItemTypes(mod, returned) : [];
-      if (items.length === 1 && own(withoutNullish(mod, items[0]!))) return { index, items: true, called };
+      const data = ownData(mod, fn, returned);
+      if (data) return { index, items: data.items, called };
     }
   }
   return undefined;
@@ -119,12 +134,9 @@ function awaitedFlow(mod: ModuleAnalysis, fn: FnNode, index: number): { index: n
   const parameter = fn.parameters[index];
   if (!fn.body || !parameter || parameter.dotDotDotToken || parameter.name.kind !== mod.kind.Identifier || !fn.typeParameters?.length ||
       isExternalPath(fn.getSourceFile().fileName)) return undefined;
-  const own = (type: Sync.Type) => type.isTypeParameter() && fn.typeParameters!.some((declared) => typeAt(mod, declared.name).id === type.id);
   const held = calledReturn(mod, parameter, 'awaited');
-  if (!held) return undefined;
-  if (own(held)) return { index, items: false, called: 'awaited' };
-  const items = mod.facts.isList(held) ? listItemTypes(mod, held) : [];
-  return items.length === 1 && own(withoutNullish(mod, items[0]!)) ? { index, items: true, called: 'awaited' } : undefined;
+  const data = held && ownData(mod, fn, held);
+  return data && { index, items: data.items, called: 'awaited' };
 }
 
 /**
@@ -330,13 +342,10 @@ function putAway(mod: ModuleAnalysis, fn: FnNode, parameter: number): Unresolved
 export function heldFlow(mod: ModuleAnalysis, fn: FnNode, name: string, index = 0): { index: number; items: boolean; called: Called } | undefined {
   const props = fn.parameters[index];
   if (!fn.body || !props || props.dotDotDotToken || !fn.typeParameters?.length || isExternalPath(fn.getSourceFile().fileName)) return undefined;
-  const own = (type: Sync.Type) => type.isTypeParameter() && fn.typeParameters!.some((declared) => typeAt(mod, declared.name).id === type.id);
   const called: Called = `held.${name}`;
   const held = calledReturn(mod, props, called);
-  if (!held) return undefined;
-  if (own(held)) return { index, items: false, called };
-  const items = mod.facts.isList(held) ? listItemTypes(mod, held) : [];
-  return items.length === 1 && own(withoutNullish(mod, items[0]!)) ? { index, items: true, called } : undefined;
+  const data = held && ownData(mod, fn, held);
+  return data && { index, items: data.items, called };
 }
 
 /**
@@ -348,7 +357,9 @@ export function valuesFlow(mod: ModuleAnalysis, fn: FnNode, index: number): { in
   if (!fn.body || !parameter || parameter.dotDotDotToken || parameter.name.kind !== mod.kind.Identifier || !fn.typeParameters?.length ||
       isExternalPath(fn.getSourceFile().fileName)) return undefined;
   const value = calledReturn(mod, parameter, 'values');
-  return value?.isTypeParameter() && fn.typeParameters.some((declared) => typeAt(mod, declared.name).id === value.id) ? { index, items: false, called: 'values' } : undefined;
+  // (`[T, number]` is no record: which of a tuple is the data is not followed.)
+  const data = value && !mod.facts.isList(withoutNullish(mod, typeAt(mod, parameter))) && ownData(mod, fn, value);
+  return data && !data.items ? { index, items: false, called: 'values' } : undefined;
 }
 
 /** How a function is called (see `Called`), and the member of the parameter it is, if one. */
@@ -367,7 +378,16 @@ export function calledReturn(mod: ModuleAnalysis, parameter: Ast.ParameterDeclar
   const { how, member } = calledParts(mod, called);
   let type = withoutNullish(mod, typeAt(mod, parameter));
   // (A promise of the type parameter, by its type argument: the checker awaits `Promise<T>` to `Awaited<T>`, not T.)
-  const promised = (promise: Sync.Type) => {
+  // (Also one of a union, `Promise<T> | false`.)
+  const promised = (type: Sync.Type): Sync.Type | undefined => {
+    if (type.flags & mod.host.backend.sync.TypeFlags.Union) {
+      for (const member of unionMembers(mod, [type])) {
+        const found = promised(member);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    const promise = type;
     const name = promise.getSymbol()?.name;
     if (!promise.isTypeReference() || (name !== 'Promise' && name !== 'PromiseLike')) return undefined;
     const [argument] = mod.checker.getTypeArguments(promise);
@@ -451,7 +471,7 @@ export function calledStarts(mod: ModuleAnalysis, parameter: Ast.ParameterDeclar
       const name = access?.name.kind === k.Identifier ? (access.name as Ast.Identifier).text : undefined;
       if (access && name !== undefined && name !== member && !(mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, access))).length)) continue;
       if (!access || name !== member) {
-        unfollowed.push({ at: use, why: 'it uses the object that makes the data other than by calling its method where it reads what it returns', kind: 'shape' });
+        unfollowed.push({ at: use, why: 'it uses the object that makes the data other than by calling its method where it reads what it returns', kind: 'shape', maker: true });
         continue;
       }
       at = outer(access);
@@ -465,7 +485,7 @@ export function calledStarts(mod: ModuleAnalysis, parameter: Ast.ParameterDeclar
       made = awaited.parent?.kind === k.AwaitExpression ? awaited.parent : undefined;
     }
     if (made) starts.push({ node: made, role });
-    else unfollowed.push({ at: use, why: 'it uses the function that makes the data other than by calling it where it reads what it returns', kind: 'shape' });
+    else unfollowed.push({ at: use, why: 'it uses the function that makes the data other than by calling it where it reads what it returns', kind: 'shape', maker: true });
   }
   return { starts, unfollowed };
 }
@@ -707,8 +727,17 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
   }
   // (Of an item typed by a constraint that names fields, in a function with no key parameter, every field code can read
   // without a cast is one the constraint names, which the analysis that follows the rest of the uses selects.)
-  const unfollowed = effects.unresolved.find((each) => each.kind === 'unfollowed');
-  if (unfollowed && constraintSelects(mod, fn, flow.index, flow.items)) leave = true;
+  // (In a function that takes a key of the type, a use the walk does not know may read any field by that key, and the type
+  // there, `T`, names none: said too.)
+  const made = !!flow.called && ['call', 'await'].includes(calledParts(mod, flow.called).how);
+  const shape = effects.unresolved.find((each) => each.kind === 'shape' && !each.maker);
+  let unfollowed = effects.unresolved.find((each) => each.kind === 'unfollowed') ?? (namesKey(mod, fn) ? shape ?? effects.unresolved.find((each) => each.kind === 'shape') : undefined);
+  const constraint = unfollowed || (made && shape) ? constraintNames(mod, fn, flow) : undefined;
+  // (Nothing else sees what a function it is given returns, `make()`: the fields the constraint names are selected here, or,
+  // of a list of them, the use is said.)
+  if (made && constraint && !flow.items) sink(mod, input.expression, constraint, undefined);
+  else if (made && constraint) unfollowed ??= shape;
+  if (unfollowed && constraint && !(made && flow.items)) leave = true;
   else if (unfollowed) {
     const where = unfollowed.at.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, unfollowed.at)}` : mod.host.position(unfollowed.at);
     reportAt(mod, 'error', codes.slotNotTraceable, input.expression,
@@ -749,6 +778,11 @@ function unfollowedByType(mod: ModuleAnalysis, effects: Effects, input: Input, c
     if (!inner || (inner.kind !== k.CallExpression && inner.kind !== k.NewExpression)) continue;
     const index = ((inner as Ast.CallExpression).arguments ?? []).findIndex((argument) => same(argument, use));
     if (index < 0) continue;
+    // (`console.log(items)`, `String(item)`: reads no field.)
+    if (builtinCalled(mod, inner as Ast.CallExpression) && handed(inner as Ast.CallExpression) === 'quiet') {
+      decided.add(shape);
+      continue;
+    }
     // (A package's function, or one the project declares without a body, `declare function send(value: unknown): void`.)
     const name = skipOuter(mod, (inner as Ast.CallExpression).expression);
     const declared = name.kind === k.Identifier ? declarationOf(mod, name) : undefined;
@@ -839,11 +873,21 @@ export function reportEscape(mod: ModuleAnalysis, escape: Unresolved, input: Inp
 }
 
 /**
- * Whether the items a generic function takes at `index` are typed by a type parameter whose constraint names fields
- * (`T extends { text: string }`), in a function that names no key of a type (`K extends keyof T`, `key: keyof T`): then
- * every field its body can read of an item without a cast is one the constraint names.
+ * The constraint of the type parameter the data a generic function takes is typed by, where it names fields (`T extends {
+ * text: string }`), in a function that names no key of a type (`K extends keyof T`, `key: keyof T`): then every field its
+ * body can read of an item without a cast is one the constraint names.
  */
-function constraintSelects(mod: ModuleAnalysis, fn: FnNode, index: number, items: boolean): boolean {
+function constraintNames(mod: ModuleAnalysis, fn: FnNode, flow: { index: number; called?: Called }): Sync.Type | undefined {
+  const parameter = fn.parameters[flow.index];
+  if (!parameter || namesKey(mod, fn)) return undefined;
+  const given = flow.called ? calledReturn(mod, parameter, flow.called) : typeAt(mod, parameter);
+  const item = given && ownData(mod, fn, given)?.item;
+  const base = item && mod.checker.getBaseConstraintOfType(item);
+  return base && mod.checker.getPropertiesOfType(base).length ? base : undefined;
+}
+
+/** Whether a function's declaration names a key of a type (`K extends keyof T`, `key: keyof T`). */
+function namesKey(mod: ModuleAnalysis, fn: FnNode): boolean {
   const k = mod.kind;
   const keyed = (node: Ast.Node | undefined): boolean => {
     if (!node) return false;
@@ -854,11 +898,6 @@ function constraintSelects(mod: ModuleAnalysis, fn: FnNode, index: number, items
     });
     return found;
   };
-  if (fn.typeParameters?.some((declared) => keyed(declared.constraint)) || fn.parameters.some((parameter) => keyed(parameter.type))) return false;
-  const given = fn.parameters[index] ? withoutNullish(mod, typeAt(mod, fn.parameters[index]!)) : undefined;
-  const item = given && (items ? listItemTypes(mod, given)[0] : given);
-  if (!item || !withoutNullish(mod, item).isTypeParameter()) return false;
-  const base = mod.checker.getBaseConstraintOfType(withoutNullish(mod, item));
-  return !!base && mod.checker.getPropertiesOfType(base).length > 0;
+  return !!fn.typeParameters?.some((declared) => keyed(declared.constraint)) || fn.parameters.some((parameter) => keyed(parameter.type));
 }
 

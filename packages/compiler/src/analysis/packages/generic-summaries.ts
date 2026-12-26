@@ -13,7 +13,7 @@ import { builtinCalled, listedKeys, returnedKeyNames, unwrittenParameter } from 
 import { computedNames } from '../places/passed-arguments.ts';
 import { declarationOf, primitiveOnly, symbolAt, typeAt } from '../checker-access.ts';
 import { skipOuter, textOf } from '../syntax-helpers.ts';
-import { calledFlow, calledParts, calledReturn, calledStarts, genericFlow } from './generic-calls.ts';
+import { calledFlow, calledParts, calledReturn, calledStarts, genericFlow, ownData } from './generic-calls.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { listItemTypes, unionMembers } from './row-types.ts';
 import { keyFromAround, onlyFunctionCalled } from './keyed-callbacks.ts';
@@ -86,8 +86,7 @@ export function genericEffects(mod: ModuleAnalysis, fn: FnNode, index: number, i
   // what the function returns, awaited where it returns a promise of it.)
   const parameter = fn.parameters[index];
   const given = parameter ? called ? calledReturn(mod, parameter, called) : withoutNullish(mod, typeAt(mod, parameter)) : undefined;
-  const item = given && (items ? listItemTypes(mod, given)[0] : given);
-  const itemId = item && withoutNullish(mod, item).isTypeParameter() ? withoutNullish(mod, item).id : undefined;
+  const itemId = given && ownData(mod, fn, given)?.item.id;
   const found = called && parameter ? calledStarts(mod, parameter, items, called) : undefined;
   // (What awaiting the call gives is typed `Awaited<T>`: that type is an item too, or a list of them.)
   const awaitedIds = new Set(called && ['await', 'awaited'].includes(calledParts(mod, called).how) && found ? found.starts.map((start) => {
@@ -97,8 +96,7 @@ export function genericEffects(mod: ModuleAnalysis, fn: FnNode, index: number, i
   let height = 0;
   const walked = checkBody(fn, bodyRelations(mod, fn, depth, (node) => {
     if (itemId === undefined) return false;
-    const id = withoutNullish(mod, typeAt(mod, node)).id;
-    return id === itemId || awaitedIds.has(id);
+    return unionMembers(mod, [typeAt(mod, node)]).some(({ id }) => id === itemId || awaitedIds.has(id));
   },
     (each) => height = Math.max(height, each)), { index, items, ...(found ? { starts: found.starts } : {}) });
   const effects = found?.unfollowed.length ? handedMaker(mod, walked, found.unfollowed, items, depth, (each) => height = Math.max(height, each)) : walked;
