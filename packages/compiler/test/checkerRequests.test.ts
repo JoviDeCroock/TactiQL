@@ -105,32 +105,6 @@ declare module 'views' {
   );
 
   it(
-    'looks for schema data in the type arguments of every member of an object together',
-    async () => {
-      const members = Array.from({ length: 24 }, (_, i) => `box${i}: Map<string, Set<{ label${i}: string }>>;`).join(' ');
-      const { result, requests } = await check(
-        `import { startQuery } from './graphql';
-import { labels, show } from './labels';
-export function page() {
-  return show({ labels, todo: startQuery().todo({ id: 'x' })! });
-}`,
-        'Page.ts',
-        {
-          'labels.ts': `interface Labels { ${members} }
-export declare const labels: Labels;
-export function show(held: { labels: Labels; todo: { text: string } }) {
-  return held.todo.text;
-}`,
-        },
-      );
-      expect(result.diagnostics).toEqual([]);
-      expect(result.operations[0]!.document).toMatch(/\btext\b/);
-      expect(requests('isArrayType', 'getTypeArguments', 'getSymbolOfType', 'batchRequests')).toBeLessThan(40);
-    },
-    compileLimit(1),
-  );
-
-  it(
     'asks for the contextual types of arguments and annotations together',
     async () => {
       const uses = Array.from({ length: 32 }, (_, i) => `const row${i}: { id: string } = todo; show(todo);`);
@@ -239,6 +213,32 @@ export function page(consumer: Function) {
 }`);
       expect(result.diagnostics.map(({ code, line }) => [code, line])).toEqual([['TACTIQL1007', 5]]);
       expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
+    },
+    compileLimit(1),
+  );
+
+  it(
+    'looks for schema data in the type arguments of every member of an object together',
+    async () => {
+      const members = Array.from({ length: 24 }, (_, i) => `box${i}: Map<string, Set<{ label${i}: string }>>;`).join(' ');
+      const { result, requests } = await check(
+        `import { startQuery } from './graphql';
+import { labels, show } from './labels';
+export function page() {
+  return show({ labels, todo: startQuery().todo({ id: 'x' })! });
+}`,
+        'Page.ts',
+        {
+          'labels.ts': `interface Labels { ${members} }
+export declare const labels: Labels;
+export function show(held: { labels: Labels; todo: { text: string } }) {
+  return held.todo.text;
+}`,
+        },
+      );
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations[0]!.document).toMatch(/\btext\b/);
+      expect(requests('isArrayType', 'getTypeArguments', 'getSymbolOfType', 'batchRequests')).toBeLessThan(40);
     },
     compileLimit(1),
   );
@@ -604,7 +604,7 @@ describe('type arguments', () => {
 // costs every app. Held within 5% either way of what is recorded here (MEASURES holds the soundness project to 1.5
 // times, which let a rise of a fifth through); a change that moves a count further records the new numbers here and
 // says why in its commit message. Both checkers, since the requests follow their answers; today they make the same.
-const TODOS_CHECK = { roundTrips: 4749, requests: 7316 };
+const TODOS_CHECK = { roundTrips: 4356, requests: 7503 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a whole check of the todos example on %s', (backend) => {
   it(

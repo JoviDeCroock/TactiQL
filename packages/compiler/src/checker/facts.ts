@@ -35,6 +35,7 @@ interface OwnNames {
 const MAX_NAMED_TYPES = 2000;
 
 /** A walk that asks the checker as it goes, for `api.batch` to run beside others. */
+// oxlint-disable-next-line no-explicit-any -- each request it makes is answered with a type of its own
 type Asking = Generator<Request, void, any>;
 type Request = ReturnType<Sync.Checker['isArrayType']['gen']> extends Generator<infer R> ? R | YieldOf<ReturnType<typeof Sync.all>> : never;
 type YieldOf<G> = G extends Generator<infer R> ? R : never;
