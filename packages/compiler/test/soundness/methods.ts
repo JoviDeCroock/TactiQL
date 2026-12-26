@@ -200,9 +200,13 @@ export function methods(suite: Suite): void {
     );
     expect(messages).toEqual([
       expect.stringMatching(/^14:50 TACTIQL1018 .*"GenericTable" keeps the functions its constructor is given/),
-      expect.stringMatching(/^14:81 TACTIQL1018 .*"GenericTable" keeps the functions .*renderTable\(todos, columns\)/),
+      expect.stringMatching(
+        /^14:81 TACTIQL1018 .*"GenericTable" keeps the functions its constructor is given.*renderTable\(todos, columns\)/,
+      ),
       expect.stringMatching(/^24:12 TACTIQL1001 /),
-      expect.stringMatching(/^28:28 TACTIQL1007 .*"TodoViewModel" keeps what .*new TodoViewModel\(\)\.title\(todo\)/),
+      expect.stringMatching(
+        /^28:28 TACTIQL1007 .*"TodoViewModel" keeps what its constructor is given.*new TodoViewModel\(\)\.title\(todo\)/,
+      ),
       expect.stringMatching(/^21:17 TACTIQL1007 /),
     ]);
     expect(messages.join('\n')).not.toContain('cannot see the code of');
