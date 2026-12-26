@@ -9,7 +9,7 @@ import { UsageError } from './errors.ts';
 import { runner } from './runner.ts';
 import { Context } from './context.ts';
 
-const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
+export const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
 
 export function configPath(context: Context, file: string | undefined): string {
   const path = file ? resolve(context.cwd, file) : CONFIG_FILES.map((name) => join(context.cwd, name)).find((candidate) => existsSync(candidate));

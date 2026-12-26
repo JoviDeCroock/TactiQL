@@ -11,6 +11,7 @@ import type { Readable, Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inNodeModules, isBelow } from '@tactiql/compiler';
 import { Connection, ErrorCodes, type Id, type Message } from './jsonrpc.ts';
+import { CONFIG_FILES } from '../project.ts';
 import { CANCELLED, Project, type Document, type ProjectHost } from './project.ts';
 import {
   COST_COMMAND,
@@ -21,12 +22,11 @@ import {
   type FixArguments,
   type CodeActionParams,
   type Hover,
-  type HoverParams,
+  type TextDocumentPositionParams,
   type Location,
   type ReferenceParams,
   type CodeLens,
   type CodeLensParams,
-  type DefinitionParams,
   type InlayHint,
   type InlayHintParams,
   type DidChangeParams,
@@ -36,8 +36,6 @@ import {
   type TextDocumentItem,
 } from './protocol.ts';
 import { applyChanges } from './text.ts';
-
-const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
 
 /** A TypeScript or JavaScript file (`projectOf` leaves out declaration files and packages). */
 const SOURCE = /\.[cm]?[jt]sx?$/;
@@ -152,7 +150,7 @@ class Server {
         case 'textDocument/codeAction':
           return this.connection.reply(id, this.codeActions(params as CodeActionParams));
         case 'textDocument/hover':
-          return await this.answer(id, (signal) => this.hover(params as HoverParams, signal));
+          return await this.answer(id, (signal) => this.hover(params as TextDocumentPositionParams, signal));
         case 'textDocument/references':
           return await this.answer(id, (signal) => this.references(params as ReferenceParams, signal));
         case 'textDocument/codeLens':
@@ -160,7 +158,7 @@ class Server {
         case 'codeLens/resolve':
           return await this.answer(id, (signal) => this.resolveCodeLens(params as CodeLens, signal));
         case 'textDocument/definition':
-          return await this.answer(id, (signal) => this.definition(params as DefinitionParams, signal));
+          return await this.answer(id, (signal) => this.definition(params as TextDocumentPositionParams, signal));
         case 'textDocument/inlayHint':
           return await this.answer(id, (signal) => this.inlayHints(params as InlayHintParams, signal));
         case 'workspace/executeCommand':
@@ -408,7 +406,7 @@ class Server {
   }
 
   /** What the read at a position of an open document fetches (`hoverAt`); null elsewhere, and for a text that is no longer the document's. */
-  private async hover(params: HoverParams, signal: AbortSignal): Promise<Hover | null | typeof CANCELLED> {
+  private async hover(params: TextDocumentPositionParams, signal: AbortSignal): Promise<Hover | null | typeof CANCELLED> {
     const document = this.module(params.textDocument.uri);
     const found = document && (await document.project.ask(document, 'hover', { position: params.position }, signal));
     // The command it names (all of the operations, past the ones it lists) as the project runs it.
@@ -423,7 +421,7 @@ class Server {
   }
 
   /** Where the schema file defines the field at a position (`schemaAt`), from a read or from the field's member in the generated module; null elsewhere, and for a schema read from an introspection result. */
-  private async definition(params: DefinitionParams, signal: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
+  private async definition(params: TextDocumentPositionParams, signal: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
     const document = this.module(params.textDocument.uri);
     const found = document && (await document.project.ask(document, 'definition', { position: params.position }, signal));
     return found === CANCELLED ? found : found ? found.map((place) => ({ uri: document.project.uriOf(place.file), range: place.range })) : null;

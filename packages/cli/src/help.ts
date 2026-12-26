@@ -1,6 +1,7 @@
 /**
  * The commands and the options the CLI takes: what `--help` says of each, and what the parser accepts.
  */
+import type { parseArgs } from 'node:util';
 import { didYouMean, BECAUSE_KINDS, nearestNames, CHANGE_KINDS } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import { JSON_VERSION } from './context.ts';
@@ -333,36 +334,5 @@ export function unknownCommand(command: string, after: string): UsageError {
 }
 
 /** What the parser read for a command, as `run` hands it on. */
-export interface CommandOptions {
-  config?: string | undefined;
-  agents?: boolean | undefined;
-  noAgents?: boolean | undefined;
-  skills?: boolean | undefined;
-  dryRun?: boolean | undefined;
-  schema?: string | undefined;
-  header?: string[] | undefined;
-  brief?: boolean | undefined;
-  reads?: boolean | undefined;
-  resolve?: boolean | undefined;
-  fields?: boolean | undefined;
-  opportunities?: boolean | undefined;
-  outDir?: string | undefined;
-  stdout?: boolean | undefined;
-  verify?: boolean | undefined;
-  watch?: boolean | undefined;
-  fixture?: string | undefined;
-  type?: string | undefined;
-  check?: boolean | undefined;
-  fix?: boolean | undefined;
-  topics?: boolean | undefined;
-  all?: boolean | undefined;
-  snapshot?: boolean | undefined;
-  base?: string | undefined;
-  markdown?: boolean | undefined;
-  failOn?: string | undefined;
-  poll?: string | undefined;
-  unused?: boolean | undefined;
-  deprecated?: boolean | undefined;
-  manifest?: string[] | undefined;
-  project?: string[] | undefined;
-}
+export type CommandOptions = ReturnType<typeof parseArgs<{ options: typeof PARSED }>>['values'] &
+  { outDir?: string | undefined; failOn?: string | undefined; dryRun?: boolean | undefined; noAgents?: boolean | undefined };

@@ -3,10 +3,9 @@
  * diagnostics as the worker sends them: the compiler's, with every offset also as a range in the
  * text the checker had (the server may no longer hold that text, for a file it never opened).
  */
-import { readFileSync } from 'node:fs';
 import { BYTE_ORDER_MARK, hasByteOrderMark, type Diagnostic } from '@tactiql/compiler';
 import type { Kind, Stage } from './stages.ts';
-import { LineIndex, textHash, type Position, type Range } from './text.ts';
+import { LineIndex, readText, textHash, type Position, type Range } from './text.ts';
 
 export interface Job {
   type: 'job';
@@ -171,11 +170,7 @@ export function placesOf(textOf: (file: string) => string | undefined, marked: (
       let text = textOf(file);
       let shift = 0;
       if (text === undefined) {
-        try {
-          text = readFileSync(file, 'utf8');
-        } catch {
-          text = '';
-        }
+        text = readText(file) ?? '';
         if (hasByteOrderMark(text)) shift = 1;
       } else if (marked(file)) {
         text = BYTE_ORDER_MARK + text;
@@ -227,10 +222,5 @@ export function wireOf(textOf: (file: string) => string | undefined, marked: (fi
 
 /** Whether a file on disk starts with a byte order mark. */
 export function markedOnDisk(file: string): boolean {
-  try {
-    const head = readFileSync(file).subarray(0, 3);
-    return head.length === 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf;
-  } catch {
-    return false;
-  }
+  return hasByteOrderMark(readText(file) ?? '');
 }

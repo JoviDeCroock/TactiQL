@@ -16,10 +16,10 @@ import {
 } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import { copiedModule, isFile, writeAgentFiles } from './agent-files.ts';
+import { CONFIG_FILES } from './project.ts';
 import { installer, runner, scriptRun, shellWord } from './runner.ts';
 import type { Context } from './index.ts';
 
-const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
 const VITE_CONFIGS = ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cts', 'vite.config.cjs'];
 /** Where a schema file is looked for, in order: the project's directory, then these. */
 const SCHEMA_DIRS = ['.', 'src', 'graphql', 'schema', 'src/graphql'];
@@ -691,12 +691,13 @@ export async function initProject(context: Context, options: InitOptions): Promi
   // A dry run has not written the introspected SDL: read it from memory.
   const model = introspected && dryRun ? SchemaModel.fromSDL(introspected) : SchemaModel.fromFiles(config.schema, config.later, config.root);
   let generatedChanged = 0;
-  for (const { path, code } of generatedFiles(config, model)) {
+  const files = generatedFiles(config, model);
+  for (const { path, code } of files) {
     if (existsSync(path) && readFileSync(path, 'utf8') === code) continue;
     generatedChanged++;
     write(path, code, existsSync(path) ? edited : created);
   }
-  decisions.push(`Generated: ${generatedChanged ? `${dryRun ? 'would write' : 'wrote'} ${generatedFiles(config, model).map(({ path }) => relative(cwd, path)).join(', ')}` : `${relative(cwd, config.output)} is up to date`} (from the schema; "tactiql codegen" and the Vite plugin keep it so).`);
+  decisions.push(`Generated: ${generatedChanged ? `${dryRun ? 'would write' : 'wrote'} ${files.map(({ path }) => relative(cwd, path)).join(', ')}` : `${relative(cwd, config.output)} is up to date`} (from the schema; "tactiql codegen" and the Vite plugin keep it so).`);
   const scalars = scalarsHint(unconfiguredScalars(model, config.scalars));
 
   // The operations snapshot. Not asked for in the config: "tactiql check" passes before the first
@@ -724,7 +725,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
   }
 
   // urql: the app's own Provider and client, if it has them. TactiQL runs on them as they are.
-  const urql = findUrql(cwd, generatedFiles(config, model).map(({ path }) => path));
+  const urql = findUrql(cwd, files.map(({ path }) => path));
   const show = (files: string[]) => files.map((file) => relative(cwd, file).split(sep).join('/')).join(', ');
   if (urql.provider.length) {
     decisions.push(
@@ -737,7 +738,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
   // With Graphcache: a client module with the generated options spread in, unless the app has a client.
   const cache = companionPath(config.output, 'cache');
   const client = join(dirname(config.output), 'client.ts');
-  const graphcache = !!config.graphcache && generatedFiles(config, model).some(({ path }) => path === cache);
+  const graphcache = !!config.graphcache && files.some(({ path }) => path === cache);
   if (graphcache && !urql.client.length && !existsSync(client)) {
     write(client, clientSource(basename(cache).replace(/\.[cm]?ts$/, '')));
     decisions.push(`urql: no client found; ${dryRun ? 'would write' : 'wrote'} ${relative(cwd, client)} with Graphcache and the generated keys.`);
