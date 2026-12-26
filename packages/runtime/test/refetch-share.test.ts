@@ -164,7 +164,6 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
       });
       expect(server.after('TicketQuery').length).toBeGreaterThanOrEqual(1);
       expect(view.text()).toBe('status: CLOSED');
-      // The fetch's answer came after the refetch's: dropped before any cache stored it.
       // The fetch's answer came after the refetch's: dropped before any cache stored it, or let go of with the key.
       expect(log.find((entry) => entry.operation === 'TicketQuery' && entry.reason === 'call')?.outcome).toMatch(
         /^(superseded|cancelled)$/,
