@@ -277,12 +277,12 @@ export const registry1100 = {
       'inserted, as nothing tells the object shown from the one the server returns) and a `__typename` when the list ' +
       'holds an interface or union, or query data of the row\'s type (an existing label, read from a query), whose query ' +
       'has to select what the list\'s items read. A nested object is a literal or data from a query, like the current user; a list of ' +
-      'objects is `[]`, a list of object literals or `xs.map((x) => ({ ... }))`, each item checked like the value. Fields ' +
-      'with arguments cannot be written. The list `insert.into` names shows the value at once, so it has to have every field ' +
+      'objects is `[]`, a list of object literals or `xs.map((x) => ({ ... }))`, each item checked like the value. A field ' +
+      'with arguments is written once, as one value for whatever arguments it is read with. The list `insert.into` names shows the value at once, so it has to have every field ' +
       'that list\'s items read (`null` or `[]` where the type allows them): a field left out is an error naming the component ' +
       'that reads it. Other lists of the same type show it where it has every field their items read. Into a connection\'s ' +
-      'edges, the value is the edge\'s node: an edge field the page reads besides `node` and `cursor` has no value, and the ' +
-      'insert is refused.',
+      'edges, the value is the edge\'s node: an edge field the page reads besides `node` and `cursor` is given in `insert.edge` ' +
+      '(`edge: { starredAt: ... }`), and without it the insert is refused.',
     recipes: [
       {
         id: 'key',

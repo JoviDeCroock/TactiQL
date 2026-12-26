@@ -233,7 +233,7 @@ Jump to [following data](#following-data),
 
 | Code | Error | Fix |
 | --- | --- | --- |
-| TACTIQL1250 | The installed Graphcache ignores the generated types (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer |
+| TACTIQL1250 | The installed Graphcache ignores the generated types (warning) | Update `@urql/exchange-graphcache` to version 9 |
 | TACTIQL1251 | The project uses Graphcache and the config doesn't say so (warning) | Set `graphcache: true`, or `false` when the client keeps the document cache |
 | TACTIQL1261 | Graphcache with `persisted.stripDocuments` | [Keep the documents and send ids](persisted.md#send-ids-and-keep-the-text) |
 | TACTIQL1340 | The operations snapshot is out of date | Run `tactiql codegen` and commit the file |

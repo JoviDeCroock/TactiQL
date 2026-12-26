@@ -241,7 +241,7 @@ gets the error. A successful null still clears the todo. Leave the exchange out 
 with `@defer` and stripped documents alone. An earlier answer can remain in the cache,
 so [replace the client when the account changes](signed-in.md).
 
-**What is generated.** `possibleTypes` needs Graphcache 8.1 or newer (TACTIQL1250). `keys` come from
+**What is generated.** The file is for Graphcache 9: an older one can ignore `possibleTypes` (TACTIQL1250). `keys` come from
 your config, and entries you write after the spread win. `updates`, `optimistic` and `resolvers`
 stay yours to write.
 

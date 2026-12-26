@@ -399,7 +399,7 @@ export const registry1135 = {
       'argument (useState<any[]>), a narrowing to one (Array.isArray makes a readonly list of the generated module any[]). ' +
       'So does data that is thrown (throw result.problem): what catches it has it typed any or unknown. ' +
       'Data handed to code out of sight that takes any or unknown and whose result is not ' +
-      'used (JSON.stringify, a library) is another matter: TACTIQL1096.',
+      'used is another matter: TACTIQL1351 for JSON.stringify(), TACTIQL1352 for a library, TACTIQL1096 for console.log().',
     recipes: [
       {
         id: 'type-context-value',
@@ -790,7 +790,7 @@ export const registry1135 = {
   },
   TACTIQL1250: {
     title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
-    rule: 'Update Graphcache to 8.1 or later',
+    rule: 'Update Graphcache to version 9',
     explanation:
       'graphql.cache.ts gives Graphcache each interface and union with its object types (possibleTypes), so it matches ' +
       'fragments by the schema. Graphcache reads that option since 8.1.0; an older one ignores it without a word, keeps ' +
@@ -801,11 +801,11 @@ export const registry1135 = {
         when: 'The installed Graphcache predates possibleTypes (8.1.0)',
         title: 'Update Graphcache',
         before: '"@urql/exchange-graphcache": "^7.0.0"',
-        after: '"@urql/exchange-graphcache": "^9.0.0"',
+        after: '"@urql/exchange-graphcache": "^9.0.3"',
       },
       {
         id: 'stop-generating',
-        when: 'Graphcache has to stay at a version before 8.1.0',
+        when: "The app's client does not run on Graphcache",
         title: 'Or stop generating the options (the config)',
         before: "schema: 'schema.graphql',",
         after: "schema: 'schema.graphql',\ngraphcache: false,",
