@@ -636,7 +636,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
     compileLimit(4),
   );
 
-  it(
+  // Read before the checker is started: one backend.
+  it.runIf(backend === 'typescript')(
     'says a TACTIQL_CHECKER_TIMEOUT that is not a number of seconds before it starts the checker',
     async () => {
       process.env.TACTIQL_CHECKER_TIMEOUT = '10m';

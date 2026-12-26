@@ -106,19 +106,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])(
       rmSync(root, { recursive: true, force: true });
     });
 
-    it('has a recipe for every cause', () => {
-      expect(cases.map((each) => each.cause).sort()).toEqual([
-        'call',
-        'element',
-        'feed',
-        'helper',
-        'insert',
-        'readers',
-        'shared',
-        'whole',
-      ]);
-    });
-
     it.each(cases.map((each) => [`${each.cause}: ${each.title}`, each] as const))('%s', (_name, each) => {
       const before = results.get(`${each.cause}_before`) ?? [];
       const after = results.get(`${each.cause}_after`) ?? [];

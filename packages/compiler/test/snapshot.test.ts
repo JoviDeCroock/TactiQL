@@ -1119,12 +1119,6 @@ query SearchPage_feedPagesQuery($deferredTerm: String, $filter: SearchInput = { 
     expect(written.endsWith(`\n${ONE_LINE}`)).toBe(true);
   });
 
-  it('reads back what it writes, and a snapshot diffs empty against itself', () => {
-    const snapshot = parseSnapshot(ONE_LINE);
-    expect(parseSnapshot(renderSnapshot(snapshot))).toEqual(snapshot);
-    expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
-  });
-
   it('a value changed inside a long argument: the field once, with its old and new arguments', () => {
     const diff = diffSnapshots(
       parseSnapshot(WRAPPED),

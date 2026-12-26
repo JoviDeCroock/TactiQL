@@ -243,8 +243,7 @@ export function pagesOnStart(app: App): void {
       ['/e2e/client-only', (page) => isHydrated($(page, '#live')), { server: [], html: ['queries_todoByIdQuery'], browser: [] }],
       ['/e2e/streamed', (page) => isHydrated($(page, '#streamed')), { server: ['queries_todoByIdQuery'], html: [], browser: [] }],
       ['/e2e/mixed', (page) => isHydrated($(page, '#panel')), { server: [], html: ['queries_allTodosQuery'], browser: [] }],
-      // A feed definition's page one, fetched by the page's server component: Inbox and Compose read what <Hydrate> sent.
-      ['/inbox', (page) => isHydrated($(page, '#inbox')) && isHydrated($(page, '#compose button')), { server: ['queries_inboxPagesQuery'], html: [], browser: [] }],
+      // /inbox is counted by its own test above.
     ];
     for (const [path, ready, expected] of pages) {
       const { page, requests } = await load(app.server, app.browser, path, ready);

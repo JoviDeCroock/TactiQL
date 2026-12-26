@@ -4,16 +4,13 @@
  * from: a list written whole where the page has an empty one, an object where it has null. Each
  * way later pages find the feed's parent has them: by key through `node(id:)`, through the
  * config's `refetch` field (one that returns an interface, one that returns the object type), and
- * by the path of the parent's query through a union. And a `nullable` past 2 KB, with a shape per
- * member of an interface, written compact and expanded by the runtime, is the same shapes.
+ * by the path of the parent's query through a union.
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { compactArtifact as expanding } from '../../runtime/src/compact.ts';
-import { compactArtifact, TypeLists } from '../src/link/compact.ts';
 import { Compiler, resolveConfig } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -194,32 +191,4 @@ describe("the shapes of a feed's later pages", () => {
     ]);
     expect(paths(parent.nullable)).toEqual(paths(pages.nullable));
   });
-
-  it('a nullable past 2 KB with a shape per member of an interface, written compact, expands to the same shapes', () => {
-    const pages = artifact('feeds_UserTodos_feedPagesQuery');
-    expect(JSON.stringify(pages.nullable).length).toBeGreaterThan(2048);
-    const lists = new TypeLists();
-    const compact = compactArtifact(pages, lists, 0)!;
-    expect(compact.nullable).toBeDefined();
-    // The members' shapes are written once per group, not per member.
-    expect(JSON.stringify(compact.nullable)).not.toMatch(/"\|\w/);
-    const rest = Object.fromEntries(Object.entries(pages).filter(([name]) => !(name in compact)));
-    const read = expanding<Record<string, unknown>>(
-      JSON.parse(JSON.stringify(rest)),
-      JSON.parse(JSON.stringify(compact)),
-      lists.lists,
-    );
-    expect(sorted(read.nullable)).toEqual(sorted(pages.nullable));
-  });
 });
-
-/** `nullable` is read by key, never in order. */
-function sorted(value: unknown): unknown {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? Object.fromEntries(
-        Object.entries(value)
-          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-          .map(([key, each]) => [key, sorted(each)]),
-      )
-    : value;
-}

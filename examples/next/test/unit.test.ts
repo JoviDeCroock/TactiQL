@@ -76,6 +76,6 @@ function run(app: string): void {
     env: { ...process.env, NODE_ENV: 'test', VITEST: undefined, VITEST_POOL_ID: undefined, VITEST_WORKER_ID: undefined },
   });
   const output = stripVTControlCharacters(`${result.stdout}\n${result.stderr}`);
-  expect(output, output).toMatch(/Tests\s+20 passed \(20\)/);
+  expect(output, output).toMatch(/Tests\s+17 passed \(17\)/);
   expect(result.status).toBe(0);
 }

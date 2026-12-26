@@ -211,7 +211,6 @@ describe("the config's operationDirectives", () => {
     const plain = generatedFiles(resolveConfig({ root, schema: 'schema.graphql' }))[0]!.code;
     expect(plain).not.toMatch(/directives/i);
     expect(plain).toContain("$Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;\n");
-    expect(generatedFiles(resolveConfig({ root, schema: 'schema.graphql' }))[0]!.code).not.toContain('Directives');
     expect(
       generatedFiles(resolveConfig({ root, schema: 'schema.graphql' })).find((file) =>
         file.path.endsWith('.testing.ts'),

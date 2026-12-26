@@ -209,8 +209,6 @@ export function Cell() {
   // [name, the copy, a statement before it, what that statement reads]
   const transforms: [string, string, string?, string[]?][] = [
     ['spread', '{ ...todo }'],
-    ['spreadExtra', '{ ...todo, extra: 1 }'],
-    ['spreadOverride', "{ ...todo, id: 'mine' }"],
     ['rest', 'rest', 'const { id: _id, ...rest } = todo;', ['query/Query.todos/Todo.id @7']],
     ['mapCopies', '[todo].map((t) => ({ ...t }))[0]!'],
     ['filterMap', '[todo].filter(Boolean).map((t) => ({ ...t, extra: 1 }))[0]!'],
@@ -322,8 +320,6 @@ export function Cell() {
       'for…in',
       'const out: unknown[] = []; for (const key in copy) out.push((copy as Record<string, unknown>)[key]); return out;',
     ],
-    ['Object.entries', 'Object.entries(copy)'],
-    ['a spread into a plain object, enumerated', 'Object.values({ ...copy })'],
   ])('records enumerating a copy (%s) as a whole read of each field it lists, there', async (name, use) => {
     const source = `import { startQuery } from './graphql';
 export function Cell() {

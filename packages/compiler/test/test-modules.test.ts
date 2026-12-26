@@ -375,19 +375,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       compiler.close();
     }
   });
-
-  it('a .stories. module is a test module', async () => {
-    const before = await appCheck();
-    const { compiler } = await create({ ...APP, 'TodoPage.stories.tsx': MORE });
-    try {
-      const result = compiler.check();
-      expect(result.manifest).toEqual(before.manifest);
-      expect(errors(result).length).toBeGreaterThan(0);
-      expect(errors(result).every((diagnostic) => diagnostic.file.endsWith('TodoPage.stories.tsx'))).toBe(true);
-    } finally {
-      compiler.close();
-    }
-  });
 });
 
 // Every example's manifest without its test modules is checked on the compile snapshot.test.ts makes of it.

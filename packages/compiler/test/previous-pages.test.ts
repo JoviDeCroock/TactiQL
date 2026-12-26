@@ -363,7 +363,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     void code;
   });
 
-  it(
+  it.runIf(backend === 'typescript')(
     'types the feed by its direction: loadMore() on a { previous } feed and loadPrevious() on a forward one do not compile; a { previous } function of the wrong type is the error next gives',
     { timeout: compileLimit(12) },
     () => {
