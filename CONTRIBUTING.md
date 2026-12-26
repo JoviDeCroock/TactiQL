@@ -67,6 +67,10 @@ A push to `main` runs nothing again when `pnpm test:ci` or a pull request passed
 last 24 hours (`scripts/ci/passed.ts`). A commit rebased after its run is another commit and
 runs in full. To test such a commit once more, run `pnpm test:ci --again` on it.
 
+The Next.js tests run once for the files they read (`scripts/ci/next-inputs.ts`): a change to
+the docs, to a package's tests or to another example skips them when they passed in the last
+three days.
+
 To run the checks on your machine, run them one at a time if you share a checkout.
 The Next.js tests temporarily edit routes that the other tests read.
 

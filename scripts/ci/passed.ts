@@ -28,13 +28,17 @@ export interface RunJob {
 /** The job that asks, as ci.yml names it. It runs on main only, so a run on another branch has it as skipped. */
 const ASKS = 'Tested before';
 
+/** The shards of Next.js and the job after them. A run skips them only when they passed on the same files (next-inputs.ts). */
+const NEXT = /^Next\.js (?!inputs$)/;
+
 /** How long a run counts. The runners' image, Node.js 22.x and npm change without a commit here. */
 const HOURS = 24;
 
 /**
- * Whether a run says that a commit is good, asked for a commit that is on main. Every job must have succeeded: the
- * conclusion of a run is also `success` when jobs were skipped. The run of a pull request into main counts too. It tests
- * a merge with main, but the main of that time is below a commit that main now has, so the merge was the commit's own tree.
+ * Whether a run says that a commit is good, asked for a commit that is on main. Every job must have succeeded, or be
+ * one of Next.js's that had passed already: the conclusion of a run is also `success` when jobs were skipped. The run
+ * of a pull request into main counts too. It tests a merge with main, but the main of that time is below a commit that
+ * main now has, so the merge was the commit's own tree.
  */
 export function saysGreen(run: CommitRun, jobs: readonly RunJob[], commit: string, now = Date.now()): boolean {
   const checks = jobs.filter(({ name }) => name !== ASKS);
@@ -45,7 +49,7 @@ export function saysGreen(run: CommitRun, jobs: readonly RunJob[], commit: strin
     run.conclusion === 'success' &&
     now - Date.parse(run.created_at) < HOURS * 3_600_000 &&
     checks.length > 0 &&
-    checks.every(({ conclusion }) => conclusion === 'success')
+    checks.every(({ name, conclusion }) => conclusion === 'success' || (conclusion === 'skipped' && NEXT.test(name)))
   );
 }
 

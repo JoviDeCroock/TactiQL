@@ -65,8 +65,8 @@ jobs:
 
   next:
     name: Next.js ${{ matrix.shard }}
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
+    needs: [tested, next-inputs]
+    if: ${{ !cancelled() && needs.tested.outputs.green != 'true' && needs.next-inputs.outputs.passed != 'true' }}
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -165,3 +165,38 @@ jobs:
         run: node scripts/ci/passed.ts "$GITHUB_SHA"
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # The Next.js shards run once for the files they read, whatever else a commit changes (scripts/ci/next-inputs.ts).
+  next-inputs:
+    name: Next.js inputs
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      name: ${{ steps.inputs.outputs.name }}
+      passed: ${{ steps.inputs.outputs.passed }}
+    steps:
+      - *checkout
+      - *node
+      - id: inputs
+        continue-on-error: true
+        run: node scripts/ci/next-inputs.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  next-passed:
+    name: Next.js passed
+    needs: [next-inputs, next]
+    # `!cancelled()`: without it a job is skipped when one before it was, and `tested` is, but on main.
+    if: ${{ !cancelled() && needs.next.result == 'success' && needs.next-inputs.outputs.name }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: echo "$GITHUB_SHA" > passed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ needs.next-inputs.outputs.name }}
+          path: passed
+          retention-days: 3
