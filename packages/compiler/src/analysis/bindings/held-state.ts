@@ -14,7 +14,7 @@ import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { isFnNode, isFunctionBoundary, isFunctionLiteral, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { hookName } from '../returns/settled-bindings.ts';
 import { isExternalCall } from '../spreads/actions.ts';
-import { boundValues, refValues, usedAt } from '../spreads/held-values.ts';
+import { patternValues, refValues, usedAt } from '../spreads/held-values.ts';
 import { typeAt, withoutNullishType } from '../checker-access.ts';
 import { shortText } from '../provenance.ts';
 import { lateValue, mentions } from './reducers.ts';
@@ -65,7 +65,7 @@ export function isDependencyList(mod: ModuleAnalysis, node: Ast.Node | undefined
 /**
  * The state of a `useState` set and read in one component (`const [selected, setSelected] =
  * useState<Todo | null>(null)`, then `setSelected(todo)`): one more name for the data it is
- * given, like `cond ? a : b`. Every value it gets is seen (`boundValues`): the initial one,
+ * given, like `cond ? a : b`. Every value it gets is seen (`patternValues`): the initial one,
  * what a lazy initializer returns, each call of the setter and what each updater returns
  * (`previous`, the state as it was, adds nothing). Each is null or undefined, an empty list,
  * or data the compiler traces; the setter is only called, never handed on. A read through it is
@@ -117,7 +117,7 @@ export function heldState(mod: ModuleAnalysis, element: Ast.BindingElement): Val
 function heldStateValue(mod: ModuleAnalysis, element: Ast.BindingElement, made: Ast.CallExpression, key: string, refuse: (why: string | undefined) => undefined): Value | undefined {
   const k = mod.kind;
   const pattern = element.parent as Ast.ArrayBindingPattern;
-  const bound = boundValues(mod, element, 0);
+  const bound = patternValues(mod, element, 0);
   if (!bound) return undefined;
   if (bound.unknown || bound.params.length) return refuse(bound.unknown && mod.keptLost.get(keyOf(bound.unknown)));
   const changed = stateChanged(mod, element);

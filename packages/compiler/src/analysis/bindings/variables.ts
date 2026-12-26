@@ -9,7 +9,7 @@ import { ITEM_CALLBACKS } from '../builtins.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { lineOf } from '../resolution/lost-reads.ts';
-import { isEmptyLiteral, resolve } from '../resolution/traced-values.ts';
+import { isEmptyLiteral, mergeLost, resolve, saysNothingYet, union } from '../resolution/traced-values.ts';
 import { resolveMember } from '../resolution/object-members.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { inGeneric, isLooseWhy, looseWhy } from '../resolution/loose-values.ts';
@@ -140,6 +140,32 @@ export function resolveBindingElement(mod: ModuleAnalysis, element: Ast.BindingE
 }
 
 function resolveBindingElementUncached(mod: ModuleAnalysis, element: Ast.BindingElement): Value {
+  const { unknownYet } = mod;
+  const value = takenApart(mod, element);
+  return element.initializer && !ownParameter(mod, element, value) ? orDefault(mod, element, value, mod.unknownYet !== unknownYet) : value;
+}
+
+/** Whether a name of a parameter's pattern is one of its function's own fragments: its callers give the default (see `slotDefaults`). */
+function ownParameter(mod: ModuleAnalysis, element: Ast.BindingElement, value: Value): boolean {
+  let owner: Ast.Node = element;
+  while (owner.kind === mod.kind.BindingElement) owner = owner.parent.parent;
+  return owner.kind === mod.kind.Parameter && (!!value.param || value.targets.some(({ root }) => root.kind === 'fragment' && same(mod.fragmentFns.get(root), owner.parent)));
+}
+
+/** What a name of a pattern is given, or its default (`const { first = other } = props`): either, as `props.first ?? other`. */
+function orDefault(mod: ModuleAnalysis, element: Ast.BindingElement, value: Value, pending: boolean): Value {
+  const other = element.initializer!;
+  if (isEmptyLiteral(mod, other) || isNullish(mod, other) || primitiveOnly(mod, other)) return value;
+  const given = union(mod, [other], true);
+  if (saysNothingYet(mod, given) && given !== CYCLE) return value;
+  // Data that cannot be traced stays so, whatever the default is.
+  const lost = value !== CYCLE && !pending && !value.targets.length && !value.members && !value.lazy && !value.param && !value.feed && !value.sealed;
+  const name = element.name ?? element;
+  if (lost && (value.why || carriedAt(mod, name).length || typeHolds(mod, typeAt(mod, name)))) return value;
+  return mergeLost(mod, [value, given]);
+}
+
+function takenApart(mod: ModuleAnalysis, element: Ast.BindingElement): Value {
   const k = mod.kind;
   const pattern = element.parent;
   const owner = pattern.parent;

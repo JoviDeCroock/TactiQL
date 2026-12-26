@@ -131,8 +131,18 @@ function paramPathAt(mod: ModuleAnalysis, declaration: Ast.Node, depth: number):
   // `...rest` is the same object, less some properties.
   const segment = element.dotDotDotToken ? undefined : nameOfProperty(mod, element.propertyName ?? element.name);
   if (!element.dotDotDotToken && segment === undefined) return undefined;
+  // `const { render = renderText } = props`: what the callers pass or its default, as `props.render ?? renderText` (see `boundValues`).
+  // (A default in the parameter's own pattern is its callers' to run: see `parameterDefault`.)
+  if (element.initializer && bindingRoot(mod, element).kind === k.VariableDeclaration && mod.facts.callSignaturesOf(typeAt(mod, element.initializer)).length) return undefined;
   const base = paramPathAt(mod, element.parent.parent, depth + 1);
   return base && (segment === undefined ? base : { ...base, path: [...base.path, segment] });
+}
+
+/** The declaration a name of a pattern is in: a variable or a parameter. */
+function bindingRoot(mod: ModuleAnalysis, element: Ast.Node): Ast.Node {
+  let at = element;
+  while (at.kind === mod.kind.BindingElement) at = at.parent.parent;
+  return at;
 }
 
 /** For a callback of an array method on a parameter path (`props.columns.map((column) => ...)`), the element its parameter gets. */

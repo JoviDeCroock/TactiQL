@@ -10,6 +10,7 @@ import { outcomesOf, type Program } from './small-programs.ts';
 
 const BOTH = 'first{text} list{text}';
 const body = (code: string, comes = BOTH, before = ''): Program => ({ body: code, comes, before });
+const MAYBE = 'const maybe = flag ? first : undefined;';
 /** `first` put into `rows`, a copy of `list`. */
 const filled = (code: string, comes = BOTH, before = ''): Program =>
   body(`const rows = [...list]; ${code} return <p>{rows.map((row) => row.text)}</p>;`, comes, before);
@@ -38,6 +39,33 @@ const reducer = (declared: string, comes: string): Program =>
 const REDUCE = '(state: State, action: { todo: Todo }): State => ({ picked: action.todo, label: action.todo.text })';
 
 const PROGRAMS: Record<string, Program> = {
+  'a default of a pattern': body(`${MAYBE} const { todo = list[0]! } = { todo: maybe }; return <p>{todo.text}</p>;`),
+  'a default of props taken apart in the body': body(
+    'return <Row todo={flag ? first : undefined} other={list[0]!} />;',
+    BOTH,
+    'function Row(props: { todo?: Todo; other: Todo }) { const { todo = props.other } = props; return <p>{todo.text}</p>; }',
+  ),
+  'a default of a list pattern': body('const [one = first] = list; return <p>{one.text}</p>;'),
+  'a default of a pattern in a pattern': body('const [{ text } = first] = list; return <p>{text}</p>;'),
+  'a default that is an empty list': body(
+    'const { rows = [] } = { rows: flag ? list : undefined }; return <p>{rows.map((row) => row.text)}</p>;',
+    'list{text}',
+  ),
+  'a function that is a default': body(
+    'const { read = readAuthor } = { read: flag ? readText : undefined }; return <p>{read(first)}</p>;',
+    'first{author{name} text}',
+  ),
+  'a function that is the default of a prop': body(
+    'return <Row todo={first} />;',
+    'first{author{name}}',
+    'function Row({ todo, read = readAuthor }: { todo: Todo; read?: Read }) { return <p>{read(todo)}</p>; }',
+  ),
+  'a function that is the default of a prop taken apart in the body': body(
+    'return <Row todo={first} />;',
+    'first{author{name}}',
+    'function Row(props: { todo: Todo; read?: Read }) { const { todo, read = readAuthor } = props; return <p>{read(todo)}</p>; }',
+  ),
+
   'a list a flatMap callback writes out with a spread': body(
     'const more = list.map((todo) => ({ todo })); const rows = [first].flatMap((todo) => [{ todo }, ...more]); return <p>{rows.map((row) => row.todo.text)}</p>;',
   ),

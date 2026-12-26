@@ -700,6 +700,37 @@ export function refValues(mod: ModuleAnalysis, variable: Ast.VariableDeclaration
 }
 
 /**
+ * What a name a pattern binds holds, for `propertyValues` and `callbacksIn`: a state, a member under a computed key (see
+ * `patternValues`), or one with a default (`const { render = renderText } = options`): what is there, or the default.
+ */
+export function boundValues(mod: ModuleAnalysis, declaration: Ast.Node | undefined, depth: number): PropertyValues | undefined {
+  const k = mod.kind;
+  const held = patternValues(mod, declaration, depth);
+  if (held || declaration?.kind !== k.BindingElement) return held;
+  const defaults: { expression: Ast.Node; path: readonly string[] }[] = [];
+  const path: string[] = [];
+  let at: Ast.Node = declaration;
+  while (at.kind === k.BindingElement) {
+    const element = at as Ast.BindingElement;
+    if (element.initializer && !isNullish(mod, element.initializer)) defaults.push({ expression: element.initializer, path: [...path] });
+    path.unshift(element.parent.kind === k.ArrayBindingPattern ? String((element.parent as Ast.ArrayBindingPattern).elements.indexOf(element))
+      : nameOfProperty(mod, element.propertyName ?? element.name) ?? '');
+    at = element.parent.parent;
+  }
+  // (Of a parameter's own pattern: its callers and its default are asked by its path.)
+  const source = defaults.length && at.kind === k.VariableDeclaration ? bindingSource(mod, declaration) : undefined;
+  if (!source || !('expression' in source)) return undefined;
+  const out: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
+  for (const { expression, path: below } of [source, ...defaults]) {
+    const found = valuesAlong(mod, expression, below, depth + 1);
+    out.values.push(...found.values);
+    out.params.push(...found.params);
+    out.unknown ??= found.unknown;
+  }
+  return out;
+}
+
+/**
  * What a name a pattern binds holds, where the pattern is one the compiler follows
  * itself: the state of `useState` (`const [render, setRender] = useState(() =>
  * renderText)`: what its initializer returns, as React calls a function it is given,
@@ -707,7 +738,7 @@ export function refValues(mod: ModuleAnalysis, variable: Ast.VariableDeclaration
  * React calls); a computed key (`const { [kind]: Widget } = widgets`: what `widgets[kind]`
  * picks). Undefined for any other declaration.
  */
-export function boundValues(mod: ModuleAnalysis, declaration: Ast.Node | undefined, depth: number): PropertyValues | undefined {
+export function patternValues(mod: ModuleAnalysis, declaration: Ast.Node | undefined, depth: number): PropertyValues | undefined {
   const k = mod.kind;
   if (declaration?.kind !== k.BindingElement) return undefined;
   const element = declaration as Ast.BindingElement;

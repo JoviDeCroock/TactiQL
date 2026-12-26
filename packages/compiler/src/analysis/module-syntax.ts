@@ -19,6 +19,7 @@ import { hookName } from './returns/settled-bindings.ts';
 import { returnedExpressions } from './spreads/returned-items.ts';
 import { returnedLeaves } from './callbacks/returned-functions.ts';
 import { namesBound } from './module/compiled-imports.ts';
+import { valuesAlong } from './callbacks/parameter-paths.ts';
 import { callbacksIn } from './callbacks/bound-callbacks.ts';
 
 // ---------------------------------------------------------------------------
@@ -261,11 +262,28 @@ export function defaultName(mod: ModuleAnalysis, fn: FnNode): string | undefined
 
 /**
  * The functions a parameter's default may be (`read = (todo) => todo.text`), for `Host.bindersOf`: a call that passes
- * nothing there calls it. Undefined for a parameter without one.
+ * nothing there calls it. With `path`, also the defaults on the way to it in a pattern (`{ read = readText }`,
+ * `{ options: { read } = { read: readText } }`). Undefined for a parameter without one.
  */
-export function parameterDefault(mod: ModuleAnalysis, fn: FnNode, index: number): Passed & { unknown?: Ast.Node } | undefined {
-  const initializer = fn.parameters[index]?.initializer;
-  return initializer ? callbacksIn(mod, initializer) : undefined;
+export function parameterDefault(mod: ModuleAnalysis, fn: FnNode, index: number, path: readonly string[]): Passed & { unknown?: Ast.Node } | undefined {
+  const parameter = fn.parameters[index];
+  const defaults: { expression: Ast.Node; path: readonly string[] }[] = [];
+  let declared: Ast.ParameterDeclaration | Ast.BindingElement | undefined = parameter;
+  for (let at = 0; declared; at++) {
+    if (declared.initializer) defaults.push({ expression: declared.initializer, path: path.slice(at) });
+    const pattern: Ast.Node | undefined = declared.name;
+    const step = path[at];
+    declared = step === undefined || pattern?.kind !== mod.kind.ObjectBindingPattern ? undefined
+      : (pattern as Ast.ObjectBindingPattern).elements.find((element) => !element.dotDotDotToken && element.name && nameOfProperty(mod, element.propertyName ?? element.name) === step);
+  }
+  const out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] };
+  for (const { expression, path: below } of defaults) {
+    const held = below.length ? valuesAlong(mod, expression, below) : { values: [expression], params: [], unknown: undefined };
+    for (const value of held.values) callbacksIn(mod, value, out);
+    out.params.push(...held.params);
+    out.unknown ??= held.unknown;
+  }
+  return defaults.length ? out : undefined;
 }
 
 /** The name of the value of a `[key, value]` entry of a `const` Map written out (`fns_text`), for its fragment; undefined for anything else. */

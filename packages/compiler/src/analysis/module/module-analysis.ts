@@ -829,8 +829,8 @@ export class ModuleAnalysis {
     return ownerOf(this, fragment);
   }
 
-  parameterDefault(fn: FnNode, index: number): Passed & { unknown?: Ast.Node } | undefined {
-    return parameterDefault(this, fn, index);
+  parameterDefault(fn: FnNode, index: number, path: readonly string[]): Passed & { unknown?: Ast.Node } | undefined {
+    return parameterDefault(this, fn, index, path);
   }
 
   passedReason(root: RootIR, start: number, end: number): string | undefined {

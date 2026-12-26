@@ -1184,8 +1184,8 @@ analysis.
 | `elementValues` | 1 | own |  |
 | `isGlobalObject` | 1 | path |  |
 | `constMapEntries` | 1 | nodes | a const's initializer (a Map's entries) |
+| `patternValues` | 1 | identity |  |
 | `givenUnder` | 1 | path | whether a property of an object spread is a field of the generated module |
-| `boundValues` | 1 | identity |  |
 | `findVariableNames` | 2 | identity |  |
 | `dynamicLoadOf` | 1 | path |  |
 | `unreadArgument` | 1 | nodes | the declaration a callee names, for a parameter of a function (`visit(column)`) whose callers' functions are followed |
