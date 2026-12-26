@@ -23,7 +23,7 @@ const tick: OperationArtifact = {
 
 type Sink = { next(result: ExecutionResult): void; error(error: unknown): void; complete(): void };
 
-/** How the stream goes after its first event (`1`), or from the start when `first` is false. */
+/** How the stream goes after its first event (`1`), or from the start when `first` is true. */
 const endings: [name: string, first: boolean, end: (sink: Sink) => void, message: string][] = [
   [
     'a last payload with errors and no data',

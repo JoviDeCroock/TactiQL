@@ -85,7 +85,7 @@ describe("a token refreshed in the one client (urql's auth exchange, through con
     expect(auth.refreshes).toBe(1);
     expect(server.state.sent).toEqual(['Bearer tok-1', 'Bearer tok-1', 'Bearer tok-2']);
     // Nothing was dropped: the watcher never lost the data.
-    expect(states.filter((state) => state.data === undefined && !state.loading)).toEqual([]);
+    expect(states.some((state, index) => index > 0 && state.data === undefined)).toBe(false);
     expect((states.at(-1)?.data as { name: string }).name).toBe('Ada');
     stop();
   });
