@@ -143,7 +143,6 @@ export interface QuestionAnswer {
   id: number;
   /** Undefined: nothing there, or the compiler holds other text. */
   answer: Questions[QuestionKind]['answer'] | undefined;
-  ms: number;
 }
 
 export type FromWorker =
@@ -151,7 +150,7 @@ export type FromWorker =
   | JobResult
   | QuestionAnswer
   | { type: 'failed'; message: string }
-  | { type: 'error'; message: string; generation: number; stage: Stage; ended: boolean }
+  | { type: 'error'; message: string; stage: Stage; ended: boolean }
   | { type: 'closed'; watchdogs: number; timers: number };
 
 export type ToWorker = Job | QuestionAsk | { type: 'close' };

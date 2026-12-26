@@ -22,10 +22,8 @@ export interface CheckerFailure {
  */
 export class CheckerEnded extends Error {
   override readonly name = 'CheckerEnded';
-  readonly ended: string;
   constructor(ended: string) {
     super(`tactiql: the TypeScript checker process ended (${ended}), so nothing more is compiled. Run the command again (restart a dev server); if it ends again at the same place, report it with this message.`);
-    this.ended = ended;
   }
 }
 
