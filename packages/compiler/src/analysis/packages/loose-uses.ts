@@ -24,7 +24,6 @@ import { libraryHook } from '../hoisting/quiet-code.ts';
 import { packageCode, tagComponent } from '../spreads/returned-items.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { followHanded, listItem, rowTargets } from '../spreads/handed-functions.ts';
-import { plainLetOut } from '../positions/inferred-any.ts';
 import { fieldsToHand, selectPath, unseenAside } from './unnamed-fields.ts';
 import { isPlainOperand } from './sinks.ts';
 import { isExternalCallLike } from '../owners/callbacks-given.ts';
@@ -141,13 +140,9 @@ export function followLoose(mod: ModuleAnalysis, input: Input, context: SinkCont
   const typenames = typed.length ? typed : looseData(mod, input.expression);
   if (!typenames.length) return false;
   const whole = withoutNullish(mod, own);
-  let places = typed.length ? loosePlaces(mod, typeAt(mod, input.expression), own, prefix, 0)
+  const places = typed.length ? loosePlaces(mod, typeAt(mod, input.expression), own, prefix, 0)
     : looselyTyped(mod, whole) || (mod.facts.isList(whole) && !!listItem(mod, whole) && looselyTyped(mod, listItem(mod, whole)!))
       ? [{ path: prefix, items: mod.facts.isList(withoutNullish(mod, typeAt(mod, input.expression))) && !looselyTyped(mod, whole) }] : [];
-  // Typed by plain values, and let out of that type in the body (`(t as any).text`): walked as well, what it reads selected
-  // and what it cannot follow said; the type's own fields are still selected after (see `plainLetOut`).
-  const structural = places !== 'deep' && !places.length && typed.length > 0 && plainLetOut(mod, fn, parameter, input.name, whole);
-  if (structural) places = [{ path: prefix, items: false }];
   if (places !== 'deep' && !places.length) return false;
   const data = shortText(mod, input.expression);
   const callee = call ? `"${shortText(mod, (context.node as Ast.CallExpression).expression)}"` : `<${shortText(mod, (context.node as Ast.JsxOpeningLikeElement).tagName)}>`;
@@ -183,7 +178,7 @@ export function followLoose(mod: ModuleAnalysis, input: Input, context: SinkCont
       lead: `"${data}" ${itself ? 'is' : 'holds'} ${typenames.join(' | ')} data handed to ${callee} as ${place}, typed ${typeText}`,
       name: callee, typeText, list: list && itself, fn, ...(fix ? { fix } : {}), ...(call && context.node.kind === mod.kind.CallExpression ? { call: context.node as Ast.CallExpression, input } : {}) }) || said;
   }
-  return said && !structural;
+  return said;
 }
 
 /**
@@ -215,7 +210,7 @@ export function looseLiterals(mod: ModuleAnalysis, node: Ast.CallExpression | As
  * when it selected or said something.
  */
 export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression: Ast.Node; typenames: readonly string[]; targets: readonly Target[]; lead: string; name: string;
-  typeText: string; list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input }): boolean {
+  typeText: string; list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input; read?: Ast.Node | undefined }): boolean {
   const { expression, typenames, targets, lead, name, list, fn, call, input } = at;
   const where = (node: Ast.Node) => node.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, node)}` : mod.host.position(node);
   const typed = `${typenames.join(' | ')}${list ? '[]' : ''}`;
@@ -268,7 +263,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
     // (Of a prop, at its attribute: `<Row todo={q.todo({ id })!} />` starts the read of the query where the value starts.)
     const holder = skipOuterUp(mod, expression.parent);
     const attribute = holder.kind === mod.kind.JsxExpression && holder.parent?.kind === mod.kind.JsxAttribute ? holder.parent : undefined;
-    selectPath(mod, targets, typenames, fields, expression, name, call ?? attribute ?? expression);
+    selectPath(mod, targets, typenames, fields, expression, name, call ?? attribute ?? at.read ?? expression);
     selected = true;
   }
   const whole = effects.unresolved.find((each) => each.kind === 'whole');
@@ -310,7 +305,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
     : effects.unresolved.find((each) => each.kind === 'unfollowed' || each.kind === 'shape' || each.kind === 'beside' || (each.kind === 'escape' && !call));
   if (other) {
     reportAt(mod, 'error', codes.slotNotTraceable, expression,
-      `${lead}, and ${name} ${other.why.replace(/^it /, '')} ("${shortText(mod, other.at)}", ${where(other.at)}), where the compiler does not follow it, ` +
+      `${lead}, and in ${name} ${other.why} ("${shortText(mod, other.at)}", ${where(other.at)}), where the compiler does not follow it, ` +
         `so what is read of it there is not fetched. Type that place with the data's type (${typed}), or ${instead}.`,
       { recipe: 'type-with-fields' });
     said = true;

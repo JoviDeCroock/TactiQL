@@ -5,12 +5,8 @@ import type { FnNode } from '../analysis-types.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
-import type { GenericFn } from '../generic-effects.ts';
-import { letsOut } from '../loose-flows.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import { nameOfProperty } from '../module-syntax.ts';
-import { heldTypenames } from '../resolution/loose-values.ts';
 import { isDeclarationName } from '../owners/comparators.ts';
 import { declarationOf, rootOf, signatureOf, typeAt } from '../checker-access.ts';
 import { isFunctionLiteral, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
@@ -25,25 +21,6 @@ import { fieldsToHand, unseenNote } from '../packages/unnamed-fields.ts';
 import { listItemTypes } from '../packages/row-types.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { foreignText } from '../places/storage.ts';
-
-/**
- * Whether data handed to a parameter of a function of the project (or a prop, `prop`) typed by plain values (`t: { id:
- * string }`, not loose, holding no schema type) is let out of that type in the body (see `letsOut`).
- */
-export function plainLetOut(mod: ModuleAnalysis, fn: FnNode, parameter: Ast.ParameterDeclaration, prop: string | undefined, type: Sync.Type): boolean {
-  const k = mod.kind;
-  let name: string | undefined;
-  if (prop === undefined) name = parameter.name.kind === k.Identifier ? (parameter.name as Ast.Identifier).text : undefined;
-  else if (parameter.name.kind === k.ObjectBindingPattern) {
-    const element = (parameter.name as Ast.ObjectBindingPattern).elements.find((each) => !each.dotDotDotToken &&
-      nameOfProperty(mod, (each.propertyName ?? each.name) as Ast.PropertyName) === prop);
-    name = element?.name?.kind === k.Identifier ? (element.name as Ast.Identifier).text : undefined;
-  }
-  if (name === undefined || !letsOut(fn as GenericFn, name, k)) return false;
-  const { TypeFlags } = mod.host.backend.sync;
-  return !!(type.flags & TypeFlags.Object) && !mod.facts.isList(type) && !mod.facts.callSignaturesOf(type).length &&
-    !mod.facts.direct(type).length && !heldTypenames(mod, type).length && mod.checker.getPropertiesOfType(type).length > 0;
-}
 
 /** The first use of `arguments` in a function's own body (not in a function within it that has its own). */
 export function argumentsUse(mod: ModuleAnalysis, fn: Ast.FunctionExpression): Ast.Node | undefined {

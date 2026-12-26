@@ -1109,6 +1109,7 @@ analysis.
 | `originNodeOf` | 2 | mixed | whether a receiver is a library's (path); this module's own declarations |
 | `prototypeMethodWhy` | 1 | nodes | a class declaration's methods (a message only) |
 | `keptIn` | 1 | path |  |
+| `madeInPlace` | 1 | own | the initializer of a const of the function walked, for whether it is an object written there |
 | `keptFunctionWhy` | 1 | own |  |
 | `keptWrapperKeys` | 1 | type | the declaration of each overload of a method called on a library's wrapper kept in a const (lodash's `wrapped.map('text')`), for its declared parameter types: whether a literal there names a field |
 | `namedPaths` | 1 | nodes | a const's initializer, which may be another module's (a curried call kept in a const, `const authorName = fp.get('author.name')`), for the field names its arguments spell (a message only: the fix text's plain object) |

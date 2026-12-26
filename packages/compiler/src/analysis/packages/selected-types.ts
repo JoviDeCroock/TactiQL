@@ -14,7 +14,8 @@ import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
 import { calleeMember, isFnNode, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { anyInside, anyQuietPlace, anyStands, dataArguments } from './any-places.ts';
 import { listItemTypes } from './row-types.ts';
-import { keptIn, widenedTypes } from '../positions/widened-types.ts';
+import { keptIn, widenedTypes, type LetOut } from '../positions/widened-types.ts';
+import { sayLoose } from './loose-uses.ts';
 import { pickHint, shortText } from '../provenance.ts';
 import { unseenRecipe } from '../callbacks/unseen-code.ts';
 import { holdsObjects } from '../resolution/loose-values.ts';
@@ -34,7 +35,7 @@ import { addSpread, objectProperties } from '../spreads/returned-items.ts';
 import { copyHint, resolve } from '../resolution/traced-values.ts';
 import { isListValue } from '../resolution/member-types.ts';
 import { entryOf } from '../owners/entries.ts';
-import { nameOfProperty } from '../module-syntax.ts';
+import { functionName, nameOfProperty } from '../module-syntax.ts';
 import { untraceable } from '../resolution/untraced-reasons.ts';
 
 export function isLoose(mod: ModuleAnalysis, expected: Sync.Type): boolean {
@@ -67,6 +68,21 @@ export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], 
     selectInto(mod, targets, expected, site, unseen, depth);
   } finally {
     mod.widening = undefined;
+  }
+}
+
+/** What functions read of the data where they let it out of its type (`(account as any).isPrivate`): selected, or said where it cannot be followed. */
+function sayLetOut(mod: ModuleAnalysis, found: readonly LetOut[], targets: readonly Target[], type: Sync.Type, site: Ast.Node, list: boolean): void {
+  if (!found.length) return;
+  const typenames = [...new Set(targets.map((target) => target.set.type))];
+  const typeText = mod.checker.typeToString(type);
+  // The data itself is a read of its own (`f(query.todo)`): what is read of it is noted where it is handed on.
+  const holder = skipOuterUp(mod, site.parent);
+  const read = [mod.kind.CallExpression, mod.kind.NewExpression, mod.kind.VariableDeclaration, mod.kind.ReturnStatement, mod.kind.PropertyAssignment].includes(holder.kind) ? holder : undefined;
+  for (const { fn, effects } of found) {
+    const name = functionName(mod, fn);
+    sayLoose(mod, effects, { expression: site, typenames, targets, name: name ? `"${name}"` : 'a function',
+      lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}`, typeText, list: false, fn, read });
   }
 }
 
@@ -105,7 +121,8 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
   const memo = `${targets.map((target) => targetId(mod, target)).join(',')}:${type.id}${widening ? `:${mod.widenings.get(widening) ?? mod.widenings.set(widening, mod.widenings.size).get(widening)}` : ''}`;
   if (mod.selectedExpected.has(memo)) return;
   mod.selectedExpected.add(memo);
-  for (const wider of widening?.get(type.id) ?? []) {
+  sayLetOut(mod, widening?.out.get(type.id) ?? [], targets, type, site, listDepth > 0);
+  for (const wider of widening?.types.get(type.id) ?? []) {
     selectInto(mod, targets, wider, site, unseen ?? `it is handed on there to a place typed ${mod.checker.typeToString(wider)}`, depth, listDepth, via);
   }
 

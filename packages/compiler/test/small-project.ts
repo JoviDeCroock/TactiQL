@@ -17,13 +17,17 @@ import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 
-/** What a whole check of the project says and makes. `modules` are written in `src`, beside the generated module `./graphql`. */
+/**
+ * What a whole check of the project says and makes. `modules` are written in `src`, beside the generated module
+ * `./graphql`. `inspect` is given the compiler after the first check, before it closes.
+ */
 export async function checkProject(
   schema: string,
   modules: Readonly<Record<string, string>>,
   backend: BackendName,
+  inspect?: (compiler: Compiler, result: CheckResult) => void,
 ): Promise<CheckResult> {
-  return (await checkEdits(schema, modules, [], backend))[0]!;
+  return (await checkEdits(schema, modules, [], backend, inspect))[0]!;
 }
 
 /** The same, then after each edit of the modules (`undefined` deletes one), by the same compiler. */
@@ -32,6 +36,7 @@ export async function checkEdits(
   modules: Readonly<Record<string, string>>,
   edits: readonly Readonly<Record<string, string | undefined>>[],
   backend: BackendName,
+  inspect?: (compiler: Compiler, result: CheckResult) => void,
 ): Promise<CheckResult[]> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-small-')));
   try {
@@ -53,6 +58,7 @@ export async function checkEdits(
       compiler.writeSchemaModule();
       compiler.update({ created: [config.output] });
       const results = [compiler.check()];
+      inspect?.(compiler, results[0]!);
       for (const edit of edits) {
         const files = { created: [] as string[], changed: [] as string[], deleted: [] as string[] };
         for (const [name, code] of Object.entries(edit)) {

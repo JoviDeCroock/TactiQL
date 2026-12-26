@@ -271,6 +271,11 @@ export class GenericWalk extends GenericValues {
         return this.bind(callback.parameters[0].name, 'box', callback.parameters[0]);
       }
       if (builtin.name === 'Object.hasOwn' && index === 0 && role === 'item' && call.arguments?.[1]) return this.presence(call.arguments[1], call);
+      // `Reflect.get(item, key)`: `item[key]`.
+      if (builtin.name === 'Reflect.get' && index === 0 && role === 'item' && call.arguments?.[1]) {
+        const step = this.keyOf(call.arguments[1]);
+        return step ? this.read(step, call) : this.fail(call, 'it reads the item by a key the compiler cannot tell', 'key');
+      }
       // `first.concat(second)`, `first.concat(item)`: a list of both, its other parts beside them.
       if (builtin.name === 'concat' && builtin.receiver && role !== 'pairs' && role !== 'pair') {
         putIn.push(builtin.receiver, ...(call.arguments ?? []).filter((each: Ast.Node) => each !== use));
