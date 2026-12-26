@@ -225,6 +225,18 @@ one: on plain `cacheExchange()`, a TactiQL screen can stay in its loading state 
 a request. To move an existing client over, see [Coming from urql and
 Graphcache](adopting.md#coming-from-urql-and-graphcache).
 
+**Keep a failed query from clearing another screen.** A comments error can make the server
+return a null todo even when the todo exists. Graphcache can then tell a title query that
+the todo is missing. If the client rejects partial query data, import `rejectPartialQueries`
+from `@tactiql/runtime/graphcache` and use
+`exchanges: [normalizedCache({ ...graphcache }), rejectPartialQueries, fetchExchange]`.
+
+This drops all data that comes with a GraphQL error on an ordinary query. The caller still
+gets the error. A successful null still clears the todo. Leave the exchange out if you use
+`partial: true` to show the successful fields. It leaves mutations, subscriptions, queries
+with `@defer` and stripped documents alone. An earlier answer can remain in the cache,
+so [replace the client when the account changes](signed-in.md).
+
 **What is generated.** `possibleTypes` needs Graphcache 8.1 or newer (TACTIQL1250). `keys` come from
 your config, and entries you write after the spread win. `updates`, `optimistic` and `resolvers`
 stay yours to write.

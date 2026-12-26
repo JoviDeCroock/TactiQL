@@ -31,6 +31,7 @@ const EXPORTS: Readonly<Record<string, string>> = {
   installApiCalls: 'none: nothing (fills the api calls slot of the runtime)',
   normalizedCache:
     "none: Graphcache's options or exchange (what it caches is keyed by the config's graphcache, whose key fields every operation fetches)",
+  rejectPartialQueries: 'none: a client exchange that checks the response envelope and reads no schema field',
   persistedHash: 'none: a document',
   toDocument: 'none: an artifact',
   withTypenames: 'none: an artifact and an operation context',
