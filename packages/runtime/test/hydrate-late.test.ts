@@ -6,16 +6,15 @@
  * A payload that names its session (`connect({ session })` on both sides) is that session's
  * client's. React, with and without StrictMode; the document cache and Graphcache.
  */
-import { createRequest } from '@urql/core';
 import { computed, effect, signal } from '@preact/signals-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { connect, type CompiledDefinition } from '../src/client.ts';
+import { connect } from '../src/client.ts';
 import { tabId, type HydrationPayload, type SentResult } from '../src/hydration.ts';
-import { toDocument } from '../src/index.ts';
 import { connect as connectSignals } from '../src/signals.ts';
 import { resetHydration } from '../src/testing.ts';
 import { untilSteady } from '../../../vitest.shared.ts';
 import './dom.ts';
+import { definition, keyOf, payload, user, type Request } from './hydrate-users.ts';
 
 // Each test is a new page for <Hydrate> (see resetHydration).
 afterEach(resetHydration);
@@ -30,21 +29,8 @@ const createElement = (type: unknown, props?: object | null, ...children: unknow
   (React.createElement as (...rest: unknown[]) => import('react').ReactElement)(type, props, ...children);
 const act = (callback: () => unknown) => React.act(callback as never);
 
-const definition = (name: string, field: string): CompiledDefinition => ({
-  arity: 0,
-  artifact: {
-    kind: 'query',
-    name,
-    id: name,
-    document: `query ${name} { ${field} { __typename id name } }`,
-    typenames: ['User'],
-  },
-  variables: () => [{}, undefined],
-  read: (data) => (data as Record<string, { name: string }>)[field]!.name,
-});
 const viewer = definition('LateViewerQuery', 'viewer');
 const friend = definition('LateFriendQuery', 'friend');
-const keyOf = (def: CompiledDefinition) => String(createRequest(toDocument(def.artifact), {}).key);
 const config = { url: 'http://localhost/graphql-late' };
 function Viewer() {
   return bindings.startQuery(viewer) as string;
@@ -53,18 +39,10 @@ function Friend() {
   return bindings.startQuery(friend) as string;
 }
 
-type Request = { id: string; startedAt: number };
-function payload(results: Record<string, unknown>, request?: Request, session?: string): HydrationPayload {
-  const sentAt = Date.now();
-  const sentResults: Record<string, SentResult> = {};
-  for (const [key, data] of Object.entries(results)) sentResults[key] = { data: JSON.stringify(data), at: sentAt };
-  return { results: sentResults, sentAt, config, ...(request ? { request } : {}), ...(session ? { session } : {}) };
-}
-const user = (name: string) => ({ __typename: 'User', id: name, name });
 const viewerFor = (name: string, request?: Request, session?: string) =>
-  payload({ [keyOf(viewer)]: { viewer: user(name) } }, request, session);
+  payload(config, { [keyOf(viewer)]: { viewer: user(name) } }, request, session);
 const friendFor = (name: string, request?: Request, session?: string) =>
-  payload({ [keyOf(friend)]: { friend: user(name) } }, request, session);
+  payload(config, { [keyOf(friend)]: { friend: user(name) } }, request, session);
 let requestIds = 0;
 const requestNow = (): Request => ({ id: `late-request-${++requestIds}`, startedAt: Date.now() });
 

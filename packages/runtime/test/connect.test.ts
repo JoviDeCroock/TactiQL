@@ -56,6 +56,32 @@ const defaulted: CompiledDefinition = {
 
 const texts = (list: unknown) => (list as Todo[]).map((todo) => todo.text).join(' ');
 
+/** A subscription iterator over a transport the test drives. */
+const stream = () => {
+  let sink: { next(result: ExecutionResult): void; complete(): void } | undefined;
+  let unsubscribed = 0;
+  const client = new Client({
+    url: 'http://localhost/graphql',
+    exchanges: [
+      subscriptionExchange({
+        forwardSubscription: () => ({
+          subscribe: (observer) => ((sink = observer), { unsubscribe: () => void unsubscribed++ }),
+        }),
+      }),
+    ],
+  });
+  const artifact: OperationArtifact = {
+    kind: 'subscription',
+    name: 'script_tickSubscription',
+    id: 'tick',
+    document: 'subscription script_tickSubscription { tick }',
+  };
+  const iterator = (connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>)[
+    Symbol.asyncIterator
+  ]();
+  return { iterator, sink: () => sink!, unsubscribed: () => unsubscribed };
+};
+
 describe('connect(client)', () => {
   it('returns the same object for the same client', () => {
     const server = createServer();
@@ -229,31 +255,6 @@ describe('connect(client)', () => {
     expect(server.requests.map((request) => request.variables.limit)).toEqual([1, 3]);
   });
 
-  /** A subscription iterator over a transport the test drives. */
-  const stream = () => {
-    let sink: { next(result: ExecutionResult): void; complete(): void } | undefined;
-    let unsubscribed = 0;
-    const client = new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [
-        subscriptionExchange({
-          forwardSubscription: () => ({
-            subscribe: (observer) => ((sink = observer), { unsubscribe: () => void unsubscribed++ }),
-          }),
-        }),
-      ],
-    });
-    const artifact: OperationArtifact = {
-      kind: 'subscription',
-      name: 'script_tickSubscription',
-      id: 'tick',
-      document: 'subscription script_tickSubscription { tick }',
-    };
-    const iterator = (connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>)[
-      Symbol.asyncIterator
-    ]();
-    return { iterator, sink: () => sink!, unsubscribed: () => unsubscribed };
-  };
   const settled = <T>(promise: Promise<T>) =>
     Promise.race([
       promise.then(
@@ -365,39 +366,16 @@ describe('connect(client)', () => {
   });
 
   it('streams a subscription as an async iterable; breaking out unsubscribes', async () => {
-    let unsubscribed = 0;
-    const client = new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [
-        subscriptionExchange({
-          forwardSubscription: () => ({
-            subscribe(sink) {
-              let tick = 0;
-              const timer = setInterval(() => sink.next({ data: { tick: ++tick } }), 2);
-              return {
-                unsubscribe() {
-                  clearInterval(timer);
-                  unsubscribed++;
-                },
-              };
-            },
-          }),
-        }),
-      ],
-    });
-    const artifact: OperationArtifact = {
-      kind: 'subscription',
-      name: 'script_tickSubscription',
-      id: 'tick',
-      document: 'subscription script_tickSubscription { tick }',
-    };
+    const { iterator, sink, unsubscribed } = stream();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    for (const tick of [1, 2, 3]) sink().next({ data: { tick } });
     const ticks: number[] = [];
-    for await (const tick of connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>) {
+    for await (const tick of { [Symbol.asyncIterator]: () => iterator }) {
       ticks.push(tick);
       if (ticks.length === 3) break;
     }
     expect(ticks).toEqual([1, 2, 3]);
-    expect(unsubscribed).toBe(1);
+    expect(unsubscribed()).toBe(1);
   });
 });
 

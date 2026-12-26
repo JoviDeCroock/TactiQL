@@ -5,9 +5,9 @@
  * client that is still above stays until retry.
  */
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Client, cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { frameworks, mount } from './framework-views.ts';
+import { subscribingClients } from './subscribing-clients.ts';
 import { createServer, until } from './scenarios.ts';
 import type { OperationArtifact } from '../src/index.ts';
 
@@ -39,23 +39,7 @@ describe.each(frameworks)('%s', (framework) => {
     it('a subscription folded with a reducer starts over on the new client: no event of the old client stays in the value', async () => {
       const view = mount(framework);
       clear.push(view.unmount);
-      const streams = new Map<string, { next(result: ExecutionResult): void; closed: boolean }>();
-      const subscribing = (name: string) =>
-        new Client({
-          url: `http://localhost/${name}`,
-          exchanges: [
-            cache() === true ? cacheExchange : graphcache(),
-            subscriptionExchange({
-              forwardSubscription: () => ({
-                subscribe(sink) {
-                  const stream = { next: (result: ExecutionResult) => sink.next(result), closed: false };
-                  streams.set(name, stream);
-                  return { unsubscribe: () => void (stream.closed = true) };
-                },
-              }),
-            }),
-          ],
-        });
+      const { streams, subscribing } = subscribingClients(cache);
       const clientA = subscribing('a');
       const clientB = subscribing('b');
       const seen: string[] = [];
