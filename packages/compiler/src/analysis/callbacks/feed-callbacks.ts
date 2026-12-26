@@ -173,7 +173,7 @@ export function memberSlotsOf(mod: ModuleAnalysis, expression: Ast.Node): readon
 }
 
 /** `feed`, `props.feed` or `{ feed }` of a function's parameter: the function, the parameter and the property path into it. */
-function parameterPathOf(mod: ModuleAnalysis, expression: Ast.Node): { fn: FnNode; index: number; path: readonly string[] } | undefined {
+function parameterPathOf(mod: ModuleAnalysis, expression: Ast.Node, through: readonly Ast.Node[] = []): { fn: FnNode; index: number; path: readonly string[] } | undefined {
   const k = mod.kind;
   const names: string[] = [];
   let node = skipOuter(mod, expression);
@@ -183,12 +183,15 @@ function parameterPathOf(mod: ModuleAnalysis, expression: Ast.Node): { fn: FnNod
   }
   if (node.kind !== k.Identifier) return undefined;
   let declaration: Ast.Node | undefined = declarationOf(mod, node);
+  // `const feed = feed`, or two consts that name each other: no parameter.
+  if (!declaration || through.includes(declaration)) return undefined;
+  const seen = [...through, declaration];
   // A `const { feed } = props` in the function: what `props` is.
   while (declaration?.kind === k.BindingElement || declaration?.kind === k.VariableDeclaration) {
     if (declaration.kind === k.VariableDeclaration) {
       const variable = declaration as Ast.VariableDeclaration;
       if (variable.name.kind !== k.Identifier || !variable.initializer || !isConstName(mod, variable.name)) return undefined;
-      const inner = parameterPathOf(mod, variable.initializer);
+      const inner = parameterPathOf(mod, variable.initializer, seen);
       return inner && { ...inner, path: [...inner.path, ...names] };
     }
     const element = declaration as Ast.BindingElement;
@@ -200,7 +203,7 @@ function parameterPathOf(mod: ModuleAnalysis, expression: Ast.Node): { fn: FnNod
     if (pattern.kind === k.VariableDeclaration) {
       const variable = pattern as Ast.VariableDeclaration;
       if (!variable.initializer || !(variable.parent.flags & mod.host.backend.ast.NodeFlags.Const)) return undefined;
-      const inner = parameterPathOf(mod, variable.initializer);
+      const inner = parameterPathOf(mod, variable.initializer, seen);
       return inner && { ...inner, path: [...inner.path, ...names] };
     }
     declaration = pattern;

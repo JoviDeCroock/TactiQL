@@ -116,9 +116,10 @@ export function declaredNames(compiler: Compiler, statement: Ast.Node): string[]
   }
   if (statement.kind !== k.VariableStatement) return [];
   const out: string[] = [];
-  const bind = (name: Ast.Node): void => {
+  const bind = (name: Ast.Node | undefined): void => {
+    if (!name) return; // an item its pattern skips: `const [, minor] = ...`
     if (name.kind === k.Identifier) out.push((name as Ast.Identifier).text);
-    else name.forEachChild((element) => { if (element.kind === k.BindingElement) bind((element as Ast.BindingElement).name as Ast.Node); });
+    else name.forEachChild((element) => { if (element.kind === k.BindingElement) bind((element as Ast.BindingElement).name); });
   };
   for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) bind(declaration.name);
   return out;

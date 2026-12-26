@@ -170,7 +170,7 @@ export function importEdits(mod: ModuleAnalysis, core: string | undefined): Edit
       let symbol = symbolAt(mod, specifier.name);
       if (symbol && symbol.flags & mod.host.backend.sync.SymbolFlags.Alias) symbol = mod.facts.aliased(symbol);
       const generated = symbol?.declarations.some((handle) => handle.path === mod.host.generatedPath) ? symbol!.name : undefined;
-      if (generated === DEFINE_QUERY || generated === DEFINE_PAGES) types.push(text);
+      if ((generated === DEFINE_QUERY || generated === DEFINE_PAGES) && !reexported(mod, (specifier.name as Ast.Identifier).text)) types.push(text);
       else if (generated === CONNECT && core) moved.push(text);
       else {
         kept.push(text);
@@ -188,6 +188,28 @@ export function importEdits(mod: ModuleAnalysis, core: string | undefined): Edit
   }
   return out;
 }
+
+/**
+ * For a name in `export { name }` or `export { name as other }`: whether it exports the module's value `name`
+ * (false: only its type, another module's name, or the name it is exported by). Undefined anywhere else.
+ */
+function exportsValue(mod: ModuleAnalysis, use: Ast.Identifier): boolean | undefined {
+  const k = mod.kind;
+  if (use.parent?.kind !== k.ExportSpecifier) return undefined;
+  const specifier = use.parent as Ast.ExportSpecifier;
+  const declaration = specifier.parent.parent as Ast.ExportDeclaration;
+  return !specifier.isTypeOnly && !declaration.isTypeOnly && !declaration.moduleSpecifier && same(specifier.propertyName ?? specifier.name, use);
+}
+
+/** Whether the module exports the value it imports as `name` by an `export { name }`. */
+const reexported = (mod: ModuleAnalysis, name: string): boolean =>
+  mod.sourceFile.statements.some((statement) => {
+    const clause = statement.kind === mod.kind.ExportDeclaration ? (statement as Ast.ExportDeclaration).exportClause : undefined;
+    return clause?.kind === mod.kind.NamedExports && (clause as Ast.NamedExports).elements.some((each) => {
+      const own = (each.propertyName ?? each.name) as Ast.Identifier;
+      return own.text === name && !!exportsValue(mod, own);
+    });
+  });
 
 /**
  * `import * as graphql from './graphql'` of the generated module, used only as
@@ -213,6 +235,10 @@ function namespaceImportEdits(mod: ModuleAnalysis, declaration: Ast.ImportDeclar
   const connect = core && bindingOf(mod, '$tactiqlConnect');
   let connected = false;
   for (const use of uses) {
+    const exported = exportsValue(mod, use);
+    // `export { graphql }`: its own symbol is the export's, not the import's.
+    if (exported) return undefined;
+    if (exported === false) continue;
     const own = symbolAt(mod, use);
     // Another binding of the same name (a parameter, a local) is not a use.
     if (!own || !same(own.declarations[0]?.resolve(), namespace)) continue;

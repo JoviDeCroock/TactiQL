@@ -266,7 +266,8 @@ function throwNamed(mod: ModuleAnalysis, w: ThrowWalk, names: readonly (string |
   if (names.length) throwFollow(mod, w, propertiesMayThrow(mod, source, names.includes(undefined) ? 'all' : names as string[], true, false));
 }
 
-function throwPattern(mod: ModuleAnalysis, w: ThrowWalk, name: Ast.Node, source: Ast.Node | undefined): void {
+function throwPattern(mod: ModuleAnalysis, w: ThrowWalk, name: Ast.Node | undefined, source: Ast.Node | undefined): void {
+  if (!name) return; // an item its pattern skips: `const [, setX] = ...`
   const k = mod.kind;
   const { checks } = w;
   if (name.kind === k.ObjectBindingPattern) {
@@ -350,7 +351,7 @@ function throwVisit(mod: ModuleAnalysis, w: ThrowWalk, node: Ast.Node): void {
       if (mode === 'body') return throwVisit(mod, w, (node as Ast.ParameterDeclaration).name);
       break;
     case k.BindingElement:
-      throwPattern(mod, w, (node as Ast.ParameterDeclaration).name, undefined);
+      throwPattern(mod, w, (node as Ast.BindingElement).name, undefined);
       break;
     case k.CatchClause: {
       const variable = (node as Ast.CatchClause).variableDeclaration;
