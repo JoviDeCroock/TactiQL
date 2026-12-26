@@ -36,6 +36,7 @@ import {
 import { guardData } from '../../runtime/src/guard.ts';
 import { jsxToCalls } from './jsxCalls.ts';
 import { copyFixture } from './projectRuntime.ts';
+import { JSX_RUNTIME } from './soundness/stand-ins.ts';
 import { asSent } from '../src/link/link-functions.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'later');
@@ -884,55 +885,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
           ) as Record<string, unknown>;
           return Object.values(data)[0];
         };
-        // <Later> as the runtime decides: its children once every path of has is there on the objects $parts reaches.
-        const has = (value: unknown, path: readonly string[]): boolean =>
-          value == null ||
-          !path.length ||
-          (path[0] === '*'
-            ? Array.isArray(value) && value.every((item) => has(item, path.slice(1)))
-            : typeof value === 'object' &&
-              path[0]! in value &&
-              has((value as Record<string, unknown>)[path[0]!], path.slice(1)));
-        const render = (data: unknown, leak = false): string => {
-          const text = (node: unknown): string =>
-            Array.isArray(node)
-              ? node.map(text).join('')
-              : node == null || typeof node === 'boolean'
-                ? ''
-                : String(node);
-          const Later = (props: {
-            $parts?: { of: unknown; has: string[][] }[];
-            pending: unknown;
-            children: () => unknown;
-          }) =>
-            text(
-              leak || (props.$parts ?? []).every((part) => part.has.every((path) => has(part.of, path)))
-                ? props.children()
-                : props.pending,
-            );
-          const $h = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) =>
-            typeof type === 'function'
-              ? type({
-                  ...props,
-                  ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}),
-                })
-              : text(children);
+        // <Later> as JSX_RUNTIME decides: its children once every path of has is there on the objects $parts reaches.
+        const render = (data: unknown, later: 'first' | 'leak' = 'first'): string => {
           const source = stripTypeScriptTypes(
             jsxToCalls(code!)
               .replace(/import[^;]*;/g, '')
               .replace(/\bexport\s+(?=function)/g, ''),
           );
-          const module = new Function('$h', 'Later', 'todo', `${source}\nreturn { Signals };`) as (
-            ...args: unknown[]
-          ) => { Signals: () => unknown };
-          return text(module($h, Later, { data: { value: data } }).Signals());
+          return new Function('$later', 'todo', `${JSX_RUNTIME}\n${source}\nreturn $text(Signals());`)(later, {
+            data: { value: data },
+          });
         };
         expect(render(answer('first'))).toBe('todo 1…');
         expect(render(answer('all'))).toBe(
           'todo 1' + Array.from({ length: 7 }, (_, index) => `comment ${index}`).join(''),
         );
         // And it would see <Later>'s children rendered before their part came.
-        expect(() => render(answer('first'), true)).toThrow(/comments_41d61a09/);
+        expect(() => render(answer('first'), 'leak')).toThrow(/comments_41d61a09/);
       } finally {
         compiler.close();
       }
