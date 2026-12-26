@@ -15,6 +15,7 @@ import { isTestModule } from './config.ts';
 import type { Ast, Backend, Sync } from '../checker/backend.ts';
 import { CONNECT, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from '../schema/codegen.ts';
 import type { Fix, TextEdit } from '../diagnostics/diagnostics.ts';
+import { directiveOf } from '../diagnostics/topics.ts';
 import type { TypeFacts } from '../checker/facts.ts';
 import { inBuildDirectory, routeKindOf, type NextRoutes, type RouteKind } from './next.ts';
 import { frameMethods, type ReadFrame } from '../checker/text-reads.ts';
@@ -119,18 +120,9 @@ export class ServerGraph extends ServerSyntax {
    */
   readonly frame: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
-  constructor(host: ServerHost) {
-    super(host);
-  }
-
   /** The module's directive: a `'use client'` or `'use server'` string at the top. */
   directiveOf(sourceFile: Ast.SourceFile): ModuleInfo['directive'] {
-    for (const statement of sourceFile.statements) {
-      const text = directiveText(this.kind, statement);
-      if (text === undefined) break;
-      if (text === 'use client' || text === 'use server') return text;
-    }
-    return undefined;
+    return directiveOf(this.kind, sourceFile);
   }
 
   /** Every module's directive and imports: one batched round trip resolves the specifiers of all of them. */
@@ -655,8 +647,7 @@ export class ServerGraph extends ServerSyntax {
       if (declaration.moduleSpecifier || !declaration.exportClause || declaration.exportClause.kind !== k.NamedExports) continue;
       for (const element of (declaration.exportClause as Ast.NamedExports).elements) exported.add((element.propertyName ?? element.name).text);
     }
-    const isExported = (node: Ast.Node, name: string | undefined) =>
-      ((node as { modifiers?: readonly Ast.Node[] }).modifiers ?? []).some((modifier) => modifier.kind === k.ExportKeyword) || (name !== undefined && exported.has(name));
+    const isExported = (node: Ast.Node, name: string | undefined) => this.isExported(node) || (name !== undefined && exported.has(name));
     const functions: FnNode[] = [];
     for (const statement of sourceFile.statements) {
       if (statement.kind === k.FunctionDeclaration) {
