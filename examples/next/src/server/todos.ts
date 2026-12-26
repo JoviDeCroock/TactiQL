@@ -138,15 +138,6 @@ export function inspect(): { held: boolean; failing: boolean; todos: string[]; o
   return { held: !!state.held, failing: !!state.failing, todos: todos.map((todo) => `${todo.id} ${todo.status} ${todo.text}`), open: state.open ?? 0 };
 }
 
-/** An answer in parts started (`opened`), and ended or was cancelled by its caller (`closed`). */
-export function opened(): void {
-  state.open = (state.open ?? 0) + 1;
-}
-
-export function closed(): void {
-  state.open = (state.open ?? 0) - 1;
-}
-
 /**
  * The manifest of the build that is running: `withTactiql` sets `TACTIQL_MANIFEST` to the file
  * in the build directory, which `next build` writes and `next dev` keeps up with the code
@@ -195,10 +186,10 @@ export function respond(result: Whole | Incremental): Response {
   const part = (payload: unknown, first: boolean) =>
     encoder.encode(`${first ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
   // Counted while open, for the tests (GET /graphql?state): a caller that went away cancels it.
-  opened();
+  state.open = (state.open ?? 0) + 1;
   let done = false;
   const finish = () => {
-    if (!done) closed();
+    if (!done) state.open = (state.open ?? 0) - 1;
     done = true;
   };
   const stream = new ReadableStream<Uint8Array>({
