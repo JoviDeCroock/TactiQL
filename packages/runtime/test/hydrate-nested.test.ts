@@ -4,22 +4,14 @@
  * every boundary below it not hydrated yet: React 18 then renders those from nothing (its error #421), and React 19
  * rendered the list again for each of them.
  */
-import { Window } from 'happy-dom';
 import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import type { ReactNode } from 'react';
 import { expect, it } from 'vitest';
 import { connect } from '../src/signals.ts';
+import './dom.ts';
 import { createServer, quiet, until } from './scenarios.ts';
 import { texts, todos } from './session.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { createElement } = await import('react');
 const { hydrateRoot } = await import('react-dom/client');
 const { renderToString } = await import('react-dom/server');

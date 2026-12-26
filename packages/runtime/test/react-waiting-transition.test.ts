@@ -4,20 +4,12 @@
  * request object of the render it runs last, so the screen's request was a new one to it, and was asked for again: with
  * `cache-and-network` once per answer, until the transition was done. Preact has no transitions.
  */
-import { Window } from 'happy-dom';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, QueryOptions } from '../src/index.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const { StrictMode, Suspense, act, createElement: h, startTransition, useState } = await import('react');
 const { createRoot } = await import('react-dom/client');
