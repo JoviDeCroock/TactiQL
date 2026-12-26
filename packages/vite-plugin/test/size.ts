@@ -209,7 +209,7 @@ export async function measure(
   return { gzip: gzipSync(chunk!.code, { level: 9 }).length, bytes: chunk!.code.length, modules, code: chunk!.code };
 }
 
-/** A module by its package and file: `@tactiql/runtime/optimistic.js`, `urql`, `app`. */
+/** A module by its package and file: `runtime/bindings.js`, `urql`, `app`. */
 function moduleName(id: string): string {
   const path = id.replace(/\\/g, '/').replace(/\?.*$/, '');
   if (path.includes('/runtime/dist/'))
