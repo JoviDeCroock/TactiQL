@@ -3,9 +3,9 @@
  * and which cannot, with the reason.
  */
 import type { FnNode, Guard } from '../analysis-types.ts';
-import { constant, joinParts, within } from '../analyze-functions.ts';
+import { within } from '../analyze-functions.ts';
 import type { Ast } from '../../checker/backend.ts';
-import { ambientKey, defaultsKey, slotKey, walkSelectionSets, type ArgSlot, type ArgUse, type Condition, type FragmentIR, type OperationIR, type PassedFix, type PassedValue, type RootIR, type SlotDefaults } from '../../ir.ts';
+import { ambientKey, constant, defaultsKey, joinParts, slotKey, walkSelectionSets, type ArgSlot, type ArgUse, type Condition, type FragmentIR, type OperationIR, type PassedFix, type PassedValue, type RootIR, type SlotDefaults } from '../../ir.ts';
 import { truthy } from '../../shared/literal.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';

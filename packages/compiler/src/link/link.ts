@@ -22,6 +22,7 @@ import type { DirectiveVariable, OperationDirective } from '../schema/directives
 import type { Code, Fix } from '../diagnostics/diagnostics.ts';
 import {
   computedKey,
+  constant,
   slotKey,
   walkSelectionSets,
   type Argument,
@@ -40,7 +41,7 @@ import {
 import type { ClonedNames } from '../project/package-clones.ts';
 import { literalToValue, truthy } from '../shared/literal.ts';
 import { printArguments, type KeyFragment } from '../shared/print.ts';
-import { argumentKey, asComputed, bySite, collectVariables, composed, constant, evaluate, hash, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, substitute, substituteArguments, variable, type Env } from './link-functions.ts';
+import { argumentKey, asComputed, bySite, collectVariables, composed, evaluate, hash, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, substitute, substituteArguments, variable, type Env } from './link-functions.ts';
 import type { LazySpread } from './lazy-code.ts';
 import { OperationLink } from './operation/operation-link.ts';
 import { ReadingCache } from '../checker/text-reads.ts';

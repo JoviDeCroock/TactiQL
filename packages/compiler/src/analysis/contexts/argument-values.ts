@@ -3,11 +3,10 @@
  */
 import { getNamedType, getNullableType, isEnumType, isInputObjectType, isListType, type GraphQLField, type GraphQLInputType } from 'graphql';
 import type { ArgumentSide } from '../analysis-types.ts';
-import { constant } from '../analyze-functions.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { DEFINE_QUERY } from '../../schema/codegen.ts';
 import { codes, type Diagnostic } from '../../diagnostics/diagnostics.ts';
-import { type Argument, type ArgValue, type OperationIR, type RootIR } from '../../ir.ts';
+import { constant, type Argument, type ArgValue, type OperationIR, type RootIR } from '../../ir.ts';
 import { same } from '../../shared/node-keys.ts';
 import { printArguments } from '../../shared/print.ts';
 import { isRequiredInput, positionType } from '../../schema/schema-defaults.ts';

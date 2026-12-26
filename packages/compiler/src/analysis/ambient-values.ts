@@ -3,10 +3,9 @@
  * an import).
  */
 import type { AmbientFail, AmbientRead } from './analysis-types.ts';
-import { joinParts } from './analyze-functions.ts';
 import type { Ast } from '../checker/backend.ts';
 import { isExternalPath } from './builtins.ts';
-import { ambientBindingKey, type AmbientBinding, type AmbientLive } from '../ir.ts';
+import { ambientBindingKey, joinParts, type AmbientBinding, type AmbientLive } from '../ir.ts';
 import { keyOf, same } from '../shared/node-keys.ts';
 import type { ModuleAnalysis } from './module/module-analysis.ts';
 import { liveBehind } from './queries-as-signals.ts';

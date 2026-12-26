@@ -5,12 +5,12 @@
 import { getNullableType, isEnumType, isInputObjectType, isListType, isNonNullType, isScalarType, type GraphQLInputType } from 'graphql';
 import type { ArgumentSite } from './analysis-results.ts';
 import type { AmbientRead, AmbientValueRead, FieldSite, FnNode, OperationMeta, PagesMeta, Place } from './analysis-types.ts';
-import { constant, within } from './analyze-functions.ts';
+import { within } from './analyze-functions.ts';
 import type { Ast, Sync } from '../checker/backend.ts';
 import { isExternalPath } from './builtins.ts';
 import { DEFINE_QUERY, START_PAGES, START_QUERY } from '../schema/codegen.ts';
 import { codes } from '../diagnostics/diagnostics.ts';
-import { ambientBindingKey, ambientKey, mixedArgumentAdvice, type AmbientPlace, type AmbientValue, type AmbientWrite, type ArgValue, type FragmentIR, type OperationIR, type ProviderSite, type RootIR, type VariableDef } from '../ir.ts';
+import { ambientBindingKey, ambientKey, constant, mixedArgumentAdvice, type AmbientPlace, type AmbientValue, type AmbientWrite, type ArgValue, type FragmentIR, type OperationIR, type ProviderSite, type RootIR, type VariableDef } from '../ir.ts';
 import { literalToValue, placeholderFor } from '../shared/literal.ts';
 import { graphqlName } from '../project/module-names.ts';
 import { keyOf, same } from '../shared/node-keys.ts';

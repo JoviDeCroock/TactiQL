@@ -75,24 +75,6 @@ export const consumerNameOn = (base: string, path: readonly string[], on: string
 /** The signal of a live query that holds its data: `data`, or a live feed's `pages`. */
 export const dataMember = (live: LiveQuery | undefined) => (live?.feed ? 'pages' : 'data');
 
-/** Adjacent text parts of a template, joined. */
-export function joinParts(parts: readonly (string | number)[]): (string | number)[] {
-  const out: (string | number)[] = [];
-  for (const part of parts) {
-    if (typeof part === 'string' && typeof out.at(-1) === 'string') out[out.length - 1] += part;
-    else out.push(part);
-  }
-  return out;
-}
-
-export const variableIn = (value: ArgValue): boolean =>
-  value.kind === 'variable' ||
-  (value.kind === 'list' && value.items.some(variableIn)) ||
-  (value.kind === 'object' && value.fields.some(dependsOnVariable));
-
-/** Whether an argument's value depends on a variable (a fragment argument, in a fragment). */
-export const dependsOnVariable = (argument: Argument): boolean => variableIn(argument.value);
-
 /** A thunk that computes its value once. */
 /** `memo` of a value an analysis hands out to run later: under the frame that made it (see text-reads.ts). */
 export function lazyValue<T>(get: () => T): Lazy<T> {
@@ -113,8 +95,6 @@ export function memo<T>(get: () => T): () => T {
 
 export const within = (node: Ast.Node, container: Ast.Node): boolean =>
   node.pos >= container.pos && node.end <= container.end;
-
-export const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 
 export const shortHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 8);
 

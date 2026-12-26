@@ -17,7 +17,9 @@ import {
   atomicText,
   computedKey,
   computedText,
+  constant,
   defaultsKey,
+  joinParts,
   passedValueKey,
   slotKey,
   walkSelectionSets,
@@ -108,7 +110,6 @@ export type Env = ReadonlyMap<string, ArgValue | undefined>;
 /** In the stack of fragments being linked: a step into a field (see `resolve`). */
 export const FIELD_STEP = '\u0000field';
 export const TRUE: ArgValue = { kind: 'constant', text: 'true' };
-export const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 export const variable = (name: string): ArgValue => ({ kind: 'variable', name });
 export const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
 
@@ -432,11 +433,7 @@ export function composed(spread: SpreadNode, arg: FragmentArgument):
     texts.push([add(passed)]);
   }
   if (!leaves.length) return undefined;
-  const template: (string | number)[] = [];
-  for (const part of computed.template.flatMap((part) => (typeof part === 'number' ? texts[part]! : [part]))) {
-    if (typeof part === 'string' && typeof template.at(-1) === 'string') template[template.length - 1] += part;
-    else template.push(part);
-  }
+  const template = joinParts(computed.template.flatMap((part) => (typeof part === 'number' ? texts[part]! : [part])));
   // `n` passed on as `size` itself: an argument like any prop passed through.
   if (template.length === 1 && template[0] === 0) return { passed: leaves[0]! };
   return { computed: { template, leaves } };

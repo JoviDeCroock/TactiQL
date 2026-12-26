@@ -4,7 +4,7 @@
  * asks nothing again: what it cannot write so keeps its former value on screen, which `tactiql print` has to say.
  */
 import { getNamedType, getNullableType, isAbstractType, isCompositeType, isListType, isObjectType, type GraphQLSchema } from 'graphql';
-import type { Argument, ArgValue, FieldNode, FragmentIR, SelectionSet } from '../../ir.ts';
+import { dependsOnVariable, type Argument, type FieldNode, type FragmentIR, type SelectionSet } from '../../ir.ts';
 
 export interface EventReads {
   readonly schema: GraphQLSchema;
@@ -13,9 +13,6 @@ export interface EventReads {
   entriesOf(type: string): readonly { readonly owner: string; readonly entry: string }[];
   argumentsRead(owner: string, entry: string): readonly Argument[] | undefined;
 }
-
-export const isVariable = (value: ArgValue): boolean =>
-  value.kind === 'variable' || (value.kind === 'list' && value.items.some(isVariable)) || (value.kind === 'object' && value.fields.some((field) => isVariable(field.value)));
 
 const concreteTypes = (schema: GraphQLSchema, name: string): string[] => {
   const type = schema.getType(name);
@@ -37,7 +34,7 @@ export function carriesReads(reads: EventReads, type: string, above: ReadonlySet
     const object = reads.schema.getType(member);
     const field = isObjectType(object) ? object.getFields()[nameOf(entry)] : undefined;
     if (!field) return true;
-    if (entry.includes('(') && reads.argumentsRead(owner, entry)?.some((arg) => isVariable(arg.value))) return false;
+    if (entry.includes('(') && reads.argumentsRead(owner, entry)?.some(dependsOnVariable)) return false;
     const named = getNamedType(field.type);
     return !isCompositeType(named) || carriesReads(reads, named.name, inner);
   }));

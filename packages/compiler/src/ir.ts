@@ -32,6 +32,16 @@ export interface Argument {
   readonly value: ArgValue;
 }
 
+export const constant = (text: string): ArgValue => ({ kind: 'constant', text });
+
+export const variableIn = (value: ArgValue): boolean =>
+  value.kind === 'variable' ||
+  (value.kind === 'list' && value.items.some(variableIn)) ||
+  (value.kind === 'object' && value.fields.some(dependsOnVariable));
+
+/** Whether an argument's value depends on a variable (a fragment argument, in a fragment). */
+export const dependsOnVariable = (argument: Argument): boolean => variableIn(argument.value);
+
 export interface SelectionSet {
   /** Name of the composite GraphQL type this set selects on. */
   type: string;
@@ -243,6 +253,16 @@ export interface ComputedArgument {
 
 /** JavaScript text as an operand: a name, number or string as it is, anything else in parentheses. */
 export const atomicText = (text: string): string => (/^(?:[\w$.]+|"(?:[^"\\]|\\.)*")$/.test(text) ? text : `(${text})`);
+
+/** Adjacent text parts of a template, joined. */
+export function joinParts(parts: readonly (string | number)[]): (string | number)[] {
+  const out: (string | number)[] = [];
+  for (const part of parts) {
+    if (typeof part === 'string' && typeof out.at(-1) === 'string') out[out.length - 1] += part;
+    else out.push(part);
+  }
+  return out;
+}
 
 /** Identifies a computed argument by what it computes. */
 export const computedKey = (computed: ComputedArgument): string =>
