@@ -222,9 +222,6 @@ importers:
       playwright-core:
         specifier: 1.66.1
         version: 1.66.1
-      tsrs:
-        specifier: 7.1.0-rc.1
-        version: 7.1.0-rc.1
       typescript:
         specifier: 7.1.1-rc
         version: 7.1.1-rc
