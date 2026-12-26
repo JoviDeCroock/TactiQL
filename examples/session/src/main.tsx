@@ -1,4 +1,3 @@
-import '@preact/signals';
 import { render } from 'preact';
 import { App } from './App';
 

@@ -1,4 +1,4 @@
-import { Suspense, useState, type ComponentType } from 'react';
+import { useState, type ComponentType } from 'react';
 import { AuthorList } from './AuthorList';
 import { BookDetails } from './BookDetails';
 import { BookList } from './BookList';
@@ -13,10 +13,8 @@ export function App({ details: Details = BookDetails }: { details?: ComponentTyp
   const [bookId, setBookId] = useState<string | null>(null);
   return (
     <main>
-      <Suspense fallback={<p>Loading…</p>}>
-        <BookList onPick={setBookId} />
-        <AuthorList />
-      </Suspense>
+      <BookList onPick={setBookId} />
+      <AuthorList />
       {bookId && (
         <QueryRoot>
           <Details id={bookId} />
