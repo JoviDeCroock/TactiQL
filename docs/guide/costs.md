@@ -240,7 +240,7 @@ build of a small app, compared with the app under "On top of", without React or 
 | Feature | What turns it on | KB gzip | On top of |
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
-| Queries | `startQuery()` | 17.7 | urql alone |
+| Queries | `startQuery()` | 18.3 | urql alone |
 | Queries on connect() | `connect({ url })` and its client in the `Provider`, as [Setup](setup.md) writes it | 5.4 | Queries |
 | Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 17.4 | Queries |
 | Optimistic updates | `optimistic` or `patch` in a call | 2.4 | Mutations and events |
@@ -248,14 +248,14 @@ build of a small app, compared with the app under "On top of", without React or 
 | Parts that come later | `<Later>` (`@defer`) | 4.2 | Queries |
 | Feeds | `startPages()`, `definePages()` | 10.7 | Queries |
 | Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 27.0 | Queries |
-| Server rendering | `<Hydrate>` | 6.1 | Queries on connect() |
-| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 16.8 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 21.7 | urql alone |
+| Server rendering | `<Hydrate>` | 6.0 | Queries on connect() |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 17.4 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 22.3 | urql alone |
 
 You pay for a feature only when you use it, in the chunk of the screen that uses it. The compiler
 adds the import. The normalized cache is the one you turn on yourself.
 
-Add the rows up. The app of [Setup](setup.md), which only reads, is the first three: about 34 KB, of which
+Add the rows up. The app of [Setup](setup.md), which only reads, is the first three: about 35 KB, of which
 urql is 11. "Live
 queries" includes `connect()`.
 

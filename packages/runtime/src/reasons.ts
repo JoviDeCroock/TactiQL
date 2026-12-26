@@ -18,8 +18,9 @@ import { answersNetwork, keepLedger, type LedgerOf } from './ledger.ts';
 import { inParts, type Payload } from './payloads.ts';
 import { filter, lazy, onEnd, onPush, onStart, pipe, type Source, subscribe, take, toPromise as wonkaPromise } from 'wonka';
 import { noteRoutes } from './routes.ts';
+import { keeper } from './same-objects.ts';
 import { leaves, reads } from './reasons/readers.ts';
-import { inPartsMaybe, markPartErrors, restComing, told } from './reasons/server-parts.ts';
+import { inPartsMaybe, markPartErrors, mayComeInParts, restComing, told } from './reasons/server-parts.ts';
 import { dropped, handedOut, observing, unfollowed } from './reasons/after-cache.ts';
 
 export { afterCacheExchange, afterCacheOf, withAfterCache, seesForwards, holdsAfterCache, isAfterCache, ownGraphcache } from './reasons/after-cache.ts';
@@ -164,6 +165,8 @@ export interface Tagging {
   settled: { id: number; name: string; types: Set<string> }[];
   /** Per query key read now: its latest data, whose types urql's document cache asks it again by. */
   holds: Map<number, unknown>;
+  /** Gives a query's result the objects its key had where they are equal. */
+  keep: ReturnType<typeof keeper>;
   /** `requestLog`: told of each operation tagged and each result. */
   listeners: Set<Listener>;
   /** Tags started with `cache-and-network`, which asks the network again by itself. */
@@ -342,7 +345,7 @@ export function tagRequests(client: Client): void {
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const state: Tagging = {
-    next: 0, settled: [], holds: new Map(), listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
+    next: 0, settled: [], holds: new Map(), keep: keeper(), listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
     reading: new Map(), readWaiters: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
     ledger, partsEnded: new Set(), forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
     droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false, carried: new Map(), askedForMutation: new Set(), sentSinceMutation: new Set(),
@@ -578,6 +581,7 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
   const report = (result: OperationResult) => {
     if (seen.has(result)) return;
     seen.add(result);
+    if (operation.kind === 'query') state.keep(result, () => state.holds.get(result.operation.key) ?? state.screen?.shown(result.operation.key), () => mayComeInParts(operation));
     if (process.env.NODE_ENV !== 'production') handedOut.set(state, { count: (handedOut.get(state)?.count ?? 0) + 1, key: result.operation.key });
     // Every result passes here before it is handed out: the entities of nested feeds read again by their path are noted.
     noteRoutes(operation, result);

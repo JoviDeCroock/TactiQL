@@ -204,18 +204,35 @@ function message(key: string, origin: Origin, object?: object): string {
   );
 }
 
+/** Whether two runs are the same request: a refetch, or another render of it. */
+function sameRequest(a: Run, b: Run): boolean {
+  if (a.artifact !== b.artifact || a.live !== b.live) return false;
+  return a.variables === b.variables || show(a.variables) === show(b.variables);
+}
+
+/**
+ * Notes where an object that has a proxy already was reached now. The newest run of a request takes
+ * the place of those before it: an object a new answer leaves as it was (see same-objects.ts) is that
+ * answer's, and a query asked again all day leaves one origin, not one per answer.
+ */
+function noteOrigin(value: object, origin: Origin): void {
+  const first = origins.get(value)!;
+  if (samePlace(first, origin)) return;
+  const others = elsewhere.get(value);
+  if (others?.some((other) => samePlace(other, origin))) return;
+  const [head, ...rest] = [...[first, ...(others ?? [])].filter((other) => other.run === origin.run || !sameRequest(other.run, origin.run)), origin];
+  origins.set(value, head!);
+  if (rest.length) elsewhere.set(value, rest);
+  else elsewhere.delete(value);
+}
+
 function wrap(value: unknown, origin: Origin): unknown {
   // Response data is plain objects and lists. A value an exchange of the app made (a `Date`
   // for a custom scalar) is a value as it is: its methods need the object itself, not a proxy.
   if (!isPlain(value) || guarded.has(value)) return value;
   const known = proxies.get(value);
   if (known) {
-    const first = origins.get(value)!;
-    if (!samePlace(first, origin)) {
-      const others = elsewhere.get(value);
-      if (!others) elsewhere.set(value, [origin]);
-      else if (!others.some((other) => samePlace(other, origin))) others.push(origin);
-    }
+    noteOrigin(value, origin);
     return known;
   }
   origins.set(value, origin);

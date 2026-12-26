@@ -7,6 +7,7 @@ import { unguarded } from '../guard.ts';
 import { CombinedError, type DocumentInput, type OperationResult } from '@urql/core';
 import type { OperationArtifact, QueryErrorEntry } from '../index.ts';
 import { noteOf, type RouteNote } from '../routes.ts';
+import { alwaysNew } from '../same-objects.ts';
 import { type Callbacks, type Feed, type Nested, NO_ERROR, type Page, type Pager, type Shown } from './feed.ts';
 import { locateAll } from './lists.ts';
 import { chainOf, consistent, hasLaterPages, isPageOne, listOf, reconcile, repatched, sourceOf, valueOf } from './values.ts';
@@ -140,6 +141,8 @@ export const resultFor = (feed: Feed, nested: Nested, source: unknown): Operatio
   // kept next to it. The overlays of page one are the parent's query's.
   const shown = unguarded(source);
   const original = optimism.unpatched(shown);
+  // A new object of the parent's is a new answer for page one (see `adopt`).
+  alwaysNew(original);
   let result = typeof original === 'object' && original !== null ? nested.results.get(original) : undefined;
   if (!result) {
     // The errors of the parent's result inside the list are page one's.

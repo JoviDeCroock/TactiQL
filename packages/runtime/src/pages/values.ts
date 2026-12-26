@@ -306,17 +306,23 @@ export const consistent = (feed: Feed, callbacks: Callbacks, first?: Page): Show
 };
 
 /**
+ * The list a feed shows now, as the one before it when that has the same values. A page answered again can bring the value it
+ * had (see same-objects.ts): the array stays, and the results it is of are the new ones, which mutations wait to see shown.
+ */
+const sameList = (before: Shown | undefined, now: Shown): Shown => {
+  const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length && before.values.every((value, index) => value === now.values[index]);
+  if (!same) return now;
+  return before.sources.length === now.sources.length && before.sources.every((source, index) => source.good === now.sources[index]!.good && source.data === now.sources[index]!.data) ? before : { ...now, values: before.values };
+};
+
+/**
  * The list to show with these callbacks once the first page is in: the consistent one (the
  * one shown before when it has the same values); while the chain is not consistent, the one
  * shown before with the overlays as they are now.
  */
 export const shownNow = (feed: Feed, callbacks: Callbacks, before: Shown | undefined): Shown => {
   const now = consistent(feed, callbacks);
-  if (now) {
-    const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length &&
-      before.values.every((value, index) => value === now.values[index]);
-    return same ? before : now;
-  }
+  if (now) return sameList(before, now);
   if (before) return repatched(feed, before, callbacks);
   // The first page is in, so the feed has been consistent at least with that page alone.
   const first = feed.pages[0]!;

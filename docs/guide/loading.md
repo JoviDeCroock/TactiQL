@@ -119,6 +119,8 @@ rejects when the request fails, in which case the last good data stays.
   still holds the data of the render that made the call.
 - Every mounted component that started this query gets the fresh data.
 - It asks the network by default. Pass `{ requestPolicy: 'cache-and-network' }` to change that.
+- Objects the answer leaves unchanged stay the same objects, so a `memo` row whose todo did not change
+  does not render again ([when they are new](#objects-that-stay-the-same)).
 
 **You rarely need it after a mutation.** Mounted queries that show what the mutation returned are
 updated from its result or asked again automatically. See [What a mutation asks
@@ -234,6 +236,21 @@ If your client has no cache exchange, components that are mounted together and r
 share one request. After the last one unmounts, the next mount asks again.
 
 ## Details
+
+### Objects that stay the same
+
+A new answer to a query on screen (a refetch, a poll, a query asked again after a mutation) keeps the
+objects it did not change, so `memo` rows and effects that depend on them do not run again. A row that
+moved is found by its `id`. What `startQuery()` returns is always a new object: the component that
+starts the query renders.
+
+You get new objects, also where nothing changed, from:
+
+- a query with a [`<Later>`](later.md#a-slow-part-of-a-page) part
+- an answer with errors, and the one after it
+- the object a nested list belongs to: `board` in `startPages(board, ...)`
+
+### Other cases
 
 **A search box in Preact.** To send a new search while an earlier one is still loading, put a
 `QueryBoundary` above the component. Preact's own `<Suspense>` waits for the first request before it

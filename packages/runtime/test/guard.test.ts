@@ -1,6 +1,6 @@
 import { stringifyVariables } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ownFields, guardData, sentVariables } from '../src/guard.ts';
+import { ownFields, guardData, markStale, sentVariables } from '../src/guard.ts';
 import { setRuntimeGuard, unguarded, verifyArguments, type OperationArtifact } from '../src/index.ts';
 
 const artifact: OperationArtifact = { kind: 'query', name: 'TodoListQuery', id: 'list' };
@@ -311,5 +311,25 @@ describe('the development check of hoisted arguments', () => {
     // null is a value of its own, not a variable left out.
     const nulled = guardData({ todos_12345678: [] }, defaulted, { n: null }) as any;
     expect(() => nulled[verifyArguments(nulled, 'todos_12345678', ['FilteredQuery'], ['n', 'n'], { n: 2 })]).toThrow('with $n = null for it');
+  });
+
+  // A refetch keeps the objects it leaves as they were (same-objects.ts): one object, handed out by both answers.
+  it('takes an object two answers of one request share as the newer answer\'s, and as either\'s for other variables', () => {
+    const todo = { __typename: 'Todo', comments_87654321: [] };
+    const arguments_: OperationArtifact = { ...filtered, verify: { fragments: { Row_todo: { first: { variable: 'n' } } } } };
+    const first = guardData({ todos: [todo] }, arguments_, { n: 1 }) as any;
+    const row = first.todos[0];
+    markStale(first, true);
+    // While its answer was kept for other arguments a missing field was no error; it is one in the newer answer.
+    expect(row.text).toBeUndefined();
+    const second = guardData({ todos: [{ __typename: 'Todo' }, todo] }, arguments_, { n: 1 }) as any;
+    expect(second.todos[1]).toBe(row);
+    expect(() => row.text).toThrow('at todos.1,');
+    // Reached by another request too: either's arguments pass, others do not.
+    const other = guardData({ todos: [todo] }, arguments_, { n: 2 }) as any;
+    expect(other.todos[0]).toBe(row);
+    const read = (n: number) => row[verifyArguments(row, 'comments_87654321', ['Row_todo'], ['first', 'first'], { first: n })];
+    expect([read(1), read(2)]).toEqual([[], []]);
+    expect(() => read(3)).toThrow();
   });
 });
