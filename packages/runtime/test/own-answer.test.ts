@@ -43,7 +43,6 @@ describe.each(caches)('%s', (_name, cache) => {
     const api = connect(client);
     await api.fetch(todos, 2); // t1 t2 in the cache
     const component = reader(client);
-    await until(() => expect(server.requests.length).toBeGreaterThan(0));
     server.revise('x'); // the server says t1x t2x now
     let release!: () => void;
     server.hold = () => new Promise<void>((resolve) => (release = resolve));

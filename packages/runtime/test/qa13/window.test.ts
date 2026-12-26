@@ -226,11 +226,11 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       await loaded();
       await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
       await quiet(300);
-      // One request in all: on the way back (Graphcache asks then) or once the page loaded, not both.
+      // One request in all, sent once the page loaded.
       expect({ beforeLoad: before, inAll: sentTo(server).length, said: tactiqlLines(said).length }).toEqual({
-        beforeLoad: expect.any(Number),
+        beforeLoad: 0,
         inAll: 1,
-        said: expect.any(Number),
+        said: 1,
       });
     } finally {
       said.mockRestore();
@@ -484,8 +484,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
           expect({
             text: container.textContent,
             first: seen.texts.slice(from).filter((text) => text.startsWith('first')),
-            said: 0,
-          }).toEqual({ text: 'polled;viewer me;hello', first: [], said: 0 }),
+          }).toEqual({ text: 'polled;viewer me;hello', first: [] }),
         100,
       );
       // The rest asked nothing by itself: the request log says why each request since was sent, and

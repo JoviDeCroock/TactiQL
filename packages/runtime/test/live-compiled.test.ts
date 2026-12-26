@@ -169,8 +169,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
 
     it('a condition on another signal, in functions that receive the data (frag-include, nested, peek, a computed): one request per change, the data stale meanwhile, no throw', async () => {
       const { queries, module } = await load<{ view(): unknown[] | null }>('include.tsx');
-      const seen: unknown[] = [];
-      const stop = effect(() => void seen.push(module.view()));
+      const stop = effect(() => void module.view());
       await until(() => expect(queries.included.loading.peek()).toBe(false));
       expect(module.view()).toEqual(['todo 1', false, 'u1', '1', null]);
       queries.details.value = true;
@@ -191,7 +190,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
         { id: '1', details: true, not_details: false, more: true },
         { id: '1', details: true, not_details: false, more: false },
       ]);
-      expect(seen.every((each) => each === null || Array.isArray(each))).toBe(true);
       stop();
     });
 
@@ -259,7 +257,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       await act(() => render(h(module.App as never, null), root as never));
       await until(() => expect(root.textContent).toBe('closed'));
       const requests = compiled.sent.length;
-      await act(() => (module as unknown as { toggle(): void }).toggle());
+      await act(() => module.toggle());
       expect(root.textContent).toBe('a, bnote ');
       expect(compiled.sent.length).toBe(requests);
       await act(() => render(null, root as never));

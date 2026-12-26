@@ -71,9 +71,8 @@ describe.each(['cache', 'prerender'] as const)("one api asked by a visitor's ren
       expect({ visitor: has(first), kept, requests: upstream.requests.length }).toEqual({
         visitor: 'complete',
         kept: 'complete',
-        requests: expect.any(Number),
+        requests: 1,
       });
-      expect(upstream.requests.length).toBeLessThanOrEqual(2);
     },
   );
 
@@ -93,6 +92,6 @@ describe.each(['cache', 'prerender'] as const)("one api asked by a visitor's ren
     expect(kept).toBeUndefined();
     comments.release();
     await quiet();
-    expect({ kept, requests: upstream.requests.length }).toEqual({ kept: 'complete', requests: expect.any(Number) });
+    expect({ kept, requests: upstream.requests.length }).toEqual({ kept: 'complete', requests: 1 });
   });
 });

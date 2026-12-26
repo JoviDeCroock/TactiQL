@@ -30,7 +30,7 @@ describe('api.live()', () => {
     expect(server.requests).toEqual([]);
   });
 
-  it('loads once for many subscribers, and stops a microtask after the last leaves', async () => {
+  it('loads once for many subscribers', async () => {
     const server = createServer();
     const todo = connect(server.client()).live(todos, 2);
     const seen: (string | undefined)[] = [];

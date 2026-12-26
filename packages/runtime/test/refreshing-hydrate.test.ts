@@ -173,7 +173,6 @@ describe.each(['react', 'preact'] as const)('a feed over restored data (%s)', (f
     // The refresh is held: a render that suspended until it answers renders nothing meanwhile.
     await until(() => expect(renders[0]).toBe(`list: ${shown};`));
     await until(() => expect(container.textContent).toBe(`list: ${shown} [refreshing];`));
-    expect(container.textContent).not.toContain('Loading');
     held.release();
     await until(() => expect(container.textContent).toBe(`list: ${shown};`));
     expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
@@ -438,7 +437,6 @@ describe.each(['react', 'preact'] as const)('a part over restored data (%s)', (f
     held.release();
     await until(() => expect(container.textContent).toBe(`list: ${todo.text}; comments: ${todo.comments}`));
     expect(pending).toBe(0);
-    expect(container.textContent).not.toContain('Loading');
     expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(line)]);
     expect(errors).toEqual([]);
   }

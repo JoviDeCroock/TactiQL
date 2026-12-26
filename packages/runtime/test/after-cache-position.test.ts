@@ -248,15 +248,16 @@ describe('the ledger and afterCacheExchange() where the app builds the client', 
         }),
     );
     const end = await olderAnswerLast(client);
-    const said = warn.mock.calls.map((call) => String(call[0])).join('\n');
+    const said = warn.mock.calls.map((call) => String(call[0]));
     // Known: it can show data from before the mutation. Development says so, and the line that fixes it, once.
-    expect(
-      end.shown === 'v1#3' ||
-        /data from before the mutation[^]*exchanges: \[normalizedCache\(\{ \.\.\.graphcache \}\), fetchExchange\]/.test(
-          said,
+    expect({ shown: end.shown, said }, end.lines).toEqual({
+      shown: 'v0#2',
+      said: [
+        expect.stringMatching(
+          /data from before the mutation[^]*exchanges: \[normalizedCache\(\{ \.\.\.graphcache \}\), fetchExchange\]/,
         ),
-      `shown ${end.shown}, cached ${end.cached}, warned: ${said || 'nothing'}; ${end.lines}`,
-    ).toBe(true);
+      ],
+    });
   });
 
   it("G7 an app's own client on Graphcache's own cacheExchange(), without afterCacheExchange(): once the cache asks a query again from its own data, development says once to use normalizedCache", async () => {

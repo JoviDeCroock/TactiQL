@@ -412,7 +412,6 @@ it(
     const view = await screen('react', connectWith(fixture).client);
     try {
       view.show(view.h(app.Price, { country: 'US' }));
-      await until(() => expect(view.text()).not.toBe('loading'));
       await until(() => expect(view.text()).toBe('US 10;'));
       view.show(view.h(app.Price, { country: 'US' }), view.h(app.Price, { country: 'CA' }));
       await until(() => expect(view.text()).toBe('US 10;CA 10;'));
@@ -651,21 +650,15 @@ it.each(['react', 'preact'] as const)(
       api.setDirectives(US);
       await until(() => expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US']));
       api.setDirectives({});
-      let beforeRelease: unknown;
-      try {
-        await until(() =>
-          expect({
-            rendered: view.text(),
-            countries: fixture.sent.map(({ country }) => country),
-          }).toEqual({ rendered: 'default 10;', countries: ['CA', 'US', undefined] }),
-        );
-      } catch (error) {
-        beforeRelease = error;
-      }
+      await until(() =>
+        expect({
+          rendered: view.text(),
+          countries: fixture.sent.map(({ country }) => country),
+        }).toEqual({ rendered: 'default 10;', countries: ['CA', 'US', undefined] }),
+      );
       held.release();
       await returned.promise;
       await api.fetch(apps.get(framework)!.product, 'p1', { requestPolicy: 'cache-first' });
-      if (beforeRelease) throw beforeRelease;
       expect(view.text()).toBe('default 10;');
       expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US', undefined]);
       expect(
