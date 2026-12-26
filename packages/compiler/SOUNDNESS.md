@@ -17,13 +17,13 @@ callee is a value (a callee that does not name its function), and which fixture 
 
 A **site** is a line of a file of `src/` that does one of these:
 
-- calls `this.signatureOf(`, `this.calleeFunction(` or `checker.getResolvedSignature`;
+- calls `signatureOf(`, `calleeFunction(` or `checker.getResolvedSignature`;
 - reads `signature.declaration`.
 
 `signatureOf`, `prefetchSignatures` and `calleeFunction` are the primitives the sites go through,
 so they are not rows (the first two are in `analysis/checker-access.ts`, the third in `analysis/fragment-spreads.ts`). The
-table has a heading for each file with a site; a site in a method (or a
-function) is a row under its file's heading.
+table has a heading for each file with a site; a site in a function (or a
+method) is a row under its file's heading.
 
 ## What a place takes
 
@@ -283,7 +283,7 @@ The **Takes** column says which of three things a place uses:
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
-| `unseen` | 1 | type | Wording of the error only, for an action's `run` or a callee with no declaration. | `app/src/soundness/declared.ts` |
+| `unseenAt` | 1 | type | Wording of the error only, for an action's `run` or a callee with no declaration. | `app/src/soundness/declared.ts` |
 | `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is TACTIQL1007 whatever else is read of it (QA12 #8). The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
 
 ### `analysis/callbacks/whole-reads.ts`
@@ -843,8 +843,8 @@ definition's parameter (destructured once in `variables`), a page's variables (c
 3. **Each fixture reaches its site.** It copies `src/` to `test/.scratch`, puts a call before each
    site in every file that has one, and compiles each row's fixture with that copy (typescript
    backend only). It also runs `tactiql why` where the row says so. Each row's method must have
-   run while its fixture was analyzed: the module a `ModuleAnalysis` method analyzes, or, for a
-   site with no `this.file`, the fixture being compiled.
+   run while its fixture was analyzed: the module a function of the analysis is given (`mod`), or,
+   for a site in no such function, the fixture being compiled.
 
 **What it costs to keep:**
 
@@ -892,15 +892,15 @@ only" or "a fix only" change a diagnostic's text or a recipe, not a document.
 
 ## The reads
 
-A **site** here is a line of a class of the analysis or of `src/analysis/builtins.ts` (see [Holding
+A **site** here is a line of a file of the analysis or of `src/analysis/builtins.ts` (see [Holding
 the reads to the code](#holding-the-reads-to-the-code)), outside a comment, that reads
 `.declarations`, `valueDeclaration` or `.declaration`, that calls `declarationOf(` or
 `calleeFunction(`, or that resolves a handle to its node (`.resolve()`), so a helper handed a
 declaration has a row of its own. A line reading a `VariableDeclarationList`'s `.declarations`
-(syntax of M itself) is not a site, nor one resolving a handle that `referencesTo` or
+(syntax of M itself) is not a site, nor one resolving a handle that `symbolReferences` or
 `getReferencesToSymbolInFile` gave. Sites are counted per method, as in [The table](#the-table).
 
-Those handles are not always in M's own file. `referencesTo(symbol)` answers in M's file, but
+Those handles are not always in M's own file. `symbolReferences(symbol)` answers in M's file, but
 `usesOf`, `unreadUse` (its `unreadThrough`) and `propUse` pass the file of the binding they start from,
 and that binding may be another module's: the parameter of an imported function, or the props of
 an imported component, that M hands a value to. Then the references resolved are that file's
@@ -1226,7 +1226,7 @@ analysis.
 | `spreadObject` | 1 | own |  |
 | `spreadItems` | 1 | own |  |
 | `expectedAt` | 1 | nodes | a signature's declaration and the type syntax around it |
-| `unseen` | 2 | nodes | a run's declaration (`isActionRun`); through `builtPackage`, a `.d.ts` callee's parameter type syntax (a message only) |
+| `unseenAt` | 2 | nodes | a run's declaration (`isActionRun`); through `builtPackage`, a `.d.ts` callee's parameter type syntax (a message only) |
 | `builtPackage` | 1 | nodes | the parameter type syntax of a callee declared in a `.d.ts` (a message only). A workspace package's `dist/` resolves to a project file, in the import closure |
 | `actionGiven` | 3 | nodes | a bound method's parameters |
 | `reportUnresolved` | 1 | nodes | the declaration of a list or object of functions changed at run time: its type syntax and whether it is a `const` (a message only) |
@@ -1444,8 +1444,8 @@ reads no node of another file directly.
 
 ## Holding the reads to the code
 
-[`test/foreignReads.test.ts`](test/foreignReads.test.ts) scans every class `ModuleAnalysis`
-is built from, and `src/analysis/builtins.ts`, for the sites above and counts them per method or function; that count must equal the `Sites` of
+[`test/foreignReads.test.ts`](test/foreignReads.test.ts) scans every file with a
+function that takes a `ModuleAnalysis`, and `src/analysis/builtins.ts`, for the sites above and counts them per method or function; that count must equal the `Sites` of
 [The reads](#the-reads), row for row. It also requires one row of [The host](#the-host) for
 each member `hostFor` gives. A new site or member fails until it has a row that says what it
 reads and what records it. The test does not check the **Reads** column. That is the audit, and

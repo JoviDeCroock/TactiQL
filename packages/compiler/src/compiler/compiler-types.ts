@@ -794,7 +794,7 @@ export function originNoun(origin: ServerOrigin): string {
   }
 }
 
-/** The package whose forms the form rule follows (`ModuleAnalysis.formMade`). */
+/** The package whose forms the form rule follows (`formMade`). */
 export const FORM_PACKAGE = 'react-hook-form';
 
 /** A check's result in arrays (and a manifest) of its own: the operations and diagnostics are shared. */

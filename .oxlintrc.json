@@ -162,7 +162,7 @@
         "packages/compiler/src/analysis/analysis-frames.ts",
         "packages/compiler/src/analysis/fragment-arguments.ts",
         "packages/compiler/src/analysis/module/compiled-imports.ts",
-        "packages/compiler/src/analysis/module/module-analysis.ts",
+        "packages/compiler/src/analysis/module/drive.ts",
         "packages/compiler/src/analysis/operations/mutation-calls.ts",
         "packages/compiler/src/analysis/packages/child-elements.ts",
         "packages/compiler/src/analysis/packages/generic-calls.ts",

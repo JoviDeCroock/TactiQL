@@ -138,7 +138,7 @@ export abstract class CallSites extends Readers {
   /**
    * Where what a function of the project returns may be changed out of sight, for a list or
    * object it returns (`return columns`): undefined when every reference to the function is a
-   * call whose result is only read (`ModuleAnalysis.unreadUse` at each call), else the first that
+   * call whose result is only read (`unreadUse` at each call), else the first that
    * is not. A function no declaration or `const` names (a method, a callback) is referenced where
    * the compiler does not look: the function itself.
    */

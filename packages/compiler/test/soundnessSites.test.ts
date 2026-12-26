@@ -16,11 +16,12 @@ const src = join(here, '..', 'src');
 const fixtures = join(here, 'fixtures');
 
 /** A line that asks the checker for a call's signature, or reads the declaration of one. */
-const SITE = /getResolvedSignature|calleeFunction\(|signature\.declaration|this\.signatureOf\(/;
-/** A member of a class, at the indentation of `ModuleAnalysis`'s. */
+const SITE = /getResolvedSignature|calleeFunction\(|signature\.declaration|this\.signatureOf\(|\bsignatureOf\(mod\b/;
+/** A member of a class (`CLASS`), at the indentation of one. */
 const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get |abstract )*([\w$]+)(?:<[^>]*>)?\(/;
 /** A member declared `abstract` in a base class: a signature with no body, so never a site. */
 const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
+const CLASS = /^(?:export )?(?:abstract )?class /;
 /** A function at the top of a module. */
 const FUNCTION = /^(?:export )?(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(/;
 /** The primitives every site goes through: not rows. */
@@ -41,8 +42,11 @@ function sitesOf(file: string): Site[] {
 function sitesIn(file: string, source: string): Site[] {
   const out: Site[] = [];
   let method = '(module)';
+  let inClass = false;
   source.split('\n').forEach((text, index) => {
-    const member = MEMBER.exec(text) ?? FUNCTION.exec(text);
+    if (CLASS.test(text)) inClass = true;
+    else if (text.startsWith('}')) inClass = false;
+    const member = (inClass ? MEMBER.exec(text) : null) ?? FUNCTION.exec(text);
     if (member) method = member[1]!;
     if (SITE.test(text) && !PRIMITIVES.has(method) && !ABSTRACT.test(text)) out.push({ file, method, line: index });
   });
@@ -94,7 +98,7 @@ describe('SOUNDNESS.md', () => {
   });
 
   it('counts no site in an abstract declaration, which ends the member above it', () => {
-    // A base class declares what it calls in `ModuleAnalysis` as abstract: `calleeFunction(` there is a signature, not a site of `read`.
+    // A base class of a chain (`OperationLink`) declares what it calls further up as abstract: `calleeFunction(` there is a signature, not a site of `read`.
     const source = [
       'export abstract class Section {',
       '  protected read(call: CallLike) {',
@@ -135,7 +139,7 @@ describe('SOUNDNESS.md', () => {
     for (const file of sources.filter((each) => sitesOf(each).length)) instrument(file, copy);
 
     const reached = new Set<string>();
-    /** The fixture compiling: what a site outside a `ModuleAnalysis` method (no `this.file`) reports. */
+    /** The fixture compiling: what a site in no function of the analysis (no `mod`) reports. */
     let compiling = '';
     (
       globalThis as { __tactiqlSite?: (file: string, method: string, analyzed: string | undefined) => void }
@@ -174,7 +178,7 @@ describe('SOUNDNESS.md', () => {
   });
 });
 
-/** Writes into `copy` the source file with a call before the statement of each of its sites: the file analyzed is `this.file` in a `ModuleAnalysis` method. */
+/** Writes into `copy` the source file with a call before the statement of each of its sites: the file analyzed is `mod.file` in a function of the analysis. */
 function instrument(source: string, copy: string): void {
   const lines = readFileSync(join(src, source), 'utf8').split('\n');
   const before = new Map<number, Set<string>>();
@@ -193,7 +197,14 @@ function instrument(source: string, copy: string): void {
   const out: string[] = [];
   lines.forEach((text, index) => {
     const indent = /^\s*/.exec(text)![0];
-    const analyzed = "(typeof this === 'object' && this !== null && 'file' in this ? (this as any).file : undefined)";
+    const analyzed =
+      /\bmod\b/.test(text) ||
+      lines
+        .slice(0, index)
+        .findLast((line) => FUNCTION.test(line))
+        ?.includes('mod: ModuleAnalysis')
+        ? 'mod.file'
+        : 'undefined';
     for (const method of before.get(index) ?? [])
       out.push(
         `${indent}(globalThis as any).__tactiqlSite?.(${JSON.stringify(source)}, ${JSON.stringify(method)}, ${analyzed});`,

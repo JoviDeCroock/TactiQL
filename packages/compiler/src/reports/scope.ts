@@ -212,7 +212,7 @@ const graphqlName = (text: string): string => {
 };
 
 /**
- * What can follow what in an operation's name (`ModuleAnalysis.createOperation`):
+ * What can follow what in an operation's name (`createOperation`):
  *
  *   module ( _ name )? ( Query | PagesQuery | _ binding Query | _ binding PagesQuery | _ field Mutation | _ field Subscription ) ordinal?
  *
@@ -376,7 +376,7 @@ export function operationsNamed(compiler: Compiler, names: readonly string[], ex
 }
 
 /**
- * The modules that may have a function of this name (`ModuleAnalysis.functionName`: its own
+ * The modules that may have a function of this name (`functionName`: its own
  * name, the variable or property it is assigned to, `Class_method`, the module's name for a
  * default export), in the order of the program's files: a superset, decided on their text.
  */

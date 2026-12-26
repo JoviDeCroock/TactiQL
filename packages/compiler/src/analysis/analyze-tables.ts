@@ -91,7 +91,7 @@ export const MAX_CALLBACK_HOPS = 8;
 /**
  * Built-ins (by name, or method name) that keep a function they are given to call later,
  * after the code around the call has run, or never call it: handing them one changes
- * nothing while a component renders (see `ModuleAnalysis.handsHidden`).
+ * nothing while a component renders (see `handsHidden`).
  */
 export const LATER_BUILTINS = new Set([
   'setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask', 'requestAnimationFrame', 'requestIdleCallback', 'addEventListener',

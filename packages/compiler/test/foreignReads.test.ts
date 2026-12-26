@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { chainOf } from './chain.ts';
+import { analysisFiles } from './chain.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', 'src');
@@ -20,25 +20,26 @@ const SITE = /\.declarations\b|valueDeclaration|\.declaration\b|\bdeclarationOf\
 /** A handle resolved to its node: a helper handed a declaration reads it here, with no site of its own otherwise. */
 const RESOLVED = /([\w$]+)\??\.resolve\(\)/g;
 /**
- * A call that answers the references to a symbol in a file (`referencesTo`, `getReferencesToSymbolInFile`): the module's
+ * A call that answers the references to a symbol in a file (`symbolReferences`, `getReferencesToSymbolInFile`): the module's
  * own, or the file of a binding it starts from, which may be another module's (SOUNDNESS.md, "The reads").
  */
-const OWN_REFERENCES = /\b(?:referencesTo|getReferencesToSymbolInFile)\(/;
+const OWN_REFERENCES = /\b(?:symbolReferences|getReferencesToSymbolInFile)\(/;
 /** The declarations of a `VariableDeclarationList`: the module's own syntax, not a site. */
 const SYNTAX = /(declarationList|VariableDeclarationList\))\.declarations/g;
-/** A member of a class, at the indentation of `ModuleAnalysis`'s (as `soundnessSites.test.ts` has it). */
+/** A member of a class (`CLASS`), at the indentation of one (as `soundnessSites.test.ts` has it). */
+const CLASS = /^(?:export )?(?:abstract )?class /;
 const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get |abstract )*([\w$]+)(?:<[^>]*>)?\(/;
 /** A member declared `abstract` in a base class: a signature with no body, so never a site. */
 const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
 /** A function at the top of a module (`copyOf` in builtins.ts, `declarationKeys` in provenance.ts): its sites count as a member's. */
 const FUNCTION = /^(?:export )?(?:(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(|const ([\w$]+) = (?:async )?\()/;
-/** The files of the analysis: each class of `ModuleAnalysis`'s chain, and the built-ins it knows. */
-const FILES = [...chainOf('analysis/module/module-analysis.ts'), 'analysis/builtins.ts'];
+/** The files of the analysis: each that takes a `ModuleAnalysis`, and the built-ins it knows. */
+const FILES = [...analysisFiles(), 'analysis/builtins.ts'];
 const READS = new Set(['own', 'path', 'identity', 'type', 'host', 'nodes', 'mixed']);
 
 /**
  * Whether the handle `name` resolved at line `at` is one of the module's own references: the
- * nearest line above it (in its method) that binds the name takes it from `referencesTo` or
+ * nearest line above it (in its method) that binds the name takes it from `symbolReferences` or
  * `getReferencesToSymbolInFile`, itself or as the head of the chain it continues.
  */
 function ownReference(lines: readonly string[], at: number, start: number, name: string): boolean {
@@ -61,8 +62,11 @@ function sites(): Record<string, number> {
 function count(file: string, lines: readonly string[], out: Record<string, number>): void {
   let method = '(module)';
   let start = 0;
+  let inClass = false;
   lines.forEach((line, index) => {
-    const member = MEMBER.exec(line) ?? FUNCTION.exec(line);
+    if (CLASS.test(line)) inClass = true;
+    else if (line.startsWith('}')) inClass = false;
+    const member = (inClass ? MEMBER.exec(line) : null) ?? FUNCTION.exec(line);
     if (member) [method, start] = [(member[1] ?? member[2])!, index];
     const code = line
       .replace(/\/\/.*$/, '')
@@ -119,7 +123,7 @@ describe('SOUNDNESS.md: what one module reads of other files', () => {
   });
 
   it('counts no site in an abstract declaration, which ends the member above it', () => {
-    // A base class declares what it calls in `ModuleAnalysis` as abstract: `calleeFunction(` there is a signature, not a site of `read`.
+    // A base class of a chain declares what it calls further up as abstract: `calleeFunction(` there is a signature, not a site of `read`.
     const lines = [
       'export abstract class Section {',
       '  protected read(node: Ast.Node) {',

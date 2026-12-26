@@ -22,7 +22,7 @@ import {
   type BuildMode,
 } from '../src/index.ts';
 import { currentFrame, ReadingCache, readText, within, type ReadFrame } from '../src/checker/text-reads.ts';
-import { chainOf } from './chain.ts';
+import { analysisFiles, chainOf } from './chain.ts';
 import { withinMeasure } from './measures.ts';
 
 const src = join(import.meta.dirname, '../src');
@@ -73,7 +73,7 @@ const PLAIN: Readonly<Record<string, string>> = {
 /** Modules whose class fields belong to one frame: filled and read only under it. */
 const OWN_FRAME: Readonly<Record<string, string>> = {
   ...Object.fromEntries(
-    chainOf('analysis/module/module-analysis.ts').map((file) => [
+    analysisFiles().map((file) => [
       file,
       "a ModuleAnalysis's own, under its frame: its ways in from outside are framed (analysis-frames.ts)",
     ]),

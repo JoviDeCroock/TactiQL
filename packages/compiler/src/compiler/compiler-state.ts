@@ -150,10 +150,10 @@ export abstract class CompilerState {
   protected mapUses = new ReadingCache<string, { node: Ast.Node; changed: boolean } | 'unseen' | undefined>();
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
   protected memberIndex = new ReadingCache<string, readonly Member[]>();
-  /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
+  /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `memberImplementations`). */
   protected readonly implementationCache = new ReadingCache<string, Passed | undefined>();
   readonly implementationsByType: AnalysisHost['implementationsByType'] = { get: (key, _name, compute) => this.implementationCache.get(key, compute) };
-  /** What the project writes onto instances of a type under a member name (see `ModuleAnalysis.writtenMembers`). */
+  /** What the project writes onto instances of a type under a member name (see `writtenMembers`). */
   protected readonly writesCache = new ReadingCache<string, WritesOfType>();
   readonly writesByType: AnalysisHost['writesByType'] = { get: (key, compute) => this.writesCache.get(key, compute) };
   /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */

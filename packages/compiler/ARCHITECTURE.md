@@ -20,13 +20,18 @@ fragments as data (what `analysis/` gives `link/`), and `index.ts` what the pack
 
 ## The analysis
 
-`ModuleAnalysis` analyses one module. Its methods call each other freely: where a value comes from
-depends on calls, and what a call returns depends on values. So it is one class, written as a chain:
-each file holds one subject as a class that extends the one before it. A class calls what is
-below it directly, and declares what it calls further up as `protected abstract`, with the class
-that has it. Each file's header says its subject.
+`ModuleAnalysis` (`module/module-analysis.ts`) holds what is known of one module: its syntax, the
+checker, and what has been worked out so far. The analysis is functions that take it as `mod`, a
+file per subject, and `run` in `module/drive.ts` calls them in turn. They call each other freely:
+where a value comes from depends on calls, and what a call returns depends on values. So files
+import each other in circles, which is safe as long as a file only declares functions: nothing of
+another file of the analysis is used while the files load.
 
-The folders of `src/analysis/`, from the bottom of the chain to its top:
+Code outside `src/analysis/`, and one module's analysis asking another's, calls the methods of
+`ModuleAnalysis`. Each runs its function under that module's frame, which records the files it
+reads (`analysis-frames.ts`).
+
+The folders of `src/analysis/`:
 
 | Folder | Subject |
 | --- | --- |
@@ -44,10 +49,12 @@ The folders of `src/analysis/`, from the bottom of the chain to its top:
 | `packages/` | Data handed to a library: rows, forms, keys, getters. |
 | `callbacks/` | Functions handed to code that calls them with data. |
 | `spreads/` | Which fragments a call or an element spreads. |
-| `module/` | The compiled text's edits, and `ModuleAnalysis`, which drives the rest. |
+| `module/` | `ModuleAnalysis`, what runs the analysis (`drive.ts`), and the compiled text's edits. |
 
-`Compiler` (`compiler/`) and `OperationLink` (`link/operation/`) are chains of the same kind, over
-the state in `compiler-state.ts` and `link-state.ts`.
+`Compiler` (`compiler/`) and `OperationLink` (`link/operation/`) are each one class written as a
+chain: a file holds one subject as a class that extends the one before it, over the state in
+`compiler-state.ts` and `link-state.ts`. It calls what is below it directly, and declares what it
+calls further up as `protected abstract`.
 
 ## What holds it together
 

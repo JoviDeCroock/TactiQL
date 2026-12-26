@@ -271,7 +271,7 @@ export abstract class ProjectFiles extends CompilerStart {
   }
 
   /**
-   * Whether a module that imports these specifiers may make a react-hook-form form (`ModuleAnalysis.formsPossible`), by
+   * Whether a module that imports these specifiers may make a react-hook-form form (`formsPossible`), by
    * path arithmetic and package.json files, with no checker request. A package's name opens it when the package is one of
    * `formPackages`. A relative (or absolute) specifier opens it when the package.json nearest the path it names is one of
    * those and not the module's own: a monorepo app importing its form package by path. A specifier that names no package

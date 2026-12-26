@@ -1,6 +1,6 @@
 /**
  * Calls of one subscription field with the same arguments in one function share an operation
- * (see `ModuleAnalysis.shareSubscriptions`): what each call selects goes into the first call's
+ * (see `shareSubscriptions`): what each call selects goes into the first call's
  * selection, so the calls send one document with one set of variables, which urql runs as one
  * stream. These are the checks on the selections and the merge itself; which calls are the same
  * is the analysis' to say.

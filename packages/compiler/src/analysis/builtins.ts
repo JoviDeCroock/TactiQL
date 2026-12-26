@@ -63,14 +63,14 @@ export const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'definePrope
 export const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
 /**
  * Members every plain object has that hand it, a member or its keys back (`row.valueOf()`, `row.hasOwnProperty('text')`):
- * a use of a row through them reads it (see `ModuleAnalysis.functionReadsRow`).
+ * a use of a row through them reads it (see `functionReadsRow`).
  */
 export const ROW_MEMBERS = new Set(['valueOf', 'toJSON', 'hasOwnProperty', 'propertyIsEnumerable', 'isPrototypeOf', 'constructor', '__proto__',
   '__lookupGetter__', '__lookupSetter__']);
 /**
  * Built-ins of the language that take what they are handed as a value: they convert it to a primitive (running at most
  * its `valueOf`, `toString` or `Symbol.toPrimitive`, no field of a row) and give back a primitive or a `Date`, so nothing
- * of it reaches the code after them (`String(v)`, `new Date(v)`, `Math.round(v)`; see `ModuleAnalysis.functionReadsRow`).
+ * of it reaches the code after them (`String(v)`, `new Date(v)`, `Math.round(v)`; see `functionReadsRow`).
  * Not `JSON.stringify`, which reads every member.
  */
 const VALUE_BUILTINS = new Set([
@@ -85,7 +85,7 @@ export const isLanguageLibPath = (path: string): boolean => /(^|\/)lib\.[\w.]*\.
 /** Array methods that change the array they are called on. */
 /** Methods a conversion to a primitive may run. */
 export const COERCION_METHODS = new Set(['valueOf', 'toString', 'toJSON', 'toLocaleString']);
-/** Built-ins that iterate their first argument (see `ModuleAnalysis.builtinLeaves`). */
+/** Built-ins that iterate their first argument (see `builtinLeaves`). */
 const ITERATING_BUILTINS = new Set([
   'Array.from', 'Array.fromAsync', 'Object.fromEntries', 'Object.groupBy', 'Map.groupBy', 'Set', 'Map', 'WeakSet', 'WeakMap',
   'Promise.all', 'Promise.allSettled', 'Promise.race', 'Promise.any', 'Iterator.from',
@@ -98,7 +98,7 @@ const COERCING_BUILTINS = new Set([
 /** What reads a `Map` and does not change it (see `mapValues`). */
 export const MAP_READS = new Set(['get', 'has', 'size', 'keys', 'values', 'entries', 'forEach']);
 export const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
-/** Array methods that do not change the array they are called on (see `ModuleAnalysis.unreadUse`). */
+/** Array methods that do not change the array they are called on (see `unreadUse`). */
 export const ARRAY_READS = new Set(['map', 'flatMap', 'forEach', 'some', 'every', 'reduce', 'reduceRight', 'find', 'findLast', 'findIndex', 'findLastIndex',
   'filter', 'includes', 'indexOf', 'lastIndexOf', 'join', 'keys', 'values', 'entries', 'at', 'slice', 'concat', 'flat', 'toSorted', 'toReversed',
   'toSpliced', 'with', 'toString', 'toLocaleString']);

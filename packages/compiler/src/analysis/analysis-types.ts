@@ -134,7 +134,7 @@ export interface AnalysisHost {
   mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
   /** What a `const` of another module holds at a name, asked of its module (see `ModuleAnalysis.heldValues`). */
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
-  /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
+  /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `memberImplementations`). */
   /** Another module's answer for the same member and type, or `compute`'s (see `Compiler.implementationsByType`). */
   readonly implementationsByType: { get(key: string, name: string, compute: () => Passed | undefined): Passed | undefined };
   /** What writes a member of the name onto a value of the type, computed once (see `Compiler.writesByType`). */
@@ -153,7 +153,7 @@ export interface AnalysisHost {
   refetchFieldOf(type: string): string | undefined;
 }
 
-/** What a property of an object may hold (see `ModuleAnalysis.propertyValues`). */
+/** What a property of an object may hold (see `propertyValues`). */
 export interface PropertyValues {
   values: Ast.Node[];
   params: ParamPath[];
@@ -328,7 +328,7 @@ export interface Place {
 /**
  * Where code may run between the start of a query and a read: a call, `new`, a tagged
  * template, an iteration, a getter or setter, or code the language runs without a call
- * written (see `ModuleAnalysis.implicitRun`): a coercion, `await`, `instanceof`, a decorator,
+ * written (see `implicitRun`): a coercion, `await`, `instanceof`, a decorator,
  * `using`.
  */
 export type WindowCall = Ast.Node;
@@ -592,7 +592,7 @@ export interface Throwing {
   readonly low: number;
 }
 
-/** How far the uses of a reference may narrow its type: see `ModuleAnalysis.narrowingOf`. */
+/** How far the uses of a reference may narrow its type: see `narrowingOf`. */
 export type Narrowing = 'none' | 'calls' | 'any';
 
 /** The writes of a member name onto values of one type, in any module (see `AnalysisHost.writesByType`). */
@@ -602,7 +602,7 @@ export interface WritesOfType {
   readonly unknown?: Ast.Node;
 }
 
-/** What a callee names (see `ModuleAnalysis.calleeTarget`). */
+/** What a callee names (see `calleeTarget`). */
 export interface CalleeTarget {
   /** The node its symbol is looked up at: the identifier, the property name or the key. */
   name: Ast.Node;

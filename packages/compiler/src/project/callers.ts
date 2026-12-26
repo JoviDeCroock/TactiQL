@@ -3,7 +3,7 @@
  * `Compiler.consumersOf`) without asking the language service, whose reference search
  * reads the whole project on every request.
  *
- * A call the caller's module accepts as running `fn` (`ModuleAnalysis.callsFunction`)
+ * A call the caller's module accepts as running `fn` (`callsFunction`)
  * names it through one of:
  * - a property, `x.useT()` or `x['useT']()`: a method, a namespace import,
  *   `typeof import()`, a global, an augmented type. The property's name is the name `fn`

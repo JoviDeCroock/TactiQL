@@ -181,7 +181,7 @@ function readersOf(file) {
  * The tests that read a package's source module as text, by its path: a test (or a helper it
  * imports) that joins its own package's `src` directory (`join(here, '..', 'src')`) and names the
  * module (`'compiler/analyses.ts'`), the top of its class chain (`chainOf('analysis/module/...')`: every
- * module of that folder), or lists every module (`readdirSync(src, { recursive: true })`), as
+ * module of that folder), takes the analysis's files (`analysisFiles()`), or lists every module (`readdirSync(src, { recursive: true })`), as
  * foreignReads.test.ts and soundnessSites.test.ts read the analysis for SOUNDNESS.md's tables.
  * `vitest related` follows imports only, and these import nothing of it.
  */
@@ -195,6 +195,7 @@ function pathReadersOf(file) {
       /join\([^)]*'\.\.', 'src'\)/.test(textOf(test)) &&
       (textOf(test).includes(`'${rest}'`) ||
         (rest.includes('/') && textOf(test).includes(`chainOf('${rest.split('/')[0]}/`)) ||
+        (rest.startsWith('analysis/') && textOf(test).includes('analysisFiles(')) ||
         textOf(test).includes('readdirSync(src, { recursive: true }')),
   );
 }

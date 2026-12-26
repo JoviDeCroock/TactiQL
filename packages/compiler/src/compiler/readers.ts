@@ -94,7 +94,7 @@ export abstract class Readers extends CompilerState {
       ) {
         // `todos.map((t) => ...)`, `<Row render={(t) => ...} />`: a call of another module
         // runs a function only by a name that leads to its declaration, through `const`s
-        // and properties of object literals (`ModuleAnalysis.callsFunction`), and no name
+        // and properties of object literals (`callsFunction`), and no name
         // leads to a literal written as an argument: only its own module can call it.
         ownModule = true;
       } else if (node?.kind !== k.ExportAssignment) {

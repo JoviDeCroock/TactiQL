@@ -1,3 +1,4 @@
+import { Session } from 'node:inspector/promises';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,7 +13,6 @@ import {
   measureEdit,
   type EditCost,
 } from '../bench/app.ts';
-import { ModuleAnalysis } from '../src/analysis/module/module-analysis.ts';
 import {
   BuildSession,
   Compiler,
@@ -647,26 +647,30 @@ export function page() {
     }
   });
 
-  /** Counts the calls of methods of `ModuleAnalysis` while `run` runs: work done, which no other run on the machine changes. */
+  /** Counts the calls of functions of the compiler while `run` runs, as V8 counts them: work done, which no other run on the machine changes. */
   const countCalls = async (
     names: readonly string[],
     run: () => Promise<void> | void,
   ): Promise<Record<string, number>> => {
-    const proto = ModuleAnalysis.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
-    const counts: Record<string, number> = Object.fromEntries(names.map((name) => [name, 0]));
-    const originals = names.map((name) => [name, proto[name]!] as const);
-    for (const [name, original] of originals) {
-      proto[name] = function (this: unknown, ...args: unknown[]) {
-        counts[name]!++;
-        return original.apply(this, args);
-      };
-    }
+    const session = new Session();
+    session.connect();
     try {
+      await session.post('Profiler.enable');
+      await session.post('Profiler.startPreciseCoverage', { callCount: true, detailed: false });
       await run();
+      const { result } = await session.post('Profiler.takePreciseCoverage');
+      const functions = result
+        .filter((script) => /\/compiler\/src\/analysis\//.test(script.url))
+        .flatMap((script) => script.functions);
+      return Object.fromEntries(
+        names.map((name) => [
+          name,
+          functions.filter((each) => each.functionName === name).reduce((sum, each) => sum + each.ranges[0]!.count, 0),
+        ]),
+      );
     } finally {
-      for (const [name, original] of originals) proto[name] = original;
+      session.disconnect();
     }
-    return counts;
   };
 
   /** A ring of `n` functions, each calling the next two (`body(i, a, b)`), and what starts a query and walks it. */

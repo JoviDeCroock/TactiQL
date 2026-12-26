@@ -1,8 +1,8 @@
 /**
  * The ways into a module's analysis from outside it: its public methods and getters, each run
  * (but those in `UNFRAMED`) under the analysis's frame (see text-reads.ts), so that what it reads of other files is owed by
- * it, and by whoever called it. Its private and protected members are reached only from its own
- * code, already under its frame; its public data was computed there. The lists must name every
+ * it, and by whoever called it. The functions of the analysis call each other directly, already under
+ * its frame; the data other code reads was computed there. The lists must name every
  * public member (`Unlisted` below fails to compile otherwise).
  */
 import { ModuleAnalysis } from './module/module-analysis.ts';
@@ -41,11 +41,10 @@ const DATA = [
  */
 const UNFRAMED = ['askedAt'] as const satisfies readonly (keyof ModuleAnalysis)[];
 
-type Unlisted = Exclude<keyof ModuleAnalysis, (typeof ENTRIES)[number] | (typeof DATA)[number] | (typeof UNFRAMED)[number]>;
-// A public member of ModuleAnalysis in no list: a method or getter goes in ENTRIES, plain data in DATA.
-// A new public member of ModuleAnalysis fails to compile here until it is listed: a method or a
-// getter in ENTRIES, a field the analysis computed in DATA.
-const complete: [Unlisted] extends [never] ? true : `add ${Unlisted & string} to ENTRIES (a method or getter) or DATA (a field) in analysis-frames.ts` = true;
+type Method = { [Name in keyof ModuleAnalysis]-?: ModuleAnalysis[Name] extends (...args: never[]) => unknown ? Name : never }[keyof ModuleAnalysis];
+type Unlisted = Exclude<Method, (typeof ENTRIES)[number] | (typeof DATA)[number] | (typeof UNFRAMED)[number]>;
+// A new method or getter of ModuleAnalysis fails to compile here until it is listed.
+const complete: [Unlisted] extends [never] ? true : `add ${Unlisted & string} to ENTRIES in analysis-frames.ts` = true;
 void complete;
 
 frameMethods(ModuleAnalysis, ENTRIES, (analysis) => (analysis as unknown as { host?: AnalysisHost }).host?.frame);
