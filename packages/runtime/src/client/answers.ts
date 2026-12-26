@@ -276,7 +276,7 @@ export function observe<T>(source: unknown, push: (value: T) => void, end: () =>
  * `hasNext: false` (the same data object). It is not another event. A result with an
  * error is never only that: a last payload with errors and no data (`hasNext: false`)
  * comes merged with the previous event's data too, and its error ends the stream. A normalized
- * cache makes a new object of the data: there the result is marked before it (see `eventRepeated`).
+ * cache makes a new object of the data: there the result is marked before it (see `eventsApart` in graphcache.ts).
  */
 export function completes(result: OperationResult, previous: OperationResult | undefined): boolean {
   if (result.error || result.hasNext !== false || previous === undefined) return false;

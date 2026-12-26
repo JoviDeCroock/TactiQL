@@ -6,14 +6,12 @@ import { cacheExchange, type Client, type Exchange, type ExchangeIO, fetchExchan
 import { filter, map, merge, onPush, pipe, share } from 'wonka';
 import { away as awayFrom } from '../directives.ts';
 import { optimisticForwarded, superseded } from '../ledger.ts';
-import { nameOf, type RequestReason, type RequestTag, type Tag, tag, tagging, type Tagging, tagOf } from '../reasons.ts';
+import { nameOf, type RequestTag, type Tag, tag, tagging, type Tagging, tagOf } from '../reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
 /** Clients made with `afterCacheExchange()` (the exchange is made as the client is). */
 export const observing = new WeakSet<Client>();
-/** Why a call site reads a query for itself, not to have it asked again. */
-const READS: ReadonlySet<RequestReason | undefined> = new Set<RequestReason>(['mount', 'arguments', 'directives', 'client']);
 /** The exchange's mark, so that `connect(options)` does not add a second one. */
 const AFTER_CACHE = Symbol.for('tactiql.afterCache');
 
@@ -238,8 +236,9 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, no
     refilled.add(result);
     return result;
   };
-  // A reader's own read (it mounted, or its variables, directive values or client changed: `READS`)
-  // the cache missed while the key's ask for the latest mutation is on its way: that answer is the reader's too (urql hands a query's results out by key).
+  // A reader's own read (it mounted, or its variables, directive values or client changed)
+  // the cache missed while the key's ask for the latest mutation is on its way: that answer is the
+  // reader's too (urql hands a query's results out by key).
   // The reader's call site committed before urql's hook subscribed and the mutation's result
   // landed in between: urql let the read through as the ask went out (it handed the key's last
   // result out again as stale), and Graphcache, which counts the key a miss until the answer, would
@@ -247,38 +246,17 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, no
   const waits = (operation: Operation) => {
     if (operation.kind !== 'query' || operation.context.requestPolicy !== 'cache-first' || !acts()) return false;
     const state = tagging.get(client);
-    return !!state?.askedForMutation.has(operation.key) && READS.has(tagOf(operation)?.reason);
+    return !!state?.askedForMutation.has(operation.key) && /^(mount|arguments|directives|client)$/.test(tagOf(operation)?.reason ?? '');
   };
-  // Each subscription's data as it last came (see `eventRepeated`), until its teardown.
-  const events = new Map<number, unknown>();
-  const repeated = (result: OperationResult) => (acts() ? eventRepeated(events, result) : result);
   return (operations$) => {
-    const shared = pipe(operations$, onPush(refill), onPush((operation) => operation.kind === 'teardown' && events.delete(operation.key)), share);
+    const shared = pipe(operations$, onPush(refill), share);
     const forwarded = forward(pipe(shared, filter((operation) => !refills.has(operation) && !waits(operation)), onPush(forwarding)));
     return pipe(
       merge([forwarded, pipe(shared, filter((operation) => refills.has(operation)), map(answer))]),
       filter((result) => !acts() || refilled.has(result) || !superseded(client, result)),
-      map(repeated),
       onPush(answered),
     );
   };
-}
-
-/**
- * urql merges each payload of a subscription into the event before it: one with neither data nor
- * errors, and the end of the stream (`hasNext: false`), come with that event's data, the same
- * object. The runtime tells them from an event by it (`eventOf`, `completes`), which works on the
- * document cache. Graphcache reads every event out of its store, a new object each time, so they
- * are told apart here, before it: the end is marked (`tactiqlEnded`), and the empty payload has no data.
- */
-function eventRepeated(events: Map<number, unknown>, result: OperationResult): OperationResult {
-  const { operation, data, error } = result;
-  if (operation.kind !== 'subscription') return result;
-  const last = events.get(operation.key);
-  events.set(operation.key, data);
-  if (error || data == null || data !== last) return result;
-  if (result.hasNext !== false) return { ...result, data: undefined };
-  return { ...result, operation: makeOperation(operation.kind, operation, { ...operation.context, tactiqlEnded: true } as never) };
 }
 
 /**
