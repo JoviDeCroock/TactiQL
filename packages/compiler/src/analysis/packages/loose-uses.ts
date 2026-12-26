@@ -253,7 +253,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
       }
       if (found.some((each) => !!each?.args.length && !readableWithout(each))) {
         reportAt(mod, 'error', codes.structuralArguments, expression,
-          `${lead}, and ${name} reads "${fields.slice(0, at + 1).join('.')}" of it as a plain property ("${shortText(mod, read.at)}", ${where(read.at)}), but ${field} ` +
+          `${lead}, and ${name} reads "${fields.slice(0, at + 1).join('.')}" of it as a plain property ("${shortText(mod, read.at)}", ${lineIn(mod, read.at)}), but ${field} ` +
             `takes arguments. Call ${field}({ ... }) where the data is and pass the result instead.`,
           { recipe: 'call-and-pass' });
         said = true;
