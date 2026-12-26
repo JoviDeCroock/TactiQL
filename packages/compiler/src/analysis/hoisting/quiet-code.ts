@@ -37,8 +37,13 @@ export function existenceTest(mod: ModuleAnalysis, node: Ast.Node): boolean {
   let test = skipOuter(mod, node);
   while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = skipOuter(mod, (test as Ast.PrefixUnaryExpression).operand);
   if (test.kind !== k.Identifier && test.kind !== k.PropertyAccessExpression && test.kind !== k.ElementAccessExpression) return false;
+  return typedAsObject(mod, test);
+}
+
+/** Whether a value is typed as an object, or null or undefined. */
+export function typedAsObject(mod: ModuleAnalysis, node: Ast.Node): boolean {
   const { TypeFlags } = mod.host.backend.sync;
-  const type = typeAt(mod, test);
+  const type = typeAt(mod, node);
   const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
   const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
   return present.length > 0 && present.every((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)));

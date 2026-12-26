@@ -133,6 +133,7 @@ export function spreadsByReference(mod: ModuleAnalysis, node: CallLike, inputs: 
       mayBeOtherModule(mod, (expression as Ast.PropertyAccessExpression).expression, (expression as Ast.PropertyAccessExpression).name.text);
     const fn = held ? undefined : functionFromExpression(mod, expression);
     const entry = fn && mod.host.entryFor(fn);
+    const others = inputs.filter((other) => other !== input && !other.spread && !isFunctionLiteral(mod, other.expression)).map((other) => other.expression);
     if (!entry) {
       // `todos.map(helpers.byText)`: a function of the project the compiler does not follow to by name is each one it may be.
       // (And one a library call made, held in a const, `const done = matches({ done: true })`: as the call written here.)
@@ -141,14 +142,12 @@ export function spreadsByReference(mod: ModuleAnalysis, node: CallLike, inputs: 
           ((external ??= isExternalCallLike(mod, node)) || (!fn?.body && helperCalls(mod, node, input))) && rowsHandedAt(mod, node, input).size) {
         spreadPicked(mod, node, input, expression, inputs, receiver, true);
       } else if (fn && !(external ??= isExternalCallLike(mod, node))) {
-        const others = inputs.filter((other) => other !== input && !other.spread && !isFunctionLiteral(mod, other.expression)).map((other) => other.expression);
         followThroughGeneric(mod, node, input, fn, undefined, expression, [receiver, ...others]);
       }
       continue;
     }
     // Wrapped by a higher-order component that renders it where its result is rendered.
     if (node.kind === k.CallExpression && same(transparentlyWrapped(mod, node as Ast.CallExpression), input.expression)) continue;
-    const others = inputs.filter((other) => other !== input && !other.spread && !isFunctionLiteral(mod, other.expression)).map((other) => other.expression);
     external ??= isExternalCallLike(mod, node);
     if (external) {
       // Library callees: what they call it with is what they were given. A prop or a member by name too (see `spreadHandedByName`).
@@ -156,7 +155,7 @@ export function spreadsByReference(mod: ModuleAnalysis, node: CallLike, inputs: 
         spreadHandedByName(mod, node, input, fn, entry, expression, [receiver, ...others], inputs.filter((other) => other !== input));
         continue;
       }
-      const targets = rowTargets(mod, union(mod, [receiver, ...others.filter((other) => !isFunctionLiteral(mod, other))]));
+      const targets = rowTargets(mod, union(mod, [receiver, ...others]));
       for (const slot of entry.slots) if (!slot.path.length) addSpread(mod, targets, slot, entry, node, undefined);
       followHanded(mod, node, input, fn!, entry, targets, expression);
       continue;

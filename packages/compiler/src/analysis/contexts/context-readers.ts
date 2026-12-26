@@ -18,7 +18,7 @@ import { declarationOf, primitiveOnly, typeAt } from '../checker-access.ts';
 import { functionFromExpression, isExternalCall } from '../spreads/actions.ts';
 import { checkErasedArgument, erasedDataPath } from '../positions/erased-types.ts';
 import { nameOfProperty } from '../module-syntax.ts';
-import { isGlobalObject, jsxChildren, propertyValues } from '../spreads/held-values.ts';
+import { isGlobalObject, jsxAttributes, jsxChildren, propertyValues } from '../spreads/held-values.ts';
 import { looseContainer, saysNothing, withoutNull } from '../packages/filled-containers.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { mayHoldSchema, writtenElsewhere } from '../callbacks/passed-through.ts';
@@ -354,15 +354,8 @@ export function isConsumerElement(mod: ModuleAnalysis, node: Ast.Node): boolean 
 
 /** What a `<Ctx.Consumer>` element is given as its function: its expression children and its `children` attribute. */
 function consumerChildren(mod: ModuleAnalysis, opening: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): Ast.Node[] {
-  const k = mod.kind;
-  const out = jsxChildren(mod, opening);
-  for (const attribute of opening.attributes.properties) {
-    if (attribute.kind !== k.JsxAttribute || attributeName(mod, attribute as Ast.JsxAttribute) !== 'children') continue;
-    const initializer = (attribute as Ast.JsxAttribute).initializer;
-    const expression = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
-    if (expression) out.push(expression);
-  }
-  return out;
+  const child = jsxAttributes(mod, opening).get('children');
+  return child ? [...jsxChildren(mod, opening), child] : jsxChildren(mod, opening);
 }
 
 /**
@@ -391,7 +384,6 @@ function consumerChild(mod: ModuleAnalysis, expression: Ast.Node, depth = 0): { 
     const binary = node as Ast.BinaryExpression;
     return binary.operatorToken.kind === k.AmpersandAmpersandToken ? both([binary.right]) : both([binary.left, binary.right]);
   }
-  if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined') return none;
   const fn = node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.CallExpression ? functionFromExpression(mod, node) : undefined;
   if (!fn) return { fns: [], unknown: node };
   return { fns: [fn], unknown: undefined };

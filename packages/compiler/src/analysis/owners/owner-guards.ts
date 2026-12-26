@@ -5,7 +5,7 @@ import type { GuardContext, Slot } from '../analysis-results.ts';
 import type { FnNode, ParamPath, Target } from '../analysis-types.ts';
 import { within } from '../analyze-functions.ts';
 import { EMPTY } from '../analyze-tables.ts';
-import type { Ast, Sync } from '../../checker/backend.ts';
+import type { Ast } from '../../checker/backend.ts';
 import { createSelectionSet, type FragmentIR, type RootIR } from '../../ir.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
@@ -15,6 +15,8 @@ import { readAt } from '../provenance.ts';
 import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
 import { lineOf } from '../resolution/lost-reads.ts';
 import { guardsOnPath } from '../hoisting/root-guards.ts';
+import { existenceTest, typedAsObject } from '../hoisting/quiet-code.ts';
+import { isNullish } from '../contexts/context-readers.ts';
 import { isArrayCallback } from '../hoisting/page-parameters.ts';
 import { ambientOf } from '../ambient-values.ts';
 import { slotOf } from '../fragment-arguments.ts';
@@ -202,13 +204,6 @@ function guardContext(mod: ModuleAnalysis, access: Ast.Node, roots: readonly Roo
   // A guard on whether an object is there, or which type it is, is none the query could
   // have kept: `if (!pokemon) return`, `todo.author && todo.author.name`, and narrowings
   // the document has as a type condition (`result.__typename === 'Todo'`, `'text' in result`).
-  const { TypeFlags } = mod.host.backend.sync;
-  const isObject = (node: Ast.Node) => {
-    const type = typeAt(mod, skipOuter(mod, node));
-    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
-    const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
-    return present.length > 0 && present.every((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)));
-  };
   const onItself = (guard: Ast.Node): boolean => {
     let test = skipOuter(mod, guard);
     while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = skipOuter(mod, (test as Ast.PrefixUnaryExpression).operand);
@@ -221,7 +216,7 @@ function guardContext(mod: ModuleAnalysis, access: Ast.Node, roots: readonly Roo
       if (sides.every((side) => moduleConstant(mod, side))) return true;
       if (sides.some((side) => side.kind === k.PropertyAccessExpression && (side as Ast.PropertyAccessExpression).name.text === '__typename')) return true;
       const empty = sides.findIndex((side) => side.kind === k.NullKeyword || (side.kind === k.Identifier && (side as Ast.Identifier).text === 'undefined'));
-      return empty >= 0 && isObject(sides[1 - empty]!);
+      return empty >= 0 && typedAsObject(mod, sides[1 - empty]!);
     }
     // A type predicate (`isUser(result)`): the document's type condition (`... on User`).
     if (test.kind === k.CallExpression) {
@@ -231,7 +226,7 @@ function guardContext(mod: ModuleAnalysis, access: Ast.Node, roots: readonly Roo
     }
     // A module constant (`SETTINGS.detailed`): the same in every query, nothing to keep.
     if (moduleConstant(mod, test)) return true;
-    return (test.kind === k.Identifier || test.kind === k.PropertyAccessExpression || test.kind === k.ElementAccessExpression) && isObject(test);
+    return existenceTest(mod, test);
   };
   // Where the walk stops: the function that starts the query (or a definition's or page's
   // callback), or the fragment's function; the guards the compiler keeps by its own rules
@@ -329,12 +324,8 @@ function guardContext(mod: ModuleAnalysis, access: Ast.Node, roots: readonly Roo
     const callee = skipOuter(mod, (node as Ast.CallExpression).expression);
     if (callee.kind !== k.ConditionalExpression) return;
     const { condition, whenTrue, whenFalse } = callee as Ast.ConditionalExpression;
-    const nullish = (branch: Ast.Node) => {
-      const inner = skipOuter(mod, branch);
-      return inner.kind === k.NullKeyword || (inner.kind === k.Identifier && (inner as Ast.Identifier).text === 'undefined') || inner.kind === k.VoidExpression;
-    };
-    if (nullish(whenFalse) && !nullish(whenTrue)) add(condition, true, node);
-    else if (nullish(whenTrue) && !nullish(whenFalse)) add(condition, false, node);
+    if (isNullish(mod, whenFalse) && !isNullish(mod, whenTrue)) add(condition, true, node);
+    else if (isNullish(mod, whenTrue) && !isNullish(mod, whenFalse)) add(condition, false, node);
   };
   optional(access);
   if (access.parent && same((access.parent as Ast.PropertyAccessExpression).name ?? access.parent, access)) optional(access.parent);

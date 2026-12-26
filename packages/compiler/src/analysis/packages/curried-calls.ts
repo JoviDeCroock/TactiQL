@@ -15,7 +15,7 @@ import { withoutNullish } from '../callbacks/expected-types.ts';
 import { writtenValue } from '../resolution/lost-reads.ts';
 import { resolve } from '../resolution/traced-values.ts';
 import { listItemTypes } from './row-types.ts';
-import { shortText } from '../provenance.ts';
+import { shortText, stringKey } from '../provenance.ts';
 import { UNSEEN_FIELD, unseenNote } from './unnamed-fields.ts';
 
 /**
@@ -53,11 +53,7 @@ export function composedKeys(mod: ModuleAnalysis, call: Ast.CallExpression): { s
     if (step.kind !== k.CallExpression || !isExternalCall(mod, step as Ast.CallExpression)) continue;
     for (const given of (step as Ast.CallExpression).arguments) {
       const value = skipOuter(mod, given);
-      const text = (node: Ast.Node) => {
-        const literal = skipOuter(mod, node);
-        return literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral ? (literal as Ast.StringLiteral).text : undefined;
-      };
-      const texts = value.kind === k.ArrayLiteralExpression ? (value as Ast.ArrayLiteralExpression).elements.map(text) : [text(value)];
+      const texts = value.kind === k.ArrayLiteralExpression ? (value as Ast.ArrayLiteralExpression).elements.map((each) => stringKey(mod, each)) : [stringKey(mod, value)];
       for (const key of texts) if (key !== undefined) out.push({ step: step as Ast.CallExpression, key });
     }
   }
