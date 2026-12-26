@@ -1,8 +1,8 @@
 /**
  * A page a server rendered with a `QueryBoundary` in each row of a list, hydrated: the list renders once, and each row
- * keeps the server's HTML. Reading that a render hydrates had React render the list again right after it, an update to
- * every boundary below it not hydrated yet: React 18 then renders those from nothing (its error #421), and React 19
- * rendered the list again for each of them.
+ * keeps the server's HTML. A list that renders again right after it hydrated is an update to every boundary below it not
+ * hydrated yet: React 18 then renders those from nothing (its error #421), and React 19 renders the list again for each
+ * of them.
  */
 import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import type { ReactNode } from 'react';

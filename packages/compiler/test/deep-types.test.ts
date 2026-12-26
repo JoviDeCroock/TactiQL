@@ -1,6 +1,7 @@
 /**
  * Types that name one another without end, or by the thousand, where data is compared with them: the types a codegen
- * writes for another client, and a package's generic types. The check ran out of stack, or did not end.
+ * writes for another client, and a package's generic types. Followed all the way, the check runs out of stack or does
+ * not end.
  */
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';

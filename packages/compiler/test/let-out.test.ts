@@ -1,7 +1,7 @@
 /**
  * Data at a place typed by some of its fields (`{ slug?, name? }`), and given the type any further on: `(account as
- * any).isPrivate` reads a field no type names. It was asked for only where the function handed the data did so to its own
- * parameter; one call, const or member further, the field was missing and nothing said so.
+ * any).isPrivate` reads a field no type names. It has to be asked for, or be an error, also one call, const or member
+ * further than the function handed the data: the field is missing at run time otherwise, and nothing says so.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
