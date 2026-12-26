@@ -701,13 +701,12 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           // The result carries reactors(first: 0), not reactors(first: $size): the written value stays there.
           await until(() => expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0 / 3;c1: THUMBS_UP=0 HEART=0 / ;'));
           // With refetch: false, neither the overlay nor the document cache's rule asks.
-          const asking = again;
-          await until(() => expect(server.waiting(), JSON.stringify(log, null, 1)).toBe(asking));
+          await until(() => expect(server.waiting(), JSON.stringify(log, null, 1)).toBe(again));
           server.hold = [];
           while (server.waiting()) server.release();
           await settled();
           await until(() =>
-            expect(view.text()).toBe(`i1: THUMBS_UP=4* HEART=0 / ${asking ? 4 : 3};c1: THUMBS_UP=0 HEART=0 / ;`),
+            expect(view.text()).toBe(`i1: THUMBS_UP=4* HEART=0 / ${again ? 4 : 3};c1: THUMBS_UP=0 HEART=0 / ;`),
           );
           // Asked once, for the read the result does not carry; the rule each cache gives comes first:
           // the document cache's for the groups without key fields, Graphcache's for the issue's comments.
@@ -715,7 +714,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
             'IssuePageQuery',
             'ReactionBar_addReactionMutation',
-            ...Array<string>(asking).fill('IssuePageQuery'),
+            ...Array<string>(again).fill('IssuePageQuery'),
           ]);
           if (again)
             expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({
@@ -723,7 +722,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
               reason: 'mutation',
               cause: { name: 'addReaction', rule },
             });
-          expect(asked(), JSON.stringify(log, null, 1)).toEqual(Array<string>(asking).fill(rule));
+          expect(asked(), JSON.stringify(log, null, 1)).toEqual(Array<string>(again).fill(rule));
           // What `tactiql print` says of each call, against what ran.
           const print = await printDisagrees(name, files, cache, log);
           expect(print.disagreements, print.compared.join('\n')).toEqual([]);

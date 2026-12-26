@@ -1703,8 +1703,7 @@ describe('in the browser, between the first part and the rest of a server that s
       await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(container.textContent).toBe('first;viewer me;hello');
-      // The document cache asks the query again after any write of a type it holds (Todo); Graphcache does not.
-      expect(server.requests.filter((request) => request.operation === 'TodoPageQuery').length).toBeLessThanOrEqual(1);
+      expect(server.requests.map((request) => request.operation)).toEqual(['RenameTodoMutation', 'TodoPageQuery']);
       await unmount();
     },
   );

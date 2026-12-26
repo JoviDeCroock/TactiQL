@@ -196,26 +196,24 @@ export function matrixScenarios(view: View, bindings: any) {
       expect(requests).toEqual(['A']);
     });
 
-    it('a Graphcache null-bubbled error survives a second mount with partial enabled', async () => {
-      if (cache !== 'graphcache') return;
-      const { client, responses } = server();
-      responses.A = () => ({
-        data: { user_12345678: null },
-        errors: [{ message: 'bad label', path: ['user_12345678', 'pets', 0, 'label'] }],
-      });
-      view.render(bounded(client, h(Screen, { id: 'A' })));
-      try {
+    it.skipIf(cache !== 'graphcache')(
+      'a Graphcache null-bubbled error survives a second mount with partial enabled',
+      async () => {
+        const { client, responses } = server();
+        responses.A = () => ({
+          data: { user_12345678: null },
+          errors: [{ message: 'bad label', path: ['user_12345678', 'pets', 0, 'label'] }],
+        });
+        view.render(bounded(client, h(Screen, { id: 'A' })));
         await until(
           () => expect(view.text()).toContain('QueryError ReviewQuery failed at user.pets.0.label: bad label'),
           600,
         );
-      } catch {
-        if (StrictMode) throw new Error('React first-mount control did not reach the error boundary');
-      }
-      view.unmount();
-      view.render(bounded(client, h(Screen, { id: 'A', options: { partial: true } })));
-      await until(() => expect(view.text()).toBe('undefined:undefined:user.pets.0.label:false'));
-    });
+        view.unmount();
+        view.render(bounded(client, h(Screen, { id: 'A', options: { partial: true } })));
+        await until(() => expect(view.text()).toBe('undefined:undefined:user.pets.0.label:false'));
+      },
+    );
 
     apiOnly('api.fetch rejects partial data and api.watch reports errors', async () => {
       const { client, responses } = server();
@@ -873,13 +871,13 @@ export function matrixScenarios(view: View, bindings: any) {
 
       it('after hydration, the policy applies to the next request', async () => {
         const { client, requests } = await hydrate('cache-and-network', undefined);
-        await wait(40);
+        // B is in the cache then: only the policy asks for it again.
+        await client.query(toDocument(query), { id: 'B' }, { requestPolicy: 'network-only' }).toPromise();
         view.render(bounded(client, h(Screen, { id: 'B' })));
         await until(() => expect(view.text()).toBe('B:ok::false'));
         await wait(80);
-        // cache-and-network: the request for B; with a cache, urql asks the network for it once more as it mounts.
         expect(requests.filter((id) => id === 'A')).toEqual([]);
-        expect(requests.filter((id) => id === 'B').length).toBeGreaterThanOrEqual(1);
+        expect(requests.filter((id) => id === 'B').length).toBeGreaterThanOrEqual(2);
       });
 
       it('a failed first load sends one, and a retry one more', async () => {
