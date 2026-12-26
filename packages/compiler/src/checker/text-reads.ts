@@ -39,9 +39,6 @@ let top: ReadFrame | undefined;
 
 /** Reads with no frame, by the API client that made them: a compiler's own `unattributedReads`. */
 const strays = new WeakMap<object, Map<string, number>>();
-/** Where each unattributed read came from (`TACTIQL_TRACE_READS=1`): a short stack, by file. */
-const traced = new WeakMap<Map<string, number>, Map<string, Map<string, number>>>();
-const tracing = !!process.env.TACTIQL_TRACE_READS;
 
 /** Records that the running frames read a file's text. */
 export function readText(file: string, client?: object): void {
@@ -49,14 +46,6 @@ export function readText(file: string, client?: object): void {
     const stray = client && strays.get(client);
     if (!stray) return;
     stray.set(file, (stray.get(file) ?? 0) + 1);
-    if (tracing) {
-      let sites = traced.get(stray);
-      if (!sites) traced.set(stray, (sites = new Map()));
-      let byFile = sites.get(file);
-      if (!byFile) sites.set(file, (byFile = new Map()));
-      const site = (new Error().stack ?? '').split('\n').slice(3, 9).map((line) => line.trim().replace(/^at /, '').replace(/\(.*\/(src|dist)\//, '(')).join(' < ');
-      byFile.set(site, (byFile.get(site) ?? 0) + 1);
-    }
     return;
   }
   if (client) top.client ??= client;
@@ -110,12 +99,6 @@ export function unattributedReads(client: object): Map<string, number> {
   let stray = strays.get(client);
   if (!stray) strays.set(client, (stray = new Map()));
   return stray;
-}
-
-/** Where the unattributed reads of a client came from, when `TACTIQL_TRACE_READS` is set. */
-export function unattributedSites(client: object): ReadonlyMap<string, ReadonlyMap<string, number>> {
-  const stray = strays.get(client);
-  return (stray && traced.get(stray)) ?? new Map();
 }
 
 declare const lazyBrand: unique symbol;
