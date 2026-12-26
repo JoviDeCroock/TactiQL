@@ -86,7 +86,6 @@ export const archivePlain = artifact('ArchivePlain', 'mutation ArchivePlain($id:
 export const deleteTodo = artifact('DeleteMutation', 'mutation DeleteMutation($id: ID!) { deleteTodo(id: $id) }', {
   entities: { Todo: { keys: ['id'], fields: [] } },
 });
-/** `mutation.addTodo({ text }, { insert })`. */
 /** The feed's pages with the lists the compiler writes: its items are a list, paged by `first` and `after`. */
 export const feedRuled: OperationArtifact = { ...feedQuery, open: ['[Todo]'], pagedBy: ['after', 'first'] };
 /** The same, as if its field took `done` too (`todoPages(first:, after:, done:)`): a filter by it. */
@@ -122,6 +121,7 @@ export const todoQuery: OperationArtifact = {
   ...query('TodoQuery', 'query TodoQuery($id: ID!) { todo(id: $id) { __typename id done } }'),
   reads: { Todo: ['done'] },
 };
+/** `mutation.addTodo({ text }, { insert })`. */
 export const addTodo = artifact(
   'AddMutation',
   'mutation AddMutation($text: String!) { addTodo(text: $text) { __typename id done } }',

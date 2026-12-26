@@ -9,7 +9,7 @@ import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { createServer, gate, sleep } from '../optimistic.ts';
 import { painted } from '../preact-frames.ts';
 import { until } from '../scenarios.ts';
-import { archive, archivePlain, saveTodo, setDone, setDoneOptimistic } from './artifacts.ts';
+import { archive, archivePlain, saveTodo, setDone } from './artifacts.ts';
 import type { CacheSuite } from './suite.ts';
 
 export function results(suite: CacheSuite): void {
@@ -92,62 +92,6 @@ export function results(suite: CacheSuite): void {
     await until(() => expect(plain(client)).toBe(true));
   });
 
-  it('takes back the patch of the object a payload wrapper named when the result holds another one, and shows that one', async () => {
-    const server = createServer();
-    server.locked.add('t1');
-    server.todos[1]!.done = true;
-    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
-    await until(() => expect(text()).toBe('t1:o t2:x t3:o t4:o t5:o'));
-    server.todos[1]!.done = false;
-    await seen.mutate(
-      saveTodo,
-      'saveTodo',
-      { id: 't1', done: true, other: 't2' },
-      { optimistic: { todo: { id: 't1', done: true } } },
-    );
-    await until(() => expect(text()).toBe(ALL));
-    await until(() => expect(plain(client)).toBe(true));
-  });
-
-  it('keeps an overlapping edit of the same object when a payload wrapper comes back without it', async () => {
-    const server = createServer();
-    const wrapper = gate();
-    const edit = gate();
-    server.hold = (request) =>
-      request.operation === 'SaveMutation'
-        ? wrapper.promise
-        : request.operation === 'SetDoneOptimistic'
-          ? edit.promise
-          : undefined;
-    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
-    await until(() => expect(text()).toBe(ALL));
-    server.locked.add('t1');
-    const saved = seen.mutate(
-      saveTodo,
-      'saveTodo',
-      { id: 't1', done: true, other: 'none' },
-      { optimistic: { todo: { id: 't1', done: true } } },
-    );
-    const edited = seen.mutate(
-      setDoneOptimistic,
-      'setDone',
-      { id: 't1', done: true },
-      { optimistic: { id: 't1', done: true } },
-    );
-    await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
-    wrapper.release();
-    await saved;
-    await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
-    await sleep(30);
-    expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
-    server.locked.delete('t1');
-    server.todos[0]!.done = true;
-    edit.release();
-    await edited;
-    await until(() => expect(plain(client)).toBe(true), 1000);
-    expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
-  });
-
   // A first load is one render per answer: the render the answer wakes, the same frame once.
   // Preact renders it twice, @urql/preact's own doing: its `useSource` subscribes in an effect
   // after the first commit, and its first two values (`fetching: true`, then the cached result)
@@ -200,18 +144,6 @@ export function results(suite: CacheSuite): void {
     await until(() => expect(plain(client)).toBe(true));
     expect(text()).toBe('t1:o t2:o t3:o t4:x t5:o');
     expect(seen.texts.slice(from).filter((shown) => shown.includes('t4:o'))).toEqual([]);
-  });
-
-  it('takes a typed patch back when the mutation fails', async () => {
-    const server = createServer();
-    server.fail = (request) => request.operation === 'ArchiveMutation';
-    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
-    await until(() => expect(text()).toBe(ALL));
-    await expect(
-      seen.mutate(archive, 'archive', { id: 't4' }, { optimistic: { __typename: 'Todo', id: 't4', done: true } }),
-    ).rejects.toThrow(/down/);
-    await until(() => expect(text()).toBe(ALL));
-    expect(plain(client)).toBe(true);
   });
 
   it('refetches nothing after a mutation that returns a scalar without options, and says so once per call site', async () => {

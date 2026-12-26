@@ -229,7 +229,7 @@ export function afterPatches(
       runAction = action;
       return h('p', null, pending ? 'pending' : error ? 'error' : 'idle');
     }
-    start(
+    const client = start(
       server.client(exchange()),
       h(Todos, { key: 'todos' }),
       h(Feed, { key: 'feed' }),
@@ -239,12 +239,15 @@ export function afterPatches(
     const finished = runAction();
     try {
       await until(() => expect(text()).toBe('t1:o t3:o t4:o t5:ofeed t1:opending'));
+      // A feed's pages stay as they are: the next page starts where the server's did.
+      expect(seen.feed!.pages).toHaveLength(1);
       expect(seen.feed!.hasMore).toBe(true);
     } finally {
       hold.release();
     }
     expect(await finished).toBeUndefined();
     await until(() => expect(text()).toBe(`${ALL}feed t1:o t2:oerror`));
+    expect(plain(client)).toBe(true);
   });
 
   it(`asks the network once for data server rendering restored from before a patch (${label})`, async () => {
@@ -331,7 +334,7 @@ export function afterPatches(
     );
     try {
       await until(() => expect(server.todos[0]!.id).toBe('t6'));
-      await (bindings as unknown as { refetch(target: unknown): Promise<void> }).refetch(target);
+      await bindings.refetch(target);
       hold.release();
       await added;
       await until(() => expect(text()).toBe(`t6:o ${ALL}`));
