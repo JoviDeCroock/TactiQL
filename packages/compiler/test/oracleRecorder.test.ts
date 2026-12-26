@@ -11,10 +11,10 @@ import {
   ProgramLoader,
   Recorder,
   render,
+  saidOf,
   selects,
   type Marked,
   type Read,
-  type Said,
   type Verdict,
 } from './oracleRecorder.ts';
 
@@ -30,23 +30,6 @@ function mark(file: string, source: string, expression: string, nth = 0): Marked
   for (let at = 0; at <= nth; at++) start = source.indexOf(expression, start + 1);
   if (start < 0) throw new Error(`no ${expression} in the program`);
   return { file, start, end: start + expression.length };
-}
-
-function said(marked: Marked & { file: string }, source: string): Said {
-  const at = (offset: number) => {
-    const before = source.slice(0, offset).split('\n');
-    return { line: before.length, column: before.at(-1)!.length + 1 };
-  };
-  const start = at(marked.start);
-  const end = at(marked.end);
-  return {
-    code: 'TACTIQL1001',
-    file: marked.file,
-    line: start.line,
-    column: start.column,
-    endLine: end.line,
-    endColumn: end.column,
-  };
 }
 
 /** Runs `Cell` of the program for each flag, and judges every read against `documents` and the marks. */
@@ -78,7 +61,7 @@ async function verdicts(
         judge(
           read,
           selects(schema, parsed, read),
-          marked.map((one) => said(one, source)),
+          marked.flatMap((one) => saidOf({ code: 'TACTIQL1001', ...one }, () => source)),
           recorder.elements,
         ),
       );
