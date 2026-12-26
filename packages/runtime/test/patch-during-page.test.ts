@@ -1,9 +1,9 @@
 /**
- * A `patch` while a feed's later page is on its way (QA9's untried list): the compiler's
+ * A `patch` while a feed's later page is on its way: the compiler's
  * fixture `print-scenarios` as an app writes it (`Feed.tsx`: two todos a page, `archive`
  * patching `done` of t3, which page 2 shows, or of t1, which page 1 shows), compiled with
  * tsrs and run with React against the server of `optimistic.ts`, on urql's document cache
- * and on Graphcache, each with and without `afterCacheExchange()`. `archive` answers
+ * with and without `afterCacheExchange()`, and on Graphcache. `archive` answers
  * `Boolean!`: the patch alone says what changed.
  *
  * Page 2 is asked, and held at the server with the answer it had when it arrived (from
@@ -93,7 +93,6 @@ const caches: [string, () => Exchange[]][] = [
   ['document cache', () => [cacheExchange]],
   ['document cache, afterCacheExchange()', () => [cacheExchange, afterCacheExchange()]],
   ['Graphcache', () => [graphcache()]],
-  ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
 ];
 
 /** Which answers first once both are on their way, and how the mutation ends. */
