@@ -54,7 +54,6 @@ const SAFE_NAMES = 10;
 
 /** One change across the projects and manifests: its most serious severity, and each source's evidence, as lines and as JSON. */
 interface Entry {
-  key: string;
   impact: ChangeImpact;
   severity: ImpactSeverity;
   typescript: boolean;
@@ -112,7 +111,7 @@ function addSource(context: Context, entries: Map<string, Entry>, source: Source
     const key = `${change.kind}|${change.coordinate}|${change.description}`;
     let entry = entries.get(key);
     if (!entry) {
-      entry = { key, impact, severity: impact.severity, typescript: !!impact.typescript, notes: [], lines: [], json: { reads: [], requests: [], mentions: [], sends: [], notKnown: [] } };
+      entry = { impact, severity: impact.severity, typescript: !!impact.typescript, notes: [], lines: [], json: { reads: [], requests: [], mentions: [], sends: [], notKnown: [] } };
       entries.set(key, entry);
     }
     // A manifest's request the source sends too is the source's: only those it no longer sends are said, as deployed only.

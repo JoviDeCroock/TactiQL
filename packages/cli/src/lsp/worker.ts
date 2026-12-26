@@ -41,7 +41,7 @@ port.on('message', (message: ToWorker) => {
     return;
   }
   if (message.type === 'question') {
-    let answer: FromWorker = { type: 'answer', id: message.id, answer: undefined, ms: 0 };
+    let answer: FromWorker = { type: 'answer', id: message.id, answer: undefined };
     try {
       if (compiler) answer = runQuestion(compiler, message);
     } catch {
@@ -67,7 +67,7 @@ port.on('message', (message: ToWorker) => {
         // The next job fails the same way, and the server says so.
       }
     }
-    post({ type: 'error', message: error instanceof Error ? error.message : String(error), generation: message.generation, stage: message.stage, ended });
+    post({ type: 'error', message: error instanceof Error ? error.message : String(error), stage: message.stage, ended });
   }
 });
 

@@ -185,8 +185,7 @@ function markedOf(c: Compiler): (file: string) => boolean {
  * it. What each asks of the checker is the compiler call's (`EDITOR_API`).
  */
 export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
-  const started = performance.now();
-  const answer = (found: QuestionAnswer['answer']): QuestionAnswer => ({ type: 'answer', id: ask.id, answer: found, ms: performance.now() - started });
+  const answer = (found: QuestionAnswer['answer']): QuestionAnswer => ({ type: 'answer', id: ask.id, answer: found });
   if (c.sourceTextOf(ask.file) !== sourceText(ask.text)) return answer(undefined);
   const index = new LineIndex(ask.text);
   const shift = hasByteOrderMark(ask.text) ? 1 : 0;

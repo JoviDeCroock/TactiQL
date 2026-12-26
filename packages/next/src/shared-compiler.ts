@@ -187,7 +187,6 @@ class Connection {
   private readonly pending = new Map<number, { resolve(reply: CompileReply): void; reject(error: Error): void; file: string }>();
   private next = 1;
   private buffer = '';
-  closed = false;
   private readonly socket: Socket;
 
   constructor(socket: Socket, onClose: () => void) {
@@ -209,7 +208,6 @@ class Connection {
     });
     socket.on('error', () => {});
     socket.on('close', () => {
-      this.closed = true;
       onClose();
       for (const { reject, file } of this.pending.values()) {
         reject(new Error(`tactiql: the shared compiler process ended while it compiled ${file}; the next module starts it again.`));
