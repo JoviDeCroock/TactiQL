@@ -438,19 +438,14 @@ export function primitiveType(mod: ModuleAnalysis, type: Sync.Type): boolean {
 
 /** A printed GraphQL input type (`[ID!]!`) of the schema. */
 export function inputTypeOf(mod: ModuleAnalysis, type: string): GraphQLInputType | undefined {
-  try {
-    return typeFromAST(mod.schema.schema, parseType(type)) as GraphQLInputType | undefined;
-  } catch {
-    return undefined;
-  }
+  return typeFromAST(mod.schema.schema, parseType(type)) as GraphQLInputType | undefined;
 }
 
 /**
  * An expression that copies the value of `expression` as far as a GraphQL input type
  * reads it: an input object field by field, a list item by item (a single value is a
  * list of one, which it is left as), a scalar or an enum value as it is. A value that
- * is null or undefined is kept. Undefined below a type already being copied (a type
- * that holds itself): copied as it is from there.
+ * is null or undefined is kept.
  */
 export function inputCopy(mod: ModuleAnalysis, expression: string, type: GraphQLInputType | undefined, seen: readonly string[] = []): string {
   if (!type) return expression;
