@@ -24,13 +24,16 @@ export interface Section {
   length: number;
   version: string | undefined;
   body: string;
-  /** Someone changed it since `init` wrote it. Undefined for an earlier version's, which had no hash to tell by. */
-  changed: boolean | undefined;
+  /** Someone changed it since `init` wrote it. */
+  changed: boolean;
 }
 
-/** `text` with what its fenced blocks hold blanked, line ends and length kept: a marker or an import in an example is none. */
-export const withoutFences = (text: string): string =>
-  text.replace(/^ {0,3}(`{3,}(?![^\n]*`)|~{3,})[^\n]*\n(?:[^]*?^ {0,3}\1[`~]*[ \t]*\r?$|[^]*)/gm, (block) => block.replace(/[^\r\n]/g, ' '));
+/** A fenced code block: up to the line that closes it with the same character, or the end of the text. */
+const FENCE = /^ {0,3}(?:(`{3,})[^`\n]*\n(?:[^]*?^ {0,3}\1`*[ \t]*\r?$|[^]*)|(~{3,})[^\n]*\n(?:[^]*?^ {0,3}\2~*[ \t]*\r?$|[^]*))/gm;
+/** `text` with its fenced blocks blanked, line ends and length kept: a marker or an import in an example is none. */
+export const withoutFences = (text: string): string => text.replace(FENCE, (block) => block.replace(/[^\r\n]/g, ' '));
+/** The whole guide that `init --agents` wrote, before sections had a hash: its title first and its table of codes last. */
+const OLD_GUIDE = /^\s*# tactiql: guide [^]*\n\| `?TACTIQL\d+[^\n]*\|\s*$/;
 
 /** The section in a file of instructions, if it has a whole one. */
 export function findSection(text: string): Section | undefined {
@@ -41,7 +44,7 @@ export function findSection(text: string): Section | undefined {
   const index = from + match.index;
   const start = index + match[0].indexOf('\n') + 1;
   const body = text.slice(start, start + match[3]!.length);
-  return { index, length: match[0].length, version: match[1], body, changed: match[2] ? hashOf(body) !== match[2] : undefined };
+  return { index, length: match[0].length, version: match[1], body, changed: match[2] ? hashOf(body) !== match[2] : !OLD_GUIDE.test(body) };
 }
 
 /**
@@ -127,8 +130,8 @@ export function staleGuide(from: string): { file: string; version: string | unde
         continue;
       }
       const section = findSection(text);
-      if (!section || section.changed) continue;
-      if (section.version !== VERSION) return { file, version: section.version };
+      if (!section) continue;
+      if (section.version !== VERSION && !section.changed) return { file, version: section.version };
       current = true;
     }
     if (current) return undefined;

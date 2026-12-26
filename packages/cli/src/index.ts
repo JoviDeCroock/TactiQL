@@ -148,6 +148,7 @@ async function run(
     case 'agents':
       return agents(args, options, runner(context.cwd));
     case 'init':
+      if (options.noAgents && options.skills) throw new UsageError('--skills writes files for coding agents and --no-agents leaves them out: give one of them.');
       return initProject(context, { agents: !options.noAgents, skills: options.skills ?? false, dryRun: options.dryRun ?? false, config: options.config, schema: options.schema, headers: options.header ?? [] });
     case 'codegen':
       return codegenCommand(context, options);

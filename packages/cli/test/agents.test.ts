@@ -262,6 +262,9 @@ describe('tactiql init: what it leaves for coding agents', () => {
   const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
   const start = `<!-- tactiql:start ${version} `;
   const end = '<!-- tactiql:end -->';
+  // What `init --agents` wrote before sections had a hash.
+  const oldGuide =
+    '# tactiql: guide for coding agents\n\n| Code | Rule |\n| --- | --- |\n| TACTIQL2009 | Report it |\n';
   function app(files: Record<string, string> = {}): string {
     const dir = mkdtempSync(join(scratch, 'agents-'));
     // The repository's root: init looks no further up for a CLAUDE.md.
@@ -308,15 +311,29 @@ describe('tactiql init: what it leaves for coding agents', () => {
     const script = app({ 'package.json': JSON.stringify({ scripts: { typecheck: 'tsc -b' } }), 'yarn.lock': '' });
     await init(script);
     expect(read(script, 'AGENTS.md')).toContain('with `yarn run typecheck` and');
+    // A config of another name, and a project with a space in its name.
+    const named = app({
+      'config/dev.json':
+        '{ "schema": "../schema.graphql", "output": "../src/graphql.ts", "tsconfig": "../app types.json" }',
+      'app types.json': project,
+    });
+    await init(named, '--config', 'config/dev.json');
+    expect(read(named, 'AGENTS.md')).toContain(
+      '`npx --no -- tsc -p "app types.json" --noEmit` and `npx --no -- tactiql check --json --config config/dev.json`',
+    );
   });
 
   it('keeps naming the same module to copy while that starts a query', async () => {
     const dir = app();
     await init(dir);
     const query = read(dir, 'src/Hello.tsx');
-    writeFileSync(join(dir, 'src/A.tsx'), query);
+    writeFileSync(
+      join(dir, 'src/A.tsx'),
+      query.replace('{ startQuery }', '{ startQuery as start }').replace('startQuery()', 'start()'),
+    );
     // Not one: a comment, and a hook of that name from elsewhere.
     writeFileSync(join(dir, 'src/0.tsx'), "// import { startQuery } from './graphql';\n");
+    writeFileSync(join(dir, 'src/00.tsx'), `/*\n${query}*/\n`);
     writeFileSync(join(dir, 'src/1.tsx'), "import { startQuery } from 'other';\nstartQuery();\n");
     expect((await init(dir)).edited).toEqual([]);
     writeFileSync(join(dir, 'src/Hello.tsx'), '');
@@ -326,7 +343,7 @@ describe('tactiql init: what it leaves for coding agents', () => {
 
   it('replaces an earlier section and nothing around it, also after a start marker whose end was deleted', async () => {
     const dir = app({
-      'AGENTS.md': `<!-- tactiql:start 0.0.1 -->\nhalf a section\n\nNever deploy on Friday.\n\n<!-- tactiql:start -->\n# tactiql: the old guide\n${end}\n\nUse tabs.\n`,
+      'AGENTS.md': `<!-- tactiql:start 0.0.1 -->\nhalf a section\n\nNever deploy on Friday.\n\n<!-- tactiql:start -->\n${oldGuide}${end}\n\nUse tabs.\n`,
     });
     await init(dir);
     const text = read(dir, 'AGENTS.md');
@@ -334,7 +351,7 @@ describe('tactiql init: what it leaves for coding agents', () => {
       /^<!-- tactiql:start 0\.0\.1 -->\nhalf a section\n\nNever deploy on Friday\.\n\n<!-- tactiql:start /,
     );
     expect(text.endsWith(`${end}\n\nUse tabs.\n`)).toBe(true);
-    expect(text).not.toContain('the old guide');
+    expect(text).not.toContain('guide for coding agents');
     // With no whole section there, one is added after it all, and the next run finds that one.
     const half = app({ 'AGENTS.md': '<!-- tactiql:start 0.0.1 -->\nhalf a section\n\nNever deploy on Friday.\n' });
     await init(half);
@@ -357,11 +374,19 @@ describe('tactiql init: what it leaves for coding agents', () => {
     const dir = app({ 'AGENTS.md': example });
     await init(dir);
     expect(read(dir, 'AGENTS.md').startsWith(`${example}\n${start}`)).toBe(true);
-    const marked = app({ 'AGENTS.md': `\uFEFF<!-- tactiql:start 0.0.1 -->\nold\n${end}\n` });
-    const { decisions } = await init(marked);
+    const marked = app({ 'AGENTS.md': `\uFEFF<!-- tactiql:start 0.0.1 -->\n${oldGuide}${end}\n` });
+    await init(marked);
     expect(read(marked, 'AGENTS.md')).toBe(`\uFEFF${read(dir, 'AGENTS.md').slice(example.length + 1)}`);
-    // It had no hash: whether the app's own lines were in it cannot be told.
-    expect(decisions).toContainEqual(expect.stringContaining('replaced the guide between the tactiql markers'));
+    // A line that ends in the other fence character closes nothing; a block never closed hides what follows.
+    const mixed = `\`\`\`\n\`\`\`~\n<!-- tactiql:start -->\n${oldGuide}${end}\n\`\`\`\n`;
+    const other = app({ 'AGENTS.md': mixed });
+    await init(other);
+    expect(read(other, 'AGENTS.md').startsWith(`${mixed}\n${start}`)).toBe(true);
+    const open = app({ 'AGENTS.md': '```\nnpm test\n' });
+    expect((await init(open)).decisions).toContainEqual(
+      expect.stringContaining('ends in a code block that is not closed'),
+    );
+    expect(read(open, 'AGENTS.md')).toBe('```\nnpm test\n');
   });
 
   it('leaves a section the user changed, and says so; one a formatter wrapped is not changed', async () => {
@@ -375,6 +400,11 @@ describe('tactiql init: what it leaves for coding agents', () => {
       expect.stringContaining('Agents: left the tactiql section of AGENTS.md as it is: changed since init wrote it.'),
     );
     expect(read(dir, 'AGENTS.md')).toContain('- Our rule.');
+    // The guide of a version without hashes, with a line of the app's after it.
+    const old = `<!-- tactiql:start 0.1.0 -->\n${oldGuide}\nNever deploy on Friday.\n${end}\n`;
+    const added = app({ 'AGENTS.md': old });
+    expect((await init(added)).edited).toEqual([]);
+    expect(read(added, 'AGENTS.md')).toBe(old);
     const wrapped = written.replace('Run commands', '\nRun commands');
     writeFileSync(join(dir, 'AGENTS.md'), wrapped);
     expect(await init(dir)).toMatchObject({ created: [], edited: [] });
@@ -524,6 +554,7 @@ describe('tactiql init: what it leaves for coding agents', () => {
     expect((await init(dir, '--dry-run')).created).toEqual(expect.arrayContaining(['AGENTS.md']));
     const without = await init(dir, '--no-agents');
     expect(without.created.join()).not.toMatch(/AGENTS|skills/);
+    expect((await tactiqlIn(dir, 'init', '--no-agents', '--skills')).status).toBe(2);
     for (const file of ['AGENTS.md', '.claude', '.agents']) expect(existsSync(join(dir, file)), file).toBe(false);
   });
 });
@@ -731,21 +762,26 @@ describe('tactiql check: the topics of the agents guide', () => {
     expect((await tactiqlIn(dir, 'init')).status).toBe(0);
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain(`<!-- tactiql:start ${version} `);
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
+    // One the app changed is the app's: init would leave it.
+    const section = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
+    const older = section.replace(`:start ${version} `, ':start 0.0.0-older ');
+    writeFileSync(join(dir, 'AGENTS.md'), older.replace('Run commands', 'Our rule. Run commands'));
+    expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
     // Another version's, and one written before markers had a version: once, naming the command.
-    for (const [marker, said] of [
-      ['<!-- tactiql:start 0.0.0-older -->', 'version 0.0.0-older'],
-      ['<!-- tactiql:start -->', 'an earlier version'],
+    for (const [text, said] of [
+      [older, 'version 0.0.0-older'],
+      [
+        '<!-- tactiql:start -->\n# tactiql: guide for coding agents\n\n| TACTIQL2009 | Report it |\n<!-- tactiql:end -->\n',
+        'an earlier version',
+      ],
     ] as const) {
-      writeFileSync(
-        join(dir, 'AGENTS.md'),
-        readFileSync(join(dir, 'AGENTS.md'), 'utf8').replace(/<!-- tactiql:start[^>]*-->/, marker),
-      );
-      const { text, json, status } = await notes();
+      writeFileSync(join(dir, 'AGENTS.md'), text);
+      const { text: printed, json, status } = await notes();
       expect(status).toBe(0);
-      expect(text).toEqual([
+      expect(printed).toEqual([
         `Note: AGENTS.md holds the tactiql section of ${said}; this is ${version}. Run "npx --no -- tactiql init" to write this version's.`,
       ]);
-      expect(json).toEqual([text[0]!.slice('Note: '.length)]);
+      expect(json).toEqual([printed[0]!.slice('Note: '.length)]);
     }
   });
 });

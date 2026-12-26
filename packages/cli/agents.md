@@ -332,7 +332,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 ## Costs to know
 
 - A fragment spread on a list item is fetched for every item (a panel given `todos.find(...)`): pass the id
-  instead (`<TodoDetails id={id} />`) and query it there. `todo.comments().length` fetches every comment to count
+  instead (`<TodoDetails id={id} />`) and query it there, under a boundary of its own. `todo.comments().length` fetches every comment to count
   them: use a count field, or a limit. Every reader of a context adds its fields to every provider's query.
 
 ## Rules that produce errors

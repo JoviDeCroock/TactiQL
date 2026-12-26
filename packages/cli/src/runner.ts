@@ -26,6 +26,9 @@ export function installer(directory: string, name: string): string {
   }
 }
 
+/** A path as an argument of a command to copy. */
+export const shellWord = (path: string): string => (/^[\w./@-]+$/.test(path) ? path : JSON.stringify(path));
+
 /** The command that runs a script of the package in `directory`: `npm run typecheck`. */
 export const scriptRun = (directory: string, name: string): string => `${packageManager(directory)} run ${name}`;
 

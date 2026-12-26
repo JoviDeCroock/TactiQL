@@ -12,6 +12,8 @@ import { END, findSection, hashOf, NPM_FORM, VERSION, withoutFences } from './gu
 export interface AgentsApp {
   /** The project's own tactiql (`runner`). */
   form: string;
+  /** The option that names the config, where it is not the default one: ` --config <file>`. */
+  config: string;
   /** The command that type-checks the app. */
   typecheck: string;
   schema: readonly string[];
@@ -32,7 +34,7 @@ const slashes = (path: string) => path.split(sep).join('/');
  */
 function agentsSection(directory: string, app: AgentsApp): string {
   const shown = (path: string) => `\`${slashes(relative(directory, path))}\``;
-  const { form } = app;
+  const { form, config } = app;
   const schema = app.schema.map(shown).join(', ');
   const generated = shown(app.generated);
   const text = `
@@ -42,17 +44,18 @@ Read a field where you render it (\`{todo.status}\`): the compiler writes the Gr
 
 - **Use it when** a component shows or changes data of ${schema}: a new field on a screen, a list, a detail view, a mutation. Import \`startQuery\` from ${generated}; write no GraphQL string, no urql hook and no \`fetch\` for these.
 - **Don't use it** for data that schema does not have (one call to another endpoint: plain \`fetch\` or RPC is less work), to implement an API endpoint, or for state only the browser has.
-- **Copy** ${app.example ? `${shown(app.example)} or another module that calls \`startQuery()\`` : `a pattern that \`${form} agents\` prints`}. A child takes the object as a prop typed from ${generated} and reads its own fields: the parent's query gets them by itself.${app.root ? ` Screens render under urql's \`<Provider>\`, inside \`<QueryRoot>\` (${shown(app.root)}).` : ''}
-- **Never edit** ${generated}: it is generated. ${schema} must match the API: add a field to it only once the server has that field, then run \`${form} codegen\`.
-- **Verify** every change with \`${app.typecheck}\` and \`${form} check --json\`. Done is exit code 0 from both, and every diagnostic read: apply its \`fix\` or follow its \`help\`. A \`note\` may stay.
-- **Before** a mutation, pagination, sign-in, a server component or a test, read its topic: \`${form} agents mutations\`, for example. \`${form} agents --topics\` lists them, \`${form} agents\` prints the whole guide.
+- **Copy** ${app.example ? `${shown(app.example)} or another module that calls \`startQuery()\`` : `a pattern that \`${form} agents\` prints`}. A child takes the object as a prop typed from ${generated} and reads its own fields: the parent's query gets them by itself, for every row of a list.${app.root ? ` Put screens under urql's \`<Provider>\`, inside \`<QueryRoot>\` (${shown(app.root)}).` : ''}
+- **A part that loads on demand**, such as a detail view, takes the id, not the object: it calls \`startQuery()\` itself, under ${app.root ? 'a `<QueryRoot>`' : 'a boundary'} of its own. So the list does not fetch its fields and stays on screen while it loads.
+- **Never edit** ${generated}: it is generated. ${schema} must match the API: add a field to it only once the server has that field, then run \`${form} codegen${config}\`.
+- **Verify** every change with \`${app.typecheck}\` and \`${form} check --json${config}\`. Done is exit code 0 from both, and every diagnostic read: apply its \`fix\` unless that is \`suggested\`, or follow its \`help\`. A \`note\` may stay.
+- **Before** a mutation, pagination, sign-in${app.next ? ', a server component' : ''} or a test, read its topic: \`${form} agents mutations\`, for example. \`${form} agents --topics\` lists them; \`${form} agents\` prints the long guide.
 
 `;
   return `<!-- tactiql:start ${VERSION} ${hashOf(text)} -->\n${text}${END}\n`;
 }
 
-/** `changed`: the section there has changes of the user's; `encoding`: the file is not UTF-8. Both are left as they are. */
-type Written = 'created' | 'edited' | 'replaced' | 'unchanged' | 'changed' | 'encoding';
+/** `changed`: the section there has changes of the user's; `encoding`: the file is not UTF-8; `open`: it ends in a code block, where a section is none. All are left as they are. */
+type Written = 'created' | 'edited' | 'unchanged' | 'changed' | 'encoding' | 'open';
 
 /** Puts the section into a file of instructions: in place of the one an `init` wrote there, else at its end. Nothing else in it changes. */
 function writeSection(file: string, section: string, dryRun: boolean): Written {
@@ -71,16 +74,16 @@ function writeSection(file: string, section: string, dryRun: boolean): Written {
   if (current.includes('\0')) return 'encoding';
   const there = findSection(current);
   if (there?.changed) return 'changed';
-  if (there?.changed === false && there.version === VERSION && hashOf(there.body) === hashOf(findSection(section)!.body)) return 'unchanged';
+  if (there?.version === VERSION && hashOf(there.body) === hashOf(findSection(section)!.body)) return 'unchanged';
   // The file's own line ends: one that git checked out with CRLF is not mixed.
   const eol = current.includes('\r\n') ? '\r\n' : '\n';
   const text = section.replaceAll('\n', eol);
   const next = there
     ? current.slice(0, there.index) + text.trimEnd() + current.slice(there.index + there.length)
     : `${current}${!current || current.endsWith(eol + eol) ? '' : current.endsWith(eol) ? eol : eol + eol}${text}`;
+  if (!findSection(next)) return 'open';
   if (!dryRun) writeFileSync(file, next);
-  // An earlier version's section has no hash: whether it was changed cannot be told.
-  return there && there.changed === undefined ? 'replaced' : 'edited';
+  return 'edited';
 }
 
 /** Where a path leads through its links, also when the end of it is not there yet. */
@@ -237,10 +240,10 @@ export function writeAgentFiles(directory: string, app: AgentsApp, addSkills: bo
     try {
       const written = writeSection(path, section, dryRun);
       if (written === 'created') created.push(file);
-      else if (written === 'edited' || written === 'replaced') edited.push(file);
+      else if (written === 'edited') edited.push(file);
       if (written === 'encoding') decisions.push(`Agents: ${file} is not UTF-8; left as it is. Save it as UTF-8 and run init again to add the section.`);
-      else if (written !== 'unchanged' && written !== 'changed') holding.push(file);
-      if (written === 'replaced') decisions.push(`Agents: ${dryRun ? 'would replace' : 'replaced'} the guide between the tactiql markers of ${file}. If you added lines between them, take them from git and put them outside.`);
+      if (written === 'open') decisions.push(`Agents: ${file} ends in a code block that is not closed; left as it is. Close it and run init again to add the section.`);
+      if (written === 'created' || written === 'edited') holding.push(file);
       if (written === 'changed') {
         decisions.push(`Agents: left the tactiql section of ${file} as it is: changed since init wrote it. Move your lines out of it, delete the rest of it and run init again for this version's.`);
       }
@@ -249,7 +252,7 @@ export function writeAgentFiles(directory: string, app: AgentsApp, addSkills: bo
     }
   }
   if (holding.length) {
-    decisions.push(`Agents: a section in ${holding.join(' and ')} tells coding agents when to use TactiQL and how to check it. Commit it. To go without, delete it and give init --no-agents.`);
+    decisions.push(`Agents: a section in ${holding.join(' and ')} tells coding agents when to use TactiQL and how to check it. Commit it. To go without, delete it, and run init with --no-agents from then on.`);
   }
   if (hiding.length && !own) {
     const reads = `Claude Code reads ${shown(hiding[0]!)} and not the AGENTS.md here`;

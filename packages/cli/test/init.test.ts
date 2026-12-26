@@ -269,7 +269,13 @@ describe('tactiql init in an app that uses urql', () => {
     expect(code('books: [Book!]!', 'type Book { id: Boolean! note: String }')).toContain('<li key={index}>');
     // A list of lists is no list to show, nor a prop to take.
     expect(code('grid: [[Int!]!]! a(cells: [[Int!]!]!): Int b: Int')).toContain('query.b;');
-    // A list without its limit may be all there is.
+    expect(code('a(b: constructor!): Int c: Int', 'scalar constructor')).toContain('query.c;');
+    // A list without its limit may be all there is. A `limit` of something else is another thing.
+    expect(code('books(limit: Int!): [String!]!')).toContain(
+      'Books() {\n  const query = startQuery();\n  const books = query.books({ limit: 10 });',
+    );
+    expect(code('books(first: Int! = 50): [String!]!')).toContain('query.books({ first: 10 })');
+    expect(code('me(limit: Int): String')).toContain('query.me()');
     expect(code('books(first: Int, after: ID): [Book!]!', 'type Book { id: ID! }')).toContain('books({ first: 10 })');
   });
 

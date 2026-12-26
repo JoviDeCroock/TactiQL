@@ -16,7 +16,7 @@ import {
 } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import { copiedModule, writeAgentFiles } from './agent-files.ts';
-import { installer, runner, scriptRun } from './runner.ts';
+import { installer, runner, scriptRun, shellWord } from './runner.ts';
 import type { Context } from './index.ts';
 
 const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
@@ -70,6 +70,23 @@ const NEXT_SESSION_STEP =
   '    and the browser\'s client of that session: connect({ url: \'/graphql\', session }), the same random id (never the token). ' +
   'Without it, what the server rendered before a sign-in, a sign-out or another account cannot say whose it is, and is asked again ' +
   '("tactiql agents server-components").';
+
+/** How to make the client and its Provider, for an app that has neither. */
+const clientHint = (component: string, preact: boolean) => ` The app has none yet; with the address of your API:
+
+      import { cacheExchange, Client, fetchExchange } from '@urql/core';
+      import { Provider } from '${preact ? '@urql/preact' : 'urql'}';
+
+      const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });
+
+      <Provider value={client}><QueryRoot><${component} /></QueryRoot></Provider>
+`;
+
+/** What takes back what this run did. */
+function undoStep(created: readonly string[], edited: readonly string[]): string[] {
+  const steps = [...(created.length ? ['delete the files written'] : []), ...(edited.length ? [`take back the edits in ${edited.join(', ')}`] : [])];
+  return steps.length ? [`To go back: ${steps.join(', and ')}. Nothing else of the app was changed.`] : [];
+}
 
 /** The step for a Graphcache project whose schema has object types without a key (see `keylessInSchema`). */
 function keylessStep(names: readonly string[], run: string): string {
@@ -266,12 +283,17 @@ function sourceFiles(root: string): string[] {
 /** A module of the app that starts a query, to copy from: the one the section for agents names already, else the first. Not a test. */
 function moduleWithQuery(root: string, config: ResolvedConfig): string | undefined {
   const generated = basename(config.output, extname(config.output)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const starts = new RegExp(`^import\\s[^;]*\\bstartQuery\\b[^;]*from\\s*['"](?:[^'"]*/)?${generated}(?:\\.[cm]?[jt]sx?)?['"][^]*\\bstartQuery\\(`, 'm');
+  const imported = new RegExp(`^import\\s[^;]*\\bstartQuery(?:\\s+as\\s+(\\w+))?\\b[^;]*from\\s*['"](?:[^'"]*/)?${generated}(?:\\.[cm]?[jt]sx?)?['"]`, 'm');
+  const starts = (file: string) => {
+    const code = readFileSync(file, 'utf8').replace(/\/\*[^]*?\*\//g, '');
+    const match = imported.exec(code);
+    return !!match && code.includes(`${match[1] ?? 'startQuery'}(`, match.index + match[0].length);
+  };
   const files = sourceFiles(root)
     .filter((file) => !/\.(test|spec|stories)\.[cm]?[jt]sx?$|[\\/](?:__tests__|tests?)[\\/]/.test(relative(root, file)))
     .sort();
   const named = copiedModule(root);
-  return [...files.filter((file) => file === named), ...files].find((file) => starts.test(readFileSync(file, 'utf8')));
+  return [...files.filter((file) => file === named), ...files].find(starts);
 }
 
 /** The command that type-checks the app: its own script, else `tsc` on the project the config names. A tsconfig.json that only references others checks nothing. */
@@ -280,7 +302,7 @@ function typecheckCommand(root: string, config: ResolvedConfig, run: string): st
   const script = ['typecheck', 'type-check', 'check-types', 'types', 'tsc'].find((name) => scripts?.[name]);
   if (script) return scriptRun(root, script);
   const project = relative(root, config.tsconfig).split(sep).join('/');
-  return `${run.replace(/tactiql$/, 'tsc')}${project === 'tsconfig.json' ? '' : ` -p ${project}`} --noEmit`;
+  return `${run.replace(/tactiql$/, 'tsc')}${project === 'tsconfig.json' ? '' : ` -p ${shellWord(project)}`} --noEmit`;
 }
 
 interface UrqlSetup {
@@ -431,7 +453,7 @@ function shape(type: SchemaType): { list: boolean; nested: boolean; itemNullable
   return { list, nested: item.startsWith('['), itemNullable: !item.endsWith('!'), nullable, name: item.replace(/[[\]!]/g, '') };
 }
 
-const SCALAR_TYPES: Record<string, string> = { ID: 'string', String: 'string', Int: 'number', Float: 'number', Boolean: 'boolean' };
+const SCALAR_TYPES = new Map([['ID', 'string'], ['String', 'string'], ['Int', 'number'], ['Float', 'number'], ['Boolean', 'boolean']]);
 /** Props a component never receives as passed: `key` and `ref` are React's, `children` is what it nests. */
 const RESERVED_PROPS = ['key', 'ref', 'children'];
 /** Names a module cannot bind, or that the component binds itself. */
@@ -475,9 +497,12 @@ export function firstComponent(model: SchemaModel, generated: string, client = f
   const query = model.queryType ? (model.schema.getType(model.queryType) as SchemaType | undefined) : undefined;
   const plain = (type: SchemaField['type']) => {
     const named = model.schema.getType(shape(type).name) as SchemaType | undefined;
-    return !shape(type).nested && (shape(type).name in SCALAR_TYPES || !!named?.getValues);
+    return !shape(type).nested && (SCALAR_TYPES.has(shape(type).name) || !!named?.getValues);
   };
-  const required = (candidate: SchemaField) => candidate.args.filter(needed);
+  // Without its limit a list may be all the server has, or an error. `first` is a connection's too.
+  const limitOf = (candidate: SchemaField) =>
+    candidate.args.find((arg) => (arg.name === 'first' || (arg.name === 'limit' && shape(candidate.type).list)) && /^Int!?$/.test(arg.type.toString()));
+  const required = (candidate: SchemaField) => candidate.args.filter((arg) => needed(arg) && arg !== limitOf(candidate));
   const objects = (candidate: SchemaField) => {
     const type = model.schema.getType(shape(candidate.type).name) as SchemaType | undefined;
     return !!type?.getFields || !!type?.getTypes;
@@ -498,19 +523,17 @@ export function firstComponent(model: SchemaModel, generated: string, client = f
   const name = unused(pascal(field.name), 'View', new Set([...types, ...TAKEN]));
   taken.add(name);
 
-  const args: Arg[] = field.args
-    .filter(needed)
+  const args: Arg[] = required(field)
     .map((arg) => {
       const argShape = shape(arg.type);
-      const base = SCALAR_TYPES[argShape.name] ?? argShape.name;
-      const imports = SCALAR_TYPES[argShape.name] ? [] : [argShape.name];
+      const base = SCALAR_TYPES.get(argShape.name) ?? argShape.name;
+      const imports = SCALAR_TYPES.has(argShape.name) ? [] : [argShape.name];
       // React gives a component no `key`, `ref` (before 19) or `children` it was not passed as such:
       // such an argument is a prop named after the field (`codeOfConductKey`).
       const prop = unused(RESERVED_PROPS.includes(arg.name) || taken.has(arg.name) ? `${field.name}${pascal(arg.name)}` : arg.name, 'Value', taken);
       return { name: arg.name, prop, type: argShape.list ? `readonly ${base}[]` : base, imports };
     });
-  // Without its limit a list may be all the server has, or an error.
-  const limit = field.args.find((arg) => ['first', 'limit'].includes(arg.name) && arg.type.toString() === 'Int');
+  const limit = limitOf(field);
   const passed = [...args.map((arg) => (arg.prop === arg.name ? arg.name : `${arg.name}: ${arg.prop}`)), ...(limit ? [`${limit.name}: 10`] : [])];
   const call = field.args.length ? `query.${field.name}(${passed.length ? `{ ${passed.join(', ')} }` : ''})` : `query.${field.name}`;
 
@@ -549,6 +572,25 @@ export function firstComponent(model: SchemaModel, generated: string, client = f
     `${client ? "'use client';\n\n" : ''}import { startQuery${imports.length ? `, type ${imports.join(', type ')}` : ''} } from './${generated}';\n\n` +
     `export function ${name}(${props}) {\n  const query = startQuery();\n  const ${variable} = ${call};\n${body}\n}\n`;
   return { name, code };
+}
+
+interface Result {
+  dryRun: boolean;
+  decisions: readonly string[];
+  created: readonly string[];
+  edited: readonly string[];
+  next: readonly string[];
+}
+
+function printResult({ dryRun, decisions, created, edited, next }: Result): void {
+  if (dryRun) console.log('Dry run: nothing is written.\n');
+  for (const decision of decisions) console.log(`- ${decision}`);
+  const verb = dryRun ? 'Would write' : 'Wrote';
+  if (created.length || edited.length) console.log('');
+  for (const file of created) console.log(`${verb} ${file}`);
+  for (const file of edited) console.log(`${dryRun ? 'Would edit' : 'Edited'} ${file}`);
+  if (!created.length && !edited.length) console.log('\nNothing to write.');
+  console.log(`\nNext:\n${next.map((step) => `  - ${step}`).join('\n')}`);
 }
 
 export async function initProject(context: Context, options: InitOptions): Promise<number> {
@@ -608,6 +650,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
     if (schemaFile && options.schema) decisions.push(`Config: make sure its "schema" is '${schemaFile}'.`);
     config = await loadConfig(cwd, options.config);
     const tsconfig = readTsconfig(config.tsconfig);
+    if (!existsSync(config.tsconfig)) decisions.push(`tsconfig: ${relative(cwd, config.tsconfig)} does not exist: point "tsconfig" in ${existing} at the one that includes ${relative(cwd, config.output)}.`);
     if (tsconfig && !includes(config.tsconfig, tsconfig, config.output)) {
       decisions.push(`tsconfig: ${relative(cwd, config.tsconfig)} does not include ${relative(cwd, config.output)}: add it to "include", or point "tsconfig" in ${existing} at one that does.`);
     }
@@ -749,6 +792,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
   const componentFile = componentPath && relative(cwd, componentPath).split(sep).join('/');
   // The project's own tactiql, in a form that never downloads the unrelated npm package named tactiql.
   const run = runner(cwd);
+  const named = options.config ? ` --config ${shellWord(options.config)}` : '';
 
   // The first component, once: with the config, unless the app has a module to copy from or a file of that name.
   let example = moduleWithQuery(cwd, config);
@@ -761,7 +805,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
 
   if (options.agents) {
     const typecheck = typecheckCommand(cwd, config, run);
-    const app = { form: run, typecheck, schema: config.schema, generated: config.output, root: views ? root : undefined, example, next: !!deps.next };
+    const app = { form: run, config: named, typecheck, schema: config.schema, generated: config.output, root: views ? root : undefined, example, next: !!deps.next };
     const agents = writeAgentFiles(cwd, app, options.skills, dryRun);
     created.push(...agents.created);
     edited.push(...agents.edited);
@@ -775,7 +819,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
     // Nothing to write where a module starts a query already.
     ...(component
       ? scaffolded
-        ? [`Render ${componentFile} under your urql Provider, inside <QueryRoot>.`]
+        ? [`Render ${componentFile} under your urql Provider, inside <QueryRoot>.${urql.provider.length || urql.client.length || graphcache || deps.next ? '' : clientHint(component.name, preact)}`]
         : example ? [] : [`Write a component, ${componentFile}, and render it under your urql Provider, inside <QueryRoot>:\n\n${component.code.replace(/^/gm, '      ').replace(/^\s+$/gm, '')}`]
       : ['Read data: const query = startQuery(); query.<field> — imported from the generated module.']),
     ...(views && !component ? [`Render the app inside <QueryRoot> (${relative(cwd, root)}).`] : []),
@@ -783,21 +827,12 @@ export async function initProject(context: Context, options: InitOptions): Promi
       `the pull request's diff shows what the change costs on the network, and "${run} diff" says it in words.`] : []),
     ...(deps.next ? [NEXT_SESSION_STEP] : []),
     ...(keyless.length ? [keylessStep(keyless, run)] : []),
-    `Run "${run} check" after every change, in this package (the one that depends on @tactiql/cli).`,
-    ...(created.length ? [`To go back: delete the files written${edited.length ? `, and take back the edits in ${edited.join(', ')}` : ''}. Nothing else of the app was changed.`] : []),
+    `Run "${run} check${named}" after every change, in this package (the one that depends on @tactiql/cli).`,
+    ...undoStep(created, edited),
   ];
   if (context.json) {
     context.emit({ ok: true, diagnostics: [], dryRun, created, edited, config: existing ?? 'tactiql.config.ts', decisions, component: component && { file: componentFile, code: component.code }, next });
-  } else {
-    if (dryRun) console.log('Dry run: nothing is written.\n');
-    for (const decision of decisions) console.log(`- ${decision}`);
-    const verb = dryRun ? 'Would write' : 'Wrote';
-    if (created.length || edited.length) console.log('');
-    for (const file of created) console.log(`${verb} ${file}`);
-    for (const file of edited) console.log(`${dryRun ? 'Would edit' : 'Edited'} ${file}`);
-    if (!created.length && !edited.length) console.log('\nNothing to write.');
-    console.log(`\nNext:\n${next.map((step) => `  - ${step}`).join('\n')}`);
-  }
+  } else printResult({ dryRun, decisions, created, edited, next });
   return 0;
 }
 

@@ -290,8 +290,9 @@ and `.agents/skills`, one each for
 - **After an update**, `tactiql check` notes when the section is from another version. Run `init` again: it
   updates the section and the skills you have.
 - **Your own rules** go outside the section's markers. `init` leaves a section or a skill you changed as it is,
-  and says so.
-- **To go without**, delete the section or the skills, and give `init` the option `--no-agents`.
+  and says so. That holds for the long guide that `init --agents` of 0.1.0 wrote, too.
+- **To go without** the section, delete it, and run `init` with `--no-agents` from then on: without that option it
+  adds the section again. Skills you delete stay deleted.
 
 For an agent that sets TactiQL up in the first place, install the
 [setup skill](../../skills/tactiql-setup/SKILL.md) with `npx skills add JoviDeCroock/TactiQL`.
