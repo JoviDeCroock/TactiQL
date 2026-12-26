@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Whether every check of CI has passed for a commit already: `pnpm test:ci` ran them on a branch `ci/<commit>`
- * before the commit was pushed to main. The job `tested` of ci.yml asks it, and main then runs nothing again.
+ * Whether every check of CI has passed for a commit already: `pnpm test:ci` ran them on a branch `ci/<commit>`, or a
+ * pull request did, before the commit was pushed to main. The job `tested` of ci.yml asks it, and main then runs nothing again.
  *
  *     node scripts/ci/passed.ts <commit>
  */
@@ -17,6 +17,8 @@ export interface CommitRun {
   status: string;
   conclusion: string | null;
   created_at: string;
+  /** The open pull requests with this commit as their head. */
+  pull_requests?: readonly { base: { ref: string } }[];
 }
 export interface RunJob {
   name: string;
@@ -30,21 +32,33 @@ const ASKS = 'Tested before';
 const HOURS = 24;
 
 /**
- * Whether a run says that a commit is good. Every job must have succeeded: the conclusion of a run is also
- * `success` when jobs were skipped. A pull request's run tests a merge with main, so it does not count.
+ * Whether a run says that a commit is good, asked for a commit that is on main. Every job must have succeeded: the
+ * conclusion of a run is also `success` when jobs were skipped. The run of a pull request into main counts too. It tests
+ * a merge with main, but the main of that time is below a commit that main now has, so the merge was the commit's own tree.
  */
 export function saysGreen(run: CommitRun, jobs: readonly RunJob[], commit: string, now = Date.now()): boolean {
   const checks = jobs.filter(({ name }) => name !== ASKS);
   return (
     run.head_sha === commit &&
-    run.event === 'push' &&
-    run.head_branch.startsWith('ci/') &&
+    ((run.event === 'push' && run.head_branch.startsWith('ci/')) ||
+      (run.event === 'pull_request' && !!run.pull_requests?.some(({ base }) => base.ref === 'main'))) &&
     run.conclusion === 'success' &&
     now - Date.parse(run.created_at) < HOURS * 3_600_000 &&
     checks.length > 0 &&
     checks.every(({ conclusion }) => conclusion === 'success')
   );
 }
+
+/**
+ * The run that `pnpm test:ci` would repeat for a commit: one that is going or ended by itself, of a branch of ci/, or of
+ * a pull request when `merged` says that its merge with main is the commit's own tree. The newest first in `runs`.
+ */
+export const runToFollow = (runs: readonly CommitRun[], merged: boolean): CommitRun | undefined =>
+  runs.find(
+    ({ event, head_branch, status, conclusion }) =>
+      ((event === 'push' && head_branch.startsWith('ci/')) || (event === 'pull_request' && merged)) &&
+      (status !== 'completed' || conclusion === 'success' || conclusion === 'failure'),
+  );
 
 const ask = (path: string) =>
   JSON.parse(execFileSync('gh', ['api', `repos/{owner}/{repo}/actions/${path}`], { encoding: 'utf8' })) as unknown;
