@@ -465,7 +465,7 @@ export function sink(mod: ModuleAnalysis, expression: Ast.Node, expected: Sync.T
       untraceable(mod, expression, value.why);
       return;
     }
-    selectExpected(mod, after ? writtenOver(mod, value.targets, expression, after) : value.targets, expected, expression, unseen, 0);
+    selectExpected(mod, after ? writtenOver(mod, value.targets, expression, after) : value.targets, expected, expression, unseen, 0, typeAt(mod, expression));
     return;
   }
   if (!mayHoldSchema(mod, expression) && !libraryHolds(mod, expression)) return;

@@ -57,9 +57,10 @@ export function allowsUndefined(mod: ModuleAnalysis, type: Sync.Type): boolean {
  * Selects on schema data what a structural type can read: each of its properties
  * that is a field of the data, recursing into object-typed properties with the
  * field's selections (through lists and nullability). A list's targets are those
- * of its items, so arrays in the expected type are looked through.
+ * of its items, so arrays in the expected type are looked through. `given` is the type of the data itself where it is
+ * handed on, when `site` is that data: a member of a union it was narrowed to is the only one read there.
  */
-export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number): void {
+export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, given?: Sync.Type): void {
   if (!targets.length) return;
   // The place's own type is not all that is read of the data there: see `widenedTypes`.
   const around = functionAround(mod, site);
@@ -67,7 +68,7 @@ export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], 
   mod.widening = widenedTypes(mod, expected, { fns: handed ? mod.handingTo : around ? [around] : [], around, kept: handed ? undefined : keptIn(mod, site) });
   mod.nesting = new Set();
   try {
-    selectInto(mod, targets, expected, site, unseen, depth);
+    selectInto(mod, targets, expected, site, unseen, depth, 0, [], given);
   } finally {
     mod.widening = undefined;
     mod.nesting = undefined;
@@ -102,7 +103,7 @@ function functionAround(mod: ModuleAnalysis, node: Ast.Node): FnNode | undefined
 }
 
 function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, listDepth = 0,
-  via: readonly string[] = []): void {
+  via: readonly string[] = [], given?: Sync.Type): void {
   const { TypeFlags } = mod.host.backend.sync;
   if (!mod.nesting) return;
   if (depth > 8) return nestsTooDeep(mod, site);
@@ -115,26 +116,31 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
   }
   if (isLoose(mod, type)) return;
   if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
-    for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) selectInto(mod, targets, member, site, unseen, depth, listDepth, via);
+    for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) selectInto(mod, targets, member, site, unseen, depth, listDepth, via, given);
     return;
   }
   const { widening } = mod;
-  const memo = `${targets.map((target) => targetId(mod, target)).join(',')}:${type.id}${widening ? `:${mod.widenings.get(widening) ?? mod.widenings.set(widening, mod.widenings.size).get(widening)}` : ''}`;
+  const narrowed = given && narrowedTo(mod, given);
+  const memo = `${targets.map((target) => targetId(mod, target)).join(',')}:${type.id}:${narrowed?.id ?? ''}${widening ? `:${mod.widenings.get(widening) ?? mod.widenings.set(widening, mod.widenings.size).get(widening)}` : ''}`;
   if (mod.selectedExpected.has(memo)) return;
   mod.selectedExpected.add(memo);
   if (widening) sayLetOut(mod, widening, type.id, targets, type, site, listDepth > 0);
   for (const wider of widening?.types.get(type.id) ?? []) {
-    selectInto(mod, targets, wider, site, unseen ?? `it is handed on there to a place typed ${mod.checker.typeToString(wider)}`, depth, listDepth, via);
+    selectInto(mod, targets, wider, site, unseen ?? `it is handed on there to a place typed ${mod.checker.typeToString(wider)}`, depth, listDepth, via, given);
   }
 
   // Lists select on their items: TypeScript only lets lists go where arrays are expected.
   if (mod.facts.isList(type)) {
+    const items = narrowed && mod.facts.isList(narrowed) ? listItemTypes(mod, narrowed) : undefined;
     for (const element of listItemTypes(mod, type)) {
-      selectInto(mod, targets, element, site, unseen, depth + 1, listDepth + 1, via);
+      selectInto(mod, targets, element, site, unseen, depth + 1, listDepth + 1, via, items?.length === 1 ? items[0] : undefined);
     }
     return;
   }
-  const typenames = [...new Set(targets.flatMap((target) => mod.schema.possibleTypes(target.set.type)))].sort();
+  const possible = [...new Set(targets.flatMap((target) => mod.schema.possibleTypes(target.set.type)))].sort();
+  // `entry.__typename === 'Backfill' && <Row entry={entry} />`: the one type, not each the union can be.
+  const only = narrowed && mod.facts.onlyObjects(narrowed) ? possible.filter((name) => mod.facts.direct(narrowed).includes(name)) : [];
+  const typenames = only.length ? only : possible;
   const direct = mod.facts.direct(type);
   if (direct.length && unseen === undefined) return; // stays schema data, traced where it is read
   if (direct.length === 1 && via.length && !unseen!.endsWith('.') && !targets.some((target) => mod.schema.isAbstract(target.set.type))) {
@@ -239,6 +245,11 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
     if (child.length) selectInto(mod, child, types[index]!, site, unseen, depth + 1, 0, [...via, name]);
   });
   mod.nesting?.delete(nested);
+}
+
+/** The type of data where it is handed on, without null: what its `__typename` was compared with narrowed it to. */
+function narrowedTo(mod: ModuleAnalysis, given: Sync.Type): Sync.Type {
+  return withoutNullish(mod, constraintOf(mod, given));
 }
 
 /** A place whose type nests without end, or deeper than is followed: reported, and nothing more is selected for it. */
