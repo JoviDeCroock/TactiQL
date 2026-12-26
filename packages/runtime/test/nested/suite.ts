@@ -158,7 +158,8 @@ function createNestedSuite(view: View, forward: Bindings, direction: 'next' | 'p
       expect(lists.some((list) => ids.every((id, index) => list[index] === id))).toBe(true);
     }
   };
-  const strictApp = (client: Client, child: unknown) => h(view.StrictMode, null, app(client, child));
+  const strictApp = (client: Client, child: unknown) =>
+    view.StrictMode ? h(view.StrictMode, null, app(client, child)) : app(client, child);
   return {
     view,
     bindings,

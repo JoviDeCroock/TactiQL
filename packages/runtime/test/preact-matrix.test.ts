@@ -1,53 +1,5 @@
 import { describe } from 'vitest';
 import { matrixScenarios } from './matrix.ts';
-import type { View } from './scenarios.ts';
-import { window } from './dom.ts';
+import { bindings, frames, view } from './preact-view.ts';
 
-const { Component, h, options, render } = await import('preact');
-const { Suspense } = await import('preact/compat');
-const bindings = await import('../src/preact.ts');
-
-class Boundary extends Component<{ children?: unknown }, { error: Error | undefined }> {
-  override state = { error: undefined as Error | undefined };
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-  override render() {
-    return this.state.error ? h('p', null, `error: ${this.state.error.message}`) : (this.props.children as never);
-  }
-}
-
-let container: Element | undefined;
-
-const view: View = {
-  h: h as never,
-  Suspense,
-  Boundary,
-  render(tree) {
-    container ??= window.document.createElement('div') as unknown as Element;
-    render(tree as never, container);
-  },
-  text: () => container?.textContent ?? '',
-  frames() {
-    const original = options.requestAnimationFrame;
-    const held: (() => void)[] = [];
-    options.requestAnimationFrame = (callback) => void held.push(callback);
-    const paint = () => {
-      for (const frame of held.splice(0)) frame();
-    };
-    return {
-      paint,
-      release() {
-        paint();
-        options.requestAnimationFrame = original;
-      },
-    };
-  },
-  reset() {},
-  unmount() {
-    if (container) render(null, container);
-    container = undefined;
-  },
-};
-
-describe('policies under each cache setup (Preact)', () => matrixScenarios(view, bindings));
+describe('policies under each cache setup (Preact)', () => matrixScenarios({ ...view, frames }, bindings));

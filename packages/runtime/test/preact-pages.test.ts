@@ -2,57 +2,9 @@ import { describe } from 'vitest';
 import { connectScenarios } from './connect.ts';
 import { nestedScenarios } from './nested/suite.ts';
 import { policyScenarios } from './policy.ts';
-import type { View } from './scenarios.ts';
 import { scenarios } from './scenarios/suite.ts';
 import { verifyScenarios } from './verify-scenarios.ts';
-import { window } from './dom.ts';
-
-const { Component, h, render } = await import('preact');
-const { Suspense, StrictMode } = await import('preact/compat');
-const { createContext } = await import('preact');
-const { useContext, useEffect, useLayoutEffect, useState } = await import('preact/hooks');
-const bindings = await import('../src/preact.ts');
-
-class Boundary extends Component<{ children?: unknown }, { error: Error | undefined }> {
-  override state = { error: undefined as Error | undefined };
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-  override render() {
-    // A hand-written boundary: a click on its button resets it.
-    const reset = () => this.setState({ error: undefined });
-    return this.state.error
-      ? h('p', null, h('button', { 'data-reset': '', onClick: reset }, `error: ${this.state.error.message}`))
-      : (this.props.children as never);
-  }
-}
-
-let container: Element | undefined;
-
-const view: View = {
-  h: h as never,
-  Suspense,
-  StrictMode,
-  Boundary,
-  render(tree) {
-    if (!container) {
-      container = window.document.createElement('div') as unknown as Element;
-      window.document.body.appendChild(container as never);
-    }
-    render(tree as never, container);
-  },
-  text: () => container?.textContent ?? '',
-  hooks: { createContext, useContext, useState } as never,
-  effects: { useLayoutEffect: useLayoutEffect as never, useEffect: useEffect as never },
-  unmount() {
-    if (container) render(null, container);
-    container?.remove();
-    container = undefined;
-  },
-  reset() {
-    (container?.querySelector('[data-reset]') as HTMLElement | null)?.click();
-  },
-};
+import { bindings, view } from './preact-view.ts';
 
 describe('refetch and startPages (Preact)', () => {
   scenarios(view, bindings);
