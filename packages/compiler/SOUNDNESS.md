@@ -1047,10 +1047,9 @@ analysis.
 | `readRoots` | 1 | nodes | a declaration's position (its key) |
 | `fieldSitesIn` | 2 | nodes | the bodies of accessors declared in other files |
 | `runByHidden` | 1 | path |  |
-| `callWrites` | 2 | path |  |
-| `boundOf` | 2 | mixed | a const's initializer; and whether the bound function is a library's (path) |
+| `boundOf` | 1 | nodes | a const's initializer |
 | `libraryFunction` | 1 | path |  |
-| `invokedBy` | 1 | path |  |
+| `declaredInProject` | 1 | path |  |
 | `heldClass` | 2 | nodes | a const's initializer (the class it holds) |
 | `classesOf` | 2 | nodes | a class declaration's members |
 | `writeTarget` | 1 | own |  |
@@ -1058,7 +1057,6 @@ analysis.
 | `dataReach` | 1 | path | whether a type is a package's |
 | `handedWithRefused` | 1 | own | a parameter of a function of the module |
 | `bindingDiffers` | 1 | own |  |
-| `keepsInside` | 1 | path |  |
 | `builtinKeeps` | 1 | path |  |
 | `memberWritten` | 1 | identity |  |
 | `slotDefaults` | 1 | nodes | a parameter's or binding's default expression |

@@ -5,7 +5,7 @@
 import type { FieldSite, FnNode } from '../analysis-types.ts';
 import { LIST_NAMES } from '../analyze-tables.ts';
 import type { Ast } from '../../checker/backend.ts';
-import { ARRAY_CALLBACKS, ARRAY_MUTATORS, COLLECTION_MUTATORS, isExternalPath, OBJECT_MUTATORS, REFLECT_MUTATORS } from '../builtins.ts';
+import { ARRAY_CALLBACKS, ARRAY_MUTATORS, COLLECTION_MUTATORS, declaredInProject, OBJECT_MUTATORS, REFLECT_MUTATORS } from '../builtins.ts';
 import type { PropertyNames } from '../../checker/facts.ts';
 import { ANY_NAMES } from '../field-writes.ts';
 import { same } from '../../shared/node-keys.ts';
@@ -39,17 +39,11 @@ export function callWrites(mod: ModuleAnalysis,
     const name = target.text;
     const owner = calleeTarget(mod, target.receiver);
     const mutators = owner?.text === 'Object' ? OBJECT_MUTATORS : owner?.text === 'Reflect' ? REFLECT_MUTATORS : undefined;
-    if (owner && mutators?.has(name) && args[0]) {
-      const handle = owner.symbol && (owner.symbol.valueDeclaration ?? owner.symbol.declarations[0]);
-      if (!handle || isExternalPath(handle.path)) {
-        add(mutatorNames(mod, name, args), args[0], call, site, later);
-        return;
-      }
+    if (owner && mutators?.has(name) && args[0] && !declaredInProject(owner.symbol)) {
+      add(mutatorNames(mod, name, args), args[0], call, site, later);
+      return;
     }
-    const builtin = (() => {
-      const handle = target.symbol && (target.symbol.valueDeclaration ?? target.symbol.declarations[0]);
-      return !handle || isExternalPath(handle.path);
-    })();
+    const builtin = !declaredInProject(target.symbol);
     if (builtin && ARRAY_MUTATORS.has(name) && mayBeList(mod, target.receiver)) {
       add(LIST_NAMES, target.receiver, call, site, later);
       return;
@@ -264,9 +258,7 @@ export function boundOf(mod: ModuleAnalysis, value: Ast.Node, depth = 0): { fn: 
   const call = node as Ast.CallExpression;
   const member = calleeMember(mod, call.expression);
   if (member?.name !== 'bind') return undefined;
-  const target = calleeTarget(mod, call.expression);
-  const handle = target?.symbol && (target.symbol.valueDeclaration ?? target.symbol.declarations[0]);
-  if (handle && !isExternalPath(handle.path)) return undefined;
+  if (declaredInProject(calleeTarget(mod, call.expression)?.symbol)) return undefined;
   const [self, ...args] = call.arguments;
   if (self?.kind === k.SpreadElement) return undefined;
   return { fn: member.receiver, self, args };
