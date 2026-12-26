@@ -37,7 +37,7 @@ const SEVERITY = { error: DiagnosticSeverity.Error, warning: DiagnosticSeverity.
  * at (an argument added to the call it is about) can make it untrue. One of kind `project` stays
  * until the next whole check unless its own text changes.
  */
-export function moveEntries(entries: readonly Entry[], path: string, edits: readonly Edit[], text: string, before: string): Entry[] {
+function moveEntries(entries: readonly Entry[], path: string, edits: readonly Edit[], text: string, before: string): Entry[] {
   if (!edits.length) return [...entries];
   let moving = entries.map((entry) => ({ entry, diagnostic: entry.wire.diagnostic }));
   let current = before;
@@ -66,7 +66,7 @@ function relatedIn(entry: Entry, diagnostic: Entry['wire']['diagnostic'], path: 
  * Entries of another file, whose related locations in `path` move through edits of its text (as
  * `moveEntries`; an edit of a related location does not drop the entry). Undefined: none is there.
  */
-export function moveRelated(entries: readonly Entry[], path: string, edits: readonly Edit[], text: string): Entry[] | undefined {
+function moveRelated(entries: readonly Entry[], path: string, edits: readonly Edit[], text: string): Entry[] | undefined {
   if (!edits.length || !entries.some((entry) => entry.wire.diagnostic.related?.some((each) => each.file === path))) return undefined;
   const index = new LineIndex(text);
   return entries.map((entry) => {
@@ -89,7 +89,7 @@ function withoutRelatedIn(entry: Entry, path: string, edit: Edit): Entry {
 }
 
 /** A diagnostic as published; `say`: its text with the commands it names as the project runs them (`runnable`). */
-export function lspDiagnostic(entry: Entry, uriOf: (path: string) => string, say: (text: string) => string): LspDiagnostic {
+function lspDiagnostic(entry: Entry, uriOf: (path: string) => string, say: (text: string) => string): LspDiagnostic {
   const { diagnostic, range, related } = entry.wire;
   return {
     range,
@@ -104,7 +104,7 @@ export function lspDiagnostic(entry: Entry, uriOf: (path: string) => string, say
 
 
 /** How fixes reach the editor: the files' versions and text now, and what the client takes. */
-export interface FixContext {
+interface FixContext {
   /** The version of an open document (null: not open). */
   versionOf: (file: string) => number | null;
   /** A file's text now: the open document's, else the disk's. */
@@ -128,7 +128,7 @@ function unchanged(entry: Entry, textOf: FixContext['textOf'], hashes = new Map<
 }
 
 /** A fix's edit, each open document at its version. */
-export function editOf(entry: Entry, context: FixContext): WorkspaceEdit {
+function editOf(entry: Entry, context: FixContext): WorkspaceEdit {
   const byFile = new Map<string, TextDocumentEdit>();
   for (const edit of entry.wire.edits) {
     let change = byFile.get(edit.file);
@@ -148,7 +148,7 @@ export function editOf(entry: Entry, context: FixContext): WorkspaceEdit {
  * the text again then (`applyFix`): an edit handed out cannot be taken back. A client that
  * applies no edit the server sends gets only the first kind.
  */
-export function codeActionsOf(entries: readonly Entry[], path: string, range: Range, ids: ReadonlySet<number>, context: FixContext): CodeAction[] {
+function codeActionsOf(entries: readonly Entry[], path: string, range: Range, ids: ReadonlySet<number>, context: FixContext): CodeAction[] {
   const actions: CodeAction[] = [];
   const seen = new Set<string>();
   const hashes = new Map<string, string>();

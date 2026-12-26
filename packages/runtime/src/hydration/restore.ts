@@ -169,7 +169,7 @@ export const ownerOf = (owner: WeakRef<Hydration> | null): Hydration | undefined
  * once (companions, see `nameTab`) each take the payloads of their own boundaries, also of one
  * server request.
  */
-export function ownsPayload(hydration: Hydration, payload: Pick<HydrationPayload, 'results' | 'request' | 'session'>, tab?: string): boolean {
+function ownsPayload(hydration: Hydration, payload: Pick<HydrationPayload, 'results' | 'request' | 'session'>, tab?: string): boolean {
   if (onServer()) return true;
   const { results } = payload;
   const request = requestOf(tab, payload.request);

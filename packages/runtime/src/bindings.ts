@@ -182,9 +182,6 @@ export interface Bindings {
  */
 const committed = new WeakSet<Client>();
 
-export { skippedBy };
-
-export { sameShape };
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 const IDLE = Object.freeze({ pending: false, error: undefined });
 const NOT_STALE: Handed = Object.freeze({ errors: NO_ERRORS, stale: false, refreshing: false });
@@ -202,7 +199,7 @@ const NETWORK_POLICIES: ReadonlySet<string> = new Set(['network-only', 'cache-an
 const waited = new WeakMap<Client, Map<number, number>>();
 
 /** A render waited for this request, which came in without an error. */
-export function waitedFor(client: Client, key: number): void {
+function waitedFor(client: Client, key: number): void {
   let byKey = waited.get(client);
   if (!byKey) waited.set(client, (byKey = new Map()));
   byKey.set(key, now());
@@ -215,7 +212,7 @@ function justWaited(client: Client, key: number): boolean {
 }
 
 /** A render that mounted with what was waited for committed: the next request follows its policy. */
-export function mountedWith(client: Client, key: number): void {
+function mountedWith(client: Client, key: number): void {
   waited.get(client)?.delete(key);
 }
 

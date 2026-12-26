@@ -44,7 +44,7 @@ function fieldOf(
 }
 
 /** A response path as field names; list indexes stay. Without a document, the compiler's `_hash` suffix is dropped. */
-export function fieldPath(document: DocumentInput | undefined, path: readonly (string | number)[]): (string | number)[] {
+function fieldPath(document: DocumentInput | undefined, path: readonly (string | number)[]): (string | number)[] {
   const ast = document as unknown as DocumentNode | undefined;
   let selections = ast?.definitions?.find((definition) => definition.kind === 'OperationDefinition')?.selectionSet?.selections;
   return path.map((step) => {

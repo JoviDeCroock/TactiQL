@@ -9,7 +9,7 @@ import { changes, listsPart, writtenPart } from './mutations.ts';
 import { agreesFor, before, bySeq, forget, overlaps, review, showsHidden, sweep, update } from './review.ts';
 import { activate, deactivate, keyState, patched } from './staleness.ts';
 import { applicable, apply, contains, equal, merge, patchWith, sameContext, shapesOf } from './patching.ts';
-import { collectResult, isObject, rebuildTypenames } from './entities.ts';
+import { collectResult, rebuildTypenames } from './entities.ts';
 import { deciding, type Entity, type Inserted, type Overlay, type Store } from './model.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -259,17 +259,6 @@ export function keepsValue(store: Store, overlay: Overlay, inserted: Inserted, n
     console.warn(`tactiql: the result of ${overlay.name} has no "${after.missing}" for the object it inserts, which its list reads: the row keeps the value's fields until the list, asked again, answers.`);
   }
   return true;
-}
-
-/** `base` with what `top` has, nested objects merged the same way. */
-export function over(base: Record<string, unknown>, top: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...base };
-  for (const [name, value] of Object.entries(top)) {
-    // `in` first: the value may hold query data, whose development guard throws on fields it does not select.
-    const under = name in base ? base[name] : undefined;
-    out[name] = isObject(under) && isObject(value) ? over(under, value) : value;
-  }
-  return out;
 }
 
 /**
