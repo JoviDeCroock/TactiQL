@@ -433,9 +433,8 @@ export function callbacks(suite: Suite): void {
   it('compiles a component whose callback nobody in the project passes, selecting only what it reads', () => {
     const result = compiler.transform(file('callbacks/Unbound.tsx'))!;
     expect(result.diagnostics).toEqual([]);
-    expect(compiler.analyze(file('callbacks/Unbound.tsx'))!.fragments.get('Unbound_todo')!.set.fields.has('text')).toBe(
-      true,
-    );
+    const { set } = compiler.analyze(file('callbacks/Unbound.tsx'))!.fragments.get('Unbound_todo')!;
+    expect([[...set.fields.keys()], set.inline.size, set.spreads.size]).toEqual([['text'], 0, 0]);
   });
 
   it('reports callbacks the compiler cannot connect to where they are called', () => {
