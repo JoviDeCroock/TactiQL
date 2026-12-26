@@ -90,6 +90,17 @@ export async function tactiql(...args: string[]) {
   return answer(full, await runHere(fixture, full));
 }
 
+/** Runs the CLI in another of the compiler's fixtures, with a config of its own. */
+export function onFixture(name: string, options: object = {}) {
+  const root = join(fixture, '..', name);
+  const own = join(scratch, `${name}.config.json`);
+  writeFileSync(own, JSON.stringify({ root, schema: 'schema.graphql', backend: 'typescript', ...options }));
+  return async (...args: string[]) => {
+    const full = [...args, '--config', own];
+    return answer(full, await runHere(root, full));
+  };
+}
+
 /** Runs the built CLI in the fixture, with its config, in a process of its own: for what crosses the process boundary. */
 export function tactiqlProcess(...args: string[]) {
   const full = [...args, '--config', config];
