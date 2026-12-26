@@ -3,7 +3,7 @@
  * depends on a changed module (a definition on its readers, a component on its
  * children, any compiled module on the schema) must be transformed again.
  */
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
@@ -11,18 +11,14 @@ import { liveWatchdogs } from '@tactiql/compiler';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
+import { edit as change, fixtureProject } from './fixture-project.ts';
 import { viteBuildWatch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = join(here, '.scratch', `watch-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function project(name: string): string {
-  const root = join(scratch, name);
-  mkdirSync(scratch, { recursive: true });
-  cpSync(join(here, 'vitest-fixture'), root, { recursive: true });
-  return root;
-}
+const project = (name: string) => fixtureProject(join(scratch, name));
 
 /** The last edit, and how many builds had started before it: the builds after it show it. */
 let edited = { file: '', after: 0 };
@@ -31,11 +27,8 @@ let edited = { file: '', after: 0 };
 let started = () => 0;
 
 function edit(root: string, file: string, from: string, to: string): void {
-  const path = join(root, file);
-  const text = readFileSync(path, 'utf8');
-  expect(text).toContain(from);
   edited = { file, after: started() };
-  writeFileSync(path, text.replace(from, to));
+  change(root, file, from, to);
 }
 
 /** Watcher events, as Rollup and Rolldown emit them. */

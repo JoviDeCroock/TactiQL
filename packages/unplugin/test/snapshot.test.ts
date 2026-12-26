@@ -7,10 +7,9 @@
  * operations were renamed since the committed one. The tests wait for the file by what it
  * holds, and for each write by its end (`scheduleSnapshot`'s `written`), never for a time.
  */
-import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
@@ -19,10 +18,10 @@ import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import { tactiql } from '../src/index.ts';
 import tactiqlRollup from '../src/rollup.ts';
+import { edit, fixtureProject } from '../../vite-plugin/test/fixture-project.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
-const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-snapshot-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const SNAPSHOT = 'tactiql.operations.graphql';
@@ -30,17 +29,9 @@ const config = { schema: 'schema.graphql', snapshot: true };
 const entries = ['name', 'contact', 'card', 'settings'];
 
 function project(name: string): string {
-  const root = join(scratch, name);
-  cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+  const root = fixtureProject(join(scratch, name));
   linkRuntime(root);
   return root;
-}
-
-function edit(root: string, file: string, from: string, to: string): void {
-  const path = join(root, file);
-  const text = readFileSync(path, 'utf8');
-  expect(text).toContain(from);
-  writeFileSync(path, text.replace(from, to));
 }
 
 const snapshot = (root: string) =>
