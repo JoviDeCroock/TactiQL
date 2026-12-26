@@ -1,15 +1,11 @@
 /** Functions kept in values (a const Map, a prototype, a default, a factory): the call runs each one it may be. Run by `soundness.test.ts`. */
 import { basename } from 'node:path';
-import { beforeAll, expect, it } from 'vitest';
-import { screenFixtureOf, why, whyFile, type Compiler } from '../../src/index.ts';
+import { expect, it } from 'vitest';
+import { screenFixtureOf, why, whyFile } from '../../src/index.ts';
 import { file } from './projects.ts';
 import type { Suite } from './suite.ts';
 
 export function functionsHeld(suite: Suite): void {
-  let ownCompiler: Compiler;
-  beforeAll(() => {
-    ownCompiler = suite.ownCompiler;
-  });
   const { compile, compilerOf, documents, errors, exported, failures, flat, reportedDocuments, run, runProgram } =
     suite;
 
@@ -504,7 +500,7 @@ export function functionsHeld(suite: Suite): void {
       expect([fn, ran.value, ran.sent.length]).toEqual([fn, value, 2]);
     }
     // What it reads counts as a static import's does: `tactiql why` names the hop, the insert check (TACTIQL1129), the screen's fixture.
-    const read = why(ownCompiler, file('lazyDetails.tsx'), 5, 18)!.operations.find(
+    const read = why(suite.ownCompiler, file('lazyDetails.tsx'), 5, 18)!.operations.find(
       (inclusion) => inclusion.operation.name === 'lazyParents_FromDefaultQuery',
     )!;
     expect(read.through).toEqual([
@@ -515,7 +511,7 @@ export function functionsHeld(suite: Suite): void {
         /^9:108 TACTIQL1129 The value addTodo\(\) inserts into query\.todos\(\{ limit: 30 \}\) has no "text", which lazyDetails_LazyDetails_todo \(lazyDetails\.tsx:5\) reads/,
       ),
     ]);
-    expect(screenFixtureOf(ownCompiler, 'FromLazyOfMemo', { files: [file('lazyParents.tsx')] })!.code).toBe(
+    expect(screenFixtureOf(suite.ownCompiler, 'FromLazyOfMemo', { files: [file('lazyParents.tsx')] })!.code).toBe(
       "mockClient({ query: { todos: [{ author: { name: 'name' } }] } })",
     );
   });

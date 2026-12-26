@@ -2,13 +2,14 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { file } from './projects.ts';
-import type { Suite } from './suite.ts';
+import { selectedFields, type Suite } from './suite.ts';
 
 export function libraries(suite: Suite): void {
   const { compile, documents, errors, exported, failures, flat, reportedDocuments } = suite;
 
+  const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
+
   it('refuses schema data handed to a callee it cannot see into through .call(), .apply(), Reflect.apply() or as a copy (QA13 #9)', () => {
-    const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
     expect(errors('opaqueHandoffErrors.ts').sort(byLine)).toEqual([
       '8:50 TACTIQL1007',
       '13:40 TACTIQL1007',
@@ -31,7 +32,6 @@ export function libraries(suite: Suite): void {
   it('refuses schema data handed whole to a function that reads or lists every field (QA13 #10)', () => {
     // Was (66fe9fc7): each compiled, the query selecting `id` only, so the string, keys or response held whatever other code
     // happened to read. Now TACTIQL1351 asks for the fields by name, in the literal that holds the data where one does.
-    const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
     expect(errors('wholeReadErrors.ts').sort(byLine)).toEqual(
       ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '56:35'].map(
         (at) => `${at} TACTIQL1351`,
@@ -69,15 +69,12 @@ export function libraries(suite: Suite): void {
     // `unknown`, `object` or `{}` was taken to read nothing, so `sortBy(todos, 'text')`, an `accessorKey` and a chart's
     // `data: any[]` read fields that were never fetched.
     const docs = documents('libraryKeys.ts');
-    const fields = (name: string) =>
-      new Set(
-        docs[`libraryKeys_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(
-          /\b[a-z]\w*\b/g,
-        ),
-      );
     expect(
       Object.fromEntries(
-        exported('libraryKeys.ts').map((name) => [name, [...fields(name)].filter((field) => field !== 'id').sort()]),
+        exported('libraryKeys.ts').map((name) => [
+          name,
+          selectedFields(docs[`libraryKeys_${name}Query`]!).filter((field) => field !== 'id'),
+        ]),
       ),
     ).toEqual({
       Sorted: ['text'],
@@ -175,16 +172,7 @@ export function libraries(suite: Suite): void {
       return Object.fromEntries(
         exported(file).map((name) => [
           name,
-          [
-            ...new Set(
-              docs[`${prefix}_${name}Query`]!.replace(
-                /^query \w+|__typename|todos?\([^)]*\)|todos?_\w+|fragment \w+ on \w+|\.\.\.\s*\w+/g,
-                '',
-              ).match(/\b[a-z]\w*\b/g),
-            ),
-          ]
-            .filter((field) => field !== 'id' && field !== 'on')
-            .sort(),
+          selectedFields(docs[`${prefix}_${name}Query`]!).filter((field) => field !== 'id'),
         ]),
       );
     };
@@ -283,11 +271,7 @@ export function libraries(suite: Suite): void {
     // calls with each row, its parameter typed as one (annotatedRows.tsx; was TACTIQL1352 with a TACTIQL1001 at the read).
     expect(errors('rechartsChartsErrors.tsx')).toEqual(['17:21 TACTIQL1352']);
     const keyFunction = reportedDocuments('rechartsChartsErrors.tsx').rechartsChartsErrors_KeyFunctionQuery!;
-    expect(
-      [
-        ...new Set(keyFunction.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g)),
-      ].filter((field) => field !== 'id'),
-    ).toEqual(['tags']);
+    expect(selectedFields(keyFunction).filter((field) => field !== 'id')).toEqual(['tags']);
   });
 
   it("says a column helper's function that reads the row by lodash's get with a path, naming the path, with plain rows that keep it (QA20a)", () => {

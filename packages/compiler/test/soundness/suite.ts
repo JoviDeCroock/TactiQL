@@ -50,6 +50,18 @@ export const rootFields = (document: string, field: 'todos' | 'todo') =>
     .split(' ')
     .filter((name) => name && name !== '__typename' && name !== 'id');
 
+/** The names a document selects at any depth, sorted, without __typename. */
+export const selectedFields = (document: string) =>
+  [
+    ...new Set(
+      document
+        .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+|fragment \w+ on \w+|\.\.\.\s*\w+/g, '')
+        .match(/\b[a-z]\w*\b/g),
+    ),
+  ]
+    .filter((field) => field !== 'on')
+    .sort();
+
 /** The compilers of the three projects on one checker, for every part of `soundness.test.ts`, and how a part compiles and runs a fixture. */
 export function createSuite(backend: BackendName) {
   const suite = { backend } as {
@@ -109,6 +121,14 @@ export function createSuite(backend: BackendName) {
         ? `${read.line}:${read.column} ${diagnostic.code}`
         : `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
     });
+
+  /** What a module reports in one of its functions. */
+  const diagnosticsIn = (name: string, fn: string) => {
+    const lines = readFileSync(file(name), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes(`function ${fn}(`)) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    return compile(name).diagnostics.filter((d) => d.line >= start && d.line <= end);
+  };
 
   /** The functions a module exports, in order. */
   const exported = (name: string) =>
@@ -308,23 +328,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         reducerOrOptions?: unknown,
         options?: { pause?: boolean },
       ) => {
-        const variableValues = JSON.parse(JSON.stringify(variables ?? {}));
-        sent.push({ operation: artifact.name, variables: variableValues });
         const reducer =
           typeof reducerOrOptions === 'function'
             ? (reducerOrOptions as (previous: unknown, event: unknown) => unknown)
             : undefined;
-        if ((reducer ? options : (reducerOrOptions as typeof options))?.pause) return undefined;
-        const result = executeSync({
-          schema,
-          document: parse(artifact.document),
-          rootValue: rootValue(),
-          variableValues,
-        });
-        expect(result.errors).toBeUndefined();
-        const event = (
-          guardData(JSON.parse(JSON.stringify(result.data)), artifact, variables) as Record<string, unknown>
-        )[field];
+        if ((reducer ? options : (reducerOrOptions as typeof options))?.pause)
+          return void sent.push({ operation: artifact.name, variables: JSON.parse(JSON.stringify(variables ?? {})) });
+        const event = (execute(artifact, variables) as Record<string, unknown>)[field];
         return reducer ? reducer(undefined, event) : event;
       };
     // Every page, one after another, as the runtime loads them.
@@ -503,6 +513,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     adhoc,
     compile,
     compilerOf,
+    diagnosticsIn,
     documents,
     errors,
     exported,

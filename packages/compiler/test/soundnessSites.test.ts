@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
+import { ABSTRACT, MEMBER } from './chain.ts';
 import { withinMeasure } from './measures.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -17,10 +18,6 @@ const fixtures = join(here, 'fixtures');
 
 /** A line that asks the checker for a call's signature, or reads the declaration of one. */
 const SITE = /getResolvedSignature|calleeFunction\(|signature\.declaration|this\.signatureOf\(|\bsignatureOf\(mod\b/;
-/** A member of a class (`CLASS`), at the indentation of one. */
-const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get |abstract )*([\w$]+)(?:<[^>]*>)?\(/;
-/** A member declared `abstract` in a base class: a signature with no body, so never a site. */
-const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
 const CLASS = /^(?:export )?(?:abstract )?class /;
 /** A function at the top of a module. */
 const FUNCTION = /^(?:export )?(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(/;

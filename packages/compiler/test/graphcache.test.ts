@@ -32,6 +32,17 @@ async function load(code: string): Promise<{
   return (await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)).graphcache;
 }
 
+/** The keys of the module, run under this NODE_ENV. */
+async function keysIn(code: string, environment: string) {
+  const before = process.env.NODE_ENV;
+  process.env.NODE_ENV = environment;
+  try {
+    return (await load(`${code}\n// ${environment}\n`)).keys!;
+  } finally {
+    process.env.NODE_ENV = before;
+  }
+}
+
 const scratch: string[] = [];
 afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -105,17 +116,8 @@ describe('graphql.cache.ts', () => {
     `);
     // Keyed by slug: none of the three has it. Graphcache would key Plain by its id and Underscore by its _id.
     const code = generateGraphcacheModule(model, { keyFields: ['slug'], schema: false });
-    const keysIn = async (environment: string) => {
-      const before = process.env.NODE_ENV;
-      process.env.NODE_ENV = environment;
-      try {
-        return Object.keys((await load(`${code}\n// ${environment}\n`)).keys!).sort();
-      } finally {
-        process.env.NODE_ENV = before;
-      }
-    };
-    expect(await keysIn('development')).toEqual(['Payload', 'Plain', 'Underscore']);
-    expect(await keysIn('production')).toEqual(['Plain', 'Underscore']);
+    expect(Object.keys(await keysIn(code, 'development')).sort()).toEqual(['Payload', 'Plain', 'Underscore']);
+    expect(Object.keys(await keysIn(code, 'production')).sort()).toEqual(['Plain', 'Underscore']);
   });
 
   it("follows the config's keys in both lists: a type given key fields has a key, one set to null with an id stays in production builds", async () => {
@@ -128,21 +130,12 @@ describe('graphql.cache.ts', () => {
     `);
     const keys = { Repo: ['nameWithOwner'], Reaction: null, Money: null };
     const code = generateGraphcacheModule(model, { keyFields: ['id'], keys, schema: false });
-    const keysIn = async (environment: string) => {
-      const before = process.env.NODE_ENV;
-      process.env.NODE_ENV = environment;
-      try {
-        return (await load(`${code}\n// ${environment}\n`)).keys!;
-      } finally {
-        process.env.NODE_ENV = before;
-      }
-    };
-    const development = await keysIn('development');
+    const development = await keysIn(code, 'development');
     // Repo: its own key, not keyless. Reaction: set to null, and Graphcache would key it by its id.
     expect(Object.keys(development).sort()).toEqual(['Money', 'Plain', 'Reaction', 'Repo']);
     expect(development.Repo!({ id: '1', nameWithOwner: 'a/b' })).toBe('a/b');
     expect(development.Reaction!({ id: '1' })).toBe(null);
-    expect(Object.keys(await keysIn('production')).sort()).toEqual(['Reaction', 'Repo']);
+    expect(Object.keys(await keysIn(code, 'production')).sort()).toEqual(['Reaction', 'Repo']);
     // With keyFields false only the types keys names, sorted into the same two lists.
     const named = generateGraphcacheModule(model, { keyFields: [], keys, schema: false });
     expect(named).toMatch(/const keyless = \[\n {2}'Reaction',\n\];/);

@@ -2,22 +2,33 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { file } from './projects.ts';
-import type { Suite } from './suite.ts';
+import { selectedFields, type Suite } from './suite.ts';
 
 export function tablesAndCharts(suite: Suite): void {
   const { compile, documents, errors, exported, failures, flat, reportedDocuments } = suite;
+
+  /** What each export of a module selects under its root field. */
+  const selected = (name: string) => {
+    const docs = documents(name);
+    return Object.fromEntries(
+      exported(name).map((fn) => [
+        fn,
+        flat(
+          docs[`${name.replace('.tsx', '')}_${fn}Query`]!.replace(
+            /^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g,
+            '',
+          ),
+        ).trim(),
+      ]),
+    );
+  };
 
   it("selects what a generic class component's columns name and read of its rows, as a generic function component's (AG Grid)", () => {
     // Was: nothing selected and nothing said for the class (`class Grid<TData> extends Component<GridProps<TData>>`): its
     // element resolves to `Component`'s constructor, whose type parameters are not the row's, and a const handed to a
     // prop of a component without a body was taken for a list the component may write. A `field` typed by a path type
     // selects the path; a renderer typed `any` is followed through its parameter's annotation.
-    const docs = documents('classGrid.tsx');
-    const fields = (name: string) =>
-      docs[`classGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-    expect(Object.fromEntries(exported('classGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+    expect(selected('classGrid.tsx')).toEqual({
       Field: '{ { text } }',
       FieldFn: '{ { text } }',
       Path: '{ { author { name todos { } } } }',
@@ -67,12 +78,7 @@ export function tablesAndCharts(suite: Suite): void {
     // Was: the const form selected nothing and said nothing, and the inline forms were TACTIQL1001 ("receive the data as a
     // parameter"): a function written in the element gets `NoInfer<Todo>`, which was not taken for a Todo, and a const
     // handed to a prop of a package's component was taken for a list the component may write.
-    const docs = documents('dataGrid.tsx');
-    const fields = (name: string) =>
-      docs[`dataGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-    expect(Object.fromEntries(exported('dataGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+    expect(selected('dataGrid.tsx')).toEqual({
       Held: '{ { done text } }',
       Inline: '{ { text } }',
       InlineProps: '{ { author { name } } }',
@@ -119,22 +125,10 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('walks rows and columns handed to a library in a spread as if written as props or arguments, and says a spread it cannot read', () => {
-    const fields = (file: string, operation: string) =>
-      [
-        ...new Set(
-          documents(file)
-            [operation]!.replace(
-              /^query \w+|__typename|todos?\([^)]*\)|todos?_\w+|fragment \w+ on \w+|\.\.\.\s*\w+/g,
-              '',
-            )
-            .match(/\b[a-z]\w*\b/g) ?? [],
-        ),
-      ]
-        .filter((field) => field !== 'on')
-        .sort();
+    const docs = documents('gridSpreads.tsx');
     expect(
       Object.fromEntries(
-        exported('gridSpreads.tsx').map((name) => [name, fields('gridSpreads.tsx', `gridSpreads_${name}Query`)]),
+        exported('gridSpreads.tsx').map((name) => [name, selectedFields(docs[`gridSpreads_${name}Query`]!)]),
       ),
     ).toEqual({
       Held: ['text'],
@@ -155,7 +149,7 @@ export function tablesAndCharts(suite: Suite): void {
     });
     // The rows a later prop or spread takes the place of select nothing of the columns.
     for (const name of ['LaterProp', 'LaterPropFn', 'LaterSpread', 'LaterSpreadFn'])
-      expect(fields('gridSpreads.tsx', `gridSpreads_${name}Query2`), name).toEqual([]);
+      expect(selectedFields(docs[`gridSpreads_${name}Query2`]!), name).toEqual([]);
     // A parameter of the whole props: TACTIQL1007 at the spread. Columns from a parameter: TACTIQL1352 at them, the rows in
     // the rest followed. A parameter spread as a library's arguments: TACTIQL1007 at it, with the arguments one by one.
     expect(errors('gridSpreadsErrors.tsx')).toEqual([
@@ -440,12 +434,7 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
-    const docs = documents('wideGrid.tsx');
-    const fields = (name: string) =>
-      docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-    expect(Object.fromEntries(exported('wideGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+    expect(selected('wideGrid.tsx')).toEqual({
       Held: '{ { done text } }',
       Inline: '{ { done } }',
     });
@@ -453,12 +442,7 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('selects what a cell function reads of a row the library types with a type over it (Readonly, Partial, R & {}, Simplify)', () => {
-    const docs = documents('libraryMarkers.tsx');
-    const fields = (name: string) =>
-      docs[`libraryMarkers_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-    expect(Object.fromEntries(exported('libraryMarkers.tsx').map((name) => [name, fields(name)]))).toEqual({
+    expect(selected('libraryMarkers.tsx')).toEqual({
       Readonly: '{ { text } }',
       Partial: '{ { done } }',
       Empty: '{ { text } }',
@@ -476,15 +460,7 @@ export function tablesAndCharts(suite: Suite): void {
       return Object.fromEntries(
         exported(file).map((name) => [
           name,
-          [
-            ...new Set(
-              docs[`${prefix}_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(
-                /\b[a-z]\w*\b/g,
-              ),
-            ),
-          ]
-            .filter((field) => field !== 'id')
-            .sort(),
+          selectedFields(docs[`${prefix}_${name}Query`]!).filter((field) => field !== 'id'),
         ]),
       );
     };
@@ -598,14 +574,7 @@ export function tablesAndCharts(suite: Suite): void {
       Object.fromEntries(
         exported('annotatedRowsLabels.tsx').map((name) => [
           name,
-          [
-            ...new Set(
-              labelled[`annotatedRowsLabels_${name}Query`]!.replace(
-                /^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g,
-                '',
-              ).match(/\b[a-z]\w*\b/g),
-            ),
-          ].sort(),
+          selectedFields(labelled[`annotatedRowsLabels_${name}Query`]!),
         ]),
       ),
     ).toEqual({
@@ -755,17 +724,11 @@ export function tablesAndCharts(suite: Suite): void {
 
   it('selects what columns the code makes name or read of the rows, and says where a column hands a row on (merge-21 #2)', () => {
     const docs = documents('libraryColumnsMade.tsx');
-    const fields = (name: string) =>
-      new Set(
-        docs[`libraryColumnsMade_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(
-          /\b[a-z]\w*\b/g,
-        ),
-      );
     expect(
       Object.fromEntries(
         exported('libraryColumnsMade.tsx').map((name) => [
           name,
-          [...fields(name)].filter((field) => field !== 'id').sort(),
+          selectedFields(docs[`libraryColumnsMade_${name}Query`]!).filter((field) => field !== 'id'),
         ]),
       ),
     ).toEqual({
@@ -785,15 +748,13 @@ export function tablesAndCharts(suite: Suite): void {
 
   it('selects what callbacks of a library read of a row they reach through its types, or says where it goes (TanStack cell, Dec 12)', () => {
     const docs = documents('libraryCallbackReach.tsx');
-    const fields = (name: string) =>
-      new Set(
-        docs[`libraryCallbackReach_${name}Query`]!.replace(
-          /^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g,
-          '',
-        ).match(/\b[a-z]\w*\b/g),
-      );
     expect(
-      Object.fromEntries(exported('libraryCallbackReach.tsx').map((name) => [name, [...fields(name)].sort()])),
+      Object.fromEntries(
+        exported('libraryCallbackReach.tsx').map((name) => [
+          name,
+          selectedFields(docs[`libraryCallbackReach_${name}Query`]!),
+        ]),
+      ),
     ).toEqual({
       Rendered: ['text'],
       Destructured: ['done'],
