@@ -1,7 +1,7 @@
 /**
  * The component a loader handed to `lazy()` (React, `preact/compat`) or `dynamic()`
  * (`next/dynamic`) loads, read from its code: the `import()` call and the export taken of
- * the module. One reading for every use: what a JSX tag renders (`analyze.ts`) and what a
+ * the module. One reading for every use: what a JSX tag renders (`loaded-components.ts`) and what a
  * server module reaches (`server.ts`). Syntax only: the caller resolves the specifier.
  *
  * Forms followed, with an expression or a block body, `async` or not:

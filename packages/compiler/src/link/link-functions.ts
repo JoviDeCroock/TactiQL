@@ -2,8 +2,7 @@
  * Linking's module-level helpers: the TACTIQL2005 recipe for each reason a site cannot have
  * keys of its own, the fields a validation error points at, flattening a selection,
  * following a fragment's arguments to their values (`follow`, `evaluate`, `substitute`), the
- * variables a document uses, and whether a write reaches a read. Moved from link.ts
- * unchanged; `Linker` (link.ts) and `OperationLink` (operation-link.ts) import them.
+ * variables a document uses, and whether a write reaches a read.
  */
 import { createHash } from 'node:crypto';
 import {

@@ -150,8 +150,6 @@ function assignedThrough(mod: ModuleAnalysis, references: readonly Ast.Node[], d
   return undefined;
 }
 
-/** The expressions a function with a body returns, when every way out of it is a `return` of one. */
-
 /** `listWrite` through the given names of a list or object. */
 function writeThrough(mod: ModuleAnalysis, references: readonly Ast.Node[], depth: number): Ast.Node | undefined {
   const seen = new Set<string>();
@@ -304,7 +302,7 @@ function unreadThrough(mod: ModuleAnalysis, u: UnreadWalk, name: Ast.Node): Ast.
   return undefined;
 }
 
-// What a function is given at `index` (`items`: its array method callback gets items there).
+// What a function is given at `index`.
 function unreadParameter(mod: ModuleAnalysis, u: UnreadWalk, fn: FnNode, index: number, at: Ast.Node): Ast.Node | undefined {
   const parameter = fn.parameters[index];
   if (!parameter) return fn.parameters.length && fn.parameters[fn.parameters.length - 1]!.dotDotDotToken ? at : undefined;

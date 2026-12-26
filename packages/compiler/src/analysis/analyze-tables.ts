@@ -1,7 +1,6 @@
 /**
  * The analysis's constant tables: the names compiled code binds, the built-ins and hooks it
- * knows by name, the runtime's paths, its depth limits and its shared empty values. Moved from
- * analyze.ts unchanged; analyze.ts imports them back.
+ * knows by name, the runtime's paths, its depth limits and its shared empty values.
  */
 import type { KeyRewrites } from './analysis-results.ts';
 import { CONNECT, DEFINE_PAGES, DEFINE_QUERY, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from '../schema/codegen.ts';

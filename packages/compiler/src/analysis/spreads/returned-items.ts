@@ -76,7 +76,7 @@ export function returnsItem(mod: ModuleAnalysis, callback: Ast.Node): boolean {
   return !returned || returned.some((value) => holds(value, 0));
 }
 
-/** The expressions a function with a body returns, when every way out of it is a `return` of one. */
+/** What a function's own `return x` statements (or its expression body) give, also when other ways out give nothing; undefined for no body, an empty one or only bare returns. */
 export function returnedExpressions(mod: ModuleAnalysis, fn: FnNode | Ast.GetAccessorDeclaration | Ast.ConstructorDeclaration): Ast.Node[] | undefined {
   const k = mod.kind;
   const body = fn.body;

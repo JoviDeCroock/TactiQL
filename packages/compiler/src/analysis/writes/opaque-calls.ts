@@ -322,7 +322,7 @@ function typeCoercionRuns(mod: ModuleAnalysis, type: Sync.Type, depth: number): 
   if (mod.facts.isList(type)) {
     return mod.facts.typeArguments(type).some((element) => typeCoercionRuns(mod, element, depth + 1));
   }
-  // A function converts with `Function.prototype.toString`, unless it has a method of its own.
+  // A value of a project function counts too: only a type of the library runs nothing of the project.
   const symbol = type.getSymbol();
   return !symbol || !libraryType(mod, symbol);
 }
@@ -346,7 +346,7 @@ export function awaitTypeRuns(mod: ModuleAnalysis, awaited: Sync.Type): boolean 
 
 /**
  * Whether a type's symbol is the library's: declared in a default lib file, and elsewhere only by interfaces that add
- * to it (`declare global { interface Promise<T> { ... } }`), which change its type, not what runs (QA13 #17).
+ * to it (`declare global { interface Promise<T> { ... } }`), which change its type, not what runs.
  */
 export function libraryType(mod: ModuleAnalysis, symbol: Sync.Symbol): boolean {
   return libraryDeclarations(mod, symbol.declarations);

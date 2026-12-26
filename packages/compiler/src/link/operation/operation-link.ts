@@ -1,8 +1,7 @@
 /**
  * Linking one operation (`Linker.link`): the fragments it spreads, resolved into the
  * documents it is sent as (inline and native), with what the cache needs selected and the
- * problems found on the way. Moved from link.ts unchanged; `Linker` there makes one per
- * operation.
+ * problems found on the way. `Linker` (link.ts) makes one per operation.
  */
 import { getNamedType, getNullableType, isInterfaceType, isListType, isObjectType } from 'graphql';
 import { directiveVariables } from '../../schema/directives.ts';

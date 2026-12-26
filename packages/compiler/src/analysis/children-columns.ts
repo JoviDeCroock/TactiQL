@@ -24,7 +24,7 @@
  * among the children) is `unaccounted`, and keeps the TACTIQL1352.
  */
 
-/** A prop of the element or of one child, as `childInstances` (analyze.ts) saw it. */
+/** A prop of the element or of one child, as `childInstances` (child-elements.ts) saw it. */
 export interface ChildProp<N> {
   name: string;
   value: N;

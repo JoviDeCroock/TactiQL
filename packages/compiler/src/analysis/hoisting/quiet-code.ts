@@ -178,10 +178,10 @@ function accessorSymbolMayThrow(mod: ModuleAnalysis, symbol: Sync.Symbol | undef
   let low = Infinity;
   for (const handle of symbol.declarations) {
     if (!(handle.kind === k.GetAccessor ? read : handle.kind === k.SetAccessor && assigned)) continue;
-    // Copied by a spread: a class's accessors are its prototype's, which a spread does not read.
     // A library's, or one declared without code (`declare class`): it may run anything.
     if (isExternalPath(handle.path)) return THROWS;
     const accessor = handle.resolve() as Ast.AccessorDeclaration | undefined;
+    // Copied by a spread: a class's accessors are its prototype's, which a spread does not read.
     if (own && (accessor?.parent?.kind === k.ClassDeclaration || accessor?.parent?.kind === k.ClassExpression)) continue;
     if (!accessor?.body) return THROWS;
     const body = bodyMayThrow(mod, accessor.body);

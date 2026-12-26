@@ -1,6 +1,6 @@
 /**
  * `<Later>`: one response delivered in parts (`@defer`). A fragment spread at a JSX site inside
- * `<Later>` is `...F @defer(label: "<Function>_<Component>")` (see `LaterSite` in analyze.ts); what
+ * `<Later>` is `...F @defer(label: "<Function>_<Component>")` (see `LaterSite` in analysis-results.ts); what
  * the compiled code hands the runtime is here: an operation's parts (its artifact's `parts`) and,
  * for each `<Later>` element, the objects its parts arrive on (the `$parts` prop).
  */
