@@ -1185,26 +1185,11 @@ describe('what an edit costs a session', () => {
   const LARGE = 80;
   let small: Measured;
   let large: Measured;
-  /** The field no query selected, with Graphcache: every mutation result of the type selects it. */
-  let smallGraphcache: Measured;
-  let largeGraphcache: Measured;
 
   beforeAll(async () => {
     small = await measure(backend, SMALL, [...edits, 'global']);
     large = await measure(backend, LARGE, edits);
   }, compileLimit(25));
-
-  it(
-    `measures the field no query selected with Graphcache, at ${SMALL} and at ${LARGE} features`,
-    { timeout: compileLimit(15) },
-    async () => {
-      smallGraphcache = await measure(backend, SMALL, ['sharedField'], true);
-      largeGraphcache = await measure(backend, LARGE, ['sharedField'], true);
-      console.log(
-        `checker requests on ${backend} with Graphcache, ${SMALL} and ${LARGE} features: sharedField ${smallGraphcache.edits.sharedField!.requests}, ${largeGraphcache.edits.sharedField!.requests}`,
-      );
-    },
-  );
 
   it('an edit that changes no document costs the same whatever the size of the app', () => {
     for (const name of ['utility', 'hook'] as const) {
@@ -1222,22 +1207,29 @@ describe('what an edit costs a session', () => {
     }
   });
 
-  it('a component every feature renders, or a field every mutation result then selects (Graphcache): proportional to the modules that change', () => {
-    // The documents that spread its fragment change (each page's queries, each hook's), not the components that render it.
-    expect(small.edits.widely!.affected).toEqual(sorted([...hooks(SMALL), ...pages(SMALL)]));
-    expect(large.edits.widely!.affected).toEqual(sorted([...hooks(LARGE), ...pages(LARGE)]));
-    expect(smallGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(SMALL), 'f0/use0.ts']));
-    expect(largeGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(LARGE), 'f0/use0.ts']));
-    for (const [name, at] of [
-      ['widely', [small, large]],
-      ['sharedField', [smallGraphcache, largeGraphcache]],
-    ] as const) {
-      const perModule = (measured: Measured) => measured.edits[name]!.requests / measured.edits[name]!.affected.length;
-      // Four times the modules: within a quarter of four times the requests.
-      expect(perModule(at[1]) / perModule(at[0]), name).toBeGreaterThan(0.75);
-      expect(perModule(at[1]) / perModule(at[0]), name).toBeLessThan(1.25);
-    }
-  });
+  it(
+    'a component every feature renders, or a field every mutation result then selects (Graphcache): proportional to the modules that change',
+    async () => {
+      const smallGraphcache = await measure(backend, SMALL, ['sharedField'], true);
+      const largeGraphcache = await measure(backend, LARGE, ['sharedField'], true);
+      // The documents that spread its fragment change (each page's queries, each hook's), not the components that render it.
+      expect(small.edits.widely!.affected).toEqual(sorted([...hooks(SMALL), ...pages(SMALL)]));
+      expect(large.edits.widely!.affected).toEqual(sorted([...hooks(LARGE), ...pages(LARGE)]));
+      expect(smallGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(SMALL), 'f0/use0.ts']));
+      expect(largeGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(LARGE), 'f0/use0.ts']));
+      for (const [name, at] of [
+        ['widely', [small, large]],
+        ['sharedField', [smallGraphcache, largeGraphcache]],
+      ] as const) {
+        const perModule = (measured: Measured) =>
+          measured.edits[name]!.requests / measured.edits[name]!.affected.length;
+        // Four times the modules: within a quarter of four times the requests.
+        expect(perModule(at[1]) / perModule(at[0]), name).toBeGreaterThan(0.75);
+        expect(perModule(at[1]) / perModule(at[0]), name).toBeLessThan(1.25);
+      }
+    },
+    compileLimit(15),
+  );
 
   it('a comment added at the end of a global declaration file compiles nothing again: no node of the file changed', () => {
     expect(small.edits.global!.affected).toEqual([]);
@@ -1269,9 +1261,8 @@ describe('what an edit costs a session', () => {
           expect(session.writeSnapshot(), name).toBe(name === 'leaf');
           made[name] = [...counts.values()].reduce((sum, count) => sum + count, 0);
         }
-        console.log(`checker requests on ${backend} to write the snapshot, ${SMALL} features: ${JSON.stringify(made)}`);
         // 19 and 56. (A mutation in the app made it analyse every module, for an index no operation asks: 2,500.)
-        for (const count of Object.values(made)) expect(count).toBeLessThan(100);
+        for (const count of Object.values(made)) expect(count, JSON.stringify(made)).toBeLessThan(100);
       } finally {
         session.close();
         rmSync(root, { recursive: true, force: true });
