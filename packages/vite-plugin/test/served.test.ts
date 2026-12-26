@@ -12,7 +12,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
 import { play, type Live } from './served-play.ts';
 import { errorText } from './served-reference.ts';
-import { backendFor, scenarios } from './served-scenarios.ts';
+import { backendFor, scenarios, toolsOf } from './served-scenarios.ts';
 import { makeProject, replace, scratch, sources } from './served.ts';
 import { viteWatch, watched } from './watching.ts';
 
@@ -150,7 +150,7 @@ async function devServer(root: string): Promise<Live> {
 describe('what the Vite dev server serves', () => {
   it.each(
     scenarios
-      .filter((scenario) => !scenario.tools || scenario.tools.includes('vite'))
+      .filter((scenario) => toolsOf(scenario).includes('vite'))
       .map((scenario) => [scenario.name, backendFor(scenario, 'vite'), scenario] as const),
   )(
     '%s, on %s',

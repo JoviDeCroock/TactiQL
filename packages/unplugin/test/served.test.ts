@@ -15,7 +15,7 @@ import tactiqlRollup from '../src/rollup.ts';
 import { tactiql } from '../src/index.ts';
 import { play, type Live } from '../../vite-plugin/test/served-play.ts';
 import { errorText } from '../../vite-plugin/test/served-reference.ts';
-import { backendFor, scenarios, type Tool } from '../../vite-plugin/test/served-scenarios.ts';
+import { backendFor, scenarios, type Tool, toolsOf } from '../../vite-plugin/test/served-scenarios.ts';
 import { makeProject, scratch } from '../../vite-plugin/test/served.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 
@@ -411,7 +411,7 @@ const tools: Record<Exclude<Tool, 'vite'>, (root: string) => Promise<Live>> = {
 describe.each(Object.keys(tools) as (keyof typeof tools)[])('what a watching bundler serves: %s', (tool) => {
   it.each(
     scenarios
-      .filter((scenario) => !scenario.tools || scenario.tools.includes(tool))
+      .filter((scenario) => toolsOf(scenario).includes(tool))
       .map((scenario) => [scenario.name, backendFor(scenario, tool), scenario] as const),
   )(
     '%s, on %s',

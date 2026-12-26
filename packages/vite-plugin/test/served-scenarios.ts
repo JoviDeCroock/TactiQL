@@ -37,8 +37,25 @@ export interface Scenario {
   readonly steps: readonly Step[];
   /** The tools it runs with, when not all (one that cannot resolve what it needs). */
   readonly tools?: readonly Tool[];
+  /**
+   * Its edits change only the code inside modules that are there, no file, import, schema or config: which
+   * modules compile again is then the session's answer, the same for every tool. `toolsOf` gives it two tools.
+   */
+  readonly bodies?: true;
 }
 export type Tool = 'vite' | 'rollup' | 'esbuild' | 'webpack';
+
+/**
+ * The tools a scenario runs with. All, where what the tool reports or resolves is part of it. One of edits to
+ * `bodies` runs with Vite and one of the others, in turn: that each tool serves again a module the session names,
+ * edited or not, is held by the scenarios that run with all ("a diagnostic caused in another module", "a site that
+ * starts passing keys of its own", "a type changes but no document does").
+ */
+export function toolsOf(scenario: Scenario): readonly Tool[] {
+  if (!scenario.bodies) return scenario.tools ?? ['vite', 'rollup', 'esbuild', 'webpack'];
+  const turn = scenarios.filter((each) => each.bodies).indexOf(scenario) % 3;
+  return ['vite', (['rollup', 'esbuild', 'webpack'] as const)[turn]!];
+}
 
 /**
  * The type checker a scenario runs on with a tool: every scenario runs once on each tool, and
@@ -299,6 +316,7 @@ export const scenarios: Scenario[] = [
   {
     // A call that runs every implementation its receiver's type admits (see `ModuleDependencies.names`).
     name: 'a subclass the caller does not import starts overriding the method it calls',
+    bodies: true,
     steps: [
       [
         'a class, and a module calling its method on each todo of a query',
@@ -385,6 +403,7 @@ export const scenarios: Scenario[] = [
   {
     // The keys every call of a function passes for a key its result reads (see `Compiler.keysPassed`): any module that can name it.
     name: 'a caller in another module starts passing a second key to a keyed helper',
+    bodies: true,
     steps: [
       [
         'a helper making a reader of the key its callers give, a list calling it with text, another caller',
@@ -631,6 +650,7 @@ export const scenarios: Scenario[] = [
   {
     // Where what a function returns may be changed out of sight (see `Compiler.returnedUse`): at any call of it.
     name: 'a caller in another module starts changing the list a function returns',
+    bodies: true,
     steps: [
       [
         'a function returning a list of columns, a table calling each, another caller counting them',
@@ -682,6 +702,7 @@ export const scenarios: Scenario[] = [
     // What the project writes onto an object (see `ModuleAnalysis.writtenMembers`), also by a built-in and under a name it is
     // given (indexed under the built-ins that make it, `Compiler.filesSpelling`): a module that starts to.
     name: 'a module the caller does not import starts defining a member of the object it calls: by a name it is given, then render',
+    bodies: true,
     steps: [
       [
         'an instance of a class, an object with another render, a view calling the method, a module keeping the instance',
@@ -739,6 +760,7 @@ export const scenarios: Scenario[] = [
     // A function kept in another module's singleton, which a third module fills in. (A Map exported and read
     // in another module is not followed: TACTIQL1007 at the call, in every build.)
     name: 'a module the caller does not import starts filling in the singleton it calls through',
+    bodies: true,
     steps: [
       [
         'a singleton holding a renderer, a row calling it, a module reading it',
@@ -781,6 +803,7 @@ export const scenarios: Scenario[] = [
   {
     // What a function returns, asked of its module (see `ModuleAnalysis.returnedValues`).
     name: 'a factory in another module changes what the function it returns reads',
+    bodies: true,
     steps: [
       [
         'a factory of a label function, and a module calling what it makes',
@@ -882,6 +905,7 @@ export const scenarios: Scenario[] = [
   {
     // An exported const Map, followed while nothing changes it (see `Compiler.mapUse`): any module that can name it.
     name: 'a module the caller does not import starts setting an entry of an exported Map it calls through',
+    bodies: true,
     steps: [
       [
         'a Map of renderers, a row calling one, a module reading its size',
@@ -933,6 +957,7 @@ export const scenarios: Scenario[] = [
     // An exported const Map a view iterates (see `ModuleAnalysis` on `map.values()`): every function it holds, while
     // nothing changes it (`Compiler.mapUse`, asked of every module that can name it).
     name: 'a module the caller does not import starts setting an entry of an exported Map a view iterates',
+    bodies: true,
     steps: [
       [
         'a Map of two renderers, a view calling each, a module reading its size',
@@ -985,6 +1010,7 @@ export const scenarios: Scenario[] = [
     // helper's module imports the class from a third; the view imports neither. The module is there from the start, so
     // only the member names the view looked up (`ModuleDependencies.names`) tell that its edit starts the write.
     name: 'a module the caller does not import starts replacing a method through a helper given the class',
+    bodies: true,
     steps: [
       [
         'a class and an instance of it, a view calling its method, a module calling a helper with the class that only names it',
@@ -1040,6 +1066,7 @@ export const scenarios: Scenario[] = [
   },
   {
     name: 'a type alias in another module',
+    bodies: true,
     steps: [
       [
         'a module reads rows through RowFields from types.ts',
@@ -1276,6 +1303,7 @@ export const scenarios: Scenario[] = [
   // mutation results select with \`mutationResults: 'shared'\`), and what it keys on.
   {
     name: 'a mutation result follows what a query in another module selects',
+    bodies: true,
     steps: [
       [
         'DetailPage reads todo.due instead of todo.note: AddTodo selects due too',
@@ -1330,6 +1358,7 @@ export const scenarios: Scenario[] = [
   },
   {
     name: 'a constant in another module changes which overload resolves',
+    bodies: true,
     steps: [
       [
         'DetailPage shows the todo with describe(todo, LONG): LONG is false',
@@ -1366,6 +1395,7 @@ export const scenarios: Scenario[] = [
   },
   {
     name: 'the function a fragment is named after is renamed',
+    bodies: true,
     steps: [
       [
         'Avatar is written as Picture, exported as Avatar',
