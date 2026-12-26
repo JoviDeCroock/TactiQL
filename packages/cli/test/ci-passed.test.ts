@@ -28,6 +28,13 @@ describe('a run that says a commit is good', () => {
     expect(saysGreen(pull, jobs, 'commit', now)).toBe(true);
   });
 
+  it('is also one that skipped the Next.js shards, which it does when they passed on the same files', () => {
+    const skipped = { name: 'Next.js ${{ matrix.shard }}', conclusion: 'skipped' };
+    expect(saysGreen(run, [...jobs, { name: 'Next.js inputs', conclusion: 'success' }, skipped], 'commit', now)).toBe(
+      true,
+    );
+  });
+
   it.each<[string, Partial<CommitRun>]>([
     ['of another commit', { head_sha: 'other' }],
     ['of a pull request that is closed', { event: 'pull_request', pull_requests: [] }],
@@ -39,7 +46,9 @@ describe('a run that says a commit is good', () => {
   ])('is not one %s', (_, change) => expect(saysGreen({ ...run, ...change }, jobs, 'commit', now)).toBe(false));
 
   it.each<[string, RunJob[]]>([
-    ['with a skipped check', [...jobs, { name: 'Next.js 1', conclusion: 'skipped' }]],
+    ['with a skipped check', [...jobs, { name: 'Suite 2', conclusion: 'skipped' }]],
+    ['whose look at the Next.js files did not succeed', [...jobs, { name: 'Next.js inputs', conclusion: 'skipped' }]],
+    ['with a failed Next.js shard', [...jobs, { name: 'Next.js 1', conclusion: 'failure' }]],
     ['with no check at all', jobs.slice(0, 1)],
   ])('is not one %s', (_, others) => expect(saysGreen(run, others, 'commit', now)).toBe(false));
 });
