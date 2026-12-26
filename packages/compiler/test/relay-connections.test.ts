@@ -21,7 +21,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, scalars }));
-    compiler.writeSchemaModule();
   }, COLD_START);
   afterAll(() => compiler.close());
 

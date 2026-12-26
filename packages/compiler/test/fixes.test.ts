@@ -65,8 +65,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
       compiler.close();
     }
   };
-  const fieldsOf = (operations: readonly { name: string; document: string }[]) =>
-    Object.fromEntries(operations.map((operation) => [operation.name, operation.document]));
 
   it('TACTIQL1135: exports the value a query of another module computes its argument from', async () => {
     const { root, before, fixable, files, after } = await fixIn('app', 'TACTIQL1135', {});
@@ -149,11 +147,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
       show(diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).sort();
     expect(errors(after.diagnostics)).toEqual(errors(before.diagnostics));
     // What Use reads of the todo is still selected through the api it now calls.
-    expect(
-      Object.values(fieldsOf(after.operations)).some(
-        (document) => document.includes('todo(') && /\btext\b/.test(document),
-      ),
-    ).toBe(true);
+    expect(after.operations.some(({ document }) => document.includes('todo(') && /\btext\b/.test(document))).toBe(true);
   });
 
   it('TACTIQL1120: calls each method held off a module-level api on it, a round at a time', async () => {

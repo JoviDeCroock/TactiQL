@@ -39,7 +39,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   let compiler: Compiler;
 
   beforeAll(async () => {
-    writeSchemaModule(resolveConfig({ root, schema: 'schema.graphql' }));
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
   }, compileLimit(3));
   afterAll(() => compiler.close());

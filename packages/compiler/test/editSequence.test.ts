@@ -86,9 +86,7 @@ function text(root: string, value: unknown): string {
   const json = JSON.stringify(
     value,
     (_key, each: unknown) => {
-      if (each instanceof Map) return [...each];
-      if (each instanceof Set) return [...each];
-      if (typeof each === 'function') return undefined;
+      if (each instanceof Map || each instanceof Set) return [...each];
       if (typeof each === 'bigint') return String(each);
       return each;
     },
