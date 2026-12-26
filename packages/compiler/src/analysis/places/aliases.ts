@@ -6,7 +6,7 @@ import type { DiffersContext, FieldSite, FnNode } from '../analysis-types.ts';
 import { within } from '../analyze-functions.ts';
 import { ELEMENT, INDEX_NAME, NO_ROOTS } from '../analyze-tables.ts';
 import type { Ast } from '../../checker/backend.ts';
-import { ARRAY_CALLBACKS, copyOf, isExternalPath, OBJECT_MUTATORS, REFLECT_MUTATORS, RETURNS_RECEIVER } from '../builtins.ts';
+import { ARRAY_CALLBACKS, copyOf, declaredInProject, isExternalPath, OBJECT_MUTATORS, REFLECT_MUTATORS, RETURNS_RECEIVER } from '../builtins.ts';
 import { type FieldWrite, type HandedArg, type HandedRun } from '../field-writes.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
@@ -442,8 +442,7 @@ function keepsInside(mod: ModuleAnalysis, reference: Ast.Node, deep: boolean): b
     const call = parent as Ast.CallExpression;
     const index = (call.arguments ?? []).findIndex((arg) => same(arg, node));
     const target = calleeTarget(mod, call.expression);
-    const handle = target?.symbol && (target.symbol.valueDeclaration ?? target.symbol.declarations[0]);
-    if (!target || index < 0 || (handle && !isExternalPath(handle.path))) return false;
+    if (!target || index < 0 || declaredInProject(target.symbol)) return false;
     const owner = target.receiver?.kind === k.Identifier ? (target.receiver as Ast.Identifier).text : undefined;
     if (!owner) return target.text === 'structuredClone';
     if (owner === 'JSON') return target.text === 'stringify';
