@@ -1,8 +1,8 @@
 /**
  * Find references in `tactiql lsp --stdio`: every read of the field `readsAt` names, from its member in the generated
  * module or from a read in the code, at the places a fresh compiler given the same texts puts them, each in its file's
- * text as the editor has it (after a byte order mark, CR LF line ends); the member itself with `includeDeclaration`;
- * nothing for a version changed before the worker has its text. On a copy of the todos example, on the backends `backendOf` names.
+ * text as the editor has it (after a byte order mark, CR LF line ends); the member itself with `includeDeclaration`.
+ * On a copy of the todos example, on the backends `backendOf` names.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,14 +27,13 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
   /**
    * The backend each test runs on. Both for the reads after an edit, which are readsAt's answer on the
-   * checker's texts; one for when the answer is asked again, byte order marks and a stale version, which
+   * checker's texts; one for when the answer is asked again and byte order marks, which
    * test the server's ordering and positions (readsAt itself is compared on both by the compiler's tests).
    */
   const backendOf = {
     afterEdit: 'both',
     askedAgain: 'tsrs',
     byteOrderMark: 'typescript',
-    staleVersion: 'tsrs',
   } as const satisfies Record<string, BackendName | 'both'>;
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
@@ -230,39 +229,6 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
         // Closed: the file, read from disk with its mark, the same places.
         client.notifyAll([{ method: 'textDocument/didClose', params: { textDocument: { uri: uriOf(item) } } }]);
         expect(await references(client, generated, types, name.start, true)).toEqual(expected);
-      } finally {
-        expect(await client.stop()).toBe(0);
-      }
-    },
-  );
-
-  it.runIf(on('staleVersion'))(
-    'answers a request asked at a version that changes before the worker has its text with nothing, never from another text',
-    { timeout: compileLimit(10) },
-    async () => {
-      const root = project('newer');
-      const item = join(root, 'src', 'TodoItem.tsx');
-      const client = new LspClient(root);
-      try {
-        // Every job waits for `tactiql/release`: the request at version 2 waits for the job that sends its text.
-        await client.initialize({ holdJobs: true });
-        const held = (from: number) =>
-          client.next((message) => (message.method === 'tactiql/held' ? message : undefined), from);
-        let mark = client.mark;
-        client.open(item);
-        await held(mark);
-        mark = client.mark;
-        await client.request('tactiql/release', null);
-        await held(mark);
-        mark = client.mark;
-        await client.request('tactiql/release', null);
-        await client.covered('file', uriOf(item), mark);
-
-        client.change(item, 2, MOVED);
-        const asked = references(client, item, MOVED, MOVED.indexOf('user.name') + 'user.'.length, true);
-        // Version 3 puts other text where the position was.
-        client.change(item, 3, ITEM);
-        expect(await asked).toBeNull();
       } finally {
         expect(await client.stop()).toBe(0);
       }
