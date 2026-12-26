@@ -32,7 +32,7 @@ export const ERRORS_OF = 'errorsOf';
 export const IS_STALE = 'isStale';
 export const IS_REFRESHING = 'isRefreshing';
 export const USE_ACTION = 'useAction';
-export const QUERY_BOUNDARY = 'QueryBoundary';
+const QUERY_BOUNDARY = 'QueryBoundary';
 /** A `QueryBoundary` whose children's data may arrive after the rest: a part of one response (`@defer`). */
 export const LATER = 'Later';
 export const START_MUTATION = 'startMutation';
@@ -49,7 +49,7 @@ export const SIGNALS_RUNTIME = '@tactiql/runtime/signals';
 export const LIVE = 'live';
 
 /** Whether a runtime module provides the hooks (`startQuery()` and the rest). */
-export const hasHooks = (runtime: string): boolean => runtime !== CORE_RUNTIME;
+const hasHooks = (runtime: string): boolean => runtime !== CORE_RUNTIME;
 
 /**
  * Generated interfaces of the executors `startMutation()` / `startSubscription()` return.

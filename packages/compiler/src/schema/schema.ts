@@ -38,7 +38,7 @@ import {
 } from 'graphql';
 
 /** `@defer` as graphql-js 17 declares it: what `later: 'defer'` adds to an SDL without it. */
-export const DEFER_DIRECTIVE = 'directive @defer(if: Boolean! = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT';
+const DEFER_DIRECTIVE = 'directive @defer(if: Boolean! = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT';
 
 /** Schema lookups the analyzer needs, memoized by type name. */
 export class SchemaModel {
@@ -516,7 +516,7 @@ function lineColumn(text: string, offset: number): string {
 }
 
 /** A schema codegen cannot type (TACTIQL2006): thrown when the compiler starts, with the places in the schema files. */
-export class SchemaError extends Error {
+class SchemaError extends Error {
   readonly code = codes.untypeableSchema;
 }
 
