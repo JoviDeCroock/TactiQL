@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import * as esbuild from 'esbuild';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
@@ -20,6 +20,7 @@ import tactiqlRollup from '../src/rollup.ts';
 import { edit, fixtureProject } from '../../vite-plugin/test/fixture-project.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { external, typescript } from './rollup-typescript.ts';
 import { webpackModel } from './webpack-model.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-snapshot-')));
@@ -71,21 +72,6 @@ async function wrote(count: number): Promise<boolean | undefined> {
   await eventually(() => writes.length >= count);
   return writes[count - 1];
 }
-
-/** Rollup reads neither TypeScript nor imports without extensions. */
-const typescript: RollupPlugin = {
-  name: 'typescript',
-  resolveId(source, importer) {
-    if (importer && source.startsWith('.')) return join(dirname(importer), `${source}.ts`);
-    return null;
-  },
-  transform(code, id) {
-    if (!id.endsWith('.ts')) return null;
-    const result = esbuild.transformSync(code, { loader: 'ts', format: 'esm', sourcemap: true });
-    return { code: result.code, map: result.map };
-  },
-};
-const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
 describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, () => {
   it("esbuild: a context's rebuilds write it when it changes, and only then", async () => {

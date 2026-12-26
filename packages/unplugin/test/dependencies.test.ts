@@ -3,7 +3,6 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import * as esbuild from 'esbuild';
 import { watch as rolldownWatch } from 'rolldown';
-import type { Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName } from '@tactiql/compiler';
@@ -25,6 +24,7 @@ import {
   rollupWatch as rollupPolling,
   touch,
 } from '../../vite-plugin/test/watching.ts';
+import { external, typescript } from './rollup-typescript.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -63,27 +63,6 @@ const files: Record<string, string> = {
   contact: 'contact.ts',
   reader: 'reader.tsx',
   badge: 'badge.ts',
-};
-const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
-
-/** Rollup reads neither TypeScript nor imports without extensions. */
-const typescript: RollupPlugin = {
-  name: 'typescript',
-  resolveId(source, importer) {
-    if (!importer || !source.startsWith('.')) return null;
-    const base = join(dirname(importer), source);
-    return ['.ts', '.tsx', '.js'].map((extension) => base + extension).find((file) => existsSync(file)) ?? null;
-  },
-  transform(code, id) {
-    if (!/\.tsx?$/.test(id)) return null;
-    const result = esbuild.transformSync(code, {
-      loader: id.endsWith('.tsx') ? 'tsx' : 'ts',
-      jsx: 'automatic',
-      format: 'esm',
-      sourcemap: true,
-    });
-    return { code: result.code, map: result.map };
-  },
 };
 
 /** Watcher events of Rollup and Rolldown. */
