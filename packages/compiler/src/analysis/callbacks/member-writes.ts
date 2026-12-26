@@ -387,7 +387,6 @@ export function builtinMemberWrites(mod: ModuleAnalysis, call: Ast.CallExpressio
   const receiver = skipOuter(mod, (callee as Ast.PropertyAccessExpression).expression);
   const spelled = receiver.kind === k.Identifier ? (receiver as Ast.Identifier).text : undefined;
   if (spelled !== 'Object' && spelled !== 'Reflect') return [];
-  const member = { name: written };
   const object = spelled === 'Object';
   if (settled && !isGlobalObject(mod, receiver, spelled)) return [];
   const [target, ...rest] = call.arguments;
@@ -430,17 +429,17 @@ export function builtinMemberWrites(mod: ModuleAnalysis, call: Ast.CallExpressio
         : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : property);
     }
   };
-  if (member.name === 'defineProperty') {
+  if (written === 'defineProperty') {
     const name = rest[0] && literalKey(mod, rest[0]);
     described(name ?? ANY_MEMBER, rest[1]);
-  } else if (member.name === 'defineProperties' && object) {
+  } else if (written === 'defineProperties' && object) {
     if (rest[0]) given(rest[0], (name, descriptor) => described(name, descriptor));
-  } else if (member.name === 'assign' && object) {
+  } else if (written === 'assign' && object) {
     for (const source of rest) {
       if (source.kind === k.SpreadElement) unknown(ANY_MEMBER);
       else given(source, (name, value) => out.push({ name, entry: { member: call, holder: target, value } }));
     }
-  } else if (member.name === 'setPrototypeOf' && rest[0]) {
+  } else if (written === 'setPrototypeOf' && rest[0]) {
     out.push({ name: PROTOTYPE, entry: { member: call, holder: target, value: rest[0] } });
   }
   return out;
