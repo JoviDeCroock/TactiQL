@@ -195,8 +195,6 @@ export interface Inserted {
   quiet: boolean;
   /** The call said `refetch: false`: the developer's word that the server's list has the object at `at` (checked in development by the list's next answer, see `checkPromise`). */
   readonly promised: boolean;
-  /** At the end of a `{ previous }` feed paged by cursor: quiet where the result has the object (see `FeedInfo.appends`, `carries`). */
-  readonly appended: boolean;
   /** The client's last tag when the call was made: requests sent after it are tagged later (see `owe` in list-overlays.ts). */
   readonly called?: number;
   /** The value is query data (`value: label`, the compiler says so): the server's object already, which needs none in the result to stay quiet. */
@@ -221,7 +219,6 @@ export interface Inserted {
  * (`feed`), or a list read from query data (`list`: a connection's edges and nodes both).
  */
 export interface Scoped {
-  readonly seq: number;
   readonly entity: string;
   readonly typename: string;
   readonly keys: Record<string, unknown>;

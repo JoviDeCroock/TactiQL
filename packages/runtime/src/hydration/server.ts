@@ -42,7 +42,6 @@ export function write(hydration: Hydration, key: number, result: OperationResult
     r: previous ? previous.r! : nextResponse(hydration, key),
     n: previous ? previous.n! + 1 : 0,
     state,
-    ...(state === 'ended' ? { why: 'cut' } : {}),
   };
   fetchedResults.set(sent, result);
   hydration.fetched.set(key, sent);

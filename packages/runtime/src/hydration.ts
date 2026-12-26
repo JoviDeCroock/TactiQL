@@ -147,10 +147,9 @@ export interface SentResult {
   n?: number;
   /**
    * `open`: more of the response comes; `complete`: it is all of it; `ended`: nothing more comes
-   * though it said more would (`why`: `cut`, its stream ended early).
+   * though it said more would (its stream ended early).
    */
   state?: 'open' | 'complete' | 'ended';
-  why?: string;
 }
 
 /**

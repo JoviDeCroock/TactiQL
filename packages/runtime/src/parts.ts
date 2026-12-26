@@ -111,8 +111,6 @@ interface Response {
    * of it comes whether or not anyone reads it, so a teardown leaves it open.
    */
   sent?: boolean;
-  /** What the cache said of its latest result (`cacheOutcome`): Graphcache reads one lacking a part's fields as `partial`. */
-  read?: string | undefined;
   /**
    * The first part's data as call sites handed it out, where nothing renders it again when
    * the rest comes (see `place`): its objects get the fields each later result brings.
@@ -172,7 +170,6 @@ function follow(client: Client): Map<number, Response> {
           if (!result.hasNext) response.roots = undefined;
         }
         response.open = true;
-        response.read = read;
         // Each reader of the request hears the same result: counted once. A result a server sent
         // is counted whatever the cache says of it: it came from below the cache, as the network's.
         if ((response.owed || (read !== 'hit' && read !== 'partial')) && response.payloads !== undefined && !counted.has(result)) {
