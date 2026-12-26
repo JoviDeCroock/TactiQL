@@ -25,10 +25,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { build, viewOf, type Framework } from './compiled-project.ts';
+import { build, type Framework } from './compiled-project.ts';
 import { CONFIG, SDL, server, subscriptions } from './operation-directives.ts';
+import { screen, settled } from './operation-directives-screen.ts';
 import { gate, until } from './scenarios.ts';
-import { window } from './dom.ts';
 
 const FILES: Record<string, string> = {
   'writes.ts': `import { connect, defineQuery, type Api } from './graphql';
@@ -116,52 +116,6 @@ function apiOf(
     directives: CANADA,
     exchanges,
   });
-}
-
-/** The components under the client's Provider, each under a boundary; every text shown while a check was polled, split at `;`. */
-async function screen(framework: Framework, client: Client) {
-  const view = await viewOf(framework, window as never);
-  const { Provider, QueryBoundary } = view.bindings;
-  const seen: string[][] = [];
-  // Every render of a boundary's fallback, also one no check was polled during.
-  const fallbacks = { count: 0 };
-  const Pending = () => {
-    fallbacks.count++;
-    return 'loading;';
-  };
-  return {
-    seen,
-    fallbacks,
-    show: (...components: unknown[]) =>
-      view.render(
-        view.h(
-          Provider,
-          { value: client },
-          ...components.map((component, key) =>
-            view.h(
-              QueryBoundary,
-              { key, pending: view.h(Pending), fallback: (error: Error) => `failed: ${error.message};` },
-              view.h(component as never),
-            ),
-          ),
-        ),
-      ),
-    until: (check: (parts: string[]) => void) =>
-      until(() => {
-        const parts = view.text().split(';');
-        seen.push(parts);
-        check(parts);
-      }),
-    unmount: () => view.unmount(),
-  };
-}
-
-/** Once no request was sent for a while (the fixture's server answers at once). */
-async function settled(sent: readonly unknown[]): Promise<void> {
-  for (let count = -1; count !== sent.length;) {
-    count = sent.length;
-    await new Promise((settle) => setTimeout(settle, 50));
-  }
 }
 
 /** What was sent, as `productQuery CA` or `renameMutation US`. */
