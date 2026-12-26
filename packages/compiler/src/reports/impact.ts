@@ -459,10 +459,8 @@ function changeOf(failure: Failure, changes: readonly SchemaChange[]): SchemaCha
     const found = find(['input-field-added'], `${match[1]}.${match[2]}`);
     if (found) return found;
   }
-  // (`Expected value of type "I" not to include unknown field "b"` in graphql 17; `Field "b" is not defined by type "I"` before.)
-  const unknown = /^Expected value of type "(\w+)!?" not to include unknown field "(\w+)"/.exec(message)?.slice(1) ?? /^Field "(\w+)" is not defined by type "(\w+)"/.exec(message)?.slice(1).reverse();
-  if (unknown) {
-    const found = find(['input-field-removed'], unknown.join('.'));
+  if ((match = /^Expected value of type "(\w+)!?" not to include unknown field "(\w+)"/.exec(message))) {
+    const found = find(['input-field-removed'], `${match[1]}.${match[2]}`);
     if (found) return found;
   }
   if ((match = /^Fragment (?:"\w+" )?cannot be spread here as objects of type "(\w+)" can never be of type "(\w+)"/.exec(message))) {
