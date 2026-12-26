@@ -109,6 +109,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
           "import { api as shared } from './page';\nimport { todoById } from '../../queries';\n\n" +
             'export async function Use({ id }: { id: string }) {\n  return <p>{(await shared.fetch(todoById, id))?.text}</p>;\n}\n',
         );
+        // One that is given another name where it is exported, and imported by that, or as a default.
+        writeFileSync(
+          join(root, 'src', 'app', 'bad', 'renamed.ts'),
+          "import { api as shared } from './page';\nexport { shared as client, shared as default };\n",
+        );
+        writeFileSync(
+          join(root, 'src', 'app', 'bad', 'Again.tsx'),
+          "import standard, { client } from './renamed';\nimport { todoById } from '../../queries';\n\n" +
+            'export async function Again({ id }: { id: string }) {\n  return <p>{(await client.fetch(todoById, id))?.text}{(await standard.fetch(todoById, id))?.text}</p>;\n}\n',
+        );
         // A module of server actions: its directive stays the first statement.
         writeFileSync(
           join(root, 'src', 'app', 'bad', 'actions.ts'),
@@ -127,6 +137,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
     expect(page).toContain("export const api = cache(() => connect({ url: 'http://localhost/graphql' }));");
     expect(readFileSync(join(root, 'src', 'app', 'bad', 'Use.tsx'), 'utf8')).toContain(
       '(await shared().fetch(todoById, id))?.text',
+    );
+    expect(readFileSync(join(root, 'src', 'app', 'bad', 'Again.tsx'), 'utf8')).toContain(
+      '{(await client().fetch(todoById, id))?.text}{(await standard().fetch(todoById, id))?.text}',
     );
     // What is left is the fixture's connect(signal) of a browser session, which has no fix: cache() would not make it the server's.
     expect(show(after.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1186'))).toEqual([

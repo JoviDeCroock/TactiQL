@@ -626,7 +626,7 @@ export const registry1008 = {
       'options, `addTodo({ text }, { optimistic })`; a mutation without arguments takes only the options, ' +
       '`markAllRead({ optimistic })`; a subscription takes its arguments, a reducer and options. The compiler reads the ' +
       'options where the runtime does, so a call with more values than that, options written where the arguments go, an ' +
-      'option the runtime does not have (`context`, `optimistic`, `patch`, `refetch`, `remove` and `insert` are the options), or ' +
+      'option the runtime does not have (`context`, `directives`, `optimistic`, `patch`, `refetch`, `remove` and `insert` are the options), or ' +
       'spread arguments, whose values could go anywhere, is an error.',
     recipes: [
       {

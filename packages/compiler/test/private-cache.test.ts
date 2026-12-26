@@ -47,6 +47,10 @@ const files: Record<string, string> = {
   'ignored.tsx': fetches('  // tactiql-ignore TACTIQL1271\n  cacheLife({ stale: 10 });'),
   // A value the compiler cannot read: nothing said.
   'unread.tsx': fetches('  cacheLife({ stale: Number(process.env.STALE) });'),
+  // A value that is not written in the call: nothing is known of it.
+  'shorthand.tsx': fetches('  const stale = 300;\n  cacheLife({ stale });'),
+  'spread.tsx': fetches('  cacheLife({ stale: 10, ...{ stale: 300 } });'),
+  'after-spread.tsx': fetches('  cacheLife({ ...{ stale: 300 }, stale: 10 });'),
   'preload.tsx': `import { cacheLife } from 'next/cache';
 import { getApi } from '../../api';
 import { todoById } from '../../queries';
@@ -160,6 +164,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('TACTIQL1271 on %s', (backend
     expect(note!.message).toContain('getApi().fetch(...) at line 8');
     expect(note!.message).toContain('cacheLife({ stale: 30 })');
     expect(notes('aliased.tsx').map((each) => each.code)).toEqual(['TACTIQL1271']);
+    expect(notes('after-spread.tsx').map((each) => each.code)).toEqual(['TACTIQL1271']);
     expect(notes('preload.tsx').map((each) => each.code)).toEqual(['TACTIQL1271']);
   });
 
@@ -170,7 +175,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('TACTIQL1271 on %s', (backend
   });
 
   it('says nothing of 30 s or more, the default profile, a value it cannot read, a cache that runs no definition, a public cache, or one ignored', () => {
-    for (const name of ['enough.tsx', 'default.tsx', 'unread.tsx', 'nothing.tsx', 'public.tsx', 'ignored.tsx'])
+    for (const name of [
+      'enough.tsx',
+      'default.tsx',
+      'unread.tsx',
+      'shorthand.tsx',
+      'spread.tsx',
+      'nothing.tsx',
+      'public.tsx',
+      'ignored.tsx',
+    ])
       expect(notes(name), name).toEqual([]);
   });
 

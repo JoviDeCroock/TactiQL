@@ -63,7 +63,7 @@ export const TOPIC_NAMES = Object.keys(TOPICS) as Topic[];
 /** The topic a name or alias finds (case and spaces do not matter). */
 export function findTopic(name: string): Topic | undefined {
   const key = name.trim().toLowerCase().replace(/[\s_]+/g, '-');
-  if (key in TOPICS) return key as Topic;
+  if (Object.hasOwn(TOPICS, key)) return key as Topic;
   return TOPIC_NAMES.find((topic) => (TOPICS[topic].aliases as readonly string[]).includes(key));
 }
 

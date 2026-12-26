@@ -452,6 +452,8 @@ describe('the recipe list', () => {
       expect(findTopic(topic)).toBe(topic);
       for (const alias of TOPICS[topic].aliases) expect(findTopic(alias), alias).toBe(topic);
     }
+    // A name every object has is no topic.
+    expect(findTopic('constructor')).toBeUndefined();
     // No name finds two topics.
     const names = TOPIC_NAMES.flatMap((topic) => [topic, ...TOPICS[topic].aliases]);
     expect(new Set(names).size).toBe(names.length);

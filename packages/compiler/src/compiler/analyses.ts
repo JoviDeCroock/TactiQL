@@ -126,9 +126,9 @@ export abstract class Analyses extends Dependents {
         for (const bound of found.fns) analyses.add(fileOf(bound));
         return found;
       },
-      listWriter: (variable) => {
+      listWriter: (variable, elsewhere) => {
         importers.add(fileOf(variable));
-        const found = compiler.listWriter(variable);
+        const found = compiler.listWriter(variable, elsewhere);
         if (found) analyses.add(fileOf(found));
         return found;
       },

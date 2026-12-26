@@ -137,8 +137,11 @@ export class OperationLink extends NativeFragments {
     const walk = (set: SelectionSet, hops: Hop[], narrowed: string | undefined, guarded: boolean, stack: readonly string[]) => {
       for (const field of set.fields.values()) {
         const feed = field.firstPageOf;
-        if (feed?.derived && !found.some((other) => other.feed === feed && other.hops.length === hops.length && other.hops.every((hop, index) => hop.field === hops[index]!.field))) {
-          found.push({ feed, hops, guarded });
+        if (feed?.derived) {
+          const same = found.findIndex((other) => other.feed === feed && other.hops.length === hops.length && other.hops.every((hop, index) => hop.field === hops[index]!.field));
+          if (same < 0) found.push({ feed, hops, guarded });
+          // The same field again, by a fragment also spread without a condition: always asked, so that way is replayed.
+          else if (!guarded && !hops.some((hop) => hop.guarded)) found[same] = { feed, hops, guarded };
         }
         if (field.set) walk(field.set, [...hops, { field, on: set.type, narrowed, guarded: guarded || field.include !== undefined }], undefined, false, stack);
       }

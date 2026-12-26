@@ -508,15 +508,29 @@ export class ServerGraph extends ServerSyntax {
     ];
     // Every identifier of the project that may be it (by its text, and the names it is imported under).
     const names = new Set([(name as Ast.Identifier).text]);
+    // `import { api as client }`, `export { api as client }`: until no module gives it another name.
+    for (let before = 0; before < names.size;) {
+      before = names.size;
+      for (const file of this.host.sourceFiles()) {
+        const source = this.host.sourceFileOf(file);
+        if (!source || ![...names].some((each) => source.text.includes(each))) continue;
+        for (const statement of source.statements) {
+          const clause = statement.kind === k.ImportDeclaration ? (statement as Ast.ImportDeclaration).importClause : undefined;
+          if (clause?.name && names.has('default')) names.add(clause.name.text);
+          const bindings = statement.kind === k.ImportDeclaration ? clause?.namedBindings
+            : statement.kind === k.ExportDeclaration ? (statement as Ast.ExportDeclaration).exportClause : undefined;
+          if (bindings?.kind !== k.NamedImports && bindings?.kind !== k.NamedExports) continue;
+          for (const specifier of (bindings as Ast.NamedImports | Ast.NamedExports).elements) {
+            if (names.has((specifier.propertyName ?? specifier.name).text)) names.add(specifier.name.text);
+          }
+        }
+      }
+    }
     for (const file of this.host.sourceFiles()) {
       const source = this.host.sourceFileOf(file);
       if (!source || file === this.host.generatedPath) continue;
       const identifiers: Ast.Identifier[] = [];
       const visit = (node: Ast.Node) => {
-        if (node.kind === k.ImportSpecifier) {
-          const specifier = node as Ast.ImportSpecifier;
-          if (names.has((specifier.propertyName ?? specifier.name).text)) names.add(specifier.name.text);
-        }
         if (node.kind === k.Identifier && names.has((node as Ast.Identifier).text)) identifiers.push(node as Ast.Identifier);
         node.forEachChild(visit);
       };
@@ -528,7 +542,7 @@ export class ServerGraph extends ServerSyntax {
         if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.host.facts.aliased(symbol);
         if (symbol?.id !== target.id || (file === sourceFile.fileName && at(identifier, name))) continue;
         const parent = identifier.parent;
-        if (parent.kind === k.ImportSpecifier || parent.kind === k.ExportSpecifier) continue;
+        if (parent.kind === k.ImportSpecifier || parent.kind === k.ExportSpecifier || parent.kind === k.ImportClause) continue;
         if (parent.kind !== k.PropertyAccessExpression || !at((parent as Ast.PropertyAccessExpression).expression, identifier)) return undefined;
         edits.push({ file, start: identifier.end, end: identifier.end, text: '()' });
       }

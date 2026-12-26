@@ -153,9 +153,10 @@ export abstract class ServerNotes extends Linking {
               const name = (arg as Ast.StringLiteral).text;
               lives.push({ call, stale: next.staleOf[name], said: `cacheLife('${name}')` });
             } else if (arg?.kind === k.ObjectLiteralExpression) {
-              const property = (arg as Ast.ObjectLiteralExpression).properties.find((each) =>
-                each.kind === k.PropertyAssignment && (each.name as Ast.Identifier).text === 'stale') as Ast.PropertyAssignment | undefined;
-              const value = property?.initializer;
+              // The last that may set it: `{ stale }`, a spread or a computed name gives a value that is not written here.
+              const property = (arg as Ast.ObjectLiteralExpression).properties.findLast((each) =>
+                each.kind === k.SpreadAssignment || each.name?.kind === k.ComputedPropertyName || (each.name as Ast.Identifier | undefined)?.text === 'stale');
+              const value = property?.kind === k.PropertyAssignment && property.name?.kind !== k.ComputedPropertyName ? (property as Ast.PropertyAssignment).initializer : undefined;
               if (!property) lives.push({ call, stale: next.staleOf['default'], said: 'cacheLife() without a stale' });
               else if (value?.kind === k.NumericLiteral) lives.push({ call, stale: Number((value as Ast.NumericLiteral).text), said: `cacheLife({ stale: ${(value as Ast.NumericLiteral).text} })` });
               else lives.push({ call, stale: undefined, said: '' });

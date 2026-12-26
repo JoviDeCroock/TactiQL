@@ -57,7 +57,7 @@ export class PackageManifests {
     else {
       let parsed: { name?: unknown; files?: unknown } = {};
       try {
-        parsed = JSON.parse(text) as typeof parsed;
+        parsed = (JSON.parse(text) as typeof parsed | null) ?? {};
       } catch {
         parsed = {};
       }

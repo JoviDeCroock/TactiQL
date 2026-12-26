@@ -213,6 +213,8 @@ export class GenericWalk extends GenericValues {
       const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
       if (!callback || !this.isFunction(callback)) return this.fail(call, `"${name}" is handed a function the compiler does not follow`);
       const start = call.arguments[1];
+      const rest = callback.parameters.find((each) => each.dotDotDotToken);
+      if (rest) return this.fail(rest, 'it takes apart the arguments of the callback', 'unfollowed');
       const [accumulator, item, , list] = callback.parameters;
       if (list) return this.fail(list, 'the callback is given the list');
       if (start && !this.fresh(this.skipOuter(start)) && !relations.holdsNothing(start)) return this.fail(start, 'its accumulator starts as a value the compiler does not follow');

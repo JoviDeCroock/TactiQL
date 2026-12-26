@@ -80,6 +80,11 @@ describe("which files are TactiQL's own", () => {
     // Nor is a path: a monorepo's own packages/runtime is its own.
     expect(isOwnPackagePath(mine)).toBe(false);
     expect(tactiqlPackageOf(mine)).toBeUndefined();
+    // A package.json that says nothing of a package.
+    for (const [name, text] of Object.entries({ none: 'null', list: '[]', broken: '{' })) {
+      write(join(dir, name, 'package.json'), text);
+      expect(isOwnPackagePath(write(join(dir, name, 'src', 'index.ts'), '')), name).toBe(false);
+    }
     // Installed, a package is a package's anyway (`isExternalPath`), and TactiQL's by its directory's name.
     const installed = write(join(dir, 'app', 'node_modules', '@tactiql', 'runtime', 'dist', 'index.d.ts'), '');
     const other = write(join(dir, 'app', 'node_modules', '@tactiql', 'shop', 'dist', 'index.d.ts'), '');

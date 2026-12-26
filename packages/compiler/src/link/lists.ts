@@ -53,8 +53,12 @@ export function pageLists(schema: SchemaModel, document: string, keyFieldsOf: (t
   };
 
   const lists: string[][] = [];
+  // The selections at a path are the same whichever of an abstract type's types led to it: each type is walked once there.
+  const walked = new Set<string>();
   const walk = (type: GraphQLObjectType, sets: readonly (SelectionSetNode | undefined)[], path: readonly string[]) => {
-    if (path.length > 8) return;
+    const place = `${type.name}:${path.join('.')}`;
+    if (walked.has(place)) return;
+    walked.add(place);
     for (const [key, fields] of collect(sets)) {
       const definition = type.getFields()[fields[0]!.name.value];
       if (!definition) continue;
