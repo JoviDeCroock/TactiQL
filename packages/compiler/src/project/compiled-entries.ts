@@ -76,6 +76,11 @@ function tokensOf(code: string, jsx: boolean, backend: Pick<Backend, 'ast' | 'sc
   for (;;) {
     let kind = scanner.scan();
     if (kind === SyntaxKind.EndOfFile) return out;
+    // The scanner stays where it is at a `#` that starts no name, which JSX text may hold (`<b>#{n}</b>`): step over it.
+    if (scanner.getTokenEnd() === scanner.getTokenStart()) {
+      scanner.resetTokenState(scanner.getTokenStart() + 1);
+      continue;
+    }
     const previous = out.at(-1)?.kind;
     if (kind === SyntaxKind.TemplateHead) substitutions.push(0);
     else if (kind === SyntaxKind.OpenBraceToken && substitutions.length) substitutions[substitutions.length - 1]!++;
