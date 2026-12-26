@@ -8,13 +8,13 @@
  * `artifacts.ts`.
  */
 import { cacheExchange, type Client } from '@urql/core';
-import { afterEach, beforeEach, describe as vitestDescribe, expect, it as vitestIt, vi } from 'vitest';
+import { describe as vitestDescribe, it as vitestIt } from 'vitest';
 import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import type { OperationArtifact, Pages } from '../../src/index.ts';
 import { overlayCount } from '../../src/optimistic.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../../src/pages.ts';
 import { mirroredBindings } from '../mirror.ts';
-import { createServer, show, watchdog } from '../optimistic.ts';
+import { createServer, guardEventLoop, show } from '../optimistic.ts';
 import type { Bindings, View } from '../scenarios.ts';
 import { afterPatches } from './after-patches.ts';
 import {
@@ -179,16 +179,7 @@ function createCacheSuite(
     return h('p', null, `event ${event ? show([event]) : '-'}`);
   }
 
-  let dog: ReturnType<typeof watchdog> | undefined;
-  beforeEach(() => {
-    dog = watchdog();
-  });
-  afterEach(() => {
-    view.unmount();
-    dog?.restore();
-    vi.restoreAllMocks();
-    expect(dog?.tripped, 'the event loop was starved by microtasks queued without end').toBe(false);
-  });
+  guardEventLoop(view);
 
   const start = (client: Client, ...children: unknown[]) => {
     run++;
