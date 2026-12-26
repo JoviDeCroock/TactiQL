@@ -20,7 +20,7 @@ import { isEffectFree } from './operations/executor-calls.ts';
 import { isFunctionBoundary, literalKey, reportAt, skipOuter, textOf } from './syntax-helpers.ts';
 import { callNotHoisted, declaredAfter, firstImpureCall, importedLet, isConstName, moduleLet, queryDataIn, reassignedBinding, unknownLeaf } from './bindings/assignments.ts';
 import { ambientModuleMember, ambientOf, contextBinding, moduleBinding } from './ambient-values.ts';
-import { mayBeNullish, testedReferences } from './places/passed-arguments.ts';
+import { mayBeNullish, testedReferences, totalText } from './places/passed-arguments.ts';
 import { nestedPageAround, pageDefault } from './operations/pages-operations.ts';
 import { calleeBodies, functionOf, loopAdvice, referenceText, referencesIn, slotOf } from './fragment-arguments.ts';
 import { computedArgument, literalOf, valueArgument } from './places/defaults.ts';
@@ -38,7 +38,6 @@ import { addVariable, foreignName, thisIn } from './hoisting/page-parameters.ts'
 import { lineOf } from './resolution/lost-reads.ts';
 import { codeLine } from './places/storage.ts';
 import { guardsOnPath } from './hoisting/root-guards.ts';
-import { guardText } from './places/fragment-guards.ts';
 import { isSignalMember, signalRead } from './returns/settled-bindings.ts';
 import { isModuleLevel } from './operations/definition-operations.ts';
 import { fieldSitesIn } from './places/field-sites.ts';
@@ -403,7 +402,7 @@ export function dynamicValue(mod: ModuleAnalysis, expression: Ast.Node, type: Gr
     }
     return undefined;
   }
-  const whole = hoistedText(mod, expression, root, true);
+  const whole = hoistedText(mod, expression, root);
   if (!whole) return undefined;
   const hoisted = member === undefined ? whole : memberText(mod, expression, root, whole, member);
   const named = member ?? variableHint(mod, expression, path);
@@ -443,7 +442,7 @@ function memberText(mod: ModuleAnalysis, expression: Ast.Node, root: OperationIR
   if (!whole.guarded) return { ...whole, text: `${object}.${member}` };
   const guards = guardsOnPath(mod, expression, root, true);
   const usable = guards && !guards.unmodeled && !guards.blocked && guards.hoisted.length &&
-    guards.hoisted.every(({ expression: guard }) => guardText(mod, guard) !== undefined);
+    guards.hoisted.every(({ expression: guard }) => totalText(mod, guard) !== undefined);
   if (!usable) return { ...whole, text: `${object}?.${member}` };
   const proven = new Set<string>();
   for (const { expression: guard, positive, nullish } of guards.hoisted) {
@@ -451,7 +450,7 @@ function memberText(mod: ModuleAnalysis, expression: Ast.Node, root: OperationIR
   }
   const condition = guards.hoisted
     .map(({ expression: guard, positive, nullish }) => {
-      const inner = guardText(mod, guard)!;
+      const inner = totalText(mod, guard)!;
       const simple = /^[\w$.?]+$/.test(inner);
       if (nullish) return `${simple ? inner : `(${inner})`} == null`;
       return positive ? (simple ? inner : `(${inner})`) : `!${simple ? inner : `(${inner})`}`;

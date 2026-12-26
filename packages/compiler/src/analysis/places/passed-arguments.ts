@@ -30,7 +30,9 @@ import { nameOfProperty } from '../module-syntax.ts';
  * member accesses on a base that may be nullish by its declared type become
  * optional. Wherever the original does not throw, both evaluate the same. Undefined
  * when the expression can throw in another way (see `throwsOtherwise`), unless
- * `otherwise` says the caller keeps it from running where it would.
+ * `otherwise` says the caller keeps it from running where it would. A guard's text runs there
+ * before the narrowing the source relies on (an early exit, a `switch`, a type guard): where the
+ * source would not get that far, the read it guards does not happen either.
  */
 export function totalText(mod: ModuleAnalysis, expression: Ast.Node, tested: ReadonlySet<string> = new Set(), otherwise = false): string | undefined {
   if (!otherwise && throwsOtherwise(mod, expression)) return undefined;

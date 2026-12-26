@@ -20,7 +20,6 @@ import { referenceText } from '../fragment-arguments.ts';
 import { isInPlace } from './hoisted-arguments.ts';
 import { hoistText } from './page-parameters.ts';
 import { guardsOnPath } from './root-guards.ts';
-import { guardText } from '../places/fragment-guards.ts';
 
 /**
  * For `callMayThrow`: a function of the language that cannot throw on what it is given: `Math`'s of numbers,
@@ -35,7 +34,7 @@ export function quietLibraryCall(mod: ModuleAnalysis, call: Ast.CallExpression, 
   if (!owner || owner.kind !== k.InterfaceDeclaration || member?.kind !== k.Identifier) return false;
   const interfaceName = (owner as Ast.InterfaceDeclaration).name.text;
   const name = (member as Ast.Identifier).text;
-  if (!/(^|\/)lib\.[\w.]*\.d\.ts$/.test(declaration.getSourceFile().fileName)) return false;
+  if (!isLanguageLibPath(declaration.getSourceFile().fileName)) return false;
   if (interfaceName === 'Math') {
     // Of a bigint or a symbol, a TypeError.
     const { TypeFlags } = mod.host.backend.sync;
@@ -404,7 +403,7 @@ export function declaredTypes(mod: ModuleAnalysis, expression: Ast.Node): Sync.T
  * `guarded` is set when the value may be undefined there although the code reading
  * the field can rely on it (the guard narrowed it).
  */
-export function hoistedText(mod: ModuleAnalysis, expression: Ast.Node, operation: OperationIR, report: boolean): { text: string; guarded: boolean } | undefined {
+export function hoistedText(mod: ModuleAnalysis, expression: Ast.Node, operation: OperationIR): { text: string; guarded: boolean } | undefined {
   const text = textOf(mod, expression);
   if (isInPlace(mod, expression, operation)) return { text, guarded: false };
   const otherwise = throwsOtherwise(mod, expression);
@@ -420,35 +419,31 @@ export function hoistedText(mod: ModuleAnalysis, expression: Ast.Node, operation
   const guards = safe === undefined ? undefined : guardsOnPath(mod, expression, operation, true);
   const thrower = otherwise && guards && !guards.unmodeled ? throwingCallIn(mod, guards.before) : undefined;
   if (safe === undefined || (otherwise && (!guards || guards.unmodeled || thrower))) {
-    if (report) {
-      const unmodeled = guards?.unmodeled ?? thrower;
-      reportAt(mod, 'error', codes.guardNotHoistable, expression,
-        `"${text}" can throw when it is evaluated before the code around it has run, where the ${where}` +
-        (unmodeled ? `, and whether it runs depends on "${textOf(mod, unmodeled).split('\n')[0]!.replace(/\s*\{$/, '')}", which the query cannot evaluate there. ` : '. ') +
-        'Compute the value with property reads only, guard the read with values known when the query starts (if, ?:, &&, ||, ??), or pass the value in from a parent.', { recipe: 'guard-known-values' });
-    }
+    const unmodeled = guards?.unmodeled ?? thrower;
+    reportAt(mod, 'error', codes.guardNotHoistable, expression,
+      `"${text}" can throw when it is evaluated before the code around it has run, where the ${where}` +
+      (unmodeled ? `, and whether it runs depends on "${textOf(mod, unmodeled).split('\n')[0]!.replace(/\s*\{$/, '')}", which the query cannot evaluate there. ` : '. ') +
+      'Compute the value with property reads only, guard the read with values known when the query starts (if, ?:, &&, ||, ??), or pass the value in from a parent.', { recipe: 'guard-known-values' });
     return undefined;
   }
   if (!guards) return { text: safe, guarded: true };
-  const untold = guards.blocked ? undefined : guards.hoisted.find(({ expression: guard }) => guardText(mod, guard) === undefined);
+  const untold = guards.blocked ? undefined : guards.hoisted.find(({ expression: guard }) => totalText(mod, guard) === undefined);
   const blocked = guards.blocked ?? untold?.expression;
   const when = !untold ? guards.blockedWhen : untold.nullish ? 'is null or undefined' : untold.positive ? 'holds' : 'does not hold';
   if (blocked) {
-    if (report) {
-      // Its reads made safe (`route.params!.id` as `route.params?.id`), kept in a const before that point, then guard the read
-      // as well: the guard that is not known there stays as it is, around the read and not around the value.
-      const inner = skipOuter(mod, expression);
-      const name = inner.kind === mod.kind.PropertyAccessExpression ? textOf(mod, (inner as Ast.PropertyAccessExpression).name) : 'value';
-      // (Without the assertions the made-safe text keeps: `route.params!?.id`.)
-      const unthrowing = safe.replace(/!(?=\?\.)/g, '');
-      const instead = unthrowing !== text
-        ? `Read it so that it cannot throw, in a const declared before that point (const ${name} = ${unthrowing};), and guard the read with ` +
-          `that const as well (${name} !== undefined && ...), or pass the value in from a parent.`
-        : 'Guard it with values declared before that point, or pass the value in from a parent.';
-      reportAt(mod, 'error', codes.guardNotHoistable, expression,
-        `"${text}" is only safe to evaluate when "${textOf(mod, blocked)}" ${when}, but that is not known when the ` +
-        `${where}, where the value is needed. ${instead}`, { recipe: 'guard-known-values' });
-    }
+    // Its reads made safe (`route.params!.id` as `route.params?.id`), kept in a const before that point, then guard the read
+    // as well: the guard that is not known there stays as it is, around the read and not around the value.
+    const inner = skipOuter(mod, expression);
+    const name = inner.kind === mod.kind.PropertyAccessExpression ? textOf(mod, (inner as Ast.PropertyAccessExpression).name) : 'value';
+    // (Without the assertions the made-safe text keeps: `route.params!?.id`.)
+    const unthrowing = safe.replace(/!(?=\?\.)/g, '');
+    const instead = unthrowing !== text
+      ? `Read it so that it cannot throw, in a const declared before that point (const ${name} = ${unthrowing};), and guard the read with ` +
+        `that const as well (${name} !== undefined && ...), or pass the value in from a parent.`
+      : 'Guard it with values declared before that point, or pass the value in from a parent.';
+    reportAt(mod, 'error', codes.guardNotHoistable, expression,
+      `"${text}" is only safe to evaluate when "${textOf(mod, blocked)}" ${when}, but that is not known when the ` +
+      `${where}, where the value is needed. ${instead}`, { recipe: 'guard-known-values' });
     return undefined;
   }
   if (!guards.hoisted.length) return { text: safe, guarded: !otherwise || safe !== hoistText(mod, expression) || mayBeNullish(mod, skipOuter(mod, expression)) };
@@ -460,7 +455,7 @@ export function hoistedText(mod: ModuleAnalysis, expression: Ast.Node, operation
   const value = totalText(mod, expression, known, true) ?? safe;
   const condition = guards.hoisted
     .map(({ expression: guard, positive, nullish }) => {
-      const inner = guardText(mod, guard)!;
+      const inner = totalText(mod, guard)!;
       const simple = /^[\w$.?]+$/.test(inner);
       if (nullish) return `${simple ? inner : `(${inner})`} == null`;
       return positive ? (simple ? inner : `(${inner})`) : `!${simple ? inner : `(${inner})`}`;

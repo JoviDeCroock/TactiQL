@@ -342,17 +342,6 @@ export function hoistContext(mod: ModuleAnalysis, site: Ast.Node, operation: Ope
   return { when: parts.length ? parts.join(' && ') : undefined, unsure, unmodeled, before };
 }
 
-/**
- * Source text of a guard evaluated where the query starts, made unable to throw:
- * there it runs before the narrowing the source relies on (an early exit, a `switch`,
- * a type guard), so `p.on` becomes `p?.on`. Wherever the source evaluates the guard
- * without throwing both agree; where the source would not get that far, the read it
- * guards does not happen either. Undefined when it can throw some other way.
- */
-export function guardText(mod: ModuleAnalysis, expression: Ast.Node): string | undefined {
-  return totalText(mod, expression);
-}
-
 /** Whether every name a guard reads holds schema data, which no hoisted value reads. */
 function isQueryData(mod: ModuleAnalysis, expression: Ast.Node): boolean {
   const k = mod.kind;
