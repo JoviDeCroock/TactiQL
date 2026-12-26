@@ -764,7 +764,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
         let after = await client.request<Status>('tactiql/status', null);
         while (!after.stopped.length) after = await client.request<Status>('tactiql/status', null);
         expect(after.projects.map((each) => each.configFile)).toEqual([join(two, 'tactiql.config.json')]);
-        // Nothing kept its worker alive once it closed: no timer (QA finding 13).
+        // Nothing kept its worker alive once it closed: no timer.
         expect(after.stopped).toEqual([
           expect.objectContaining({
             configFile: join(one, 'tactiql.config.json'),
