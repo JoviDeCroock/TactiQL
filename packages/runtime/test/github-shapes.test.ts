@@ -72,6 +72,7 @@ async function compile(cache: Cache, carried = false) {
     sdl,
     { ...files, 'index.ts': index + (onGraphcache ? "export { graphcache } from './graphql.cache';\n" : '') },
     'index.ts',
+    // Said either way: the copy is under a package that depends on Graphcache, which the compiler would take as the app's.
     { graphcache: onGraphcache },
     [],
     (compiler) => (diagnostics = compiler.check().diagnostics),
