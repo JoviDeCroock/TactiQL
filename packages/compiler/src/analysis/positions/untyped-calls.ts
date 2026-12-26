@@ -250,9 +250,9 @@ export function checkUntypedTags(mod: ModuleAnalysis, calls: readonly CallLike[]
   }
 }
 
-/** `<div>`, `<my-element>`: an element of the DOM, not a component. */
+/** `<div>`, `<my-element>`, `<svg:g>`: an element of the DOM, not a component (`<ui.Tabs>`). */
 export function isIntrinsicTag(mod: ModuleAnalysis, tag: Ast.Node): boolean {
-  return tag.kind === mod.kind.Identifier && /^[a-z]|-/.test((tag as Ast.Identifier).text);
+  return tag.kind === mod.kind.JsxNamespacedName || tag.kind === mod.kind.Identifier && /^[a-z]|-/.test((tag as Ast.Identifier).text);
 }
 
 /**

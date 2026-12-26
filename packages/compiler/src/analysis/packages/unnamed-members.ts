@@ -10,6 +10,7 @@
  * `unknown`, `object` and the like in the project, or one that is cast.
  */
 import type { Ast, Sync } from '../../checker/backend.ts';
+import { isIntrinsicTag } from '../positions/untyped-calls.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { codes, type Diagnostic } from '../../diagnostics/diagnostics.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
@@ -547,7 +548,7 @@ function toPackage(mod: ModuleAnalysis, value: Ast.Node): boolean {
   const node = up.kind === k.JsxSpreadAttribute ? up.parent.parent : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent.parent.parent : up;
   if (!isCallLike(mod, node)) {
     const jsx = node.kind === k.JsxOpeningElement || node.kind === k.JsxSelfClosingElement ? node as Ast.JsxOpeningLikeElement : undefined;
-    return !!jsx && !/^[a-z]/.test(jsx.tagName.getText(mod.sourceFile)) && packageCode(mod, jsx) && !isProvider(mod, jsx.tagName);
+    return !!jsx && !isIntrinsicTag(mod, jsx.tagName) && packageCode(mod, jsx) && !isProvider(mod, jsx.tagName);
   }
   const { expression } = node as Ast.CallExpression;
   return !QUIET.test(expression.getText(mod.sourceFile)) && packageCode(mod, node as Ast.CallExpression) && !REACT.test(signatureOf(mod, node as Ast.CallExpression).declaration!.path);
@@ -558,7 +559,7 @@ function ofUntypedProps(mod: ModuleAnalysis, value: Ast.Node): boolean {
   const k = mod.kind;
   const up = skipOuterUp(mod, value.parent);
   const opening = up.kind === k.JsxSpreadAttribute ? up.parent.parent : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent.parent.parent : undefined;
-  return !!opening && !/^[a-z]/.test((opening as Ast.JsxOpeningLikeElement).tagName.getText(mod.sourceFile));
+  return !!opening && !isIntrinsicTag(mod, (opening as Ast.JsxOpeningLikeElement).tagName);
 }
 
 /** `<Location.Provider value={loc}>`, `<Location value={loc}>`: a context hands its value to the project's own code. */

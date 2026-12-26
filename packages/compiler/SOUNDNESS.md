@@ -1274,6 +1274,7 @@ analysis.
 | `givenTo` | 1 | nodes | the file a tag is declared in, and whether it is a context: a const's initializer (`createContext`) |
 | `hiddenByAny` | 1 | identity |  |
 | `fillsFollowed` | 1 | own |  |
+| `makesContext` | 1 | path | whether the `createContext` that made it is React's or Preact's, by the package it is declared in |
 | `madeMember` | 1 | own |  |
 | `ownLists` | 1 | own |  |
 | `heldInHook` | 1 | own |  |

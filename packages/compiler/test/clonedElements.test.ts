@@ -226,6 +226,27 @@ describe('elements cloneElement() may change', () => {
       '<Theme value={1}><Tab t={t} /></Theme>',
       "import { createContext } from 'react';\nconst Theme = createContext(0);",
     ],
+    'a context another package makes, whose element clones': [
+      true,
+      '<Theme value={1}><Tab t={t} /></Theme>',
+      "import { createContext } from 'slot';\nconst Theme = createContext(0);",
+    ],
+    'a component named in lower case on a namespace': [
+      true,
+      '<slots.slot title="tip"><Tab t={t} /></slots.slot>',
+      "import * as slots from 'slot';",
+    ],
+    'a const no other module gets': [false, '<p>{tab}</p>'],
+    'a const exported to a module that hands it on': [
+      true,
+      '<p>{own}</p>',
+      "import { startQuery as start } from './graphql';\nexport const own = <Tab t={start().todo({ id: 'y' })!} />;",
+    ],
+    'a const exported by a statement': [
+      true,
+      '<p>{own}</p>',
+      "import { startQuery as start } from './graphql';\nconst own = <Tab t={start().todo({ id: 'y' })!} />;\nexport { own as other };",
+    ],
     'a component of the project that renders it': [
       false,
       '<Layout><Tab t={t} /></Layout>',
@@ -265,7 +286,8 @@ describe('elements cloneElement() may change', () => {
       types: 'index.d.ts',
       peerDependencies: { react: '*' },
     }),
-    'slot/index.d.ts': 'export function Slot(props: { [name: string]: any }): any;\n',
+    'slot/index.d.ts':
+      'export function Slot(props: { [name: string]: any }): any;\nexport { Slot as slot };\nexport function createContext(value: any): typeof Slot;\n',
     'slot/index.js':
       'exports.Slot = ({ children, ...rest }) => React.cloneElement(children, merge(rest, children.props));',
     'no-react/package.json': JSON.stringify({
@@ -292,7 +314,7 @@ export function Page() { const t = startQuery().todo({ id: 'x' })!; const tab = 
         Object.fromEntries(
           all.map(([name, [, body, before = '']], index) => [
             `Packaged${index}.tsx`,
-            packaged(name, body, before).replace(name === 'kept in a const' ? /$^/ : 'const tab = <Tab t={t} />; ', ''),
+            packaged(name, body, before).replace(body.includes('{tab}') ? /$^/ : 'const tab = <Tab t={t} />; ', ''),
           ]),
         ),
         PACKAGES,

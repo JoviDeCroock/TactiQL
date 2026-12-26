@@ -20,6 +20,7 @@ import { hoistContext, isTimely, lateFrom, moveAfterFix, unknownPassed } from '.
 import { canHoist } from '../hoisting/hoisted-arguments.ts';
 import { throwingCallIn } from '../hoisting/quiet-code.ts';
 import { ambientOf } from '../ambient-values.ts';
+import { isIntrinsicTag } from '../positions/untyped-calls.ts';
 import { ambientSource, ambientWritten, unknownPart, variableHint } from '../argument-sites.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 
@@ -469,7 +470,7 @@ function staysAsWritten(mod: ModuleAnalysis, node: Ast.JsxSelfClosingElement | A
       case k.JsxFragment:
         return true;
       case k.JsxElement:
-        return /^[a-z]|-/.test(textOf(mod, (parent as Ast.JsxElement).openingElement.tagName));
+        return isIntrinsicTag(mod, (parent as Ast.JsxElement).openingElement.tagName);
       case k.ReturnStatement:
       case k.ArrowFunction: {
         let fn: Ast.Node | undefined = parent;

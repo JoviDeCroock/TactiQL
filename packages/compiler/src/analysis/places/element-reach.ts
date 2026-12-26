@@ -6,10 +6,12 @@ import type { Ast } from '../../checker/backend.ts';
 import { packageAt, RENDERERS } from '../../project/package-clones.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
+import { exportedAs, isContextCreation } from '../ambient-values.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { componentOf, usesOf } from '../argument-sites.ts';
 import { isFunctionBoundary, skipOuter } from '../syntax-helpers.ts';
 import { isArrayCallback } from '../hoisting/page-parameters.ts';
+import { calleeTarget } from '../returns/settled-bindings.ts';
 import { declarationOf } from '../checker-access.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 
@@ -71,7 +73,8 @@ function reachOf(mod: ModuleAnalysis, node: Ast.Node, depth: number): ElementRea
       }
       case k.VariableDeclaration: {
         const { name, initializer } = parent as Ast.VariableDeclaration;
-        if (inside || !same(initializer, at) || name.kind !== k.Identifier || !isConstName(mod, name)) return UNSEEN;
+        // (Exported, it may be given to anything in another module.)
+        if (inside || !same(initializer, at) || name.kind !== k.Identifier || !isConstName(mod, name) || exportedAs(mod, parent as Ast.VariableDeclaration)) return UNSEEN;
         return joined(usesOf(mod, name as Ast.Identifier).map((use) => reachOf(mod, use, depth + 1)));
       }
       case k.ReturnStatement:
@@ -108,13 +111,16 @@ function rendered(mod: ModuleAnalysis, fn: Ast.Node): boolean {
   return name?.kind === k.Identifier && /^[A-Z]/.test((name as Ast.Identifier).text);
 }
 
-/** A context of the project (`const Theme = createContext('light')`), whose element `<Theme value>` provides it. */
+/**
+ * A context of the project (`const Theme = createContext('light')`), whose element `<Theme value>` provides it: made by
+ * React's or Preact's `createContext`, not by a function of that name of the project or another package.
+ */
 function makesContext(mod: ModuleAnalysis, declaration: Ast.Node): boolean {
   const k = mod.kind;
   const made = declaration.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
-  const callee = made && skipOuter(mod, made).kind === k.CallExpression ? (skipOuter(mod, made) as Ast.CallExpression).expression : undefined;
-  const name = callee?.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name : callee;
-  return name?.kind === k.Identifier && (name as Ast.Identifier).text === 'createContext';
+  if (!isContextCreation(mod, made)) return false;
+  const symbol = calleeTarget(mod, (skipOuter(mod, made!) as Ast.CallExpression).expression, 'literal')?.symbol;
+  return !!symbol?.declarations.length && symbol.declarations.every(({ path }) => RENDERERS.has(packageAt(path)?.name ?? ''));
 }
 
 /** Where what `opening` is given as `prop` goes. */
