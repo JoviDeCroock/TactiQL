@@ -50,6 +50,7 @@ import {
   type Snapshot,
 } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { artifactsIn } from './artifacts.ts';
 import { bigSchema } from './big-schema.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
@@ -538,23 +539,4 @@ function writtenTwice(document: DocumentNode): string[] {
   };
   for (const each of document.definitions) if ('selectionSet' in each && each.selectionSet) visitSet(each.selectionSet);
   return twice;
-}
-
-/** Each artifact compiled code holds, by operation name, as its JSON text. */
-function artifactsIn(code: string): [string, string][] {
-  return [...code.matchAll(/const \$tactiql_(\w+) = \{/g)].map((match) => {
-    let depth = 0;
-    let quoted = false;
-    let end = match.index + match[0].length - 1;
-    for (; end < code.length; end++) {
-      const char = code[end];
-      if (quoted) {
-        if (char === '\\') end++;
-        else if (char === '"') quoted = false;
-      } else if (char === '"') quoted = true;
-      else if (char === '{' || char === '[') depth++;
-      else if ((char === '}' || char === ']') && --depth === 0) break;
-    }
-    return [match[1]!, code.slice(match.index + match[0].length - 1, end + 1)];
-  });
 }

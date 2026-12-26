@@ -28,6 +28,7 @@ import {
   type BackendName,
   type LinkedOperation,
 } from '../src/index.ts';
+import { artifactOf } from './artifacts.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'helpdesk');
 const file = (name: string) => join(root, 'src', name);
@@ -44,12 +45,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   afterAll(() => compiler.close());
 
   const places = (name: string) => compactPlaces(operations.find((operation) => operation.name === name)!.places!);
-  const artifact = (module: string, name: string) => {
-    const code = compiler.transform(file(module))!.code!;
-    const line = code.split('\n')[0]!;
-    const start = line.indexOf(`const $tactiql_${name} = `) + `const $tactiql_${name} = `.length;
-    return JSON.parse(line.slice(start, line.indexOf('};', start) + 1)) as Record<string, unknown>;
-  };
+  const artifact = (module: string, name: string) => artifactOf(compiler.transform(file(module))!.code!, name);
   const after = (mutation: string) => {
     const linked = operations.find((operation) => operation.name === mutation)!;
     const queries = operations.filter((operation) => operation.kind === 'query');

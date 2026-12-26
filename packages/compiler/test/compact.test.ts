@@ -12,6 +12,7 @@ import { compactArtifact as expanding } from '../../runtime/src/compact.ts';
 import { compactArtifact, TypeLists, writeArtifact } from '../src/link/compact.ts';
 import { Compiler, loadConfig, resolveConfig, type ResolvedConfig } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { artifactsIn } from './artifacts.ts';
 import { bigSchema } from './big-schema.ts';
 import { copyFixture } from './projectRuntime.ts';
 
@@ -258,22 +259,3 @@ describe('an object of members in a nullable entry', () => {
     ).toBeUndefined();
   });
 });
-
-/** Each artifact compiled code holds, by operation name, as its JSON text. */
-function artifactsIn(code: string): [string, string][] {
-  return [...code.matchAll(/const \$tactiql_(\w+) = \{/g)].map((match) => {
-    let depth = 0;
-    let quoted = false;
-    let end = match.index + match[0].length - 1;
-    for (; end < code.length; end++) {
-      const char = code[end];
-      if (quoted) {
-        if (char === '\\') end++;
-        else if (char === '"') quoted = false;
-      } else if (char === '"') quoted = true;
-      else if (char === '{' || char === '[') depth++;
-      else if ((char === '}' || char === ']') && --depth === 0) break;
-    }
-    return [match[1]!, code.slice(match.index + match[0].length - 1, end + 1)];
-  });
-}

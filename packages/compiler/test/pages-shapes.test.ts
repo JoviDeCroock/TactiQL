@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../src/index.ts';
+import { artifactOf } from './artifacts.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const runtime = join(here, '..', '..', 'runtime', 'src');
@@ -121,14 +122,6 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** The artifact of an operation, as the compiled module holds it. */
-const artifact = (name: string): Record<string, unknown> => {
-  const marker = `const $tactiql_${name} = `;
-  const start = code.indexOf(marker);
-  expect(start, `${name} in\n${code.slice(0, 2000)}`).toBeGreaterThan(-1);
-  const line = code.slice(start + marker.length);
-  return JSON.parse(line.slice(0, line.indexOf('};') + 1)) as Record<string, unknown>;
-};
 /** The paths of a `nullable`, each response key's hash left out. */
 const paths = (nullable: unknown) =>
   Object.keys(nullable as object)
@@ -137,7 +130,7 @@ const paths = (nullable: unknown) =>
 
 describe("the shapes of a feed's later pages", () => {
   it("by key through node(id:): below the interface's member, a page's list and what an item has null or empty", () => {
-    const pages = artifact('feeds_UserTodos_feedPagesQuery');
+    const pages = artifactOf(code, 'feeds_UserTodos_feedPagesQuery');
     expect((pages.feed as { via: string }).via).toBe('node');
     expect(paths(pages.nullable)).toEqual([
       'node|User.todos.nodes',
@@ -158,7 +151,7 @@ describe("the shapes of a feed's later pages", () => {
   });
 
   it("through the config's refetch field that returns an interface: below the member", () => {
-    const pages = artifact('feeds_TeamTodos_feedPagesQuery');
+    const pages = artifactOf(code, 'feeds_TeamTodos_feedPagesQuery');
     expect(paths(pages.nullable)).toEqual([
       'owner|Team.todos.nodes',
       'owner|Team.todos.nodes.assignee',
@@ -168,7 +161,7 @@ describe("the shapes of a feed's later pages", () => {
   });
 
   it("through the config's refetch field that returns the object type: as below any object", () => {
-    const pages = artifact('feeds_ProjectTodos_feedPagesQuery');
+    const pages = artifactOf(code, 'feeds_ProjectTodos_feedPagesQuery');
     expect(paths(pages.nullable)).toEqual([
       'project.todos.nodes',
       'project.todos.nodes.assignee',
@@ -179,7 +172,7 @@ describe("the shapes of a feed's later pages", () => {
 
   it("by the path of the parent's query through a union: below the member, and in the parent's query too", () => {
     // Its pages operation goes with the parent's query, the route its result notes.
-    const parent = artifact('feeds_BoardPageQuery');
+    const parent = artifactOf(code, 'feeds_BoardPageQuery');
     const [route] = parent.routes as { pages: Record<string, unknown> }[];
     const pages = route!.pages;
     expect(pages.name).toBe('feeds_BoardPage_BoardTodos_feedPagesQuery');
