@@ -155,12 +155,6 @@ function elementOfParam(mod: ModuleAnalysis, fn: FnNode, index: number, depth: n
   return base && { ...base, path: [...base.path, ELEMENT] };
 }
 
-/**
- * The parameters of a function type that take schema data of fixed types
- * (`(todo: Todo) => void`, `(info: { item: Todo }) => ...`): what a function passed for
- * it reads of them can only be known from its own code. Parameters typed generically
- * (`(item: T) => ...`) or only structurally (`Pick<Todo, 'id'>`) are not among them.
- */
 /** The `const` of a name among some statements. */
 function constIn(mod: ModuleAnalysis, statements: readonly Ast.Statement[], name: string): Ast.VariableDeclaration | undefined {
   const k = mod.kind;
@@ -241,6 +235,12 @@ export function pickedFromWritten(mod: ModuleAnalysis, node: Ast.Node): { object
   return { object: name, key: textOf(mod, skipOuter(mod, access.argumentExpression)), typed: !!declaration.type };
 }
 
+/**
+ * The parameters of a function type that take schema data of fixed types
+ * (`(todo: Todo) => void`, `(info: { item: Todo }) => ...`): what a function passed for
+ * it reads of them can only be known from its own code. Parameters typed generically
+ * (`(item: T) => ...`) or only structurally (`Pick<Todo, 'id'>`) are not among them.
+ */
 export function fixedDataParameters(mod: ModuleAnalysis, type: Sync.Type): readonly number[] {
   const { TypeFlags } = mod.host.backend.sync;
   const callable = withoutNullish(mod, constraintOf(mod, type));
