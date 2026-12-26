@@ -634,11 +634,11 @@ export function tablesAndCharts(suite: Suite): void {
       '41 TACTIQL1352',
       '50 TACTIQL1352',
       '58 TACTIQL1352',
-      '67 TACTIQL1352',
-      '77 TACTIQL1352',
-      '85 TACTIQL1352',
-      '91 TACTIQL1352',
-      '100 TACTIQL1352',
+      '66 TACTIQL1352',
+      '76 TACTIQL1352',
+      '84 TACTIQL1352',
+      '90 TACTIQL1352',
+      '99 TACTIQL1352',
     ]);
     const tags = [
       'Payload',

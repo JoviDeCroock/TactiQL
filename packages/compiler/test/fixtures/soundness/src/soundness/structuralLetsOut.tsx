@@ -1,4 +1,4 @@
-import { startQuery, type Todo } from '../graphql';
+import { startQuery } from '../graphql';
 
 // A parameter typed by plain values whose body lets the object out of that type: a cast, an `in` test, a read by any
 // key, a binding typed any. Its type does not say what is read, so the body decides, as for a parameter typed
@@ -20,4 +20,3 @@ export function SloShowProp() { return <SloProp t={startQuery().todo({ id: '1' }
 export function SloShowPropIn() { return <SloPropIn t={startQuery().todo({ id: '1' })!} />; }
 // Read as its type says: nothing more to select, nothing to say.
 export function sloShowTyped() { return ((t: { id: string; text: string }) => t.text)(startQuery().todo({ id: '1' })!); }
-export type SloUnused = Todo;
