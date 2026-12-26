@@ -407,7 +407,7 @@ export function checkAnnotatedValues(mod: ModuleAnalysis, values: readonly Ast.N
       if (state === 'plain') continue;
       if (!state) factories.set(given.id, 'once');
       else if (state === 'once') {
-        const plain = erasedDataPath(mod, given, mod.checker.getAnyType(), () => [], undefined, new Set(), [], true) === undefined;
+        const plain = erasedDataPath(mod, given, mod.checker.getAnyType(), () => [], undefined, undefined, [], true) === undefined;
         factories.set(given.id, plain ? 'plain' : 'check');
         if (plain) continue;
       }

@@ -366,6 +366,8 @@ export class ModuleAnalysis {
   /** `widenedTypes` by type and functions, and those of the type being selected now. */
   widened = new Map<string, { widened: Widened | undefined; returned: boolean }>();
   widening: Widened | undefined;
+  /** While data is selected for a place (`selectExpected`), the types around the one selected now, each with the schema types of the data there; undefined once it is known to nest too deep. */
+  nesting: Set<string> | undefined;
   /** A number for each of them, for `selectedExpected`. */
   readonly widenings = new Map<Widened, number>();
   /** Schema data put where `any` stands in the type of the place: reported after the other checks (see `reportAnyInside`). */

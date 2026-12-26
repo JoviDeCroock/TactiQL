@@ -65,10 +65,12 @@ export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], 
   const around = functionAround(mod, site);
   const handed = mod.handingTo.length > 0;
   mod.widening = widenedTypes(mod, expected, { fns: handed ? mod.handingTo : around ? [around] : [], around, kept: handed ? undefined : keptIn(mod, site) });
+  mod.nesting = new Set();
   try {
     selectInto(mod, targets, expected, site, unseen, depth);
   } finally {
     mod.widening = undefined;
+    mod.nesting = undefined;
   }
 }
 
@@ -102,15 +104,8 @@ function functionAround(mod: ModuleAnalysis, node: Ast.Node): FnNode | undefined
 function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, listDepth = 0,
   via: readonly string[] = []): void {
   const { TypeFlags } = mod.host.backend.sync;
-  if (depth > 8) {
-    // (Under TACTIQL1352, a package's type that reads every field: its fix, the fields handed as a plain object, is the one.)
-    const start = site.getStart(mod.sourceFile);
-    if (mod.diagnostics.some((diagnostic) => diagnostic.code === codes.libraryAny && diagnostic.start <= start && site.end <= diagnostic.end)) return;
-    reportAt(mod, 'error', codes.structuralDepth, site,
-      `The type "${textOf(mod, site)}" is passed as nests deeper than the compiler follows (it may be recursive). ` +
-      'Pass it to a function or component that takes the schema type itself (it gets a fragment), or use a type that stops nesting.');
-    return;
-  }
+  if (!mod.nesting) return;
+  if (depth > 8) return nestsTooDeep(mod, site);
   // Not `getNonNullableType`: that turns a type parameter into `T & {}`.
   const type = constraintOf(mod, expected);
   // `any` below the type of the place (`Promise<any>`, `{ labels: any }`): the data there is read untyped (TACTIQL1160).
@@ -190,6 +185,10 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
       selectInto(mod, targets, argument, site, unseen, depth + 1, 0, via);
     }
   }
+  // The type below itself, for data of the same types: it nests as deep as the data does. Said at once: three types that
+  // each name the three have 3^8 paths down to the limit.
+  const nested = `${typenames.join(',')}:${type.id}`;
+  if (mod.nesting.has(nested)) return nestsTooDeep(mod, site);
   const properties = mod.checker.getPropertiesOfType(type);
   const indexes = mod.checker.getIndexInfosOfType(type);
   // A type that can consume any field. Direct indexed reads of a project helper were handled at its call.
@@ -210,7 +209,9 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
   for (const info of indexes) selectInto(mod, targets, info.valueType, site, unseen, depth + 1, 0, via);
   if (!properties.length) return;
   const types = mod.facts.typesOfSymbols(properties);
+  mod.nesting.add(nested);
   properties.forEach((property, index) => {
+    if (!mod.nesting) return;
     const name = property.name;
     const definition = typenames.map((typename) => mod.schema.field(typename, name)).find(Boolean);
     if (!definition) {
@@ -237,6 +238,18 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
     const child = selectField(mod, targets, typenames, name, site, undefined, property);
     if (child.length) selectInto(mod, child, types[index]!, site, unseen, depth + 1, 0, [...via, name]);
   });
+  mod.nesting?.delete(nested);
+}
+
+/** A place whose type nests without end, or deeper than is followed: reported, and nothing more is selected for it. */
+function nestsTooDeep(mod: ModuleAnalysis, site: Ast.Node): void {
+  mod.nesting = undefined;
+  // (Under TACTIQL1352, a package's type that reads every field: its fix, the fields handed as a plain object, is the one.)
+  const start = site.getStart(mod.sourceFile);
+  if (mod.diagnostics.some((diagnostic) => diagnostic.code === codes.libraryAny && diagnostic.start <= start && site.end <= diagnostic.end)) return;
+  reportAt(mod, 'error', codes.structuralDepth, site,
+    `The type "${textOf(mod, site)}" is passed as nests deeper than the compiler follows (it may be recursive). ` +
+    'Pass it to a function or component that takes the schema type itself (it gets a fragment), or use a type that stops nesting.');
 }
 
 function setId(mod: ModuleAnalysis, set: SelectionSet): number {

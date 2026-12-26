@@ -29,6 +29,7 @@ import { shortText } from '../provenance.ts';
 import { foreignText } from '../places/storage.ts';
 import { holdsInMembers, importNote } from '../spreads/handed-functions.ts';
 import { resolve } from '../resolution/traced-values.ts';
+import { dataReach } from './data-reach.ts';
 import { erasure } from './flow-positions.ts';
 import { untraceable } from '../resolution/untraced-reasons.ts';
 
@@ -42,6 +43,17 @@ function originsAt(values: Origins | undefined, key: string, project: (value: As
   }));
 }
 
+/** How many types are compared with a place's before `dataReach` is asked: most values are done by then, in fewer requests than it takes. */
+const FEW = 16;
+/** How many members down a path is still followed to where the data is. */
+const DEEP = 24;
+
+/** The pairs of types one comparison has made (never twice), and how deep it is in them. */
+interface Walk {
+  readonly seen: Set<string>;
+  depth: number;
+}
+
 /**
  * Where the declared type of a context or parameter replaces query data with
  * any. Compare corresponding members: a scalar under any loses no fields, and
@@ -52,11 +64,12 @@ export function erasedDataPath(mod: ModuleAnalysis,
   declared: Sync.Type,
   values: Origins | undefined,
   overwritten?: ReadonlySet<string>,
-  seen = new Set<string>(),
+  walk: Walk = { seen: new Set(), depth: 0 },
   outer: readonly number[] = [],
   typeOnly = false,
 ): string | undefined {
   const { TypeFlags, IndexKind } = mod.host.backend.sync;
+  const { seen } = walk;
   if (provided.id === declared.id) return undefined;
   // The checker has forgotten an unknown's origin. Look back through the
   // values at this member before ruling out an object passed as unknown.
@@ -79,7 +92,7 @@ export function erasedDataPath(mod: ModuleAnalysis,
       const key = 'value:' + keyOf(source);
       if (seen.has(key)) continue;
       seen.add(key);
-      const lost = erasedDataPath(mod, typeAt(mod, source), declared, () => [source], undefined, seen, outer);
+      const lost = erasedDataPath(mod, typeAt(mod, source), declared, () => [source], undefined, walk, outer);
       if (lost !== undefined) return lost;
     }
     return undefined;
@@ -102,10 +115,19 @@ export function erasedDataPath(mod: ModuleAnalysis,
   if (source.id === target.id || !(source.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return undefined;
   const key = `${source.id}:${target.id}`;
   if (seen.has(key)) return undefined;
+  // Past the first few types, whether there is anything to find below this one is asked first: the paths can be without end.
+  if (seen.size >= FEW || mod.facts.dataReaches.has(source.id)) {
+    const reach = dataReach(mod, source);
+    if (reach === 'nothing' || (reach === 'unknown' && !typeOnly && !values?.().length)) return undefined;
+    // (All of it any from here on, data included: named by the path so far, before the stack ends.)
+    if (reach === 'data' && erased && walk.depth > DEEP) return '';
+  }
   seen.add(key);
   let enclosing = outer;
   const below = (from: Sync.Type, to: Sync.Type, step: string, origins?: Origins): string | undefined => {
-    const lost = erasedDataPath(mod, from, to, origins, step ? undefined : overwritten, seen, enclosing, typeOnly);
+    walk.depth++;
+    const lost = erasedDataPath(mod, from, to, origins, step ? undefined : overwritten, walk, enclosing, typeOnly);
+    walk.depth--;
     return lost === undefined ? undefined : step + lost;
   };
   if (source.flags & TypeFlags.Union || target.flags & TypeFlags.Union) {

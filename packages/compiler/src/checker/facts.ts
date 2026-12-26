@@ -56,6 +56,8 @@ export class TypeFacts {
   private objectNames = new Map<number, string | null>();
   private directNames = new Map<number, readonly string[]>();
   private carriedNames = new Map<number, readonly string[]>();
+  /** Whether schema data can be found below a type (see `dataReach`). */
+  readonly dataReaches = new Map<number, 'nothing' | 'unknown' | 'data'>();
   private held = new Map<number, readonly Sync.Type[]>();
   private executorKinds = new Map<number, ExecutorKind | null>();
   private arrays = new Map<number, boolean>();
