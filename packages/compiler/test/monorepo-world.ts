@@ -75,7 +75,7 @@ const FILES: Record<string, string> = {
 };
 
 /** The prebuilt package's component, given schema data: TACTIQL1007. Written by `monorepo({ built: true })`. */
-export const BUILT =
+const BUILT =
   "import { startQuery } from '@acme/graphql';\nimport { BuiltCard } from '@acme/ui-built';\n\nexport function Built() {\n  return startQuery().todos({ limit: 5 }).map((todo) => <BuiltCard todo={todo} />);\n}\n";
 
 /** Writes the monorepo in a new directory; returns it. The app is `apps/web`. */
