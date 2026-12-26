@@ -10,12 +10,7 @@ packages/*/test/fixtures/*/src/graphql.ts
 packages/*/test/fixtures/*/src/graphql.*.ts
 .gstack/
 packages/*/test/.scratch
-examples/todos/test/printed/src/graphql.ts
-examples/todos/test/printed/src/graphql.*.ts
 examples/todos/test/flows/src/graphql.ts
 examples/todos/test/flows/src/graphql.*.ts
-examples/*/src/tactiql-fixtures
-examples/*/src/tactiql-screens
-examples/todos/test/printed/src/tactiql-fixtures
 # There while the CLI is packed (scripts/cli-skills.mjs).
 packages/cli/skills/

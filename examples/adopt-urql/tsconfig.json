@@ -12,6 +12,5 @@
     "skipLibCheck": false,
     "types": ["vite/client"]
   },
-  "include": ["src", "test/**/*.test.tsx"],
-  "exclude": ["src/tactiql-fixtures"]
+  "include": ["src", "test/**/*.test.tsx"]
 }

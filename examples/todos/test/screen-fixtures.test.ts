@@ -12,7 +12,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Compiler, loadConfig, screenFixtureOf } from '@tactiql/compiler';
 import tactiql from '@tactiql/vite-plugin';
@@ -46,7 +46,7 @@ beforeAll(async () => {
   try {
     for (const file of compiler.sourceFiles()) {
       const path = relative(root, file);
-      if (path.split(sep).some((part) => part.startsWith('tactiql-')) || /graphql(\.\w+)?\.ts$|entry-server|server\.ts|main\.tsx/.test(path)) continue;
+      if (/graphql(\.\w+)?\.ts$|entry-server|server\.ts|main\.tsx/.test(path)) continue;
       const source = readFileSync(file, 'utf8');
       // Exported components: a capitalized function without parameters to pass in a test.
       for (const match of source.matchAll(/export function ([A-Z]\w*)\(\)/g)) {
@@ -58,7 +58,6 @@ beforeAll(async () => {
     compiler.close();
   }
   step('build');
-  rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const path = (file: string) => JSON.stringify(relative(dir, file).replace(/\.tsx?$/, ''));
   writeFileSync(join(dir, 'entry.tsx'), [

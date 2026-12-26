@@ -9,14 +9,7 @@ import { cpSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:f
 import { join, relative, sep } from 'node:path';
 
 /** Left out of a copy: the packages (linked instead) and what builds, tests and earlier runs write. */
-export const LEFT_OUT: ReadonlySet<string> = new Set([
-  'node_modules',
-  '.next',
-  '.tactiql',
-  'dist',
-  'tactiql-fixtures',
-  'tactiql-screens',
-]);
+export const LEFT_OUT: ReadonlySet<string> = new Set(['node_modules', '.next', '.tactiql', 'dist']);
 
 /** Copies the project at `from` to `root`, its `node_modules` a link to the one of `packages` (the project's own by default). */
 export function copyExample(from: string, root: string, packages = from): string {
