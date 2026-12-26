@@ -153,6 +153,7 @@ export function recordSlots(mod: ModuleAnalysis, type: Sync.Type, prefetchIndexe
   const properties = mod.facts.mayHold(prefetchIndexes ? mod.facts.recordMembers(base)[0] : mod.checker.getPropertiesOfType(base));
   if (!properties.length) return [];
   const types = mod.facts.typesOfSymbols(properties);
+  mod.facts.prefetchCarried(types);
   const slots: { name: string; carried: readonly string[] }[] = [];
   properties.forEach((property, index) => {
     const carried = mod.facts.carried(types[index]!);
