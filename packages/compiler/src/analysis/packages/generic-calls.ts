@@ -387,7 +387,7 @@ export function calledReturn(mod: ModuleAnalysis, parameter: Ast.ParameterDeclar
   if (member !== undefined) {
     const property = mod.checker.getPropertiesOfType(type).find((each) => each.name === member);
     if (!property) return undefined;
-    type = withoutNullish(mod, mod.checker.getTypeOfSymbol(property));
+    type = withoutNullish(mod, mod.facts.typesOfSymbols([property])[0]!);
   }
   const signatures = mod.facts.callSignaturesOf(type);
   if (signatures.length !== 1 || signatures[0]!.parameters.length) return undefined;

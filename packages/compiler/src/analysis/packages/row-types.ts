@@ -99,7 +99,7 @@ export function heldData(mod: ModuleAnalysis, type: Sync.Type, depth: number): r
   for (const member of unionMembers(mod, [type])) {
     if (!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) || mod.facts.isList(member) || mod.facts.callSignaturesOf(member).length) continue;
     const properties = mod.facts.mayHold(mod.checker.getPropertiesOfType(member));
-    for (const property of properties) for (const name of heldData(mod, mod.checker.getTypeOfSymbol(property), depth + 1)) held.add(name);
+    for (const each of mod.facts.typesOfSymbols(properties)) for (const name of heldData(mod, each, depth + 1)) held.add(name);
   }
   return [...held].sort();
 }
@@ -117,7 +117,7 @@ export function typeMentions(mod: ModuleAnalysis, type: Sync.Type, parameter: nu
   if (type.isTypeParameter()) return next(type.getConstraint());
   // `NoInfer<R>` (react-data-grid's `columns: readonly ColumnOrColumnGroup<NoInfer<R>>[]`): `R`.
   if (type.flags & TypeFlags.Substitution) return next((type as Sync.SubstitutionType).getBaseType());
-  if (type.isTypeReference()) return mod.checker.getTypeArguments(type).some(next);
+  if (type.isTypeReference()) return mod.facts.typeArguments(type).some(next);
   // `T extends unknown ? keyof T : never`, `{ [K in keyof T]: [K, T[K]] }`.
   if (type.isConditionalType()) return [type.getCheckType(), type.getTrueType(), type.getFalseType()].some(next);
   if (type.isMappedType()) return next(type.getConstraintType()) || next(type.getTemplateType());

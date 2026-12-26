@@ -141,6 +141,8 @@ export abstract class CompilerState {
   /** `functionsNaming` by declaration. */
   protected namingFunctions = new ReadingCache<string, readonly FnNode[]>();
   protected callSites = new ReadingCache<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
+  /** The references to a function, by its declaration (see `usagesOf`). */
+  protected usages = new ReadingCache<string, readonly Sync.SignatureUsage[]>();
   /** Kept across snapshots: unchanged files are not tokenized again. */
   protected readonly callers = new CallerIndex();
   protected indexFresh = false;

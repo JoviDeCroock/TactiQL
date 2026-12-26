@@ -9,7 +9,7 @@ import { type FnNode, type PropertyValues } from '../analysis/analysis-types.ts'
 import { type Binders, type Member, type Passed } from '../analysis/analysis-results.ts';
 import type { ClonedProps } from '../analysis/analysis-results.ts';
 import { CallerIndex } from '../project/callers.ts';
-import { type Ast } from '../checker/backend.ts';
+import { type Ast, type Sync } from '../checker/backend.ts';
 import type { Called, Effects } from '../analysis/generic-effects.ts';
 import type { HandedOn } from '../analysis/positions/widened-types.ts';
 import { ownFrame, within } from '../checker/text-reads.ts';
@@ -64,7 +64,7 @@ export abstract class CallSites extends Readers {
       }
       const sites: (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[] = [];
       if (declaration) this.projectWideLookup = true;
-      for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
+      for (const usage of declaration ? this.usagesOf(declaration) : []) {
         const call = usage.call?.resolve();
         if (call && (call.kind === k.CallExpression || call.kind === k.NewExpression)) {
           sites.push(call as Ast.CallExpression);
@@ -100,7 +100,7 @@ export abstract class CallSites extends Readers {
     try {
       const keys = new Set<string>();
       this.projectWideLookup = true;
-      for (const usage of this.languageService.getSignatureUsage(declaration)) {
+      for (const usage of this.usagesOf(declaration)) {
         const call = usage.call?.resolve();
         if (call?.kind === k.CallExpression) {
           callers?.add(call.getSourceFile().fileName);
@@ -115,6 +115,12 @@ export abstract class CallSites extends Readers {
     } finally {
       this.searchingKeys.delete(searching);
     }
+  }
+
+  /** Every reference to a function's declaration, searched for in the whole program once per snapshot: each question about its callers starts from them. */
+  private usagesOf(declaration: Ast.Node): readonly Sync.SignatureUsage[] {
+    const key = `${declaration.getSourceFile().fileName}:${declaration.kind}:${declaration.pos}:${declaration.end}`;
+    return this.usages.get(key, () => this.languageService.getSignatureUsage(declaration));
   }
 
   /** The declaration or `const` that names a function, for `getSignatureUsage`: undefined for a method or a callback. */
@@ -151,7 +157,7 @@ export abstract class CallSites extends Readers {
       const declaration = this.namingDeclaration(fn);
       let use: Ast.Node | undefined = declaration ? undefined : fn;
       if (declaration) this.projectWideLookup = true;
-      for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
+      for (const usage of declaration ? this.usagesOf(declaration) : []) {
         if (use) break;
         const call = usage.call?.resolve();
         const name = usage.name.resolve();
@@ -290,7 +296,7 @@ export abstract class CallSites extends Readers {
       this.projectWideLookup = true;
       for (const each of queue) {
         if (each.kind === k.ClassDeclaration) for (const member of (each as Ast.ClassDeclaration).members) if (isFn(member)) add(member as FnNode);
-        for (const usage of this.languageService.getSignatureUsage(each)) {
+        for (const usage of this.usagesOf(each)) {
           const name = usage.name.resolve();
           if (!name || this.notAUse(name)) continue;
           const { fn, named } = around(name);

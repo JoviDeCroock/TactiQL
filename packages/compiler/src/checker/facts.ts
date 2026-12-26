@@ -90,6 +90,7 @@ export class TypeFacts {
   private referencesByFile = new Map<string, Map<number, readonly Sync.NodeHandle[]>>();
   private parameterTypes = new Map<number, Map<number, Sync.Type>>();
   private aliases = new WeakMap<Sync.Symbol, Sync.Symbol>();
+  private assignables = new Map<string, boolean>();
   private ownNames = new Map<number, OwnNames>();
   private deepNamesOf = new Map<number, PropertyNames>();
   private definitions = new Map<number, boolean>();
@@ -155,6 +156,14 @@ export class TypeFacts {
     if (missing.length < 2) return;
     const types = this.api.batch(...missing.map(({ type, name }) => this.checker.getTypeOfPropertyOfType.gen(type, name)));
     missing.forEach(({ key }, i) => this.propertyTypes.set(key, types[i]));
+  }
+
+  /** Whether a value of one type can be given where the other is expected, asked once per pair: the same component is asked about at every place it is rendered. */
+  isAssignable(source: Sync.Type, target: Sync.Type): boolean {
+    const key = `${source.id}:${target.id}`;
+    let assignable = this.assignables.get(key);
+    if (assignable === undefined) this.assignables.set(key, (assignable = this.checker.isTypeAssignableTo(source, target)));
+    return assignable;
   }
 
   /** The type without null and undefined, asked once per type. */

@@ -195,7 +195,7 @@ export function passesThrough(mod: ModuleAnalysis, fn: Ast.Node, call: Ast.CallE
     const takes = result.parameters.length > 0;
     if (takes !== signature.parameters.length > 0) return false;
     if (!takes) return true;
-    return mod.checker.isTypeAssignableTo(mod.facts.parameterType(result, 0), mod.facts.parameterType(signature, 0));
+    return mod.facts.isAssignable(mod.facts.parameterType(result, 0), mod.facts.parameterType(signature, 0));
   }));
 }
 
