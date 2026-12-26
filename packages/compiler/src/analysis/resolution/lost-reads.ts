@@ -145,6 +145,11 @@ export function lineOf(mod: ModuleAnalysis, node: Ast.Node): number {
   return mod.sourceFile.getLineAndCharacterOfPosition(node.getStart(mod.sourceFile)).line + 1;
 }
 
+/** Where a node is, for a message: "line 12" of this module, or its position in another file. */
+export function lineIn(mod: ModuleAnalysis, node: Ast.Node): string {
+  return node.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, node)}` : mod.host.position(node);
+}
+
 /**
  * Whether a list or object written in the code names a value in a member, at any depth (`[{ label: 'Todos', options:
  * todos }]`), so it may be made around data: told by syntax alone, as column definitions of literals and functions are not.
