@@ -128,7 +128,7 @@ function keysOfType(mod: ModuleAnalysis, expression: Ast.Node, at: Ast.Node, rep
       if (report) reportAt(mod, 'error', codes.computedKey, at,
         `Cannot tell which field "${textOf(mod, at)}" reads: the key "${textOf(mod, expression)}" is not a string literal or a union of them${cast ? `, and the cast to ${cast} does not make it that name` : ''}. ` +
         `Read the field by name (x.${'name'}), or type the key as the field names it can be ('id' | 'name').`,
-        { recipe: skipOuter(mod, expression).kind === mod.kind.Identifier && declarationOf(mod, skipOuter(mod, expression) as Ast.Identifier)?.kind === mod.kind.Parameter
+        { recipe: skipOuter(mod, expression).kind === mod.kind.Identifier && declarationOf(mod, skipOuter(mod, expression))?.kind === mod.kind.Parameter
           ? 'type-key' : 'read-by-name' });
       return undefined;
     }
