@@ -56,6 +56,29 @@ export async function texts(client: Client) {
 `,
 };
 
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+/** A project with the fixture's schema and the built runtime, `@urql/core` and wonka installed, and no view library. */
+function install(prefix: string): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  roots.push(root);
+  const modules = join(root, 'node_modules');
+  mkdirSync(join(modules, '@tactiql', 'runtime'), { recursive: true });
+  mkdirSync(join(modules, '@urql'));
+  copyFileSync(join(runtime, 'package.json'), join(modules, '@tactiql', 'runtime', 'package.json'));
+  cpSync(join(runtime, 'dist'), join(modules, '@tactiql', 'runtime', 'dist'), { recursive: true });
+  symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
+  // The stream library urql's exchanges are made of (hydration's exchange is one).
+  symlinkSync(realpathSync(join(runtime, 'node_modules', 'wonka')), join(modules, 'wonka'));
+  copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
+  copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
+  mkdirSync(join(root, 'src'));
+  return root;
+}
+
 /** Runs `script` as an ES module in a plain node process started in `root`. */
 const node = (root: string, script: string) =>
   execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script], {
@@ -64,30 +87,13 @@ const node = (root: string, script: string) =>
   }).trim();
 
 describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s', (backend) => {
-  const roots: string[] = [];
-  afterAll(() => {
-    for (const root of roots) rmSync(root, { recursive: true, force: true });
-  });
-
   it.each([
     ['@tactiql/runtime/react', false],
     ['@tactiql/runtime/preact', false],
     ['@tactiql/runtime/react', true],
     ['@tactiql/runtime/preact', true],
   ] as const)('load under plain node without the view library (%s, development check %s)', async (bound, verify) => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-framework-')));
-    roots.push(root);
-    const modules = join(root, 'node_modules');
-    mkdirSync(join(modules, '@tactiql', 'runtime'), { recursive: true });
-    mkdirSync(join(modules, '@urql'));
-    copyFileSync(join(runtime, 'package.json'), join(modules, '@tactiql', 'runtime', 'package.json'));
-    cpSync(join(runtime, 'dist'), join(modules, '@tactiql', 'runtime', 'dist'), { recursive: true });
-    symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
-    // The stream library urql's exchanges are made of (hydration's exchange is one).
-    symlinkSync(realpathSync(join(runtime, 'node_modules', 'wonka')), join(modules, 'wonka'));
-    copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
-    copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
-    mkdirSync(join(root, 'src'));
+    const root = install('tactiql-framework-');
     for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
 
     const config = resolveConfig({ root, schema: 'schema.graphql', runtime: bound, backend });
@@ -137,30 +143,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backend) => {
-  const roots: string[] = [];
-  afterAll(() => {
-    for (const root of roots) rmSync(root, { recursive: true, force: true });
-  });
-
   it('a module of live queries loads signals and the core, without the view library', async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-live-')));
-    roots.push(root);
-    const modules = join(root, 'node_modules');
-    mkdirSync(join(modules, '@tactiql', 'runtime'), { recursive: true });
-    mkdirSync(join(modules, '@urql'));
-    mkdirSync(join(modules, '@preact'));
-    copyFileSync(join(runtime, 'package.json'), join(modules, '@tactiql', 'runtime', 'package.json'));
-    cpSync(join(runtime, 'dist'), join(modules, '@tactiql', 'runtime', 'dist'), { recursive: true });
-    symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
-    // The stream library urql's exchanges are made of (hydration's exchange is one).
-    symlinkSync(realpathSync(join(runtime, 'node_modules', 'wonka')), join(modules, 'wonka'));
+    const root = install('tactiql-live-');
+    mkdirSync(join(root, 'node_modules', '@preact'));
     symlinkSync(
       realpathSync(join(runtime, 'node_modules', '@preact', 'signals-core')),
-      join(modules, '@preact', 'signals-core'),
+      join(root, 'node_modules', '@preact', 'signals-core'),
     );
-    copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
-    copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
-    mkdirSync(join(root, 'src'));
     const files: Record<string, string> = {
       'live.ts': `import { Client } from '@urql/core';
 import { connect, defineQuery } from './graphql.ts';
