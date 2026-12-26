@@ -199,7 +199,11 @@ function valueItems(host: OptimisticHost, value: Ast.Node): Ast.Node[] | undefin
       if (method === 'map') return returned;
       const items: Ast.Node[] = [];
       for (const each of returned) {
-        for (const arm of alternatives(host, each).nodes) {
+        const arms = alternatives(host, each);
+        // (`flatMap` keeps a null: an item that may be nothing, said as one of `map` is.)
+        const nothing = arms.empty ? nothingIn(host, each) : undefined;
+        if (nothing) items.push(nothing);
+        for (const arm of nothing === each ? [] : arms.nodes) {
           const inner = host.skipOuter(arm).kind === k.ArrayLiteralExpression ? valueItems(host, arm) : [arm];
           if (!inner) return undefined;
           items.push(...inner);
@@ -211,6 +215,14 @@ function valueItems(host: OptimisticHost, value: Ast.Node): Ast.Node[] | undefin
   // Query data (the list on screen, or a copy of some of it).
   const base = dataBase(host, node);
   return base.kind === k.PropertyAccessExpression || base.kind === k.Identifier ? [value] : undefined;
+}
+
+/** Where a value may be nothing: the `null` of `on ? {...} : null`, else the whole of it (`on && {...}`). */
+function nothingIn(host: OptimisticHost, value: Ast.Node): Ast.Node {
+  const node = host.skipOuter(value);
+  if (node.kind !== host.kind.ConditionalExpression) return value;
+  const { whenTrue, whenFalse } = node as Ast.ConditionalExpression;
+  return nothingIn(host, alternatives(host, whenTrue).empty ? whenTrue : whenFalse);
 }
 
 /** The fields of an object literal in a value, by name; a spread or computed name is reported. */

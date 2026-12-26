@@ -13,7 +13,7 @@ import { handsData, sealedHelper } from './resolved-calls.ts';
 import { mayBeProjectFunction } from '../callbacks/function-values.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { usesOf } from '../argument-sites.ts';
-import { calleeMember, isFnNode, isFunctionLiteral, literalKey, skipOuter, textOf } from '../syntax-helpers.ts';
+import { calleeMember, isFnNode, isFunctionLiteral, isWrapper, literalKey, skipOuter, textOf } from '../syntax-helpers.ts';
 import { primitiveOnly, typeAt } from '../checker-access.ts';
 import { libraryCopy } from '../callbacks/whole-reads.ts';
 import { returnSources } from '../owners/record-slots.ts';
@@ -54,8 +54,7 @@ export function quietPlace(mod: ModuleAnalysis, expression: Ast.Node, own: (node
   if (depth > 8) return false;
   let at: Ast.Node = expression;
   let parent = at.parent;
-  while (parent && (parent.kind === k.ParenthesizedExpression || parent.kind === k.NonNullExpression || parent.kind === k.AsExpression ||
-    parent.kind === k.SatisfiesExpression)) {
+  while (parent && isWrapper(mod, parent)) {
     at = parent;
     parent = parent.parent;
   }

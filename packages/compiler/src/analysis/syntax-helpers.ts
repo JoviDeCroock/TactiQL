@@ -11,7 +11,11 @@ import type { ModuleAnalysis } from './module/module-analysis.ts';
 
 /** Parentheses, `!`, `as`, `satisfies` and `<T>`: nothing at runtime but the expression inside (see `skipOuter`). */
 export function isWrapper(mod: ModuleAnalysis, node: Ast.Node): boolean {
-  const k = mod.kind;
+  return isWrapperOf(mod.kind, node);
+}
+
+/** The same, by the syntax kinds alone. */
+export function isWrapperOf(k: ModuleAnalysis['kind'], node: Ast.Node): boolean {
   return node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression || node.kind === k.AsExpression ||
     node.kind === k.SatisfiesExpression || node.kind === k.TypeAssertionExpression;
 }

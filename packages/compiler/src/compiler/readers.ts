@@ -2,6 +2,7 @@
  * Who reads a hook, a context or a signal, and which modules name a variable or an export.
  */
 import '../analysis/analysis-frames.ts';
+import { isWrapperOf } from '../analysis/syntax-helpers.ts';
 import { isPackagePath } from '../analysis/builtins.ts';
 import { readSourceText } from '../shared/source-text.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
@@ -54,8 +55,7 @@ export abstract class Readers extends CompilerState {
       let node = fn.parent;
       while (
         node &&
-        (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression || node.kind === k.AsExpression ||
-          node.kind === k.SatisfiesExpression || node.kind === k.TypeAssertionExpression ||
+        (isWrapperOf(k, node) ||
           (node.kind === k.ConditionalExpression && child !== (node as Ast.ConditionalExpression).condition))
       ) {
         child = node;
@@ -65,7 +65,7 @@ export abstract class Readers extends CompilerState {
       // A module-level `computed(fn)`: by the name of the signal, which other modules read.
       if (node?.kind === k.CallExpression && (same(this.analysisOf(fn.getSourceFile().fileName)?.definitionOf(node), fn) || this.isComputedOf(node, fn))) {
         node = node.parent;
-        while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
+        while (node && isWrapperOf(k, node)) node = node.parent;
       }
       if (node?.kind === k.VariableDeclaration) {
         // A binding pattern's names are not followed to the function by any caller.
@@ -85,7 +85,7 @@ export abstract class Readers extends CompilerState {
           if (owner.kind === k.FunctionDeclaration) nameOf(named);
           else {
             let held = owner.parent;
-            while (held && (held.kind === k.ParenthesizedExpression || held.kind === k.AsExpression || held.kind === k.SatisfiesExpression || held.kind === k.CallExpression)) held = held.parent;
+            while (held && (isWrapperOf(k, held) || held.kind === k.CallExpression)) held = held.parent;
             if (held?.kind === k.VariableDeclaration && (held as Ast.VariableDeclaration).name.kind === k.Identifier) name = ((held as Ast.VariableDeclaration).name as Ast.Identifier).text;
           }
         }
@@ -182,7 +182,7 @@ export abstract class Readers extends CompilerState {
   private isComputedOf(call: Ast.Node, fn: FnNode): boolean {
     const k = this.backend.ast.SyntaxKind;
     let node = call.parent;
-    while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
+    while (node && isWrapperOf(k, node)) node = node.parent;
     if (node?.kind !== k.VariableDeclaration) return false;
     return same(this.analysisOf(fn.getSourceFile().fileName)?.computedOf(node as Ast.VariableDeclaration), fn);
   }

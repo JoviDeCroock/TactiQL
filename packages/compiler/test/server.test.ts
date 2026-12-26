@@ -42,6 +42,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
         }
       }
 
+      fragment Badge_todo on Todo {
+        __typename
+        text
+      }
+
       fragment Status_todo on Todo {
         __typename
         author {
@@ -54,6 +59,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
       fragment TodoCard_todo on Todo {
         __typename
         text
+        ...Badge_todo
         ...Status_todo
       }
       "
@@ -238,6 +244,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
       export function Status({ todo }: { todo: Todo }) { todo = $tactiqlSnapshot(todo, "Status_todo");"
     `);
     expect(compiler.transform(file('app/todos/Status.tsx'))!.code).toBeUndefined();
+    // `export default Badge;` exports it as much.
+    expect(compiler.transform(file('app/todos/Badge.tsx'), undefined, { verify: true })!.code).toContain(
+      'todo = $tactiqlSnapshot(todo, "Badge_todo");',
+    );
     // A server component's props stay as they are: the guard's proxy is what it receives.
     expect(compiler.transform(file('app/todos/TodoCard.tsx'), undefined, { verify: true })!.code).toBeUndefined();
     expect(plain.transform(file('app/todos/Status.tsx'), undefined, { verify: true })!.code).toBeUndefined();

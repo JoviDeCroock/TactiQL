@@ -60,6 +60,30 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
   const reader = (field: string) =>
     `import type { Todo } from './graphql'; export function read(todo: Todo) { return todo.${field}; }`;
 
+  it('follows the functions of an exported Map again once no module loads its module with import()', async () => {
+    const loaded = "export async function load() { const m = await import('./defs'); return m.limit; }";
+    await start(
+      {
+        'defs.ts':
+          "import type { Todo } from './graphql'; export const limit = 3; export const handlers = new Map<string, (todo: Todo) => Todo>([['a', (todo) => todo]]);",
+        'reader.ts':
+          "import type { Todo } from './graphql'; import { handlers } from './defs'; export function read(todo: Todo) { return handlers.get('a')!(todo).tags; }",
+        'other.ts': loaded,
+      },
+      true,
+    );
+    const selects = () => /\btags\b/.test(transform('write.ts').operations[0]!.document);
+    expect(selects()).toBe(false);
+    write('other.ts', 'export async function load() { return 1; }');
+    changed('other.ts');
+    expect(transform('reader.ts').errors).toEqual([]);
+    expect(selects()).toBe(true);
+    write('other.ts', loaded);
+    changed('other.ts');
+    expect(transform('reader.ts').errors).not.toEqual([]);
+    expect(selects()).toBe(false);
+  });
+
   it('updates independent mutations on the first and last read, without analysing unrelated features on each edit', async () => {
     await start(
       {

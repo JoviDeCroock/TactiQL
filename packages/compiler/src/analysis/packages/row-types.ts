@@ -8,7 +8,7 @@ import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { hookName } from '../returns/settled-bindings.ts';
-import { isCallLike, isFunctionLiteral, skipOuter } from '../syntax-helpers.ts';
+import { isCallLike, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
 import { returnedExpressions } from '../spreads/returned-items.ts';
 import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
 import { isConstName } from '../bindings/assignments.ts';
@@ -51,8 +51,7 @@ export function rowsNames(mod: ModuleAnalysis, rows: Sync.Type, path: readonly s
 export function inList(mod: ModuleAnalysis, value: Ast.Node): boolean {
   const k = mod.kind;
   let parent = value.parent;
-  while (parent && (parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression ||
-    parent.kind === k.NonNullExpression || parent.kind === k.TypeAssertionExpression)) parent = parent.parent;
+  while (parent && isWrapper(mod, parent)) parent = parent.parent;
   return parent?.kind === k.ArrayLiteralExpression || parent?.kind === k.SpreadElement;
 }
 

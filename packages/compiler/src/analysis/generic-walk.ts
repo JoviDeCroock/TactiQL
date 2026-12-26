@@ -520,7 +520,7 @@ export class GenericWalk extends GenericValues {
     // What this function reads by a key parameter, where a call of itself gives another key there (`pick(xs, 'text', 0)`):
     // read by that key too, until no call gives a new one.
     const known = new Set(reads.map((each) => JSON.stringify(each.path)));
-    for (let round = 0, grew = selfCalls.length > 0; grew && round < 4; round++) {
+    for (let grew = selfCalls.length > 0; grew && known.size <= 64;) {
       grew = false;
       for (const call of selfCalls) {
         for (const each of [...reads]) {

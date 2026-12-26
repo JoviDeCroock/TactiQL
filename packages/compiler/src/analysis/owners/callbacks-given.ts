@@ -52,7 +52,7 @@ export function callbackSite(mod: ModuleAnalysis, fn: FnNode, which?: number): {
   let parent = node.parent;
   // `cond ? (a) => ... : (b) => ...`, `props.onSelect ?? ((todo) => ...)`: either may be the one passed.
   const passesOn = (outer: Ast.Node, inner: Ast.Node): boolean => {
-    if (outer.kind === k.ParenthesizedExpression || outer.kind === k.AsExpression || outer.kind === k.SatisfiesExpression) return true;
+    if (isWrapper(mod, outer)) return true;
     if (outer.kind === k.ConditionalExpression) return !same((outer as Ast.ConditionalExpression).condition, inner);
     if (outer.kind !== k.BinaryExpression) return false;
     const binary = outer as Ast.BinaryExpression;
@@ -104,7 +104,7 @@ export function callbackSite(mod: ModuleAnalysis, fn: FnNode, which?: number): {
       named ||= !path.length;
       node = passed[passed.length > 1 ? which ?? 0 : 0]!;
       if (!node) return undefined;
-    } else if (path.length && (parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression)) {
+    } else if (path.length && isWrapper(mod, parent)) {
       node = parent;
     } else {
       break;
@@ -176,7 +176,7 @@ function passedUses(mod: ModuleAnalysis, variable: Ast.VariableDeclaration): Ast
   for (const reference of uses) {
     if (!reference) return undefined;
     let use: Ast.Node = reference;
-    while (use.parent && (use.parent.kind === k.ParenthesizedExpression || use.parent.kind === k.AsExpression || use.parent.kind === k.SatisfiesExpression)) use = use.parent;
+    while (use.parent && isWrapper(mod, use.parent)) use = use.parent;
     const parent = use.parent;
     if (parent && isCallLike(mod, parent) && (parent.arguments ?? []).some((arg) => same(arg, use))) out.push(use);
     else if (parent?.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute) out.push(use);

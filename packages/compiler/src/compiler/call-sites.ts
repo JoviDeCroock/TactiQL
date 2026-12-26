@@ -4,6 +4,7 @@
  */
 import { basename } from 'node:path';
 import '../analysis/analysis-frames.ts';
+import { isWrapperOf } from '../analysis/syntax-helpers.ts';
 import { CLONE, MAX_CALLBACK_HOPS } from '../analysis/analyze-tables.ts';
 import { type FnNode, type PropertyValues } from '../analysis/analysis-types.ts';
 import { type Binders, type Member, type Passed } from '../analysis/analysis-results.ts';
@@ -55,8 +56,7 @@ export abstract class CallSites extends Readers {
         let node = fn.parent;
         while (
           node &&
-          (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression ||
-            node.kind === k.CallExpression)
+          (isWrapperOf(k, node) || node.kind === k.CallExpression)
         ) {
           node = node.parent;
         }
@@ -129,7 +129,7 @@ export abstract class CallSites extends Readers {
     if (fn.kind === k.FunctionDeclaration) return (fn as Ast.FunctionDeclaration).name ? fn : undefined;
     if (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression) return undefined;
     let node = fn.parent;
-    while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
+    while (node && isWrapperOf(k, node)) node = node.parent;
     return node?.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier ? node : undefined;
   }
 
@@ -212,6 +212,7 @@ export abstract class CallSites extends Readers {
         if (use) break;
       }
       if (!use) {
+        this.watchesImporters.add(home);
         for (const file of [...this.callerIndex().importersOf(home)].sort()) {
           if (file === home) continue;
           const load = this.analysisOf(file)?.dynamicLoadOf(home);

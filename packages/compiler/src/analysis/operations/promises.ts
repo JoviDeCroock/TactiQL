@@ -59,8 +59,7 @@ export function followPromise(mod: ModuleAnalysis, promise: Ast.Node, call: Ast.
   if (depth > 8 || seen.has(key)) return;
   seen.add(key);
   let node: Ast.Node = promise;
-  while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression ||
-    node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+  while (node.parent && isWrapper(mod, node.parent)) node = node.parent;
   const parent = node.parent;
   if (!parent) return;
   const next = (to: Ast.Node, through?: string) => followPromise(mod, to, call, through ?? holder, depth + 1, seen);

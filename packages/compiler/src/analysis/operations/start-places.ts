@@ -6,7 +6,7 @@ import { codes } from '../../diagnostics/diagnostics.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { nameOfProperty } from '../module-syntax.ts';
-import { isFunctionBoundary, reportAt, skipOuter } from '../syntax-helpers.ts';
+import { isFunctionBoundary, isWrapper, reportAt, skipOuter } from '../syntax-helpers.ts';
 import { declarationOf } from '../checker-access.ts';
 
 /** The name node a function is declared by: its own, or the variable it initializes. */
@@ -14,8 +14,7 @@ export function ownNameNode(mod: ModuleAnalysis, fn: Ast.Node): Ast.Identifier |
   const k = mod.kind;
   if ((fn.kind === k.FunctionDeclaration || fn.kind === k.FunctionExpression) && (fn as Ast.FunctionDeclaration).name) return (fn as Ast.FunctionDeclaration).name;
   let holder: Ast.Node = fn;
-  while (holder.parent && (holder.parent.kind === k.ParenthesizedExpression || holder.parent.kind === k.AsExpression ||
-    holder.parent.kind === k.SatisfiesExpression)) holder = holder.parent;
+  while (holder.parent && isWrapper(mod, holder.parent)) holder = holder.parent;
   const declaration = holder.parent?.kind === k.VariableDeclaration ? (holder.parent as Ast.VariableDeclaration) : undefined;
   return declaration?.name.kind === k.Identifier ? (declaration.name as Ast.Identifier) : undefined;
 }
@@ -30,8 +29,7 @@ function ownName(mod: ModuleAnalysis, fn: Ast.Node): string | undefined {
     name = nameOfProperty(mod, (fn as Ast.MethodDeclaration).name);
   } else if (fn.kind === k.ArrowFunction || fn.kind === k.FunctionExpression) {
     let holder: Ast.Node = fn;
-    while (holder.parent && (holder.parent.kind === k.ParenthesizedExpression || holder.parent.kind === k.AsExpression ||
-      holder.parent.kind === k.SatisfiesExpression)) holder = holder.parent;
+    while (holder.parent && isWrapper(mod, holder.parent)) holder = holder.parent;
     const declaration = holder.parent?.kind === k.VariableDeclaration ? (holder.parent as Ast.VariableDeclaration) : undefined;
     if (declaration?.name.kind === k.Identifier) name = (declaration.name as Ast.Identifier).text;
   }
@@ -86,8 +84,7 @@ export function checkHookPlace(mod: ModuleAnalysis, call: Ast.CallExpression, en
 /** The node a function's name is declared by: the variable for `const f = () => ...`. */
 function declaringNode(mod: ModuleAnalysis, fn: Ast.Node): Ast.Node {
   let holder: Ast.Node = fn;
-  while (holder.parent && (holder.parent.kind === mod.kind.ParenthesizedExpression || holder.parent.kind === mod.kind.AsExpression ||
-    holder.parent.kind === mod.kind.SatisfiesExpression)) holder = holder.parent;
+  while (holder.parent && isWrapper(mod, holder.parent)) holder = holder.parent;
   return holder.parent?.kind === mod.kind.VariableDeclaration ? holder.parent : fn;
 }
 

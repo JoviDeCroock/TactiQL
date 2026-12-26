@@ -407,8 +407,7 @@ export function pagesOf(mod: ModuleAnalysis, fn: Ast.Node): { operation: Operati
   if (!isFunctionLiteral(mod, fn)) return undefined;
   let node: Ast.Node = fn;
   const outward = () => {
-    while (node.parent && (node.parent.kind === mod.kind.ParenthesizedExpression || node.parent.kind === mod.kind.AsExpression ||
-      node.parent.kind === mod.kind.SatisfiesExpression)) node = node.parent;
+    while (node.parent && isWrapper(mod, node.parent)) node = node.parent;
   };
   outward();
   // `{ next: fn }` or `{ previous: fn }`: the object is the argument.

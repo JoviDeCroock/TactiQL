@@ -138,14 +138,14 @@ export function unreadLoaderWhy(mod: ModuleAnalysis, call: Ast.CallExpression): 
     const declaration = declarationOf(mod, loader);
     const initializer = declaration?.kind === k.VariableDeclaration && isConstName(mod, (declaration as Ast.VariableDeclaration).name)
       ? (declaration as Ast.VariableDeclaration).initializer : undefined;
-    if (!initializer) return `"${textOf(mod, loader)}" is handed in, not written where the component is made`;
+    if (!initializer) return `"${foreignText(mod, loader)}" is handed in, not written where the component is made`;
     loader = skipOuter(mod, initializer);
   }
   // `dynamic({ loader: a, ...options })`: what is spread after it may replace it.
   const options = loader && skipOuter(mod, loader);
   const replacing = options?.kind === k.ObjectLiteralExpression ? replacedBy(k, options as Ast.ObjectLiteralExpression, 'loader') : undefined;
-  if (replacing) return `"${textOf(mod, replacing)}" is written after its \`loader\` and may replace it`;
-  if (!loader || !isFunctionLiteral(mod, loader)) return `"${loader ? textOf(mod, loader) : 'its loader'}" is not a function written out`;
+  if (replacing) return `"${foreignText(mod, replacing)}" is written after its \`loader\` and may replace it`;
+  if (!loader || !isFunctionLiteral(mod, loader)) return `"${loader ? foreignText(mod, loader) : 'its loader'}" is not a function written out`;
   // `.then((m) => ({ default: m.Details, ...m.override }))`: what is spread after `default` may replace it.
   let overridden: Ast.Node | undefined;
   const objects = (node: Ast.Node): void => {
@@ -154,7 +154,7 @@ export function unreadLoaderWhy(mod: ModuleAnalysis, call: Ast.CallExpression): 
     node.forEachChild(objects);
   };
   objects(loader);
-  if (overridden) return `"${textOf(mod, overridden)}" is written after \`default\` and may replace the component`;
+  if (overridden) return `"${foreignText(mod, overridden)}" is written after \`default\` and may replace the component`;
   let load: Ast.CallExpression | undefined;
   const visit = (node: Ast.Node): void => {
     if (load) return;
@@ -163,11 +163,11 @@ export function unreadLoaderWhy(mod: ModuleAnalysis, call: Ast.CallExpression): 
   };
   visit(loader);
   const specifier = load?.arguments[0] && skipOuter(mod, load.arguments[0]);
-  if (!specifier) return `"${textOf(mod, loader)}" loads no module with \`import()\``;
-  if (specifier.kind !== k.StringLiteral && specifier.kind !== k.NoSubstitutionTemplateLiteral) return `the path it loads, "${textOf(mod, specifier)}", is not written out`;
+  if (!specifier) return `"${foreignText(mod, loader)}" loads no module with \`import()\``;
+  if (specifier.kind !== k.StringLiteral && specifier.kind !== k.NoSubstitutionTemplateLiteral) return `the path it loads, "${foreignText(mod, specifier)}", is not written out`;
   const target = symbolAt(mod, specifier)?.declarations[0]?.resolve()?.getSourceFile().fileName;
   if (!target || isExternalPath(target)) return `it loads "${(specifier as Ast.StringLiteral).text}", which is not a module of the project`;
-  return `"${textOf(mod, loader)}" takes the component some other way`;
+  return `"${foreignText(mod, loader)}" takes the component some other way`;
 }
 
 /** Whether a library call's argument is a loader: a function that loads a module (`import()`), or a value of a type taking nothing and returning a promise. */

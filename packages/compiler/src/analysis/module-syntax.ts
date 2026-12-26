@@ -76,6 +76,8 @@ export function functionName(mod: ModuleAnalysis, fn: FnNode): string | undefine
       case k.ParenthesizedExpression:
       case k.AsExpression:
       case k.SatisfiesExpression:
+      case k.NonNullExpression:
+      case k.TypeAssertionExpression:
         continue;
       case k.CallExpression:
         if (!hook && !same((parent as Ast.CallExpression).expression, node)) hook = storeHookName(mod, (parent as Ast.CallExpression).expression);

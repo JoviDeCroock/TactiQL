@@ -21,7 +21,7 @@ import { keyedFields } from '../module/drive.ts';
 import { declarationOf } from '../checker-access.ts';
 import { queryDataIn } from '../bindings/assignments.ts';
 import { canHoist } from '../hoisting/hoisted-arguments.ts';
-import { isConditionalStatement, mayLeave } from '../hoisting/pure-calls.ts';
+import { exitsOf, isConditionalStatement, mayLeave } from '../hoisting/pure-calls.ts';
 import { testedReferences, totalText } from './passed-arguments.ts';
 import { resolve } from '../resolution/traced-values.ts';
 
@@ -70,13 +70,11 @@ export function fragmentCondition(mod: ModuleAnalysis, access: Ast.Node, fragmen
   return null;
 }
 
-/** `if (test) return ...;` or `throw`, with no `else`: the test of an exit, after which the rest of the block runs only when it is false. */
+/** `if (test) return ...;` or `throw`, or a block that ends in one, with no `else`: the test of an exit, after which the rest of the block runs only when it is false. */
 function exitTest(mod: ModuleAnalysis, statement: Ast.Node): Ast.Node | undefined {
   const k = mod.kind;
   if (statement.kind !== k.IfStatement || (statement as Ast.IfStatement).elseStatement) return undefined;
-  let then: Ast.Node = (statement as Ast.IfStatement).thenStatement;
-  if (then.kind === k.Block && (then as Ast.Block).statements.length === 1) then = (then as Ast.Block).statements[0]!;
-  return then.kind === k.ReturnStatement || then.kind === k.ThrowStatement ? (statement as Ast.IfStatement).expression : undefined;
+  return exitsOf(mod, (statement as Ast.IfStatement).thenStatement) ? (statement as Ast.IfStatement).expression : undefined;
 }
 
 /** Registers the guard argument an expression stands for, if it is one. */

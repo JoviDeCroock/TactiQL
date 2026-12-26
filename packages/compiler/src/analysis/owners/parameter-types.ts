@@ -254,7 +254,7 @@ function placeCall(mod: ModuleAnalysis, node: Ast.Node, member: string | undefin
       const name = (parent as Ast.JsxAttribute).name;
       if (name.kind !== k.Identifier) return undefined;
       path.unshift((name as Ast.Identifier).text);
-    } else if (![k.ObjectLiteralExpression, k.ParenthesizedExpression, k.AsExpression, k.SatisfiesExpression, k.JsxExpression, k.JsxAttributes].includes(parent.kind)) {
+    } else if (![k.ObjectLiteralExpression, k.ParenthesizedExpression, k.AsExpression, k.SatisfiesExpression, k.NonNullExpression, k.TypeAssertionExpression, k.JsxExpression, k.JsxAttributes].includes(parent.kind)) {
       return undefined;
     }
   }

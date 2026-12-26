@@ -2,6 +2,7 @@
  * Keys a reading site can take, so that a component read on its own is cached and refetched on its own.
  */
 import '../analysis/analysis-frames.ts';
+import { isWrapperOf } from '../analysis/syntax-helpers.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { same } from '../shared/node-keys.ts';
 import { type FnNode } from '../analysis/analysis-types.ts';
@@ -122,7 +123,7 @@ export abstract class SiteKeys extends InsertPlans {
         if (fn.kind === k.FunctionDeclaration) declared = (fn as Ast.FunctionDeclaration).name;
         else {
           let node = fn.parent;
-          while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression || node.kind === k.CallExpression)) node = node.parent;
+          while (node && (isWrapperOf(k, node) || node.kind === k.CallExpression)) node = node.parent;
           if (node?.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier) declared = (node as Ast.VariableDeclaration).name as Ast.Identifier;
         }
         const parameter = analysis.keyParameter(fragment);
@@ -187,7 +188,7 @@ export abstract class SiteKeys extends InsertPlans {
     const k = this.backend.ast.SyntaxKind;
     if (declaration.kind !== k.VariableDeclaration) return false;
     let value = (declaration as Ast.VariableDeclaration).initializer;
-    while (value && (value.kind === k.CallExpression || value.kind === k.ParenthesizedExpression || value.kind === k.AsExpression || value.kind === k.SatisfiesExpression)) {
+    while (value && (value.kind === k.CallExpression || isWrapperOf(k, value))) {
       if (same(value, fn)) return true;
       value = value.kind === k.CallExpression ? (value as Ast.CallExpression).arguments[0] : (value as Ast.ParenthesizedExpression).expression;
     }

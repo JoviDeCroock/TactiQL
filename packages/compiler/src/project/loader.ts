@@ -176,7 +176,7 @@ function returnsOf(k: Kind, fn: Ast.Node): Ast.Node[] {
   const out: Ast.Node[] = [];
   const visit = (node: Ast.Node): void => {
     if (node.kind === k.ArrowFunction || node.kind === k.FunctionExpression || node.kind === k.FunctionDeclaration ||
-      node.kind === k.MethodDeclaration || node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) return;
+      node.kind === k.MethodDeclaration || node.kind === k.GetAccessor || node.kind === k.SetAccessor || node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) return;
     if (node.kind === k.ReturnStatement) {
       const expression = (node as Ast.ReturnStatement).expression;
       if (expression) out.push(expression);

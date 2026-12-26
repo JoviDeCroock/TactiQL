@@ -12,7 +12,7 @@ import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { callbackPlaceWhy, chosenFunctionWhy, keptFunctionWhy, libraryPathWhy, originNodeOf, parameterMemberWhy, prototypeMethodWhy, restParameterWhy, stateFunctionWhy, unfollowedSourceWhy } from './untraced-reasons.ts';
 import { moduleMemberWhy, resolve } from './traced-values.ts';
-import { calleeMember, isFunctionBoundary, isFunctionLiteral, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
+import { calleeMember, isFunctionBoundary, isFunctionLiteral, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { shortText } from '../provenance.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { typeHolds } from '../returns/summaries.ts';
@@ -189,7 +189,7 @@ export function placedObject(mod: ModuleAnalysis, expression: Ast.Node): boolean
   return uses.every((reference) => {
     if (!reference) return false;
     let use: Ast.Node = reference;
-    while (use.parent && (use.parent.kind === k.ParenthesizedExpression || use.parent.kind === k.AsExpression || use.parent.kind === k.SatisfiesExpression)) use = use.parent;
+    while (use.parent && isWrapper(mod, use.parent)) use = use.parent;
     const parent = use.parent;
     return parent?.kind === k.ArrayLiteralExpression || (parent?.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute);
   });

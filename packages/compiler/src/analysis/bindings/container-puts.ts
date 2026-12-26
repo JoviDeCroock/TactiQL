@@ -6,7 +6,7 @@ import type { FnNode } from '../analysis-types.ts';
 import { CYCLE } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { NEW_LISTS, FILLERS, isExternalPath, ITEM_CALLBACKS, ONE_ITEM, RETURNS_RECEIVER, SAME_ITEMS } from '../builtins.ts';
-import { same } from '../../shared/node-keys.ts';
+import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { calleeMember, isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter, textOf } from '../syntax-helpers.ts';
 import { shortText } from '../provenance.ts';
@@ -252,17 +252,74 @@ export function filledElsewhere(mod: ModuleAnalysis, name: string, member: strin
   return answer;
 }
 
+/** Something a function puts into a container it is given: the parameters it is or is made of, undefined when it is something else, and where. */
+interface Put {
+  readonly from: readonly number[] | undefined;
+  readonly at: Ast.Node;
+}
+
+/** What one function does with a container it is given: what it puts in itself, and the calls it hands the container to. */
+interface Filler {
+  readonly puts: Put[];
+  readonly handed: readonly { readonly call: Ast.CallExpression; readonly fn: FnNode; readonly index: number; readonly member: string | undefined }[];
+  /** The parameters a value put in is (see `Put`). */
+  readonly from: (value: Ast.Node) => number[] | undefined;
+}
+
 /**
  * What a function puts into the container it is given as its parameter `index`, or into its `member` (`rows.push(extra)`,
- * `rows[0] = extra`, also through a function it hands it to): for each, the parameters it is or is made of,
- * undefined when it is something else, and where. Its nodes may be of another module: only its syntax and types are asked, nothing in it is resolved.
+ * `rows[0] = extra`), also through the functions it hands it to, however many, and those that call each other. Its nodes
+ * may be of another module: only its syntax and types are asked, nothing in it is resolved.
  */
-export function putsOf(mod: ModuleAnalysis, fn: FnNode, index: number, member?: string, depth = 0): { from: readonly number[] | undefined; at: Ast.Node }[] {
+export function putsOf(mod: ModuleAnalysis, fn: FnNode, index: number, member?: string): readonly Put[] {
+  const fillers = new Map<string, Filler & { readonly at: number }>();
+  const idOf = (each: FnNode, at: number, of: string | undefined) => `${keyOf(each)}:${at}:${of ?? ''}`;
+  const known = new Set<string>();
+  const add = (id: string, into: Put[], puts: readonly Put[], at: number): boolean => {
+    let grew = false;
+    for (const put of puts) {
+      const key = `${id}|${put.from?.join() ?? '?'}|${keyOf(put.at)}`;
+      if (known.has(key) || put.from?.every((each) => each === at)) continue;
+      known.add(key);
+      into.push(put);
+      grew = true;
+    }
+    return grew;
+  };
+  const work = [{ fn, index, member }];
+  for (let next = work.pop(); next; next = work.pop()) {
+    const id = idOf(next.fn, next.index, next.member);
+    if (fillers.has(id)) continue;
+    const own = fillerOf(mod, next.fn, next.index, next.member);
+    const filler = { ...own, at: next.index, puts: [] };
+    fillers.set(id, filler);
+    add(id, filler.puts, own.puts, next.index);
+    work.push(...own.handed);
+  }
+  // What a function put in is put in by those that hand it the container: again until no call adds one.
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [id, { puts, handed, from, at }] of fillers) {
+      for (const { call, ...to } of handed) {
+        for (const put of [...fillers.get(idOf(to.fn, to.index, to.member))!.puts]) {
+          const passed = put.from?.map((each) => call.arguments[each]);
+          const here = !passed || passed.some((each) => !each || each.kind === mod.kind.SpreadElement) ? [{ from: undefined, at: put.at }]
+            : passed.map((each) => ({ from: from(each!), at: each! as Ast.Node }));
+          if (add(id, puts, here, at)) grew = true;
+        }
+      }
+    }
+  }
+  return fillers.get(idOf(fn, index, member))!.puts;
+}
+
+/** `putsOf` of one function alone. */
+function fillerOf(mod: ModuleAnalysis, fn: FnNode, index: number, member: string | undefined): Filler {
   const k = mod.kind;
   // (One of a rest parameter's too: `fill(todo, ...lists)`.)
   const last = fn.parameters.at(-1);
   const parameter = fn.parameters[index] ?? (last?.dotDotDotToken ? last : undefined);
-  if (!fn.body || !parameter || parameter.name.kind !== k.Identifier || depth > 4) return [];
+  if (!fn.body || !parameter || parameter.name.kind !== k.Identifier) return { puts: [], handed: [], from: () => undefined };
   // (`extra = other; rows.push(extra)`: not what the call gives.)
   const assigned = new Set<string>();
   const assignments = (node: Ast.Node): void => {
@@ -296,6 +353,7 @@ export function putsOf(mod: ModuleAnalysis, fn: FnNode, index: number, member?: 
   };
   const wide: { names?: (node: Ast.Node) => boolean } = {};
   const puts = syntacticPuts(mod, parameter.name as Ast.Identifier, member, wide).map((at) => ({ from: from(at), at }));
+  const handed: Filler['handed'][number][] = [];
   const name = (parameter.name as Ast.Identifier).text;
   const visit = (node: Ast.Node): void => {
     if (node.kind === k.CallExpression) {
@@ -312,20 +370,13 @@ export function putsOf(mod: ModuleAnalysis, fn: FnNode, index: number, member?: 
           puts.push(...call.arguments.slice(1).map((at) => ({ from: from(at), at: at as Ast.Node })));
           continue;
         }
-        for (const inner of calleeBodies(mod, call)) {
-          if (same(inner, fn)) continue;
-          for (const put of putsOf(mod, inner, position, whole ? member : undefined, depth + 1)) {
-            const passed = put.from?.map((each) => call.arguments[each]);
-            if (!passed || passed.some((each) => !each || each.kind === k.SpreadElement)) puts.push({ from: undefined, at: put.at });
-            else puts.push(...passed.map((each) => ({ from: from(each!), at: each! as Ast.Node })));
-          }
-        }
+        for (const inner of calleeBodies(mod, call)) handed.push({ call, fn: inner, index: position, member: whole ? member : undefined });
       }
     }
     node.forEachChild(visit);
   };
   visit(fn.body);
-  return puts.filter((put) => !put.from || put.from.some((each) => each !== index));
+  return { puts, handed, from };
 }
 
 /** Whether a value carries schema data, or holds some. */

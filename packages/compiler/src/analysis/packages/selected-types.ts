@@ -122,7 +122,7 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
   }
   const { widening } = mod;
   const narrowed = given && narrowedTo(mod, given);
-  const memo = `${targets.map((target) => targetId(mod, target)).join(',')}:${type.id}:${narrowed?.id ?? ''}${widening ? `:${mod.widenings.get(widening) ?? mod.widenings.set(widening, mod.widenings.size).get(widening)}` : ''}`;
+  const memo = `${targets.map((target) => targetId(mod, target)).join(',')}:${type.id}:${narrowed?.id ?? ''}${unseen === undefined ? '' : ':unseen'}${widening ? `:${mod.widenings.get(widening) ?? mod.widenings.set(widening, mod.widenings.size).get(widening)}` : ''}`;
   if (mod.selectedExpected.has(memo)) return;
   mod.selectedExpected.add(memo);
   if (widening) sayLetOut(mod, widening, type.id, targets, type, site, listDepth > 0);

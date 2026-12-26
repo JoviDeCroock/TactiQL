@@ -144,7 +144,7 @@ function propertyOrdinal(mod: ModuleAnalysis, fn: FnNode): string | undefined {
     if (candidate.kind === k.MethodDeclaration && candidate.parameters.length && candidate.parent?.kind === k.ObjectLiteralExpression) return functionName(mod, candidate);
     if (!isFunctionLiteral(mod, candidate) || !candidate.parameters.length) return undefined;
     let node: Ast.Node = candidate;
-    while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+    while (node.parent && isWrapper(mod, node.parent)) node = node.parent;
     return node.parent?.kind === k.PropertyAssignment || node.parent?.kind === k.BinaryExpression ? functionName(mod, candidate) : undefined;
   };
   const name = named(fn);

@@ -10,7 +10,7 @@ import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import { isCallLike, isFunctionLiteral, literalKey, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
+import { isCallLike, isFunctionLiteral, isWrapper, literalKey, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { declarationOf, signatureOf, symbolAt, typeAt } from '../checker-access.ts';
 import { constraintOf, expectedAt, withoutNullish } from '../callbacks/expected-types.ts';
@@ -518,7 +518,7 @@ function writtenInPlace(mod: ModuleAnalysis, fn: FnNode): boolean {
   const k = mod.kind;
   if (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression) return false;
   let at: Ast.Node = fn;
-  while (at.parent && (at.parent.kind === k.ParenthesizedExpression || at.parent.kind === k.AsExpression || at.parent.kind === k.SatisfiesExpression)) at = at.parent;
+  while (at.parent && isWrapper(mod, at.parent)) at = at.parent;
   return at.parent?.kind !== k.VariableDeclaration;
 }
 

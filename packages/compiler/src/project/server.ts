@@ -646,6 +646,10 @@ export class ServerGraph extends ServerSyntax {
     const k = this.kind;
     const exported = new Set<string>();
     for (const statement of sourceFile.statements) {
+      // `export default Status;`
+      if (statement.kind === k.ExportAssignment && (statement as Ast.ExportAssignment).expression.kind === k.Identifier) {
+        exported.add(((statement as Ast.ExportAssignment).expression as Ast.Identifier).text);
+      }
       if (statement.kind !== k.ExportDeclaration) continue;
       const declaration = statement as Ast.ExportDeclaration;
       if (declaration.moduleSpecifier || !declaration.exportClause || declaration.exportClause.kind !== k.NamedExports) continue;

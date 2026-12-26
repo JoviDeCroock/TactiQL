@@ -9,7 +9,7 @@ import { USE_ACTION } from '../../schema/codegen.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { tactiqlPackageOf } from '../../shared/own-packages.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import { calleeMember, isCallLike, isFnNode, isFunctionLiteral, skipOuter, textOf } from '../syntax-helpers.ts';
+import { calleeMember, isCallLike, isFnNode, isFunctionLiteral, isWrapper, skipOuter, textOf } from '../syntax-helpers.ts';
 import { calleeBodies, hooksCalled, implementationOf, valueBodies } from '../fragment-arguments.ts';
 import { prepare } from '../module/drive.ts';
 import { ownerName } from '../owners/entries.ts';
@@ -85,7 +85,7 @@ export function actionCall(mod: ModuleAnalysis, fn: FnNode): Ast.CallExpression 
   const k = mod.kind;
   if (!isFunctionLiteral(mod, fn)) return undefined;
   let node: Ast.Node = fn;
-  while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+  while (node.parent && isWrapper(mod, node.parent)) node = node.parent;
   const call = node.parent;
   if (!call || call.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], node)) return undefined;
   return isUseAction(mod, call as Ast.CallExpression) ? call as Ast.CallExpression : undefined;
@@ -95,7 +95,7 @@ export function actionCall(mod: ModuleAnalysis, fn: FnNode): Ast.CallExpression 
 function actionRunName(mod: ModuleAnalysis, call: Ast.CallExpression): string | undefined {
   const k = mod.kind;
   let held: Ast.Node = call;
-  while (held.parent && (held.parent.kind === k.ParenthesizedExpression || held.parent.kind === k.AsExpression || held.parent.kind === k.SatisfiesExpression)) held = held.parent;
+  while (held.parent && isWrapper(mod, held.parent)) held = held.parent;
   const declaration = held.parent;
   if (declaration?.kind !== k.VariableDeclaration || (declaration as Ast.VariableDeclaration).name.kind !== k.ArrayBindingPattern) return undefined;
   const run = ((declaration as Ast.VariableDeclaration).name as Ast.ArrayBindingPattern).elements[0];

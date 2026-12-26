@@ -149,7 +149,8 @@ function ambientParts(mod: ModuleAnalysis,
       if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) return undefined;
       const operand = sub(unary.operand);
       const operator = unary.operator === k.ExclamationToken ? '!' : unary.operator === k.MinusToken ? '-' : unary.operator === k.PlusToken ? '+' : unary.operator === k.TildeToken ? '~' : undefined;
-      return operand && operator !== undefined ? [operator, ...operand] : undefined;
+      // (`- -size` stays two operators: `--size` would write it.)
+      return operand && operator !== undefined ? [operator, ...(operand[0] === operator ? [' '] : []), ...operand] : undefined;
     }
     case k.TypeOfExpression: {
       const operand = sub((node as Ast.TypeOfExpression).expression);
