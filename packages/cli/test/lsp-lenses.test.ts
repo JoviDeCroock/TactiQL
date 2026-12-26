@@ -31,18 +31,13 @@ type Lens = {
   data?: { kind: string; uri: string; version: number; name: string; title: string };
 };
 
-describe.each<BackendName>(['typescript', 'tsrs'])('code lenses in tactiql lsp on %s', (backend) => {
+describe('code lenses in tactiql lsp', () => {
   /**
-   * The backend each test runs on: one, alternating. What a lens says is lensesIn's and resolveLens's, tested on both
+   * A project on one backend, alternating. What a lens says is lensesIn's and resolveLens's, tested on both
    * backends with the compiler; here the server places the lenses, and decides when a lens is resolved, the same
    * whatever checker answers.
    */
-  const backendOf = { moves: 'typescript', marks: 'tsrs', requests: 'tsrs' } as const satisfies Record<
-    string,
-    BackendName
-  >;
-  const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
-  const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  const project = (name: string, backend: BackendName) => copyTodos(join(scratch, name), backend);
   /**
    * What a fresh compiler given `text` for the file says the lenses are: each at its range in the text (with its mark),
    * a fragment's and a mutation's to resolve (with their second stage, `resolved`), an operation's with its title.
@@ -69,11 +64,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('code lenses in tactiql lsp o
     client.request<Lens[] | null>('textDocument/codeLens', { textDocument: { uri: uriOf(file) } });
   const resolve = (client: LspClient, lens: Lens) => client.request<Lens>('codeLens/resolve', lens);
 
-  it.runIf(on('moves'))(
+  it(
     'answers lensesIn of a fresh compiler with the same text; resolves a lens to resolveLens while the whole check of the text is held, asking the editor to refresh once it is, and to its first stage after an edit',
     { timeout: compileLimit(16) },
     async () => {
-      const root = project('moves');
+      const root = project('moves', 'typescript');
       const list = join(root, 'src', 'TodoList.tsx');
       const client = new LspClient(root);
       try {
@@ -123,11 +118,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('code lenses in tactiql lsp o
     },
   );
 
-  it.runIf(on('marks'))(
+  it(
     'places the lenses of a text that starts with a byte order mark, open as a buffer or as the file, and sends no refresh to an editor that does not take it',
     { timeout: compileLimit(16) },
     async () => {
-      const root = project('marks');
+      const root = project('marks', 'tsrs');
       const list = join(root, 'src', 'TodoList.tsx');
       const marked = MARK + MOVED;
       const client = new LspClient(root);
@@ -161,7 +156,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('code lenses in tactiql lsp o
     },
   );
 
-  it.runIf(on('requests'))(
+  it(
     "resolves a lens with no checker request beyond the module's own while no whole check is held, and never starts one",
     { timeout: compileLimit(10) },
     async () => {
@@ -169,7 +164,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('code lenses in tactiql lsp o
       // fragment's second stage (the operations that include it) links the project's operations, about a whole check.
       const file = join(todos, 'src', 'TodoDetails.tsx');
       const text = readFileSync(file, 'utf8');
-      const compiler = await Compiler.create({ ...(await loadConfig(todos)), backend }, undefined, { writes: false });
+      const compiler = await Compiler.create({ ...(await loadConfig(todos)), backend: 'tsrs' }, undefined, {
+        writes: false,
+      });
       try {
         const job = (stage: 'module' | 'full') =>
           runJob(compiler, {
@@ -199,7 +196,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('code lenses in tactiql lsp o
 
         job('full');
         const whole = ask('lens', first!.name) as WireLens;
-        const fresh = await Compiler.create({ ...(await loadConfig(todos)), backend }, undefined, { writes: false });
+        const fresh = await Compiler.create({ ...(await loadConfig(todos)), backend: 'tsrs' }, undefined, {
+          writes: false,
+        });
         try {
           expect(whole.title).toBe(resolveLens(fresh, file, first!.name)!.title);
         } finally {
