@@ -18,6 +18,7 @@ import {
   feedQuery,
   listQuery,
   mirror,
+  removeMutation,
   type Todo,
   todosQuery,
   type View,
@@ -32,13 +33,21 @@ import { polling } from './polling.ts';
 import { queries } from './queries.ts';
 
 /** What a feed test's body names: a feed component of the scenarios, or `startPages` itself. */
-const FEED_TEST = /\b(?:Feed|PolicyFeed|List|PricedList|startPages)\b/;
+const FEED_TEST = /\b(?:Feed|List|PricedList|startPages)\b/;
 
 /** `startQuery().todos({ limit })` reading `text` and `price({ currency: 'EUR' })`: a query a warm cache has only in part. */
 const pricesQuery = artifact(
   'PricesQuery',
   'query PricesQuery($limit: Int) { todos(limit: $limit) { __typename id text price(currency: "EUR") } }',
 );
+
+const renameMutation: OperationArtifact = {
+  kind: 'mutation',
+  name: 'RenameMutation',
+  id: 'rename',
+  document:
+    'mutation RenameMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text } }',
+};
 
 interface Connection {
   edges: { cursor: string; node: Todo }[];
@@ -130,7 +139,13 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
     h(bindings.Provider, { value: client }, h(Boundary, null, h(Suspense, { fallback: h(Fallback, null) }, child)));
 
   /** What the latest render of a component handed out, for the test to act on as an event handler would. */
-  const seen: { query?: unknown; feed?: Pages<unknown>; renders: string[][] } = { renders: [] };
+  const seen: {
+    query?: unknown;
+    feed?: Pages<unknown>;
+    renders: string[][];
+    remove?: (id: string) => Promise<unknown>;
+    rename?: (id: string, text: string) => Promise<unknown>;
+  } = { renders: [] };
 
   function Todos(props: { limit: number; policy?: string; partial?: boolean }) {
     const query = startQuery(
@@ -142,13 +157,13 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
     return h('p', null, query.todos.map((todo) => todo.text).join(','));
   }
 
-  function Feed(props: { prefix?: string; partial?: boolean }) {
+  function Feed(props: { prefix?: string; policy?: string; partial?: boolean }) {
     const feed = startPages<Connection>(
       feedQuery,
       (after = null) => [{ first: 2, after, prefix: props.prefix }, after],
       (query, _after) => (query as { todoPages: Connection }).todoPages,
       (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined),
-      props.partial ? { partial: true } : undefined,
+      props.policy || props.partial ? { requestPolicy: props.policy, partial: props.partial } : undefined,
     );
     seen.feed = feed as Pages<unknown>;
     const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.text);
@@ -160,16 +175,11 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
     );
   }
 
-  function PolicyFeed(props: { policy: string }) {
-    const feed = startPages<Connection>(
-      feedQuery,
-      (after = null) => [{ first: 2, after }, after],
-      (query) => (query as { todoPages: Connection }).todoPages,
-      (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined),
-      { requestPolicy: props.policy },
-    );
-    const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.text);
-    return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}`);
+  function Mutator() {
+    const mutation = startMutation();
+    seen.remove = (id) => mutation(removeMutation, 'removeTodo', { id });
+    seen.rename = (id, text) => mutation(renameMutation, 'renameTodo', { id, text });
+    return null;
   }
 
   function List() {
@@ -230,8 +240,8 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
     seen,
     Todos,
     Feed,
-    PolicyFeed,
     List,
+    Mutator,
     start,
     Prices,
     boundary,

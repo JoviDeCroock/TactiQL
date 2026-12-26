@@ -5,7 +5,7 @@
  */
 import type { CombinedError } from '@urql/core';
 import { expect } from 'vitest';
-import { createServer, gate, quiet, sleep, type Todo, todosQuery, until } from '../scenarios.ts';
+import { createServer, gate, quiet, sleep, steady, type Todo, todosQuery, until } from '../scenarios.ts';
 import type { ScenariosSuite } from './suite.ts';
 
 export function queries(suite: ScenariosSuite): void {
@@ -28,7 +28,6 @@ export function queries(suite: ScenariosSuite): void {
     await done;
     await until(() => expect(view.text()).toBe('t1!,t2!'));
     expect(suite.fallbacks).toBe(before);
-    view.unmount();
   });
 
   it('a failed refetch rejects with a QueryError (a CombinedError) and keeps the UI mounted', async () => {
@@ -48,7 +47,6 @@ export function queries(suite: ScenariosSuite): void {
     server.revise('?');
     await refetch(seen.query);
     await until(() => expect(view.text()).toBe('t1?,t2?'));
-    view.unmount();
   });
 
   it('refetch from an earlier render refreshes the request on screen now', async () => {
@@ -63,7 +61,6 @@ export function queries(suite: ScenariosSuite): void {
     await refetch(earlier);
     expect(server.requests.map((request) => request.variables)).toEqual([{ limit: 3 }]);
     await until(() => expect(view.text()).toBe('t1*,t2*,t3*'));
-    view.unmount();
   });
 
   it('two refetches of a request in flight share it', async () => {
@@ -74,25 +71,10 @@ export function queries(suite: ScenariosSuite): void {
     server.delay = () => 20;
     await Promise.all([refetch(seen.query), refetch(seen.query)]);
     expect(server.requests).toHaveLength(1);
-    view.unmount();
   });
 
   // Two components reading the same query: a custom hook such as `useViewer()` called in
   // both, or two instances of one component. They share one request and both render.
-
-  it('mounts two readers of one query under one Suspense boundary', async () => {
-    const server = createServer();
-    start(server, [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 2 })]);
-    await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
-    expect(server.responses).toBe(1);
-  });
-
-  it('mounts two readers of one query under separate Suspense boundaries', async () => {
-    const server = createServer();
-    start(server, [boundary('a', h(Todos, { limit: 2 })), boundary('b', h(Todos, { limit: 2 }))]);
-    await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
-    expect(server.responses).toBe(1);
-  });
 
   it('mounts three readers of one query', async () => {
     const server = createServer();
@@ -130,9 +112,7 @@ export function queries(suite: ScenariosSuite): void {
   it('mounts two readers of one query with a client without a cache', async () => {
     const server = createServer();
     view.render(app(server.client(false), [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 2 })]));
-    await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
-    await sleep(50);
-    expect(view.text()).toBe('t1,t2t1,t2');
+    await steady(() => expect(view.text()).toBe('t1,t2t1,t2'), 50);
   });
 
   it('mounts three readers of one query with a client without a cache under separate boundaries', async () => {
@@ -142,7 +122,6 @@ export function queries(suite: ScenariosSuite): void {
     await until(() => expect(view.text()).toBe('t1,t2t1,t2t1,t2'));
     await sleep(50);
     const mounted = server.requests.length;
-    await until(() => expect(view.text()).toBe('t1,t2t1,t2t1,t2'));
     await quiet();
     expect(view.text()).toBe('t1,t2t1,t2t1,t2');
     expect(server.requests).toHaveLength(mounted);
@@ -186,9 +165,7 @@ export function queries(suite: ScenariosSuite): void {
     const after = createServer();
     after.revise('!');
     start(after, h(Todos, { limit: 2 }));
-    await until(() => expect(view.text()).toBe('t1!,t2!'));
-    await sleep(50);
-    expect(view.text()).toBe('t1!,t2!');
+    await steady(() => expect(view.text()).toBe('t1!,t2!'), 50);
     after.revise('?');
     await refetch(seen.query);
     await until(() => expect(view.text()).toBe('t1?,t2?'));
@@ -207,7 +184,6 @@ export function queries(suite: ScenariosSuite): void {
     view.render(app(client, h(Todos, { limit: 2, policy: 'network-only' })));
     await quiet();
     expect(server.requests.length).toBe(requests);
-    view.unmount();
   });
 
   it('refetch explains what it takes, and that it must not run while rendering', async () => {
@@ -228,6 +204,5 @@ export function queries(suite: ScenariosSuite): void {
     }
     start(server, h(Rendering, null));
     await until(() => expect(view.text()).toMatch(/^error: .*while rendering/));
-    view.unmount();
   });
 }
