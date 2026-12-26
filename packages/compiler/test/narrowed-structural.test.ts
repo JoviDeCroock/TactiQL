@@ -1,6 +1,6 @@
 /**
- * A member of a union, narrowed by its `__typename` and handed to a place typed by some of its fields. The fields were
- * asked for on every type the union can be, so each run in a feed brought the logs only a backfill shows.
+ * A member of a union, narrowed by its `__typename` and handed to a place typed by some of its fields. The fields are
+ * asked for on that member only: on every type the union can be, each run in a feed brings the logs only a backfill shows.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';

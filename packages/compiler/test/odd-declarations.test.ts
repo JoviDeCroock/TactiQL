@@ -1,6 +1,6 @@
 /**
- * Declarations few modules write, which stopped the compiler or broke the build: a const that names itself, an item an
- * array pattern skips, and an entry of the generated module that a module exports again. And ones whose reads were
+ * Declarations few modules write, which can stop the compiler or break the build: a const that names itself, an item an
+ * array pattern skips, and an entry of the generated module that a module exports again. And ones whose reads are easily
  * missed or asked too much: a `reduce` callback with a rest parameter, an object's function assigned again.
  */
 import { describe, expect, it } from 'vitest';
