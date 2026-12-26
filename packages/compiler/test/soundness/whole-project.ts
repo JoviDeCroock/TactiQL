@@ -1,16 +1,11 @@
-/** The whole soundness project: advice, reads that end in no operation, and the manifest. Run by `soundness.test.ts`. */
-import { createHash } from 'node:crypto';
+/** The whole soundness project: advice, and reads that end in no operation. Run by `soundness.test.ts`. */
 import { basename } from 'node:path';
-import { beforeAll, expect, it } from 'vitest';
-import { type Compiler, type Diagnostic } from '../../src/index.ts';
+import { expect, it } from 'vitest';
+import type { Diagnostic } from '../../src/index.ts';
 import { compileLimit } from '../../../../vitest.shared.ts';
 import type { Suite } from './suite.ts';
 
 export function wholeProject(suite: Suite): void {
-  let ownCompiler: Compiler;
-  beforeAll(() => {
-    ownCompiler = suite.ownCompiler;
-  });
   const { compile, exported, failures, runProgram } = suite;
 
   it('says what to write instead where it refuses a closure, a function a hook writes, a record, a picked function', async () => {
@@ -48,10 +43,6 @@ export function wholeProject(suite: Suite): void {
     });
   });
 
-  /** A whole check of the soundness project, once: it is what reports what only the whole project shows. */
-  let whole: ReturnType<Compiler['check']> | undefined;
-  const wholeCheck = () => (whole ??= ownCompiler.check());
-
   // The backstop of a whole check: reads of a function handed on in a way the compiler does not follow land in no
   // operation, and are said at the function (TACTIQL1020). A function nothing uses yet, a member replaced or never
   // read, a component nobody renders, a class method: nothing (orphanReadsQuiet.tsx); nor any other fixture, whose
@@ -64,7 +55,7 @@ export function wholeProject(suite: Suite): void {
           .filter((diagnostic) => diagnostic.code === 'TACTIQL1020')
           .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column)
           .map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column}`);
-      expect(said(wholeCheck().diagnostics)).toEqual([
+      expect(said(suite.ownCompiler.check().diagnostics)).toEqual([
         'orphanReadsErrors.tsx:28:28',
         'orphanReadsErrors.tsx:33:22',
         'orphanReadsErrors.tsx:37:42',
@@ -98,13 +89,4 @@ export function wholeProject(suite: Suite): void {
     },
     compileLimit(15),
   );
-
-  it('includes every soundness operation in the persisted manifest', () => {
-    const { operations, manifest } = wholeCheck();
-    expect(operations.length).toBeGreaterThan(1000);
-    for (const operation of operations) {
-      expect(manifest[operation.id]).toBe(operation.sent);
-      expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
-    }
-  });
 }

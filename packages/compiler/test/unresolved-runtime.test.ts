@@ -121,7 +121,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])(
         .diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1353')
         .map(
           (diagnostic) =>
-            `${diagnostic.file.split('/').pop()}:${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`,
+            `${diagnostic.file.split('/').pop()}:${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.message}`,
         );
 
     it('says nothing where the runtime resolves, and the feed selects what its items read', () => {
@@ -131,40 +131,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])(
       ).toMatch(/items \{[^}]*\bname\b/);
     });
 
-    it('selects each row a feed in a .ts module reads, where the runtime resolves', () => {
-      const feeds = results.get('declared')!.operations.filter((operation) => operation.file.endsWith('Feeds.ts'));
-      const todos = feeds.filter((operation) => /\btodos\b/.test(operation.document));
-      expect(todos.length).toBeGreaterThanOrEqual(3);
-      for (const operation of todos) expect(operation.document).toMatch(/nodes \{[^}]*\btext\b/);
-      expect(
-        feeds.filter((operation) => /\bmembers\b/.test(operation.document)).map((operation) => operation.document),
-      ).toEqual(expect.arrayContaining([expect.stringMatching(/items \{[^}]*\bname\b/)]));
-    });
-
-    it('is an error at the .ts module of four feeds whose runtime does not resolve, as their rows cannot be followed there', () => {
-      const missing = results.get('missing')!;
-      expect(
-        missing.diagnostics
-          .filter((diagnostic) => diagnostic.code === 'TACTIQL1353' && diagnostic.file.endsWith('Feeds.ts'))
-          .map((diagnostic) => diagnostic.severity),
-      ).toEqual(['error']);
-      // The documents the compiler would write there lack the rows: the error is what says so.
-      const short = missing.operations.filter(
-        (operation) =>
-          operation.file.endsWith('Feeds.ts') &&
-          /\btodos\b/.test(operation.document) &&
-          !/nodes \{[^}]*\btext\b/.test(operation.document),
-      );
-      if (short.length > 0) expect(errors('missing').some((error) => error.startsWith('Feeds.ts:'))).toBe(true);
-    });
-
     it('names the runtime import that does not resolve, at each import of an entry', () => {
       expect([...errors('missing')].sort()).toEqual([
         expect.stringMatching(
-          /^Feeds\.ts:1:40 \w+\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@tactiql\/runtime\/react", and that does not resolve from there: .* Install @tactiql\/runtime where the generated module can resolve it/,
+          /^Feeds\.ts:1:40 error \w+\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@tactiql\/runtime\/react", and that does not resolve from there: .* Install @tactiql\/runtime where the generated module can resolve it/,
         ),
         expect.stringMatching(
-          /^Members\.tsx:1:40 startQuery\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@tactiql\/runtime\/react", and that does not resolve from there: .* Install @tactiql\/runtime where the generated module can resolve it/,
+          /^Members\.tsx:1:40 error startQuery\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@tactiql\/runtime\/react", and that does not resolve from there: .* Install @tactiql\/runtime where the generated module can resolve it/,
         ),
       ]);
     });

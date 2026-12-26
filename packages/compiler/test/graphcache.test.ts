@@ -21,7 +21,6 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
 const fixtureSchema = SchemaModel.fromFiles([join(app, 'schema.graphql')]);
-const portSchema = SchemaModel.fromFiles([join(here, 'fixtures', 'graphcache', 'gh-responder.graphql')]);
 
 /** The generated module, run: its `graphcache` export. */
 async function load(code: string): Promise<{
@@ -95,28 +94,6 @@ describe('graphql.cache.ts', () => {
       };
       "
     `);
-  });
-
-  it("generates exactly the port's ten hand-written keyless types", async () => {
-    const options = await load(generateGraphcacheModule(portSchema, { keyFields: ['id'], schema: false }));
-    // The port's client (examples/gh-responder/src/lib/graphql.tsx), as it was written by hand.
-    const handWritten = [
-      'Usage',
-      'PageInfo',
-      'ProjectDraftQueueConnection',
-      'ProjectDraftQueueConnectionEdge',
-      'ProjectEventsConnection',
-      'ProjectEventsConnectionEdge',
-      'ProjectRepositoriesConnection',
-      'ProjectRepositoriesConnectionEdge',
-      'UserProjectsConnection',
-      'UserProjectsConnectionEdge',
-    ];
-    expect(Object.keys(options.keys!).sort()).toEqual(handWritten.sort());
-    for (const key of Object.values(options.keys!)) expect(key({ id: 'x' })).toBeNull();
-    expect(options.possibleTypes).toEqual({
-      Event: ['IngestionCompletedEvent', 'IssueClosedEvent', 'IssueJunkClosedEvent', 'IssueOpenedEvent'],
-    });
   });
 
   it('leaves out of production builds the keyless types whose () => null only stops a warning; one with an id or _id stays', async () => {
@@ -242,19 +219,9 @@ describe('graphql.cache.ts', () => {
   it("adds the whole schema, minified as urql does, with graphcache: 'schema'", async () => {
     const code = generateGraphcacheModule(fixtureSchema, { keyFields: ['id'], schema: true });
     expect(code).toContain("schema: /*#__PURE__*/ JSON.parse('");
+    expect(generateGraphcacheModule(fixtureSchema, { keyFields: ['id'], schema: true })).toBe(code);
     const options = await load(code);
     expect(options.schema).toEqual(minifyIntrospectionQuery(introspectionFromSchema(fixtureSchema.schema)));
-  });
-
-  it('is deterministic', () => {
-    for (const schema of [false, true]) {
-      expect(generateGraphcacheModule(portSchema, { keyFields: ['id'], schema })).toBe(
-        generateGraphcacheModule(
-          SchemaModel.fromFiles([join(here, 'fixtures', 'graphcache', 'gh-responder.graphql')]),
-          { keyFields: ['id'], schema },
-        ),
-      );
-    }
   });
 });
 

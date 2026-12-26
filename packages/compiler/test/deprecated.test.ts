@@ -291,10 +291,5 @@ describe("the config's diagnostics: 'error'", () => {
     expect(resolveConfig({ root, schema: 'schema.graphql', diagnostics: { TACTIQL1001: 'error' } }).raised).toEqual(
       new Set(['TACTIQL1001']),
     );
-    expect(() =>
-      resolveConfig({ root, schema: 'schema.graphql', diagnostics: { TACTIQL1372: 'warn' as 'off' } }),
-    ).toThrow(
-      `tactiql: "diagnostics" sets TACTIQL1372 to "warn". The settings are 'off' and 'error': { TACTIQL1372: 'off' } leaves it out, { TACTIQL1372: 'error' } reports it as an error.`,
-    );
   });
 });

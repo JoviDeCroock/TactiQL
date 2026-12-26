@@ -105,7 +105,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1145/module-level-const': 'a live query: needs signals: true and the live fixture (live.test.ts)',
   'TACTIQL1146/pass-signal': 'a live query: needs signals: true and the live fixture (live.test.ts)',
   'TACTIQL1146/computed-argument': 'a live query: needs signals: true and the live fixture (live.test.ts)',
-  'TACTIQL1147/turn-option': 'a tactiql.config.ts change (signals: true): live.test.ts, and its fix in fixes.test.ts',
+  'TACTIQL1147/turn-option': 'a tactiql.config.ts change (signals: true): fixes.test.ts',
   'TACTIQL1148/read-where-followed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
   'TACTIQL1148/hand-on-needed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
   'TACTIQL1149/second-definition': 'a live query: needs signals: true and the live fixture (live.test.ts)',

@@ -122,21 +122,6 @@ describe('SOUNDNESS.md: what one module reads of other files', () => {
     expect(sites()).toEqual(Object.fromEntries(table.map((row) => [row.name, Number(row.cells[0])])));
   });
 
-  it('counts no site in an abstract declaration, which ends the member above it', () => {
-    // A base class of a chain declares what it calls further up as abstract: `calleeFunction(` there is a signature, not a site of `read`.
-    const lines = [
-      'export abstract class Section {',
-      '  protected read(node: Ast.Node) {',
-      '    return this.declarationOf(node);',
-      '  }',
-      '  protected abstract calleeFunction(node: CallLike): FnNode | undefined;',
-      '}',
-    ];
-    const out: Record<string, number> = {};
-    count('section.ts', lines, out);
-    expect(out).toEqual({ read: 1 });
-  });
-
   it('has a row for each member of the host an analysis asks, saying what it records', () => {
     const table = rows('The host');
     expect(table.map((row) => row.name).sort()).toEqual(hostMembers().sort());

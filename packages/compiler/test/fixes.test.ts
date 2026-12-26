@@ -315,6 +315,7 @@ describe('TACTIQL1147: signals: true written into the config', () => {
         before.close();
       }
       expect(show(fixable)).toEqual(['live.ts:5:24 TACTIQL1147']);
+      expect(fixable[0]!.message).toContain('api.live() needs signals: true in tactiql.config.ts');
       const files = applyFixes(fixable, (file) => readFileSync(file, 'utf8'));
       expect(files.map(({ file }) => file)).toEqual([config]);
       for (const { file, text } of files) writeFileSync(file, text);

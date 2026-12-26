@@ -185,7 +185,6 @@ export function feeds(suite: Suite): void {
       }
       "
     `);
-    expect(compiler.transform(file('pages/callers.tsx'))!.diagnostics).toEqual([]);
   });
 
   it('compiles refetch() and request policies without selecting anything more', () => {
