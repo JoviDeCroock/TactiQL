@@ -4,11 +4,6 @@
 import type { CodeInfo } from './diagnostics.ts';
 import { onTodo, page } from './registry-setups.ts';
 
-/**
- * The registry's entries for TACTIQL2001 to TACTIQL2009, in the registry's order (9 codes): what
- * each code means and how to fix it. `entries` in diagnostics.ts joins this file with the other
- * registry-*.ts files.
- */
 export const registry2000 = {
   TACTIQL2001: {
     title: 'Two operations or fragments have the same name',

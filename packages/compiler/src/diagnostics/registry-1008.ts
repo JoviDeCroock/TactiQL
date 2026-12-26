@@ -5,11 +5,6 @@
 import type { CodeInfo } from './diagnostics.ts';
 import { AVATAR, withViewer } from './registry-setups.ts';
 
-/**
- * The registry's entries for TACTIQL1008 to TACTIQL1039, in the registry's order (17 codes): what
- * each code means and how to fix it. `entries` in diagnostics.ts joins this file with the other
- * registry-*.ts files.
- */
 export const registry1008 = {
   TACTIQL1008: {
     title: 'No GraphQL type for a parameter',
@@ -159,7 +154,6 @@ export const registry1008 = {
           'export function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} size={user.name.length} />;\n}',
         after: "function Avatar({ size }: { size: number }) {\n  const user = startQuery().viewer;\n  return user && <img src={user.avatar({ size }) ?? ''} />;\n}\n" +
           'export function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar size={user.name.length} />;\n}',
-        setup: '{{recipe}}',
         reads: ['User.avatar', 'User.name'],
       },
       {
