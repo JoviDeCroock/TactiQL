@@ -9,6 +9,7 @@ import { coerceInputLiteral, getNamedType, getNullableType, introspectionFromSch
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { keyFieldsOf } from '../analysis/optimistic.ts';
 import type { SchemaModel } from './schema.ts';
+import { quote } from '../shared/literal.ts';
 import { hasDefault } from './schema-defaults.ts';
 
 /** The package Graphcache comes in, and the first version with `possibleTypes`. */
@@ -279,11 +280,6 @@ function holdersOf(model: SchemaModel, type: string): string {
   const shown = interfaces.length ? interfaces.sort() : objects.filter((name) => !covered.has(name) && !name.endsWith('Payload')).sort();
   if (!shown.length) return 'object that holds it';
   return shown.length > 3 ? `${shown.slice(0, 3).join(', ')} or other object that holds it` : shown.join(' or ');
-}
-
-/** A single-quoted JavaScript string of a JSON text. */
-function quote(text: string): string {
-  return `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 }
 
 /** The nearest package.json at or above a directory. */
