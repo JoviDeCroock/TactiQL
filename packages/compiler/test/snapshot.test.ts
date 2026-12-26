@@ -1,6 +1,6 @@
 /**
  * The operations snapshot and `tactiql diff`: each kind of change as a pair of projects (the
- * base, and the base with one edit), on both backends, in the three formats; the snapshot
+ * base, and the base with one edit), in the three formats; the snapshot
  * file is the same whatever order the modules come in and after a rebuild, one read added is
  * one line added (with the line above it that says where it is read), and the file names
  * places, not lines: lines added above a read change no byte of it.
@@ -40,7 +40,6 @@ import {
   snapshotOf,
   snapshotState,
   why,
-  type BackendName,
   type ChangeKind,
   type DiffBase,
   type Snapshot,
@@ -256,7 +255,10 @@ const REVERSED: Case[] = [
   },
 ];
 
-describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff on %s', (backend) => {
+// On one checker: compiler.test.ts and reads.test.ts hold what is compiled equal on both, editSequence.test.ts and
+// editMatrixCut.test.ts what a dev session keeps between edits.
+describe('operations snapshot and diff on typescript', () => {
+  const backend = 'typescript';
   let root: string;
   let compiler: Compiler;
   let present = new Set<string>();
@@ -891,67 +893,65 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
         expect(await save({ 'Pick.tsx': pick })).toBe(picked);
         expect(await save({ 'Pick.tsx': null, 'Panel.tsx': null, 'Picks.tsx': null })).toBe(whole());
 
-        // While a write is under way: what holds it, what drops it, what ends it. The session's bookkeeping: one checker.
-        if (backend === 'typescript') {
-          const told: boolean[] = [];
-          /** Schedules the write, and lets it run this many steps. */
-          const begin = async (steps: number) => {
-            expect(session.scheduleSnapshot(0, (wrote) => told.push(wrote))).toBe(true);
-            const from = session.snapshotSlices;
-            while (session.snapshotSlices < from + steps) {
-              expect(session.snapshotPending).toBe(true);
-              await turn();
-            }
-          };
-          const text = () => readFileSync(file, 'utf8');
-          const field = CASES.find((each) => each.name === 'field')!.edit;
-          // A request in flight (`hold`, which the Vite plugin takes from a request's arrival to its answer): no step runs.
-          const last = text();
-          edit(field);
-          await begin(3);
-          const release = session.hold();
-          const at = session.snapshotSlices;
-          for (let index = 0; index < 50; index++) await turn();
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          expect(session.snapshotSlices).toBe(at);
-          expect(text()).toBe(last);
-          release();
-          while (session.snapshotPending) await turn();
-          expect(told).toEqual([true]);
-          expect(text()).toBe(whole());
-          // An edit between two steps: the write begun before it writes nothing, and the one after it is written whole.
-          const before = text();
-          edit(back(field));
-          await begin(3);
-          const meant = whole();
-          edit(keyed);
-          const seen = new Set<string>();
-          while (session.snapshotPending) {
-            seen.add(text());
+        // While a write is under way: what holds it, what drops it, what ends it.
+        const told: boolean[] = [];
+        /** Schedules the write, and lets it run this many steps. */
+        const begin = async (steps: number) => {
+          expect(session.scheduleSnapshot(0, (wrote) => told.push(wrote))).toBe(true);
+          const from = session.snapshotSlices;
+          while (session.snapshotSlices < from + steps) {
+            expect(session.snapshotPending).toBe(true);
             await turn();
           }
-          const after = text();
-          expect(after).toBe(whole());
-          expect(new Set([before, meant, after]).size).toBe(3);
-          expect([...seen].filter((each) => each !== before)).toEqual([]);
-          expect(told).toEqual([true, true]);
-          // A process that ends (`flushSnapshot`): the steps left are run at once.
-          edit(back(keyed));
-          await begin(3);
-          session.flushSnapshot();
-          expect(session.snapshotPending).toBe(false);
-          expect(told).toEqual([true, true, true]);
-          expect(text()).toBe(whole());
-          // A session closed mid-write: the file as it was, nothing told.
-          const kept = text();
-          edit(field);
-          await begin(3);
-          session.close();
-          for (let index = 0; index < 20; index++) await turn();
-          expect(session.snapshotPending).toBe(false);
-          expect(text()).toBe(kept);
-          expect(told).toEqual([true, true, true]);
+        };
+        const text = () => readFileSync(file, 'utf8');
+        const field = CASES.find((each) => each.name === 'field')!.edit;
+        // A request in flight (`hold`, which the Vite plugin takes from a request's arrival to its answer): no step runs.
+        const last = text();
+        edit(field);
+        await begin(3);
+        const release = session.hold();
+        const at = session.snapshotSlices;
+        for (let index = 0; index < 50; index++) await turn();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(session.snapshotSlices).toBe(at);
+        expect(text()).toBe(last);
+        release();
+        while (session.snapshotPending) await turn();
+        expect(told).toEqual([true]);
+        expect(text()).toBe(whole());
+        // An edit between two steps: the write begun before it writes nothing, and the one after it is written whole.
+        const unedited = text();
+        edit(back(field));
+        await begin(3);
+        const meant = whole();
+        edit(keyed);
+        const seen = new Set<string>();
+        while (session.snapshotPending) {
+          seen.add(text());
+          await turn();
         }
+        const after = text();
+        expect(after).toBe(whole());
+        expect(new Set([unedited, meant, after]).size).toBe(3);
+        expect([...seen].filter((each) => each !== unedited)).toEqual([]);
+        expect(told).toEqual([true, true]);
+        // A process that ends (`flushSnapshot`): the steps left are run at once.
+        edit(back(keyed));
+        await begin(3);
+        session.flushSnapshot();
+        expect(session.snapshotPending).toBe(false);
+        expect(told).toEqual([true, true, true]);
+        expect(text()).toBe(whole());
+        // A session closed mid-write: the file as it was, nothing told.
+        const kept = text();
+        edit(field);
+        await begin(3);
+        session.close();
+        for (let index = 0; index < 20; index++) await turn();
+        expect(session.snapshotPending).toBe(false);
+        expect(text()).toBe(kept);
+        expect(told).toEqual([true, true, true]);
       } finally {
         session.close();
         rmSync(dev, { recursive: true, force: true });
