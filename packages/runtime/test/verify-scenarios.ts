@@ -104,7 +104,14 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
   }
 
   it('throws where a hoisted argument changed after the query started, naming both values', async () => {
-    start(h(Changing, { settings: { limit: 2 }, change: (settings: { limit: number }) => void settings.limit++ }));
+    // The limit goes between two values, so there are two queries to answer: one that grew on every render would start
+    // a new query each time, and show the error only where React waits long enough between renders for an answer.
+    start(
+      h(Changing, {
+        settings: { limit: 2 },
+        change: (settings: { limit: number }) => void (settings.limit = 5 - settings.limit),
+      }),
+    );
     await until(() =>
       expect(view.text()).toMatch(
         /^error: tactiql: "todos" is read from the data of TodosQuery with limit = \d+, but TodosQuery was started with \$limit = \d+ for it: the value changed after that/,
