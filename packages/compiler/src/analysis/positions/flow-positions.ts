@@ -34,10 +34,6 @@ import { unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
 import { overwrittenKeys } from './erased-types.ts';
 import { calleeText } from '../owners/record-slots.ts';
 
-// ---------------------------------------------------------------------------
-// Typed positions: every place a value is handed on with a type of its own
-// ---------------------------------------------------------------------------
-
 /**
  * The type a generic callee takes an input as at a call that names its type arguments (`formatAll<{ details: { summary:
  * string } }>(formats, todo)`, `<List<Row> items={todos} />`), where that is a structural type: what it names is

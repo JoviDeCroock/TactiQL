@@ -9,10 +9,6 @@ import { keyOf } from '../shared/node-keys.ts';
 import type { ModuleAnalysis } from './module/module-analysis.ts';
 import { isWrapper, literalKey, skipOuter } from './syntax-helpers.ts';
 
-// ---------------------------------------------------------------------------
-// Checker access
-// ---------------------------------------------------------------------------
-
 /** An answer about a node: of another file's, the one kept for every module that asks (see `TypeFacts.typesElsewhere`). */
 function shared<V extends object | null>(mod: ModuleAnalysis, known: Map<string, V>, node: Ast.Node, key: string, ask: () => V): V {
   if (node.getSourceFile() === mod.sourceFile) return ask();

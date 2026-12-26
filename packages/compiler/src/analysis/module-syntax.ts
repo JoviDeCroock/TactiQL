@@ -22,10 +22,6 @@ import { namesBound } from './module/compiled-imports.ts';
 import { valuesAlong } from './callbacks/parameter-paths.ts';
 import { callbacksIn } from './callbacks/bound-callbacks.ts';
 
-// ---------------------------------------------------------------------------
-// Syntax helpers
-// ---------------------------------------------------------------------------
-
 export function nameOfProperty(mod: ModuleAnalysis, name: Ast.Node | undefined): string | undefined {
   if (!name) return undefined;
   const k = mod.kind;

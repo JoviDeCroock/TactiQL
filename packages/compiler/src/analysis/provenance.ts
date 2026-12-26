@@ -41,10 +41,6 @@ import { isConstName } from './bindings/assignments.ts';
 const declarationKeys = (symbol: Sync.Symbol): string[] =>
   symbol.declarations.map((declaration) => `${declaration.path}:${declaration.index}`);
 
-// ---------------------------------------------------------------------------
-// Provenance, for `tactiql why`
-// ---------------------------------------------------------------------------
-
 function provenanceOf(mod: ModuleAnalysis, read: Ast.Node): ReadProvenance {
   const key = keyOf(read);
   let entry = mod.provenance.get(key);
