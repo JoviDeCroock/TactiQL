@@ -378,7 +378,7 @@ export interface RequestLog extends Array<RequestEntry> {
  * render sent it with data (`<Hydrate>`, a streamed part's script: this tab sent nothing); `network`
  * otherwise.
  */
-function outcomeOf(result: OperationResult, server = isSentByServer(result)): NonNullable<RequestEntry['outcome']> {
+function outcomeOf(result: OperationResult, server: boolean): NonNullable<RequestEntry['outcome']> {
   const data = typeof result.data === 'object' && result.data !== null;
   const cacheOnly = result.operation.context.requestPolicy === 'cache-only';
   if (!data && (result.error || !cacheOnly)) return 'failed';
@@ -389,7 +389,7 @@ function outcomeOf(result: OperationResult, server = isSentByServer(result)): No
 }
 
 /** An answer from the network: data or an error the cache did not read (whichever operation carries it). */
-function fromNetwork(result: OperationResult, server = isSentByServer(result)): boolean {
+function fromNetwork(result: OperationResult, server: boolean): boolean {
   if (server) return false;
   const read = result.operation.context.meta?.cacheOutcome;
   return (typeof result.data === 'object' && result.data !== null || !!result.error) && read !== 'hit' && read !== 'partial';

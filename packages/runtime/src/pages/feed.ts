@@ -264,5 +264,3 @@ interface Handed {
   stale: boolean;
   refreshing: boolean;
 }
-
-export const NO_ERROR = undefined;

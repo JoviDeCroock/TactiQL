@@ -541,7 +541,7 @@ function reread(client: Client, ledger: Ledger, operation: Operation): void {
  */
 export function optimisticForwarded(client: Client, operation: Operation): void {
   const ledger = ledgers.get(client);
-  if (!ledger || operation.kind !== 'mutation') return;
+  if (!ledger) return;
   ledger.layered.set(operation.key, (ledger.layered.get(operation.key) ?? 0) + 1);
 }
 

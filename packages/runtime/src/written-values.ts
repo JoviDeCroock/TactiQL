@@ -29,7 +29,6 @@ function pass({ typenames, shapes, used, variables, visit, write, at }: Pass) {
   const document = variables?.document;
   /** The arguments the query reads the field at a response key with, by its document and variables. */
   const argumentsOf = (key: string): Record<string, unknown> => {
-    const document = variables?.document;
     const node = document ? fieldsNamed(document).get(key)?.[0] : undefined;
     return Object.fromEntries((node?.arguments ?? []).map((arg) => [arg.name.value, valueOf(arg.value, variables?.variables)]));
   };

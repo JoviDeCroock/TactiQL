@@ -77,7 +77,6 @@ export const settleOutside = (feed: Feed) => {
   try {
     settle(feed);
   } catch (error) {
-    feed.settling = false;
     feed.thrown ??= { error };
     feed.wanted?.resolve();
     feed.wanted = undefined;

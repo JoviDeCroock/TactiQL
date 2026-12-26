@@ -501,7 +501,6 @@ function watch(client: Client, value: unknown, rest: readonly unknown[]): Watchi
     current = watched;
     if (skippedBy(artifact, variables)) {
       // Nothing is sent for this argument: the definition reads the empty root.
-      watched.stop = () => {};
       // The listener has this argument's empty data now, not the previous one's: the next argument keeps none of that.
       watched.kept = undefined;
       emit({ data: compiled.read(guardData(emptyRoot(artifact), artifact, watched.variables), param), loading: false, error: undefined });

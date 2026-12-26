@@ -42,10 +42,9 @@ export function confirm(
   value: unknown,
   data: unknown,
   pending: boolean,
-  carried = resultEntities(overlay, artifact, value, data),
+  entities = resultEntities(overlay, artifact, value, data),
 ): void {
   const covered = pending ? coveredBy(store, overlay) : [];
-  const entities = carried;
   /** Keys of responses still coming in parts that an event's insert waits on (see `coming`). */
   let waiting: number[] = [];
   // `patch` keeps what the result does not carry: the server's values are not in it.
