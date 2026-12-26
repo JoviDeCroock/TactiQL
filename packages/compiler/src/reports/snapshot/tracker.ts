@@ -2,7 +2,7 @@
 import type { LinkedOperation, ModuleDependencies } from '../../compiler/compiler-types.ts';
 import type { Compiler } from '../../compiler/compiler.ts';
 import type { Diagnostic } from '../../diagnostics/diagnostics.ts';
-import { runSteps, type Steps } from '../../shared/steps.ts';
+import type { Steps } from '../../shared/steps.ts';
 import { fieldModules, readIndexSteps } from '../fields.ts';
 import { compare, type Snapshot, type SnapshotOperation } from './format.ts';
 import { appOperations, assembleSteps, type Part, partOf, placesOf } from './sections.ts';
@@ -18,19 +18,17 @@ import { appOperations, assembleSteps, type Part, partOf, placesOf } from './sec
  */
 export class SnapshotTracker {
   private compiler: Compiler;
-  /** By operation name; none until `reset`, and after a change it cannot follow. */
+  /** By operation name; none until `resetSteps`, and after a change it cannot follow. */
   private parts: Map<string, Part> | undefined;
   private sections = new WeakMap<Part, SnapshotOperation>();
   constructor(compiler: Compiler) {
     this.compiler = compiler;
   }
 
-  /** From a check of the whole project; undefined (and nothing kept) when it has errors. */
-  reset(result: { diagnostics: readonly Diagnostic[]; operations: readonly LinkedOperation[] }): Snapshot | undefined {
-    return runSteps(this.resetSteps(result));
-  }
-
-  /** `reset` in steps: a step finds one module's reads, or makes one operation's part or section. */
+  /**
+   * From a check of the whole project; undefined (and nothing kept) when it has errors. A step finds one module's
+   * reads, or makes one operation's part or section.
+   */
   *resetSteps(result: { diagnostics: readonly Diagnostic[]; operations: readonly LinkedOperation[] }): Steps<Snapshot | undefined> {
     this.parts = undefined;
     if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined;
@@ -56,7 +54,7 @@ export class SnapshotTracker {
     };
   }
 
-  /** Whether `update` can follow a change (a whole check made the parts, and none since failed). */
+  /** Whether `updateSteps` can follow a change (a whole check made the parts, and none since failed). */
   get ready(): boolean {
     return !!this.parts;
   }
@@ -65,18 +63,13 @@ export class SnapshotTracker {
    * After the compiler took these files' changes (saved, created, deleted, and the modules
    * compiled again because of them): the snapshot, from a check of only the modules the
    * changed operations are made of. Undefined when one of them has errors: then nothing is
-   * kept, and the next snapshot is from a whole check (`reset`).
-   */
-  update(files: Iterable<string>, reached: Iterable<string> = []): Snapshot | undefined {
-    return runSteps(this.updateSteps(files, reached));
-  }
-
-  /**
-   * `update` in steps: a step analyses or links one module of the check, finds one module's reads, or makes one
+   * kept, and the next snapshot is from a whole check (`resetSteps`).
+   *
+   * A step analyses or links one module of the check, finds one module's reads, or makes one
    * operation's part or section. The parts it makes replace the tracker's once the snapshot is made: steps left
    * undone (the session drops them when a change comes) change nothing.
    */
-  *updateSteps(files: Iterable<string>, reached: Iterable<string> = []): Steps<Snapshot | undefined> {
+  *updateSteps(files: Iterable<string>, reached: Iterable<string>): Steps<Snapshot | undefined> {
     const previous = this.parts;
     if (!previous) return undefined;
     const changed = new Set(files);

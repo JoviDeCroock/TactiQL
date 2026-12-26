@@ -561,7 +561,7 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
-    // Only the operations snapshot shows a page the dev server never loads (see `SnapshotTracker.update`):
+    // Only the operations snapshot shows a page the dev server never loads (see `SnapshotTracker.updateSteps`):
     // its fragment's module, then a key another caller of its keyed helper takes from a fourth module.
     name: 'a page the dev server never loads: its fragment changes, then a key a fourth module declares',
     tools: ['vite'],
