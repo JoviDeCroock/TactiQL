@@ -32,6 +32,18 @@ export function Settings({ children }: { children: React.ReactNode }) {
 export function stubClipboard() {
   Object.assign(navigator, { clipboard: { writeText: () => {}, readText: async () => 'text' } });
 }
+
+declare function fn(run?: () => void): { (...args: unknown[]): unknown; calls: unknown[]; once(value: string): () => void };
+declare const mocks: any;
+export function stubWithMocks() {
+  const writeText = fn();
+  Object.assign(navigator, { clipboard: { writeText, readText: fn(() => {}).once('text') } });
+  Object.assign(navigator, { clipboard: { writeText: mocks.fn(), readText: mocks } });
+}
+
+declare function styled(tag: (props: { to: { pathname: string } }) => React.ReactNode): React.FC<{ to: any }>;
+const Link = styled(({ to }) => <a href={to.pathname} />);
+export const Copied = ({ to }: { to: { pathname: string } }) => <Link to={{ ...to }} />;
 `;
 
 const LOST = `import * as React from 'react';
@@ -42,6 +54,11 @@ export function ByGetter() { const [first] = startQuery().todos({ limit: 1 }); r
 export function ByReader() { return <Current.Provider value={{ width: 1, show: (todo: Todo) => { console.log(todo.text); } }} />; }
 const holder: { first?: Todo } = {};
 export function Assigned() { const [first] = startQuery().todos({ limit: 1 }); Object.assign(holder, { ...(first && { first }) }); return null; }
+const Shared = React.createContext<{ first: Todo } | null>(null);
+const page: { state?: unknown } = {};
+export function FromContext() { Object.assign(page, { state: { shared: React.useContext(Shared) } }); return null; }
+declare function useLoaded(): any;
+export function FromHook() { Object.assign(page, { state: { loaded: useLoaded() } }); return null; }
 `;
 
 /** Values for `limit` of a query guarded by what only its answer tells: each tests what it reads itself. */
@@ -105,7 +122,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('valid programs on %s', (back
   });
 
   it('the same places given schema data stay errors', () => {
-    expect(said('Lost.tsx').sort()).toEqual(['4 TACTIQL1160', '5 TACTIQL1160', '6 TACTIQL1160', '8 TACTIQL1007']);
+    expect(said('Lost.tsx').sort()).toEqual([
+      '11 TACTIQL1007',
+      '13 TACTIQL1007',
+      '4 TACTIQL1160',
+      '5 TACTIQL1160',
+      '6 TACTIQL1160',
+      '8 TACTIQL1007',
+    ]);
   });
 
   it('an argument that tests what it reads needs no guard around it', () => {

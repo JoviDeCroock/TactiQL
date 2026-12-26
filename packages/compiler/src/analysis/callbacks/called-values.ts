@@ -386,6 +386,68 @@ function plainFunction(mod: ModuleAnalysis, fn: Ast.Node): boolean {
   return [...signature.parameters.map((_, index) => mod.facts.parameterType(signature, index)), ...given].every((type) => primitiveType(mod, type));
 }
 
+/** Whether a value spread (`{ ...to }`, `{...messages.title}`) is an object of primitives by its type, and holds no data. */
+function onlyPrimitives(mod: ModuleAnalysis, spread: Ast.Node): boolean {
+  if (spread.kind !== mod.kind.Identifier && spread.kind !== mod.kind.PropertyAccessExpression) return false;
+  const type = typeAt(mod, spread);
+  if (!(type.flags & mod.host.backend.sync.TypeFlags.Object) || mod.checker.getIndexInfosOfType(type).length ||
+    carriedAt(mod, spread).length || mayHoldSchema(mod, spread)) return false;
+  const found = resolve(mod, spread);
+  if (found.targets.length || found.why) return false;
+  const properties = mod.checker.getPropertiesOfType(type);
+  return properties.length > 0 && mod.facts.typesOfSymbols(properties).every((field) => primitiveType(mod, field));
+}
+
+/**
+ * Whether a value is a function, or untyped, that code out of sight made of nothing of this project (`jest.fn()`,
+ * `vi.fn().mockReturnValue(1)`), or a const holding one. What a hook gives (`useLoaderData()`) may be data put there.
+ */
+function madeOutside(mod: ModuleAnalysis, expression: Ast.Node): boolean {
+  const type = typeAt(mod, expression);
+  const signatures = mod.facts.callSignaturesOf(type);
+  if (!(type.flags & mod.host.backend.sync.TypeFlags.Any) && !signatures.length) return false;
+  if (carriedAt(mod, expression).length || signatures.some((signature) => mod.facts.carried(mod.checker.getReturnTypeOfSignature(signature)).length)) return false;
+  return outside(mod, expression, 0);
+}
+
+/** For `madeOutside`: a name declared out of sight, a member of one, or a call of one that is given only plain values. */
+function outside(mod: ModuleAnalysis, expression: Ast.Node, depth: number): boolean {
+  const k = mod.kind;
+  const node = skipOuter(mod, expression);
+  if (depth > 8) return false;
+  if (node.kind === k.PropertyAccessExpression) {
+    const { expression: owner, name } = node as Ast.PropertyAccessExpression;
+    return !/^use[A-Z]/.test(name.text) && outside(mod, owner, depth + 1);
+  }
+  if (node.kind === k.CallExpression) {
+    const { expression: callee, arguments: given } = node as Ast.CallExpression;
+    return given.every((argument) => literalValue(mod, argument)) && outside(mod, callee, depth + 1);
+  }
+  if (node.kind !== k.Identifier || /^use([A-Z]|$)/.test((node as Ast.Identifier).text)) return false;
+  const declaration = declarationOf(mod, node);
+  if (!declaration) return false;
+  if (isExternalPath(declaration.getSourceFile().fileName)) return true;
+  if (declaration.kind === k.FunctionDeclaration) return !(declaration as Ast.FunctionDeclaration).body && ambient(mod, declaration);
+  if (declaration.kind !== k.VariableDeclaration) return false;
+  const variable = declaration as Ast.VariableDeclaration;
+  if (!variable.initializer) return ambient(mod, variable.parent.parent);
+  return variable.name.kind === k.Identifier && isConstName(mod, variable.name) && variable.getSourceFile().fileName === mod.file &&
+    skipOuter(mod, variable.initializer).kind === k.CallExpression && outside(mod, variable.initializer, depth + 1);
+}
+
+/** `declare function fn(): void`, `declare const jest: any`. */
+function ambient(mod: ModuleAnalysis, statement: Ast.Node): boolean {
+  return !!(statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === mod.kind.DeclareKeyword);
+}
+
+/** An argument that says what it is where it is written: a literal, or a function of primitives. */
+function literalValue(mod: ModuleAnalysis, argument: Ast.Node): boolean {
+  const k = mod.kind;
+  const node = skipOuter(mod, argument);
+  return [k.StringLiteral, k.NumericLiteral, k.TrueKeyword, k.FalseKeyword, k.NullKeyword].includes(node.kind) || isGlobalObject(mod, node, 'undefined') ||
+    ((node.kind === k.ArrowFunction || node.kind === k.FunctionExpression) && plainPropLiteral(mod, node, 1));
+}
+
 /** A tree of literals can pass plain UI options to an unknown component without passing query objects. */
 export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, depth = 0): boolean {
   const k = mod.kind;
@@ -396,6 +458,7 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
       const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
         : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
         : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
+      if (value && property.kind === k.SpreadAssignment && onlyPrimitives(mod, skipOuter(mod, value))) return true;
       return value ? plainPropLiteral(mod, value, depth + 1) : property.kind === k.MethodDeclaration && plainFunction(mod, property);
     });
   }
@@ -411,14 +474,7 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
     }
     const spread = skipOuter(mod, (attribute as Ast.JsxSpreadAttribute).expression);
     if (spread.kind === k.ObjectLiteralExpression) return plainPropLiteral(mod, spread, depth + 1);
-    if (spread.kind !== k.Identifier && spread.kind !== k.PropertyAccessExpression) return false;
-    const type = typeAt(mod, spread);
-    if (!(type.flags & mod.host.backend.sync.TypeFlags.Object) || mod.checker.getIndexInfosOfType(type).length ||
-      carriedAt(mod, spread).length || mayHoldSchema(mod, spread)) return false;
-    const found = resolve(mod, spread);
-    if (found.targets.length || found.why) return false;
-    const properties = mod.checker.getPropertiesOfType(type);
-    return properties.length > 0 && mod.facts.typesOfSymbols(properties).every((field) => primitiveType(mod, field));
+    return onlyPrimitives(mod, spread);
   });
   if (node.kind === k.ArrayLiteralExpression) return (node as Ast.ArrayLiteralExpression).elements.every(
     (element) => element.kind !== k.SpreadElement && plainPropLiteral(mod, element, depth + 1));
@@ -441,7 +497,7 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
     }
     return plainFunction(mod, fn);
   }
-  if (primitiveOnly(mod, node) || primitiveType(mod, typeAt(mod, node))) return true;
+  if (primitiveOnly(mod, node) || primitiveType(mod, typeAt(mod, node)) || madeOutside(mod, node)) return true;
   if (node.kind !== k.Identifier) return false;
   const declaration = declarationOf(mod, node);
   if (!declaration || declaration.getSourceFile().fileName !== mod.file || declaration.kind !== k.VariableDeclaration) return false;
