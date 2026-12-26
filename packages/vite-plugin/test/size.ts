@@ -3,7 +3,7 @@
  * plugin for production, the view library left out (`external`), gzip of the one chunk it makes.
  * The urql app is the baseline: the same screen written with urql alone.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -220,11 +220,6 @@ function moduleName(id: string): string {
     return rest[0]!.startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0]!;
   }
   return 'app';
-}
-
-/** Reads a measure back from a file of numbers (the budget). */
-export function readJson<T>(path: string): T {
-  return JSON.parse(readFileSync(path, 'utf8')) as T;
 }
 
 /** The budget file: each app's most gzip bytes. */
