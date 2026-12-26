@@ -138,8 +138,7 @@ export interface AnalysisHost {
   mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
   /** What a `const` of another module holds at a name, asked of its module (see `ModuleAnalysis.heldValues`). */
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
-  /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `memberImplementations`). */
-  /** Another module's answer for the same member and type, or `compute`'s (see `Compiler.implementationsByType`); `partial` while one it asked for is still being found (see `CyclicCache`). */
+  /** The implementations of a member a receiver's type admits (see `memberImplementations`): another module's answer for the same member and type, or `compute`'s (see `Compiler.implementationsByType`); `partial` while one it asked for is still being found (see `CyclicCache`). */
   readonly implementationsByType: { get(key: string, name: string, compute: () => Passed | undefined): { readonly value: Passed | undefined; readonly partial: boolean } };
   /** What writes a member of the name onto a value of the type, computed once (see `Compiler.writesByType`). */
   readonly writesByType: { get(key: string, compute: () => WritesOfType): WritesOfType };

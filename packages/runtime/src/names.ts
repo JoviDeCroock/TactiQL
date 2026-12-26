@@ -3,8 +3,9 @@
  * differently (`Run.status: RunStatus!`, `Backfill.status: BulkStatus!`), which GraphQL does not let one key hold: the
  * compiler sends each under a key of its own (`status_3f1c09ab: status`) and writes which name each stands for
  * (`OperationArtifact.names`). Every result gets the names back as the client hands it out, before the cache's data
- * reaches a view or a store, so nothing else knows of those keys. Code the compiler writes calls `installNames()` in
- * the modules whose operations have such fields; an app without any does not ship this.
+ * reaches a view or a store. Code that reads the document as it is sent looks the keys up in `names` too. Code the
+ * compiler writes calls `installNames()` in the modules whose operations have such fields; an app without any does not
+ * ship this.
  */
 import type { OperationResult } from '@urql/core';
 import { features } from './features.ts';
