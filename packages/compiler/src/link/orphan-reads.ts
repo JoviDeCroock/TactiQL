@@ -302,9 +302,19 @@ function elementReads(analyses: readonly ModuleAnalysis[]): Diagnostic[] {
 /** Data one module puts into a member typed `unknown` that another takes out of it (see `unnamed-members.ts`). */
 function looseMembers(analyses: readonly ModuleAnalysis[], outside: readonly ModuleAnalysis[]): Diagnostic[] {
   const every = [...analyses, ...outside];
-  const names = new Set(every.flatMap((analysis) => [...analysis.looseNames()]));
-  if (!names.size) return [];
-  const put = analyses.map((analysis) => ({ analysis, ...analysis.looseGifts(names) }));
+  const named = new Map<string, ModuleAnalysis[]>();
+  for (const analysis of every) for (const name of analysis.looseNames()) {
+    const declaring = named.get(name);
+    if (declaring) declaring.push(analysis);
+    else named.set(name, [analysis]);
+  }
+  const known = new Map<string, boolean>();
+  const isLoose = (name: string): boolean => {
+    let loose = known.get(name);
+    if (loose === undefined) known.set(name, loose = !!named.get(name)?.some((analysis) => analysis.looseName(name)));
+    return loose;
+  };
+  const put = analyses.map((analysis) => ({ analysis, ...analysis.looseGifts(isLoose) }));
   const typed = new Set(put.flatMap((each) => [...each.typed]));
   const gifts = put.map(({ analysis, gifts: own }) => ({ analysis, given: typed.size ? [...own, ...analysis.widenedGifts(typed)] : own })).filter(({ given }) => given.length);
   if (!gifts.length) return [];

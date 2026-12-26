@@ -53,7 +53,7 @@ import { keysAt } from '../resolution/read-keys.ts';
 import { lazyComponent } from '../callbacks/loaded-components.ts';
 import { literalBinders } from '../callbacks/function-values.ts';
 import { looseEffects } from '../packages/loose-places.ts';
-import { looseGifts, looseMemberErrors, looseNames, looseUses, widenedGifts, type LooseGift, type LooseGifts, type LooseMember, type LooseUse } from '../packages/unnamed-members.ts';
+import { looseGifts, looseMemberErrors, looseName, looseNames, looseUses, widenedGifts, type IsLooseName, type LooseGift, type LooseGifts, type LooseMember, type LooseUse } from '../packages/unnamed-members.ts';
 import { handedOn, type HandedOn, type Widened } from '../positions/widened-types.ts';
 import { parameterDefault } from '../module-syntax.ts';
 import { readsOfApi } from '../operations/executor-calls.ts';
@@ -405,7 +405,7 @@ export class ModuleAnalysis {
   elementReads?: readonly ElementPropRead[];
   propsOfData?: ReadonlySet<string>;
   /** See `looseNames`. */
-  namesOfLoose?: ReadonlySet<string>;
+  namesOfLoose?: ReadonlyMap<string, readonly Ast.Node[]>;
   /** Data handed to a place typed loosely that `followLoose` followed, and what the walk saw put into an object there. */
   readonly followedLoosely = new Set<Ast.Node>();
   readonly keptLoosely: LooseGift[] = [];
@@ -768,16 +768,20 @@ export class ModuleAnalysis {
     return looseEffects(this, fn, index, path, items, depth);
   }
 
-  looseGifts(names: ReadonlySet<string>): LooseGifts {
-    return looseGifts(this, names);
+  looseGifts(isLoose: IsLooseName): LooseGifts {
+    return looseGifts(this, isLoose);
   }
 
   looseMemberErrors(gifts: readonly LooseGift[], uses: readonly LooseUse[]): Diagnostic[] {
     return looseMemberErrors(this, gifts, uses);
   }
 
-  looseNames(): ReadonlySet<string> {
-    return looseNames(this);
+  looseName(name: string): boolean {
+    return looseName(this, name);
+  }
+
+  looseNames(): Iterable<string> {
+    return looseNames(this).keys();
   }
 
   looseUses(members: readonly LooseMember[]): readonly LooseUse[] {

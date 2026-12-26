@@ -65,13 +65,14 @@ const sameMember = (one: LooseMember, other: LooseMember) => one.name === other.
 
 /**
  * The names of members that may hold data without a type for it: declared so in this module, or cast where they are read
- * (a member a package declares). A type of a name is told by the syntax where this module declares it, and asked of the
- * checker once where it does not.
+ * (a member a package declares). A type of a name is told by the syntax where this module declares it; where it does not
+ * the name is one only if `looseName`, which asks the checker, says so.
  */
-export function looseNames(mod: ModuleAnalysis): ReadonlySet<string> {
+export function looseNames(mod: ModuleAnalysis): ReadonlyMap<string, readonly Ast.Node[]> {
   if (mod.namesOfLoose) return mod.namesOfLoose;
   const k = mod.kind;
-  const out = new Set<string>();
+  const out = new Map<string, Ast.Node[]>();
+  const add = (name: string) => out.set(name, []);
   const members: { name: string; type: Ast.Node }[] = [];
   const parameters = new Set<string>();
   /** The types this module declares: an alias's own, undefined for one with members of its own. */
@@ -95,7 +96,10 @@ export function looseNames(mod: ModuleAnalysis): ReadonlySet<string> {
         if (PLAIN_TYPES.some((kind) => (node as Ast.AsExpression).type.kind === k[kind])) break;
         const read = skipOuter(mod, (node as Ast.AsExpression).expression);
         const name = read.kind === k.Identifier ? (read as Ast.Identifier).text : memberRead(mod, read);
-        if (name !== undefined) (read.kind === k.Identifier ? cast : out).add(name);
+        if (name !== undefined) {
+          if (read.kind === k.Identifier) cast.add(name);
+          else add(name);
+        }
         break;
       }
       case k.BindingElement: {
@@ -109,39 +113,54 @@ export function looseNames(mod: ModuleAnalysis): ReadonlySet<string> {
     node.forEachChild(visit);
   };
   visit(mod.sourceFile);
-  const asked = new Map<string, boolean>();
   /** `unknown`, `object`, `{}`, `Record<string, unknown>`, a list of such, a type parameter; also beside `null` or `undefined`. */
-  const says = (type: Ast.Node | undefined, depth: number): boolean => {
+  const says = (type: Ast.Node | undefined, depth: number, unsure: Ast.Node[]): boolean => {
     if (!type) return false;
     if (depth > 6 || type.kind === k.UnknownKeyword || type.kind === k.ObjectKeyword) return true;
     switch (type.kind) {
-      case k.TypeLiteral: return (type as Ast.TypeLiteralNode).members.every((member) => member.kind === k.IndexSignature && says((member as Ast.IndexSignatureDeclaration).type, depth + 1));
-      case k.UnionType: return (type as Ast.UnionTypeNode).types.some((each) => says(each, depth + 1));
-      case k.ArrayType: return says((type as Ast.ArrayTypeNode).elementType, depth + 1);
-      case k.TypeOperator: return says((type as Ast.TypeOperatorNode).type, depth + 1);
-      case k.ParenthesizedType: return says((type as Ast.ParenthesizedTypeNode).type, depth + 1);
+      case k.TypeLiteral: return (type as Ast.TypeLiteralNode).members.every((member) => member.kind === k.IndexSignature && says((member as Ast.IndexSignatureDeclaration).type, depth + 1, unsure));
+      case k.UnionType: return (type as Ast.UnionTypeNode).types.some((each) => says(each, depth + 1, unsure));
+      case k.ArrayType: return says((type as Ast.ArrayTypeNode).elementType, depth + 1, unsure);
+      case k.TypeOperator: return says((type as Ast.TypeOperatorNode).type, depth + 1, unsure);
+      case k.ParenthesizedType: return says((type as Ast.ParenthesizedTypeNode).type, depth + 1, unsure);
       case k.TypeReference: {
         const { typeName, typeArguments } = type as Ast.TypeReferenceNode;
         const name = typeName.kind === k.Identifier ? (typeName as Ast.Identifier).text : undefined;
         if (name !== undefined && parameters.has(name)) return true;
-        if (name !== undefined && declared.has(name)) return says(declared.get(name), depth + 1) || !!typeArguments?.some((each) => says(each, depth + 1));
-        if (name !== undefined && OF_ARGUMENTS.has(name)) return !!typeArguments?.some((each) => says(each, depth + 1));
-        const text = type.getText(mod.sourceFile);
-        let answer = asked.get(text);
-        if (answer === undefined) asked.set(text, answer = hidesData(mod, typeAt(mod, type), 0));
-        return answer;
+        if (name !== undefined && declared.has(name)) return says(declared.get(name), depth + 1, unsure) || !!typeArguments?.some((each) => says(each, depth + 1, unsure));
+        if (name !== undefined && OF_ARGUMENTS.has(name)) return !!typeArguments?.some((each) => says(each, depth + 1, unsure));
+        unsure.push(type);
+        return false;
       }
-      case k.IndexedAccessType: case k.ConditionalType: case k.MappedType: case k.IntersectionType: case k.TypeQuery: return hidesData(mod, typeAt(mod, type), 0);
+      case k.IndexedAccessType: case k.ConditionalType: case k.MappedType: case k.IntersectionType: case k.TypeQuery: unsure.push(type); return false;
       default: return false;
     }
   };
-  for (const { name, type } of members) if (!out.has(name) && says(type, 0)) out.add(name);
+  for (const { name, type } of members) {
+    const known = out.get(name);
+    if (known && !known.length) continue;
+    const unsure: Ast.Node[] = [];
+    if (says(type, 0, unsure)) add(name);
+    else if (unsure.length) out.set(name, [...known ?? [], ...unsure]);
+  }
   for (const each of bound) {
     const [name, key] = each.split('\0') as [string, string];
-    if (cast.has(name)) out.add(key);
+    if (cast.has(name)) add(key);
   }
   return mod.namesOfLoose = out;
 }
+
+/** Whether a name of `looseNames` is one: a type it is declared with that the syntax does not tell hides what it holds. */
+export function looseName(mod: ModuleAnalysis, name: string): boolean {
+  const unsure = looseNames(mod).get(name);
+  if (!unsure?.length) return !!unsure;
+  const loose = unsure.some((type) => hidesData(mod, typeAt(mod, type), 0));
+  (mod.namesOfLoose as Map<string, readonly Ast.Node[]>)[loose ? 'set' : 'delete'](name, []);
+  return loose;
+}
+
+/** Whether a member of a name may hold data without a type for it, in the project or the module looked at. */
+export type IsLooseName = (name: string) => boolean;
 
 /** Types of the language that hold what their arguments say. */
 const OF_ARGUMENTS: ReadonlySet<string> = new Set(['Array', 'ReadonlyArray', 'Record', 'Partial', 'Required', 'Readonly', 'NonNullable']);
@@ -222,7 +241,7 @@ function looseMember(mod: ModuleAnalysis, of: Sync.Type | undefined, name: strin
 }
 
 /** Where this module puts schema data into a member of one of `names` typed loosely. */
-export function looseGifts(mod: ModuleAnalysis, names: ReadonlySet<string>): LooseGifts {
+export function looseGifts(mod: ModuleAnalysis, isLoose: IsLooseName): LooseGifts {
   const k = mod.kind;
   const out: LooseGift[] = [];
   const typed = new Set<string>();
@@ -252,7 +271,7 @@ export function looseGifts(mod: ModuleAnalysis, names: ReadonlySet<string>): Loo
     if (node.kind === k.PropertyAssignment || node.kind === k.ShorthandPropertyAssignment) {
       const property = node as Ast.PropertyAssignment;
       const { name } = property;
-      if ((name.kind === k.Identifier || name.kind === k.StringLiteral) && names.has((name as Ast.Identifier).text)) {
+      if ((name.kind === k.Identifier || name.kind === k.StringLiteral) && isLoose((name as Ast.Identifier).text)) {
         give(node.kind === k.PropertyAssignment ? property.initializer : name, (name as Ast.Identifier).text,
           () => looseMember(mod, mod.checker.getContextualType(node.parent as Ast.Expression), (name as Ast.Identifier).text));
       }
@@ -260,7 +279,7 @@ export function looseGifts(mod: ModuleAnalysis, names: ReadonlySet<string>): Loo
       const { left, right } = node as Ast.BinaryExpression;
       const to = skipOuter(mod, left);
       const name = memberRead(mod, to);
-      if (name !== undefined && names.has(name)) give(right, name, () => memberAt(mod, to as Ast.PropertyAccessExpression, name));
+      if (name !== undefined && isLoose(name)) give(right, name, () => memberAt(mod, to as Ast.PropertyAccessExpression, name));
     } else if (node.kind === k.NewExpression) constructed(node as Ast.NewExpression);
     node.forEachChild(visit);
   };
@@ -272,7 +291,7 @@ export function looseGifts(mod: ModuleAnalysis, names: ReadonlySet<string>): Loo
     }
   };
   visit(mod.sourceFile);
-  return { gifts: [...out, ...mod.keptLoosely.filter((gift) => names.has(gift.name))], typed };
+  return { gifts: [...out, ...mod.keptLoosely], typed };
 }
 
 /**
@@ -693,9 +712,8 @@ export function looseMemberErrors(mod: ModuleAnalysis, gifts: readonly LooseGift
 
 /** What this module puts into such a member and takes out of it itself. */
 export function ownLooseMembers(mod: ModuleAnalysis): Diagnostic[] {
-  const names = looseNames(mod);
-  if (!names.size) return [];
-  const { gifts: put, typed } = looseGifts(mod, names);
+  if (!looseNames(mod).size) return [];
+  const { gifts: put, typed } = looseGifts(mod, (name) => looseName(mod, name));
   const gifts = typed.size ? [...put, ...widenedGifts(mod, typed)] : put;
   return gifts.length ? looseMemberErrors(mod, gifts, usesOfGifts(gifts, (members) => looseUses(mod, members))) : [];
 }
