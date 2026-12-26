@@ -9,25 +9,19 @@
  * server refuses. The compiler checks the value against what the list's readers read
  * (TACTIQL1129) and says why a list made in the code is refused (TACTIQL1127).
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { rmSync } from 'node:fs';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
-import { fixtureTsconfig } from './compiled-project.ts';
+import type { BackendName } from '../../compiler/src/index.ts';
+import { scratch } from './compiled-project.ts';
+import { compileDefinitions, views } from './compiled-definitions.ts';
 import { until } from './scenarios.ts';
-import { window } from './dom.ts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { effect } = await import('@preact/signals-core');
-
-const here = dirname(fileURLToPath(import.meta.url));
-const sources = join(here, '..', 'src');
-const scratch = join(here, '.scratch', `definition-lists-${process.pid}`);
 
 const SDL = `
 type Query { ticket(id: ID!): Ticket inbox(limit: Int): [Message!]! board(name: String!): Board }
@@ -131,50 +125,11 @@ export function Errors({ id }: { id: string }) {
 `,
 };
 
-/** Compiled once per backend; each view library loads the modules with its own runtime entry and JSX. */
-async function compile(backend: BackendName) {
-  const root = join(scratch, backend);
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  writeFileSync(join(root, 'schema.graphql'), SDL);
-  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('react'));
-  for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({
-    root,
-    schema: 'schema.graphql',
-    backend,
-    runtime: '@tactiql/runtime/react',
-    signals: true,
-  });
-  const compiler = await Compiler.create(config);
-  const diagnostics: Diagnostic[] = compiler.check().diagnostics;
-  const code = new Map<string, string>();
-  for (const file of ['graphql.ts', ...Object.keys(FILES)]) {
-    const path = join(root, 'src', file);
-    code.set(
-      file,
-      (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8'),
-    );
-  }
-  compiler.close();
-  let copies = 0;
-  /** A new copy of the modules for a view library, written where the test imports them from: its live queries start from nothing. */
-  const write = (view: 'react' | 'preact') => {
-    const out = join(root, `${view}-${++copies}`);
-    mkdirSync(out, { recursive: true });
-    for (const [file, text] of code) {
-      const resolved = text.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry === 'react' ? view : (entry ?? 'index')}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file), (file.endsWith('.tsx') ? `/** @jsxImportSource ${view} */\n` : '') + resolved);
-    }
-    return async <T>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
-  };
-  return { diagnostics, code, write };
-}
+/** Compiled once per backend. */
+const compile = (backend: BackendName) =>
+  compileDefinitions(`definition-lists-${backend}`, SDL, FILES, { backend, signals: true }, (compiler) => ({
+    diagnostics: compiler.check().diagnostics,
+  }));
 
 interface Message {
   id: string;
@@ -231,70 +186,6 @@ async function server(cache: 'document cache' | 'Graphcache') {
     };
   };
   return { client, control, hold };
-}
-
-type Create = (type: unknown, props?: object | null, ...children: unknown[]) => unknown;
-interface Screen {
-  text(): string;
-  click(selector: string): Promise<void>;
-  unmount(): Promise<void>;
-}
-
-/** Renders with React or Preact, under a Provider and a Suspense boundary. */
-async function views(
-  view: 'react' | 'preact',
-): Promise<(client: unknown, tree: (h: Create) => unknown) => Promise<Screen>> {
-  if (view === 'react') {
-    const React = await import('react');
-    const { createRoot } = await import('react-dom/client');
-    const { Provider } = await import('../src/react.ts');
-    return async (client, tree) => {
-      const container = window.document.createElement('div') as unknown as HTMLElement;
-      const root = createRoot(container);
-      await React.act(async () =>
-        root.render(
-          React.createElement(
-            Provider,
-            { value: client as never },
-            React.createElement(
-              React.Suspense,
-              { fallback: React.createElement('p', null, 'Loading') },
-              tree(React.createElement as Create) as never,
-            ),
-          ),
-        ),
-      );
-      return {
-        text: () => container.textContent ?? '',
-        click: (selector: string) =>
-          React.act(async () => (container.querySelector(selector) as unknown as { click(): void }).click()),
-        unmount: () => React.act(async () => root.unmount()),
-      };
-    };
-  }
-  const { h, render } = await import('preact');
-  const { act } = await import('preact/test-utils');
-  const { Suspense } = await import('preact/compat');
-  const { Provider } = await import('../src/preact.ts');
-  return async (client, tree) => {
-    const container = window.document.createElement('div');
-    await act(() =>
-      render(
-        h(
-          Provider as never,
-          { value: client },
-          h(Suspense as never, { fallback: h('p', null, 'Loading') }, tree(h as Create) as never),
-        ),
-        container as never,
-      ),
-    );
-    return {
-      text: () => container.textContent ?? '',
-      click: async (selector: string) =>
-        void (await act(() => (container.querySelector(selector) as unknown as { click(): void }).click())),
-      unmount: async () => void (await act(() => render(null, container as never))),
-    };
-  };
 }
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
