@@ -323,10 +323,9 @@ describe.each<Framework>(['react', 'preact'])('an insert with refetch: false (%s
             preferGetMethod: false,
           });
           const view = await viewOf(framework, window as never);
-          const { Provider } = view.bindings;
           view.render(
             view.h(
-              Provider,
+              view.bindings.Provider,
               { value: client },
               view.h(view.bindings.QueryBoundary, { pending: 'loading' }, view.h(Screen as never, {})),
             ),
