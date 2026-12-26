@@ -1,7 +1,7 @@
 /**
  * Definitions run from outside a component and then rendered, against a real GraphQL
  * executor behind urql's document cache. The same scenarios run in React and Preact
- * (`react-connect.test.ts`, `preact-connect.test.ts`).
+ * (`react-pages.test.ts`, `preact-pages.test.ts`).
  */
 import { Client, cacheExchange, fetchExchange, mapExchange, type RequestPolicy } from '@urql/core';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -157,7 +157,7 @@ export function connectScenarios(view: View, bindings: Bindings): void {
     expect(server.requests.length).toBe(1);
   });
 
-  /** The view shows this text, and a little later the server has seen no other request. */
+  /** Waits until the view shows this text, then 30 ms: a late request is there for the caller to count. */
   const settles = async (text: string) => {
     await until(() => expect(view.text()).toBe(text));
     await new Promise((resolve) => setTimeout(resolve, 30));

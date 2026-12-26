@@ -80,7 +80,7 @@ const cases: Record<string, Case> = {
     server: 'server/server@test',
     selects: ['saveTodo.todo.text', 'saveTodo.todo.author.email'],
   },
-  // Finding 8: null for a nullable list of objects, or an empty one (a null item in it is refused: TACTIQL1129).
+  // Null for a nullable list of objects, or an empty one (a null item in it is refused: TACTIQL1129).
   WatchersNull: {
     value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'draft@test' }, watchers: null }",
     show: `todo.text + '/' + ${email}`,
@@ -95,7 +95,7 @@ const cases: Record<string, Case> = {
     server: 'server/w@test',
     selects: ['addTodo.watchers.email'],
   },
-  // Finding 9: an object without key fields holds a list of objects; in an empty list the row is built from the query's shapes.
+  // An object without key fields holds a list of objects; in an empty list the row is built from the query's shapes.
   UnkeyedNestedList: {
     value:
       "{ id: temporaryId(), text: 'draft', details: { summary: 'draftSummary', labels: [{ title: 'draftLabel' }] } }",
@@ -120,7 +120,7 @@ const cases: Record<string, Case> = {
     server: 'server/serverSummary/serverLabel',
     selects: ['addTodo.details.labels.title'],
   },
-  // Finding 7: a nested object given by a binding or a helper (a spread is refused: TACTIQL1129): the mutation selects what the list reads of it.
+  // A nested object given by a binding or a helper (a spread is refused: TACTIQL1129): the mutation selects what the list reads of it.
   AuthorBinding: {
     setup: "const author = { id: 'u1', email: 'draft@test' };",
     value: "{ id: temporaryId(), text: 'draft', author }",
@@ -158,7 +158,7 @@ const cases: Record<string, Case> = {
     selects: ['addTodo.author.id'],
     leaves: ['addTodo.author.email'],
   },
-  // Finding 10: a field with arguments the list reads below the item: no result carries it, so the list is asked.
+  // A field with arguments the list reads below the item: no result carries it, so the list is asked.
   AuthorAvatar: {
     value: "{ id: temporaryId(), text: 'draft', author: { id: 'u1', email: 'd@test', avatar: 'draft.png' } }",
     show: "todo.text + '/' + todo.author.avatar({ size: 2 })",
@@ -181,7 +181,7 @@ const cases: Record<string, Case> = {
     server: 'server/serverComment',
     selects: ['addTodo.comments.body'],
   },
-  // Finding 11: an edge's own field insert.edge gives, which no result carries; a result with two objects of the list's type.
+  // An edge's own field insert.edge gives, which no result carries; a result with two objects of the list's type.
   EdgeRank: {
     into: "query.page({ tag: 'TAG' })",
     rows: "query.page({ tag: 'TAG' }).edges",
@@ -328,7 +328,7 @@ describe.each<Framework>(['react', 'preact'])('an insert with refetch: false (%s
             view.h(
               Provider,
               { value: client },
-              view.h(view.bindings.QueryBoundary ?? 'div', { pending: 'loading' }, view.h(Screen as never, {})),
+              view.h(view.bindings.QueryBoundary, { pending: 'loading' }, view.h(Screen as never, {})),
             ),
           );
           // The new row's text: the list's rows but the one it had.

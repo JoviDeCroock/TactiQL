@@ -756,11 +756,6 @@ export function matrixScenarios(view: View, bindings: any) {
       return hydrated;
     }
 
-    /**
-     * How many requests each case takes, exactly. The first client render of server-rendered
-     * data uses it as it is, whatever the policy and wherever it comes from (the call or the
-     * client's default); the policy applies from the next request on.
-     */
     describe('retry after a failed preload', () => {
       const returns = {
         object: (root: any) => ({ name: root.user_12345678.name }),
@@ -834,6 +829,11 @@ export function matrixScenarios(view: View, bindings: any) {
       expect(states.length).toBe(seen);
     });
 
+    /**
+     * How many requests each case takes. The first client render of server-rendered
+     * data uses it as it is, whatever the policy and wherever it comes from (the call or the
+     * client's default); the policy applies from the next request on.
+     */
     describe('requests', () => {
       it.runIf(!!StrictMode)('a first mount in StrictMode sends one', async () => {
         const { client, requests } = server();

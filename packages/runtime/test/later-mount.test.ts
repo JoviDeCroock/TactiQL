@@ -6,20 +6,21 @@
  * (its twin). React and Preact, urql's document cache and Graphcache, a compiled app
  * (`later-mount.ts`) on a server that counts every request.
  *
- * The rows are of two kinds. "Asked": the twin asks the server (a list of the mutation's type, a
+ * The rows are of two kinds. "Asked" (A): the twin asks the server (a list of the mutation's type, a
  * field the result does not carry, `refetch: ['User']`, other directive values, a patch of a field
- * the result lacks), and so does the later mount. "Not asked": the twin is patched in place and
+ * the result lacks), and so does the later mount. "Not asked" (N): the twin is patched in place and
  * sends nothing (a feed stable under the field, another todo's toggle, the todo's own toggle,
- * `refetch: false`, a subscription's event).
+ * `refetch: false`, a subscription's event). Three twins do otherwise: N1 on the document cache asks
+ * page one (the result carries a field the feed does not show), N2 on Graphcache asks the todo, and
+ * A1 on Graphcache asks nothing. The M rows are other changes.
  *
  * The invariant: a later mount is answered without a request only where a view that had stayed
  * mounted would show the same data without being asked. Each row pins what both show and send;
  * `'as mounted'` is a row where the invariant holds. Where it does not today:
  *
- * - Document cache: in M2 the later mount starts the feed over at page one (React keeps the
- *   screen it replaces mounted for a moment; Preact does not). Where the twin is patched in place
- *   (N2, N3, N4, N5, M1, M3), what the view showed when it left answers the next mount, with the
- *   patches over it (`Retired` in optimistic.ts).
+ * - Both caches: in M2 the later mount starts the feed over at page one.
+ * - Document cache: where the twin is patched in place (N2, N3, N4, N5, M1, M3), what the view
+ *   showed when it left answers the next mount, with the patches over it (`Retired` in optimistic.ts).
  * - Graphcache: the later mount asks where its twin does not (N1, N4, N5, A1) and does not ask
  *   where its twin does (M1).
  */
@@ -79,7 +80,7 @@ interface Pin {
   mounted: Seen;
 }
 
-/** Where a row's screens differ from the plain case. */
+/** What a row's `before`, `act` and `back` get. */
 interface World {
   app: App;
   handles: Handles;

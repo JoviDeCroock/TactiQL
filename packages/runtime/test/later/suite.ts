@@ -210,11 +210,6 @@ function createLaterSuite(
       ),
     );
 
-  /**
-   * A refetch and a poll whose part fails (QA11 #1): an answer never replaces data on screen with
-   * less, so the comments on screen stay, and the `<Later>` never falls back (its fallback is for a
-   * part that was never in); the refetch rejects. The next answer that is complete shows.
-   */
   function TwoParts({ id }: { id: string }) {
     const todo = bindings.startQuery(twoParts, { id }).todo;
     return h(
@@ -254,13 +249,13 @@ function createLaterSuite(
   }
 
   /**
-   * A stream cut right after one of two parts (QA11 #7): the part that came shows, the other says
+   * A stream cut right after one of two parts: the part that came shows, the other says
    * it did not arrive. With Graphcache the results of the part, of the cut and Graphcache's read of
    * its cache (`partial`: the other part's fields missing) come in one task, and Preact renders the last.
    */
   const cutBetweenParts = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
     it.each(['incremental', 'event-stream'] as Format[])(
-      'a stream cut between two parts: the part that came shows, the other says it did not arrive (%s; QA11 #7)',
+      'a stream cut between two parts: the part that came shows, the other says it did not arrive (%s)',
       async (format) => {
         reset();
         const server = createDeferServer({ format });
@@ -326,6 +321,11 @@ function createLaterSuite(
     });
   };
 
+  /**
+   * A refetch and a poll whose part fails: an answer never replaces data on screen with
+   * less, so the comments on screen stay, and the `<Later>` never falls back (its fallback is for a
+   * part that was never in); the refetch rejects. The next answer that is complete shows.
+   */
   const failedRefresh = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
     it('a refetch whose part fails rejects and keeps the comments on screen, never the fallback; the next refetch shows', async () => {
       reset();

@@ -57,7 +57,7 @@ const detailsQuery: OperationArtifact = {
   reads: { Todo: ['author'] },
   skip: { root: 'Query', unless: [['keyed']] },
   guards: ['keyed'],
-} as OperationArtifact;
+};
 
 const addTodo: OperationArtifact = {
   kind: 'mutation',
@@ -67,7 +67,7 @@ const addTodo: OperationArtifact = {
   typenames: ['Todo'],
   optimistic: { keys: { Todo: ['id'] } },
   entities: { Todo: { keys: ['id'], fields: ['text'] } },
-} as OperationArtifact;
+};
 
 const setAuthor: OperationArtifact = {
   kind: 'mutation',
@@ -77,7 +77,7 @@ const setAuthor: OperationArtifact = {
     'mutation again_SetAuthorMutation($id: ID!, $author: String!) { setAuthor(id: $id, author: $author) { __typename id author } }',
   typenames: ['Todo'],
   entities: { Todo: { keys: ['id'], fields: ['author'] } },
-} as OperationArtifact;
+};
 
 type Todo = { __typename: 'Todo'; id: string; text: string };
 type Request = { operation: string; variables: Record<string, unknown> };

@@ -47,7 +47,7 @@ export function graphcacheParts(suite: LaterSuite): void {
     cutBetweenParts(clientOf);
 
     it.each(['nothing', "a row's part failed", 'the stream was cut before the parts'] as const)(
-      'another query writes the list in another order: the page follows each write (%s; QA11 #6)',
+      'another query writes the list in another order: the page follows each write (%s)',
       async (what) => {
         reset();
         const server = createDeferServer();
@@ -85,7 +85,7 @@ export function graphcacheParts(suite: LaterSuite): void {
       },
     );
 
-    it("a <Later> showing a part's failure, then the Provider's client changes: the other client's data and part show; back, the first client's failure (QA11 #13)", async () => {
+    it("a <Later> showing a part's failure, then the Provider's client changes: the other client's data and part show; back, the first client's failure", async () => {
       reset();
       const serverA = createDeferServer();
       serverA.failComments = () => true;

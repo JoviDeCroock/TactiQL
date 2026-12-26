@@ -107,7 +107,7 @@ function Rows() {
   );
 }
 
-/** The bytes of the scripts of each flush, and whether each says more comes. */
+/** The length of each script, flush by flush. */
 const scriptsOf = (flushes: Flush[]) => flushes.map((flush) => flush.scripts.map((script) => script.length));
 const text = (html: string) =>
   html

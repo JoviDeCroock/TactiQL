@@ -124,7 +124,7 @@ export function afterFirstLoad(
     });
 
     it.runIf(documentCache)(
-      'a response in parts that answers a request sent before the answer on screen is dropped, every payload of it: nothing shows, the cache keeps the newer answer, mounting again sends nothing (QA11 #3)',
+      'a response in parts that answers a request sent before the answer on screen is dropped, every payload of it: nothing shows, the cache keeps the newer answer, mounting again sends nothing',
       async () => {
         reset();
         const server = createDeferServer();
@@ -147,7 +147,7 @@ export function afterFirstLoad(
             'TodoPageQuery',
           ]),
         );
-        // Its answer is in the cache, complete (the log has no line of its own for that request: QA11 #14).
+        // Its answer is in the cache, complete (the log has no line of its own for that request).
         const cachedText = () => {
           const cached = client.readQuery(toDocument(todoPage), { id: 't1' }, { requestPolicy: 'cache-only' });
           return [(cached?.data as { todo: { text: string } } | undefined)?.todo.text, !!cached?.hasNext];
@@ -461,7 +461,7 @@ export function afterFirstLoad(
       log.stop();
     });
 
-    it('a refetch() after a mutation that settled while the first load is still in parts sends its own request at once and resolves (QA11 2)', async () => {
+    it('a refetch() after a mutation that settled while the first load is still in parts sends its own request at once and resolves', async () => {
       reset();
       const server = createDeferServer();
       const comments = gate();
