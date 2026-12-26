@@ -8,6 +8,25 @@ import { monorepo } from '../../compiler/test/monorepo-world.ts';
 import { copyRuntime, linkRuntime } from '../../compiler/test/projectRuntime.ts';
 import { here, project, scratch, tactiqlIn } from './cli-run.ts';
 
+/** Whether a dependency is under the project's root: the linked runtime's declarations, by its real path, are not. */
+const under = (path: string) => !path.startsWith('..') && !isAbsolute(path);
+
+/** A plain tsc over a directory `transform` wrote to: into `js`. */
+function compileOut(out: string) {
+  const compilerOptions = {
+    target: 'es2022',
+    module: 'esnext',
+    moduleResolution: 'bundler',
+    strict: true,
+    skipLibCheck: true,
+    rootDir: 'src',
+    outDir: 'js',
+  };
+  writeFileSync(join(out, 'tsconfig.json'), JSON.stringify({ compilerOptions, include: ['src'] }));
+  const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
+  return spawnSync(process.execPath, [tsc, '-p', out], { encoding: 'utf8' });
+}
+
 describe('tactiql transform', () => {
   it('writes the compiled project with source maps, which tsc compiles', async () => {
     const root = project('transform');
@@ -20,7 +39,6 @@ describe('tactiql transform', () => {
     ]);
     // The linked runtime's declarations (its real path is outside the root and node_modules) are dependencies too, and its
     // package.json (what of it the runtime publishes, `manifestFiles`); below, the files under the root.
-    const under = (path: string) => !path.startsWith('..') && !isAbsolute(path);
     const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
     const outside = json.files.flatMap(({ dependencies }: { dependencies: string[] }) =>
       dependencies.filter((path) => !under(path)),
@@ -84,28 +102,9 @@ describe('tactiql transform', () => {
     });
 
     // A plain tsc pipeline compiles the output.
-    writeFileSync(
-      join(root, 'out', 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: {
-          target: 'es2022',
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          strict: true,
-          skipLibCheck: true,
-          rootDir: 'src',
-          outDir: 'js',
-        },
-        include: ['src'],
-      }),
-    );
     mkdirSync(join(root, 'out', 'node_modules', '@tactiql'), { recursive: true });
     symlinkSync(join(here, '..', '..', 'runtime'), join(root, 'out', 'node_modules', '@tactiql', 'runtime'));
-    const tsc = spawnSync(
-      process.execPath,
-      [join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(root, 'out')],
-      { encoding: 'utf8' },
-    );
+    const tsc = compileOut(join(root, 'out'));
     expect(tsc.stdout + tsc.stderr).toBe('');
     expect(tsc.status).toBe(0);
     expect(readFileSync(join(root, 'out', 'js', 'app.js'), 'utf8')).toContain(
@@ -129,22 +128,7 @@ describe('tactiql transform', () => {
       '--json',
     );
     expect(status).toBe(0);
-    // The linked runtime's declarations (its real path is outside the root and node_modules), and its package.json, are dependencies too: a
-    // new build of it compiles the modules again. Below, the files under the root.
     const files: { file: string; dependencies: string[]; dependents: string[] }[] = json.files;
-    const under = (path: string) => !path.startsWith('..') && !isAbsolute(path);
-    const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
-    const outside = files.flatMap(({ dependencies }) => dependencies.filter((path) => !under(path)));
-    expect(outside.length).toBeGreaterThan(0);
-    expect(
-      outside.filter(
-        (path) =>
-          !(
-            resolve(root, path).startsWith(`${runtime}/`) &&
-            (/\.d\.[cm]?ts$/.test(path) || resolve(root, path) === join(runtime, 'package.json'))
-          ),
-      ),
-    ).toEqual([]);
     expect(
       files.map(({ file, dependencies, dependents }) => ({
         file,
@@ -302,35 +286,12 @@ describe('tactiql transform', () => {
       expect(refused.status).toBe(2);
       expect(refused.stderr).toContain('is a declaration file of a package or outside the project root');
       // A plain tsc pipeline compiles the output, the runtime resolved through the app's link.
-      writeFileSync(
-        join(app, 'out', 'tsconfig.json'),
-        JSON.stringify({
-          compilerOptions: {
-            target: 'es2022',
-            module: 'esnext',
-            moduleResolution: 'bundler',
-            strict: true,
-            skipLibCheck: true,
-            rootDir: 'src',
-            outDir: 'js',
-          },
-          include: ['src'],
-        }),
-      );
-      const tsc = spawnSync(
-        process.execPath,
-        [join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(app, 'out')],
-        { encoding: 'utf8' },
-      );
+      const tsc = compileOut(join(app, 'out'));
       expect(tsc.stdout + tsc.stderr).toBe('');
       expect(tsc.status).toBe(0);
       // Because of the app's env.d.ts: without it, tsc cannot type the import of styles.css.
       rmSync(join(app, 'out', 'src', 'env.d.ts'));
-      const without = spawnSync(
-        process.execPath,
-        [join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(app, 'out')],
-        { encoding: 'utf8' },
-      );
+      const without = compileOut(join(app, 'out'));
       expect(without.stdout + without.stderr).toContain('styles.css');
       expect(without.status).not.toBe(0);
 
