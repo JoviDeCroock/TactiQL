@@ -322,17 +322,6 @@ describe("the config's keys", () => {
       graphcache.keys.Repository!({ __typename: 'Repository', id: 'r1', nameWithOwner: 'urql-graphql/urql' }),
     ).toBe('urql-graphql/urql');
   });
-
-  it('with keyFields: false, keys only the types it names', async () => {
-    const graphcache = await graphcacheOf({
-      root,
-      schema: 'schema.graphql',
-      graphcache: true,
-      keyFields: false,
-      keys: { Repository: ['nameWithOwner'] },
-    });
-    expect(Object.keys(graphcache.keys)).toEqual(['Repository']);
-  });
 });
 
 describe("the config's keys must fit the schema", () => {

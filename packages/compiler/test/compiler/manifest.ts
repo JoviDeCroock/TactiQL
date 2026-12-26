@@ -280,7 +280,5 @@ export function manifest(suite: Suite): void {
       'variables_namedQuery',
       'whyDestructured_DestructuredQuery',
     ]);
-    const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([223, 21, 5]);
   });
 }

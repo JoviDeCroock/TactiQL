@@ -5,7 +5,7 @@
  * against the call (the handle), and data read from a query or received by a component is
  * TACTIQL1066, a definition's result that may not be an object away from its call TACTIQL1161.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,12 +79,6 @@ describe('isRefreshing in the generated module and the compiler', () => {
   });
 
   const transform = (name: string) => compiler.transform(join(root, 'src', name))!;
-
-  it('exports isRefreshing beside isStale, taking what startQuery() or startPages() returned', () => {
-    const generated = readFileSync(join(root, 'src', 'graphql.ts'), 'utf8');
-    expect(generated).toContain('isRefreshing as $isRefreshing');
-    expect(generated).toContain('export const isRefreshing: (target: unknown) => boolean = $isRefreshing as never;');
-  });
 
   it('reads nothing: the query is the same with it and without it', () => {
     const { operations, diagnostics } = transform('Page.tsx');

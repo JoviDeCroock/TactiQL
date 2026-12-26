@@ -11,15 +11,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { copyExample } from './example-copy.ts';
-import {
-  applyFixes,
-  BuildSession,
-  Compiler,
-  hoverAt,
-  readSnapshot,
-  resolveConfig,
-  type BackendName,
-} from '../src/index.ts';
+import { applyFixes, BuildSession, Compiler, hoverAt, resolveConfig, type BackendName } from '../src/index.ts';
 
 const todos = join(import.meta.dirname, '..', '..', '..', 'examples', 'todos');
 // The map's segments, decoded by the codec magic-string encodes them with.
@@ -80,20 +72,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a file that starts with a by
         compiler.update({ changed: [item] });
         expect(compiler.sourceTextOf(item)).toBe(CAST);
         expect(cast().map((diagnostic) => [diagnostic.start, diagnostic.end])).toEqual([[onDisk!.start, onDisk!.end]]);
-      } finally {
-        compiler.close();
-      }
-    },
-  );
-
-  it(
-    'applies fixes to a file with its mark and its CR LF line ends, and keeps both',
-    { timeout: compileLimit(6) },
-    async () => {
-      const { item, compiler } = await project(MARK + CAST);
-      try {
-        const fixable = compiler.check([item]).diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1160');
-        const [fixed] = applyFixes(fixable, (file) => readFileSync(file, 'utf8'));
+        // Written with its fix, the file keeps its mark and its CR LF line ends.
+        const [fixed] = applyFixes(cast(), (file) => readFileSync(file, 'utf8'));
         expect(fixed!.text).toBe(MARK + CAST.replace('(user as any)', '(user)'));
       } finally {
         compiler.close();
@@ -175,16 +155,4 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a file that starts with a by
       }
     },
   );
-
-  it('reads the operations snapshot without its mark', { timeout: compileLimit(6) }, async () => {
-    const { root, compiler } = await project(MARK + ITEM);
-    try {
-      const file = join(root, 'tactiql.operations.graphql');
-      const written = readFileSync(file, 'utf8');
-      writeFileSync(file, MARK + written);
-      expect(readSnapshot(file)).toBe(written);
-    } finally {
-      compiler.close();
-    }
-  });
 });

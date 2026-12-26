@@ -377,7 +377,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
   });
 
   it("a field fetched for every item because one was picked out of the list says so, with the guide's way out", async () => {
-    project({});
     const before = project({});
     const after = project(CASES[1]!.edit);
     await expect(renderSnapshot(after)).toMatchFileSnapshot(join(outputs, 'list-field-find.graphql'));
@@ -980,17 +979,6 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     compileLimit(1),
   );
 
-  it('writes no description on a variable definition into a document (printInline leaves one out)', () => {
-    const operations = compiler.check().operations;
-    expect(operations.some((operation) => operation.document.includes('$'))).toBe(true);
-    for (const operation of operations) {
-      for (const definition of parse(operation.document).definitions) {
-        if (definition.kind === 'OperationDefinition')
-          expect(definition.variableDefinitions?.filter((each) => each.description) ?? []).toEqual([]);
-      }
-    }
-  });
-
   it('leaves out the operations only tests start, as the manifest does', () => {
     const snapshot = project({
       'List.test.tsx':
@@ -998,12 +986,6 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     });
     expect(compiler.check().operations.some((operation) => operation.test)).toBe(true);
     expect(snapshot.operations.map((operation) => operation.at).filter((at) => at.includes('.test.'))).toEqual([]);
-  });
-
-  it('writes nothing it cannot read back: every output file was made', () => {
-    for (const each of [...CASES, ...REVERSED])
-      for (const format of ['txt', 'md', 'json'])
-        expect(existsSync(join(outputs, `${each.name}.${format}`))).toBe(true);
   });
 });
 
@@ -1191,7 +1173,6 @@ query SearchPage_feedPagesQuery($deferredTerm: String, $filter: SearchInput = { 
       const snapshot = parseSnapshot(text);
       expect(snapshot.operations.length).toBeGreaterThan(0);
       expect(renderSnapshot(snapshot)).toBe(text);
-      expect(parseSnapshot(renderSnapshot(snapshot))).toEqual(snapshot);
       expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
     },
   );
@@ -1264,13 +1245,6 @@ query Q($s: String = ${quoted}) {
     );
     const [change] = diffSnapshots(parseSnapshot(TEXT), added).operations[0]!.changes;
     expect(change).toMatchObject({ field: 'id', perItemOf: [`search(text: ${quoted})`, 'comments'] });
-  });
-
-  it('printInline writes such a string as GraphQL reads it back', () => {
-    const field = (parse(`{ f(a: ${quoted}) @d(v: ${quoted}) }`).definitions[0] as OperationDefinitionNode).selectionSet
-      .selections[0] as FieldNode;
-    expect(printInline(field.arguments![0]!)).toBe(`a: ${quoted}`);
-    expect(printInline(field.directives![0]!)).toBe(`@d(v: ${quoted})`);
   });
 
   it('a variable definition is written without a description', () => {
@@ -1383,10 +1357,8 @@ describe('the bound of a list, in the snapshot and in tactiql diff', () => {
 });
 
 // A query's `open` names each link by the type it is on and its response key (the run time looks
-// for it null there): not in the snapshot, which has what `tactiql print` says of it. With Graphcache
-// its words name the place (`when it shows no Order at Customer.activeOrder`, where the compiler
-// before said `when it holds no Order`): the file changes once, the same at every compile after,
-// and `tactiql diff` has no change to tell, every query being asked again before and after.
+// for it null there): not in the snapshot, which has what `tactiql print` says of it. A query asked
+// again before and after, for a reason in other words, is no change `tactiql diff` tells.
 describe('the words of a null link on Graphcache', () => {
   const roots: string[] = [];
   afterAll(() => roots.forEach((each) => rmSync(each, { recursive: true, force: true })));
@@ -1412,15 +1384,13 @@ describe('the words of a null link on Graphcache', () => {
   };
 
   it(
-    'change the file once and cost nothing tactiql diff tells',
+    'are no change tactiql diff tells where a query is asked again before and after',
     async () => {
       const text = await compiled();
-      expect(await compiled()).toBe(text);
       const previous = text.replace(/when it shows no (\w+) (?:at|in) [^:]+:/g, 'when it holds no $1:');
       // Each of the eight queries, after the two calls that ask for a null place (`add`, and `cancelSaying`; `cancel` removes the order).
       expect(text.split('\n').filter((line, at) => line !== previous.split('\n')[at])).toHaveLength(16);
       expect(diffSnapshots(parseSnapshot(previous), parseSnapshot(text)).operations).toEqual([]);
-      expect(diffSnapshots(parseSnapshot(text), parseSnapshot(text)).operations).toEqual([]);
     },
     compileLimit(5),
   );

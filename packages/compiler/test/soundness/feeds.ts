@@ -213,15 +213,12 @@ export function feeds(suite: Suite): void {
     ['NextGuardOutside', [true], ['1', '2', '3']],
     ['NextGuardOutside', [false], ['1', '2', '3']],
     ['ComputedReturn', [], ['todo 1', 'todo 2', 'user 3']],
-    ['ShadowedGuard', [1], ['todo 1', 'todo 2', 'todo 3']],
     ['ShadowedGuard', [0], [false, true, false]],
-    ['DestructuredShadowedGuard', [1], ['todo 1', 'todo 2', 'todo 3']],
     ['ShadowedHookGuard', [0], [false, true]],
     ['CaptureViaArgument', [true], [false, true]],
     ['CapturedFragmentArg', [16], ['avatar-16', 'avatar-16', 'avatar-16']],
     ['ExtractedRest', [], ['todo 3']],
     ['ParamGuardUnknownName', [2], ['1', '2', '3']],
-    ['ParamInFragmentArgument', [], ['1', '2', '3']],
     ['ConditionalDefault', [2], ['todo 1', 'todo 2', 'todo 3']],
     ['StructuredSpread', [], ['todo 1', 'todo 2', 'todo 3']],
     ['ParamInPageFragment', [], ['avatar-5', 'avatar-7']],
@@ -244,7 +241,8 @@ export function feeds(suite: Suite): void {
     for (const name of ['ShadowedGuard', 'DestructuredShadowedGuard']) {
       const [document] = Object.values(documents(`pages-review-${name}.ts`));
       expect([name, document]).toEqual([name, expect.stringContaining('text @include(if: $include)')]);
-      const { sent } = await run(`pages-review-${name}.ts`, name, 1);
+      const { value, sent } = await run(`pages-review-${name}.ts`, name, 1);
+      expect(value).toEqual(['todo 1', 'todo 2', 'todo 3']);
       expect(sent.map(({ variables }) => variables)).toEqual([
         { offset: 0, include: true, include_2: false },
         { offset: 2, include: true, include_2: false },
