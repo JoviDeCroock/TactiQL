@@ -34,7 +34,7 @@ function ignoresCase(directory: string): boolean {
  * What two spellings of one file share: the file's real path, each name in the case the disk has it. For a file not on
  * disk (deleted, or only in an overlay), its directory's, followed by its name as the directory compares names.
  */
-export function fileIdentity(path: string): string {
+function fileIdentity(path: string): string {
   try {
     return realpathSync.native(path);
   } catch {

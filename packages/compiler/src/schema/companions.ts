@@ -13,7 +13,7 @@ import { quote } from '../shared/literal.ts';
 import { hasDefault } from './schema-defaults.ts';
 
 /** The package Graphcache comes in, and the first version with `possibleTypes`. */
-export const GRAPHCACHE_PACKAGE = '@urql/exchange-graphcache';
+const GRAPHCACHE_PACKAGE = '@urql/exchange-graphcache';
 const POSSIBLE_TYPES_SINCE = [8, 1, 0] as const;
 
 export interface GraphcacheOptions {
