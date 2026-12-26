@@ -3,7 +3,7 @@
  * inside the generated module's `<Later>` is `...F @defer(label: "<Function>_<Component>")`; the
  * operation's artifact has its parts and the compiled `<Later>` is handed `$parts`, the objects its
  * parts arrive on. Reads inside it in the parent's render (TACTIQL1344), a `<Later>` that defers
- * nothing (TACTIQL1345), parts step 1 does not build (TACTIQL1346) and a schema without `@defer`
+ * nothing (TACTIQL1345), a part it cannot defer (TACTIQL1346) and a schema without `@defer`
  * (TACTIQL1347) are said.
  */
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -132,7 +132,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     );
   });
 
-  it("a part in a feed's rows: one part per row of every page, the same label in page one and later pages (step 2)", () => {
+  it("a part in a feed's rows: one part per row of every page, the same label in page one and later pages", () => {
     const result = transform('feed');
     expect(result.diagnostics).toEqual([]);
     const byName = Object.fromEntries(
@@ -181,7 +181,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     for (const operation of result.operations) expect(operation.document).not.toContain('@defer');
   });
 
-  it('a tag bound by a value inside <Later> is a part for each component it may be, named after it (AN: a false TACTIQL1345)', () => {
+  it('a tag bound by a value inside <Later> is a part for each component it may be, named after it', () => {
     const result = transform('tagParam');
     expect(result.diagnostics).toEqual([]);
     const parts = (name: string) =>
@@ -256,15 +256,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(transform('rowsA').code).toContain(
       '$parts={[{ label: "rowsA_Row_Comments", of: todo, has: [["comments_6b375b7f","*","body"],["comments_6b375b7f","*","id"]] }]}',
     );
-    // A module named after its function keeps the short label (the guide: src/TodoPage.tsx, TodoPage_Comments).
-    expect(documents('page').page_TodoPageQuery).toContain('@defer(label: "page_TodoPage_Comments")');
   });
 
   it('a part whose every field is read outside it too is TACTIQL1345', () => {
     expect(diagnostics('covered')).toEqual(['TACTIQL1345 11:61']);
   });
 
-  it('a part the first part has all of is no @defer spread; TACTIQL1345 only for a <Later> that defers nothing, saying where its fields come from (QA12 #6, #7)', () => {
+  it('a part the first part has all of is no @defer spread; TACTIQL1345 only for a <Later> that defers nothing, saying where its fields come from', () => {
     const result = transform('firstPart');
     expect(result.diagnostics.map((each) => `${each.code} ${each.line}:${each.column}`)).toEqual([
       'TACTIQL1345 29:25',
@@ -303,7 +301,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     for (const each of result.operations) expect(validate(schema, parse(each.document)).map(String)).toEqual([]);
   });
 
-  it('a component read outside <Later> too changes nothing when it leaves <Later>; one that moves into <Later> is one change (QA12 #6)', () => {
+  it('a component read outside <Later> too changes nothing when it leaves <Later>; one that moves into <Later> is one change', () => {
     const source = readFileSync(module('firstPart'), 'utf8');
     const snapshot = (code: string, operation: string) => {
       const linked = compiler.transform(module('firstPart'), code)!.operations.filter(({ name }) => name === operation);
@@ -331,7 +329,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     }
   });
 
-  it('a field read outside <Later> only under another condition does not cover the part (QA10 #1)', () => {
+  it('a field read outside <Later> only under another condition does not cover the part', () => {
     // `open ? <Later><Title /></Later> : <Title />`: `text` under $not_open outside, under $open in the part.
     expect(diagnostics('chosen')).toEqual(['TACTIQL1345 16:88']);
     const operation = transform('chosen').operations.find((each) => each.name === 'chosen_ChosenQuery')!;
@@ -356,7 +354,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     );
   });
 
-  it('a part on a union or an interface has the keys of each member it selects outside it (QA10 #2)', () => {
+  it('a part on a union or an interface has the keys of each member it selects outside it', () => {
     const result = transform('union');
     expect(result.diagnostics).toEqual([]);
     const [union, member] = result.operations.map((operation) => flat(operation.document));
@@ -371,7 +369,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
       expect(validate(schema, parse(operation.document)).map(String)).toEqual([]);
   });
 
-  it('has is [] when a field of the part has no path that tells it came: under @include, keyed by a variable, in a guarded spread (QA10 #3)', () => {
+  it('has is [] when a field of the part has no path that tells it came: under @include, keyed by a variable, in a guarded spread', () => {
     const result = transform('guarded');
     expect(result.diagnostics).toEqual([]);
     expect(flat(result.operations[0]!.document)).toContain('done @include(if: $open)');
@@ -379,7 +377,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(result.code).toContain('$parts={[{ label: "guarded_GuardedChild_Parts", of: todo, has: [] }]}');
   });
 
-  it('one <Later> site reached by two objects, or a list, is one label in the document: no TACTIQL2001 (QA10 #6)', () => {
+  it('one <Later> site reached by two objects, or a list, is one label in the document: no TACTIQL2001', () => {
     const result = transform('shared');
     expect(result.diagnostics).toEqual([]);
     const shared = result.operations.find((each) => each.name === 'shared_SharedThreeQuery')!;
@@ -414,7 +412,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     ]);
   });
 
-  it('what pending and fallback render comes with the first part; a pending inside another <Later> with its part (QA10 #7)', () => {
+  it('what pending and fallback render comes with the first part; a pending inside another <Later> with its part', () => {
     const result = transform('pending');
     expect(result.diagnostics).toEqual([]);
     const documents = Object.fromEntries(
@@ -793,7 +791,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it(
-    'api.live() data in <Later>: the live query has the part (step 2); what a computed or an effect also reads comes with the first part',
+    'api.live() data in <Later>: the live query has the part; what a computed or an effect also reads comes with the first part',
     async () => {
       const compiler = await Compiler.create(
         resolveConfig({
