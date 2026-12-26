@@ -82,6 +82,7 @@ it.each(documents.map((file) => [relative(repo, file), file]))(
       if (anchor === undefined || statSync(target).isDirectory()) continue;
       const range = /^L(\d+)(?:-L(\d+))?$/.exec(anchor);
       if (range) {
+        expect(Number(range[1]), link).toBeLessThanOrEqual(Number(range[2] ?? range[1]));
         const lines = readFileSync(target, 'utf8').replace(/\n$/, '').split('\n').length;
         expect(
           Number(range[2] ?? range[1]),
